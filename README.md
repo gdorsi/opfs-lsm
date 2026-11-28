@@ -119,14 +119,6 @@ const kv = await openDb({ name: "app" }).catch((err) => {
 3. [kv](packages/kv): bytes in key order, batches, snapshots, and the reserve for a full disk
 4. [Engine design](docs/design.md): the files on disk, the protocols, and the invariants
 
-## Check that opfs-lsm fits your app
-
-Use another store in these cases:
-
-- **Your users run Samsung Internet, an Android WebView, Chrome on Android before 148, or Safari before 26.** kv opens there, but in the first three it [writes no file](docs/browser-support.md#where-the-host-cannot-write). Each tab then holds the whole database in memory, and each open replays every write. Safari 16 to 25 writes files only where its SharedWorker [passes a test at start](docs/browser-support.md#without-createwritable). [Browser support](docs/browser-support.md) lists the minimum version in each browser.
-- **Your app stores little and writes one record at a time.** IndexedDB writes a single awaited record about as fast, and it loads no SharedWorker and no wasm engine.
-- **You need SQL.** opfs-lsm has no query language. docstore reads only through the indexes you declare in its schema.
-
 ## Examples and help
 
 - Example apps: [LinearLite](examples/linearlite-tanstackdb), [LinearLite on docstore](examples/linearlite-docstore), [Whiteboard](examples/whiteboard-yjs), and [Notes](examples/notes-manager-automerge)
