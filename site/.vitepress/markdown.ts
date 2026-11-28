@@ -7,7 +7,8 @@ import { FIGURES } from "./theme/figures.ts";
 
 /**
  * How the site draws what the Markdown sources keep plain for GitHub: byte layouts (```layout), the storage tree
- * (```tree), `<!-- figure: name -->` lines, and table cells by what they hold.
+ * (```tree), `<!-- figure: name -->` lines, table cells by what they hold, and runs of titled fences (```ts [db.ts])
+ * as one tabbed code group.
  */
 
 type Token = ReturnType<MarkdownIt["parse"]>[number];
@@ -201,6 +202,32 @@ function classifyTable(tokens: Token[], open: number, html: (content: string) =>
   });
 }
 
+/**
+ * Wraps each run of adjacent fences titled in brackets in the code group VitePress draws as tabs. GitHub shows the
+ * fences plain, since its Markdown has no `::: code-group`. A group the author wrote already holds its fences, so they
+ * stay out of the run.
+ */
+function groupTitledFences(tokens: Token[], Open: new (type: string, tag: string, nesting: 1 | 0 | -1) => Token) {
+  const titled = (t: Token) => t.type === "fence" && /\[.+\]/.test(t.info);
+  const marker = (type: string, nesting: 1 | -1, level: number) => Object.assign(new Open(type, "div", nesting), { block: true, level });
+  const out: Token[] = [];
+  let authored = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (t.type === "container_code-group_open") authored++;
+    if (t.type === "container_code-group_close") authored--;
+    if (authored > 0 || !titled(t)) {
+      out.push(t);
+      continue;
+    }
+    let end = i;
+    while (end + 1 < tokens.length && titled(tokens[end + 1]!)) end++;
+    out.push(marker("container_code-group_open", 1, t.level), ...tokens.slice(i, end + 1), marker("container_code-group_close", -1, t.level));
+    i = end;
+  }
+  return out;
+}
+
 export const docRules = (md: MarkdownIt) => {
   md.core.ruler.push("opfs-lsm-docs", (state) => {
     const html = (content: string) => Object.assign(new state.Token("html_inline", "", 0), { content });
@@ -221,6 +248,7 @@ export const docRules = (md: MarkdownIt) => {
         throw new Error(`${at}: ${e.message}`);
       }
     }
+    state.tokens = groupTitledFences(state.tokens, state.Token);
   });
   md.renderer.rules.table_open = (tokens, idx, options, _env, self) => `<div class="table-scroll">${self.renderToken(tokens, idx, options)}`;
   md.renderer.rules.table_close = (tokens, idx, options, _env, self) => `${self.renderToken(tokens, idx, options)}</div>`;
