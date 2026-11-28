@@ -119,13 +119,6 @@ const kv = await openDb({ name: "app" }).catch((err) => {
 3. [kv](packages/kv): bytes in key order, batches, snapshots, and the reserve for a full disk
 4. [Engine design](docs/design.md): the files on disk, the protocols, and the invariants
 
-## What people build with opfs-lsm
-
-- **An issue tracker that stays fast at 100,000 issues.** Path: [TanStack DB](packages/tanstack-db) → [on-demand sync](packages/tanstack-db/README.md#on-demand-sync) → [LinearLite](examples/linearlite-tanstackdb).
-- **Documents that several people edit.** Path: [Yjs](packages/yjs) → [Whiteboard](examples/whiteboard-yjs), or [Automerge](packages/automerge) → [Notes](examples/notes-manager-automerge).
-- **A cache of server data that survives a reload.** Path: [TanStack Query](packages/tanstack-query).
-- **Your own storage layer.** Path: [kv](packages/kv) → [docstore](packages/docstore) → [LinearLite on docstore](examples/linearlite-docstore).
-
 ## Check that opfs-lsm fits your app
 
 Use another store in these cases:
