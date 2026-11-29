@@ -34,6 +34,6 @@ describe("a handle whose catalog lags another tab's schema change", () => {
     expect(await rows.get("r1")).toEqual({ id: "r1", a: { nested: true }, b: 2 });
     const next = (await openDocStore(other, v2)).collection("rows");
     await other.sync();
-    expect((await next.queryIds({ index: "byB" })).ids).toEqual(["r1"]);
+    expect((await next.queryIds({ index: "byB" })).ids).toEqual(["r0", "r1"]);
   });
 });

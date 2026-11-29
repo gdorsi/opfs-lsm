@@ -51,9 +51,29 @@ describe("entries come from the stored JSON", () => {
     ]);
   });
 
-  it("gives no entry for a missing or undefined path, and indexes null", () => {
+  it("reads a missing or undefined path as null", () => {
     const c = coll({ a: { by: "a" }, b: { by: "b" }, nx: { by: "n.x" }, proto: { by: ["a", "toString"] } });
-    expect(entries(c, { id: "1", a: null, b: undefined })).toEqual([entry(c, "a", [null])]);
+    expect(entries(c, { id: "1", a: null, b: undefined })).toEqual([
+      entry(c, "a", [null]),
+      entry(c, "b", [null]),
+      entry(c, "nx", [null]),
+      entry(c, "proto", [null, null]),
+    ]);
+  });
+
+  it("gives a unique index no entry for a document that lacks one of its paths, whatever the others hold", () => {
+    for (const by of [["a", "b"], ["b", "a"]]) {
+      const c = coll({ u: { by, unique: true } });
+      expect(entries(c, { id: "1", a: 1 })).toEqual([]);
+      expect(entries(c, { id: "1", a: { not: "a scalar" } })).toEqual([]);
+      expect(entries(c, { id: "1", a: 1, b: null })).toHaveLength(1);
+    }
+  });
+
+  it("refuses a value an index cannot hold beside a missing path, in either order of by", () => {
+    for (const by of [["a", "b"], ["b", "a"]]) {
+      expect(codeOf(() => entries(coll({ x: { by } }), { id: "1", a: { not: "a scalar" } }))).toBe("document");
+    }
   });
 
   it("orders a compound entry by its paths, nested ones included", () => {
@@ -108,6 +128,13 @@ describe("multi index", () => {
     expect(entries(c, { id: "1", tags: [], at: 2 })).toEqual([]);
   });
 
+  it("gives no entry without the array field, whatever the other paths hold, and reads another missing path as null", () => {
+    expect(entries(c, { id: "1", at: 2 })).toEqual([]);
+    expect(entries(c, { id: "1", at: [1, 2] })).toEqual([]);
+    expect(entries(c, { id: "1", tags: [], at: [1, 2] })).toEqual([]);
+    expect(entries(c, { id: "1", tags: ["a"] })).toEqual([entry(c, "tags", ["a", null])]);
+  });
+
   it("accepts 1,000 distinct elements and rejects 1,001", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
     expect(entries(c, { id: "1", tags: many(1000), at: 0 })).toHaveLength(1000);
@@ -129,7 +156,13 @@ describe("unique and text entries", () => {
     const [e] = entries(c, { id: "1", at: 3, title: "Buy MILK, then bread!" });
     expect(e!.key).toEqual(entry(c, "search", [3]).key);
     expect(new TextDecoder().decode(e!.value)).toBe("buy milk then bread");
-    expect(entries(c, { id: "1", at: 3 })).toEqual([]);
+  });
+
+  it("stores no words for a text that is null or missing, under a missing path read as null", () => {
+    const c = coll({ search: { by: "at", text: "title" } });
+    expect(entries(c, { id: "1", at: 3, title: null })).toEqual([entry(c, "search", [3])]);
+    expect(entries(c, { id: "1", at: 3 })).toEqual([entry(c, "search", [3])]);
+    expect(entries(c, { id: "1", title: "Buy" })).toEqual([{ ...entry(c, "search", [null]), value: utf8.encode("buy") }]);
   });
 });
 

@@ -265,6 +265,7 @@ await todos.queryIds({ index: "open" });
 // => { ids: ["c", "a", "b"] }
 todos.indexes.get("open");
 // => { kind: "sorted", by: ["done", "createdAt"], unique: false }
+// a document without a field of by has its entry under null there
 ```
 
 ### Multi
@@ -278,7 +279,8 @@ await todos.queryIds({ index: "byTag" });
 // => { ids: ["a", "c", "a"] }
 await todos.queryIds({ index: "byTag", eq: ["home"] });
 // => { ids: ["a", "c"] }
-// an empty array gives no entry, and a scalar gives one
+// an empty or missing array gives no entry, and a scalar gives one
+// a document without another field of by has null there
 // with by: ["tags[]", "createdAt"], each entry is one tag, then
 // createdAt
 ```
@@ -323,7 +325,7 @@ await todos.queryIds({ // type error, open is not a text index
 });
 ```
 
-A text index takes no array field in `by`, and cannot be unique or include fields. A document whose text field is `null` has an entry with no words, which a query without words in `match` reads and a `match` with words never finds. A document without the field has no entry.
+A text index takes no array field in `by`, and cannot be unique or include fields. A document whose text field is `null` or missing has an entry with no words, which a query without words in `match` reads and a `match` with words never finds.
 
 ### Unique
 
@@ -332,7 +334,8 @@ await users.put({ id: "u1", email: "ada@example.com" });
 await users.put({ id: "u2", email: "ada@example.com" });
 // throws DocStoreError "unique"
 await users.putMany([{ id: "u3" }, { id: "u4" }]);
-// no email, so no entry and no conflict
+// no email, so no entry and no conflict: a unique index holds
+// only the documents that have every field of by
 await users.put({ id: "u5", email: "\uD800" });
 // throws DocStoreError "document"
 // an indexed value is null, a boolean, a number, or a string with
@@ -673,7 +676,7 @@ for (const c of event.changes) {
 }
 ```
 
-**Note.** `before` reads nothing, and a write stores nothing for it. It takes the index entries the write removed and added, which kv's record already holds, and the document after the change for an index the write left alone. It takes a sorted or multi index that is not unique and includes no field. A write replaces the value of a text entry or of an entry with included fields in place, and the key of a unique entry does not name its document, so their ops cannot say what the document was: `before` throws `"query"` for them. Every todo has `done` and `createdAt`, so an empty `before("open")` means the write created it. Follow the feed from a snapshot, as below, so that no change is counted twice.
+**Note.** `before` reads nothing, and a write stores nothing for it. It takes the index entries the write removed and added, which kv's record already holds, and the document after the change for an index the write left alone. It takes a sorted or multi index that is not unique and includes no field. A write replaces the value of a text entry or of an entry with included fields in place, and the key of a unique entry does not name its document, so their ops cannot say what the document was: `before` throws `"query"` for them. A sorted index holds every document, so an empty `before("open")` means the write created it. Follow the feed from a snapshot, as below, so that no change is counted twice.
 
 To follow the collection with no hole and no repeat, subscribe first, read a snapshot, then apply only events above `snap.seq`. Hold the events that arrive while a snapshot loads, and read again on a gap.
 

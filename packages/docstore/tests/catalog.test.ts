@@ -167,9 +167,9 @@ describe("stored bytes", () => {
   it("refuses a catalog of another format with schema, and a wrong shape as corrupt", () => {
     const c = open(undefined, 1, v1);
     expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 1 } as unknown as StoredCatalog)))).toBe("schema");
-    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 3 } as unknown as StoredCatalog)))).toBe("schema");
-    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 5 } as unknown as StoredCatalog)))).toBe("schema");
-    expect(() => parseCatalog(encodeCatalog({ format: 4 } as unknown as StoredCatalog))).toThrow(CorruptDatabaseError);
+    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 4 } as unknown as StoredCatalog)))).toBe("schema");
+    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 6 } as unknown as StoredCatalog)))).toBe("schema");
+    expect(() => parseCatalog(encodeCatalog({ format: 5 } as unknown as StoredCatalog))).toThrow(CorruptDatabaseError);
     expect(() => parseCatalog(new TextEncoder().encode("12345678not json"))).toThrow(CorruptDatabaseError);
   });
 

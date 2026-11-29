@@ -390,7 +390,7 @@ describe("before", () => {
     };
   }
 
-  it("gives each document's entries before a create, a move, an edit that keeps them, a removal from the index and a delete", async () => {
+  it("gives each document's entries before a create, a move, an edit that keeps them, a write that drops fields and a delete", async () => {
     const { c } = await handle();
     const seen: string[] = [];
     c.changes((e) => {
@@ -400,7 +400,7 @@ describe("before", () => {
     await c.put({ id: "x", a: 1, b: "p", tags: ["k", "j", "k"] });
     await c.modify("x", (d) => ({ ...d, a: 2 }));
     await c.modify("x", (d) => ({ ...d, t: "words", u: 7 }));
-    await c.modify("x", (d) => ({ id: d.id, a: d.a, tags: ["j"] }));
+    await c.modify("x", (d) => ({ id: d.id, a: d.a }));
     await c.delete("x");
     await settled(() => expect(seen).toHaveLength(5));
     expect(seen).toEqual([
@@ -408,7 +408,8 @@ describe("before", () => {
       'x [{"id":"x","values":[1,"p"]}] [{"id":"x","values":["j","p"]},{"id":"x","values":["k","p"]}]',
       'x [{"id":"x","values":[2,"p"]}] [{"id":"x","values":["j","p"]},{"id":"x","values":["k","p"]}]',
       'x [{"id":"x","values":[2,"p"]}] [{"id":"x","values":["j","p"]},{"id":"x","values":["k","p"]}]',
-      "x [] []",
+      // Without `b` the sorted index holds null there, and without `tags` the multi index holds nothing.
+      'x [{"id":"x","values":[2,null]}] []',
     ]);
   });
 

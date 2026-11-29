@@ -150,7 +150,10 @@ describe("opening a schema", () => {
     const oldTitles = await storedPrefix(old.kv, "todos", "byTitle");
     const redefined = defineSchema({ version: 2, collections: { todos: byCreated.index("byTitle", "slug") } });
     const next = await at(name, redefined);
-    expect((await next.store.collection("todos").query({ index: "byTitle" })).docs.map((d) => d.id)).toEqual(["2"]);
+    expect((await next.store.collection("todos").queryEntries({ index: "byTitle" })).entries).toEqual([
+      { id: "1", values: [null] },
+      { id: "2", values: ["s"] },
+    ]);
     await old.kv.sync();
     expect(await codeOf(old.store.collection("todos").query({ index: "byTitle" }))).toBe("schema");
     expect(await old.store.collection("todos").count({ index: "byCreated" })).toBe(2);

@@ -194,7 +194,7 @@ const MAX_ENTRIES_PER_INDEX = 1_000;
  */
 const MAX_FIELDS_BYTES = 1024 * 1024;
 
-/** Why one document cannot be in one index. A missing path is not here: it means "not in this index". */
+/** Why one document cannot be in one index. A missing path is not here: an index reads it as null, or does not hold the document. */
 export type Unindexable = {
   readonly path: string;
   readonly why: "not-scalar" | "lone-surrogate" | "text-not-string" | "key-too-long" | "too-many-entries" | "fields-too-large";
@@ -231,6 +231,13 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
   return out;
 }
 
+/**
+ * A missing path reads as null, so every document has an entry in a sorted
+ * index that is not unique and in a text index. A unique index holds only a
+ * document that has every path, and a multi index only one with an element
+ * at its array field. Whether a document is in an index is decided before
+ * its values are checked, so it does not depend on the order of `by`.
+ */
 export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): Entry[] | Unindexable;
 export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side): StoredEntry[] | Unindexable;
 export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side = "next"): StoredEntry[] | Unindexable {
@@ -238,30 +245,33 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, si
   const multi = target.kind === "multi";
   const values: Scalar[] = [];
   let firsts: readonly Scalar[] | undefined;
+  let bad: Unindexable | undefined;
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i]!;
-    const v = readPath(doc, path);
-    if (v === undefined) return NONE;
+    let v = readPath(doc, path);
+    if (v === undefined) {
+      if (target.unique || (multi && i === 0)) return NONE;
+      v = null;
+    }
+    let why: Unindexable["why"] | undefined;
     if (i === 0 && multi && Array.isArray(v)) {
-      for (const e of v) {
-        const why = unindexable(e);
-        if (why) return { path: path.join("."), why };
-      }
+      if (v.length === 0) return NONE;
+      for (const e of v) why ??= unindexable(e);
       firsts = [...new Set(v as Scalar[])];
-      if (firsts.length > MAX_ENTRIES_PER_INDEX) return { path: path.join("."), why: "too-many-entries" };
+      if (firsts.length > MAX_ENTRIES_PER_INDEX) why ??= "too-many-entries";
       values.push(null);
     } else {
-      const why = unindexable(v);
-      if (why) return { path: path.join("."), why };
+      why = unindexable(v);
       values.push(v as Scalar);
     }
+    if (why) bad ??= { path: path.join("."), why };
   }
+  if (bad) return bad;
 
   let value: Uint8Array | string = id;
   let tail: Uint8Array | undefined = id;
   if (plan.text) {
-    const text = readPath(doc, plan.text);
-    if (text === undefined) return NONE;
+    const text = readPath(doc, plan.text) ?? null;
     if (text !== null && typeof text !== "string") return { path: plan.text.join("."), why: "text-not-string" };
     value = textValue(text ?? "");
   } else if (target.unique) tail = undefined;

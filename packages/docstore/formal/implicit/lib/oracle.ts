@@ -88,15 +88,21 @@ function wordsOf(text: string): string[] {
     .filter((w) => w !== "");
 }
 
-/** The document's entries in `ix`, or "unindexable" when a value at a path cannot be one value of a key. */
+/**
+ * The document's entries in `ix`, or "unindexable" when a value at a path cannot be one value of a key.
+ * "a unique index holds only the documents that have every field of by", "an empty or missing array gives
+ * no entry", and any other missing field "has its entry under null there". A document that is not in an
+ * index is not refused by it.
+ */
 export function oracleEntries(doc: Doc, ix: ModelIndex): Hit[] | "unindexable" {
-  const values = ix.by.map((p) => at(doc, p));
-  if (values.some((v) => v === undefined)) return [];
+  const read = ix.by.map((p) => at(doc, p));
+  if (read.some((v, i) => v === undefined && (ix.unique || (ix.kind === "multi" && i === 0)))) return [];
+  const values = read.map((v) => v ?? null);
   const firsts = ix.kind === "multi" && Array.isArray(values[0]) ? (values[0] as unknown[]) : [values[0]];
+  if (firsts.length === 0) return [];
   if (!firsts.every(isScalar) || !values.slice(1).every(isScalar)) return "unindexable";
   if (ix.text !== undefined) {
-    const text = at(doc, ix.text);
-    if (text === undefined) return [];
+    const text = at(doc, ix.text) ?? null;
     if (text !== null && typeof text !== "string") return "unindexable";
   }
   const distinct: Scalar[] = [];

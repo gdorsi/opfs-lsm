@@ -378,17 +378,18 @@ describe("text search", () => {
 
   it("reads every text entry in order for a match with no words, as without match", async () => {
     const { c } = await docs();
-    await c.putMany([...titles, { id: "5", a: 0, t: "" }, { id: "6", a: 5 }]);
-    expect(await hits(c, { index: "search" })).toEqual(["5", "1", "2", "3", "4"]);
-    expect(await hits(c, { index: "search", match: "  ,. " })).toEqual(["5", "1", "2", "3", "4"]);
-    expect(await hits(c, { index: "search", match: "", reverse: true })).toEqual(["4", "3", "2", "1", "5"]);
-    expect(await c.count({ index: "search", match: "-", gte: 2 })).toBe(3);
+    await c.putMany([...titles, { id: "5", a: 0, t: "" }, { id: "6", a: 5, t: null }]);
+    expect(await hits(c, { index: "search" })).toEqual(["5", "1", "2", "3", "4", "6"]);
+    expect(await hits(c, { index: "search", match: "  ,. " })).toEqual(["5", "1", "2", "3", "4", "6"]);
+    expect(await hits(c, { index: "search", match: "", reverse: true })).toEqual(["6", "4", "3", "2", "1", "5"]);
+    expect(await c.count({ index: "search", match: "-", gte: 2 })).toBe(4);
   });
 
-  it("gives a document whose text path is missing no entry", async () => {
+  it("gives a document whose text path is missing an entry with no words", async () => {
     const { c } = await docs();
-    await c.putMany([{ id: "1", a: 1 }, { id: "2", a: 2, t: "milk" }]);
-    expect(await c.count({ index: "search" })).toBe(1);
+    await c.putMany([{ id: "1", a: 1 }, { id: "2", a: 2, t: "milk" }, { id: "3", t: "milk" }]);
+    expect(await hits(c, { index: "search" })).toEqual(["3", "1", "2"]);
+    expect(await hits(c, { index: "search", match: "milk" })).toEqual(["3", "2"]);
   });
 
   it("matches the new words and not the old ones after modify changes the text", async () => {
@@ -632,7 +633,11 @@ describe("a list in eq", () => {
       expect(await c.count({ ...q, after: first.next! })).toBe(2);
     }
 
-    const { c: d } = await docs();
+    // Alone in its collection: an index with a second field would need a longer key for the same document.
+    const kv = await openKv(freshName());
+    open.push(kv);
+    const one = defineSchema({ version: 1, collections: { docs: collection<Doc>().index("one", "a") } });
+    const d = (await openDocStore(kv, one)).collection("docs");
     // The index prefix, the string's tag and terminator, and the id take 7 bytes of the key.
     await d.putMany([
       { id: "1", a: "s".repeat(8185) },

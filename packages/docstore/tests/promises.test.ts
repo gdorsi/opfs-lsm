@@ -118,13 +118,13 @@ describe("names that Object.prototype also has", () => {
   });
 });
 
-describe("a null text field", () => {
+describe("a null or missing text field", () => {
   it("gives an entry with no words, which a read finds and a match does not", async () => {
     type Note = { id: string; at: number; title?: string | null };
     const v1 = defineSchema({ version: 1, collections: { notes: collection<Note>().text("search", "at", "title") } });
     const notes = (await openDocStore(await kvOf(), v1)).collection("notes");
     await notes.putMany([{ id: "a", at: 1, title: null }, { id: "b", at: 2, title: "milk" }, { id: "c", at: 3 }]);
-    expect((await notes.queryIds({ index: "search" })).ids).toEqual(["a", "b"]);
+    expect((await notes.queryIds({ index: "search" })).ids).toEqual(["a", "b", "c"]);
     expect((await notes.queryIds({ index: "search", match: "milk" })).ids).toEqual(["b"]);
   });
 });

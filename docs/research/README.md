@@ -46,7 +46,7 @@ A note's `Status:` line starts with one of four words:
 | Note | Status | Learning |
 |---|---|---|
 | [corruption-hardening-test-suite.md](corruption-hardening-test-suite.md) | shipped, 2026-11-08 | Ten techniques that keep corruption out of kv, each with its prior art and where it lives in the suite. Not built: a deterministic simulator, StrykerJS, coverage. Two prefix-check failures of the 2026-11-08 kill loop are still open. |
-| [implicit-invariants.md](implicit-invariants.md) | open, 2026-11-29 | 110 facts the code relied on without a check now have one. Five public counterexamples: docstore refuses a document with a missing `by` field depending on field order, an automerge load during another tab's compaction misses a change, two yjs sessions can draw one key and overwrite an update, a kv repair repeats a seq in `changes()`, and one more byte of `compactionMemoryBytes` can lower `maxSources`. Seven more are internal. |
+| [implicit-invariants.md](implicit-invariants.md) | open, 2026-11-29 | 110 facts the code relied on without a check now have one. Four public counterexamples are open: an automerge load during another tab's compaction misses a change, two yjs sessions can draw one key and overwrite an update, a kv repair repeats a seq in `changes()`, and one more byte of `compactionMemoryBytes` can lower `maxSources`. Seven more are internal. docstore's field-order one is fixed. |
 
 ## Browsers and devices
 

@@ -70,10 +70,15 @@ describe("index entries come from the stored form", () => {
     expect((await c.get("1"))!.title).toBe("from toJSON");
   });
 
-  it("gives undefined at an indexed path no entry, while the rows still hold the document", async () => {
+  it("reads undefined at an indexed path as null in a sorted index, and as no entry in a unique or multi one", async () => {
     const { notes: c } = await notes();
-    await c.putMany([{ id: "1", createdAt: undefined }, { id: "2", createdAt: 2 }]);
-    expect(await c.count({ index: "byCreated" })).toBe(1);
+    await c.putMany([{ id: "1", createdAt: undefined, slug: undefined, tags: undefined }, { id: "2", createdAt: 2 }]);
+    expect((await c.queryEntries({ index: "byCreated" })).entries).toEqual([
+      { id: "1", values: [null] },
+      { id: "2", values: [2] },
+    ]);
+    expect(await c.count({ index: "bySlug" })).toBe(0);
+    expect(await c.count({ index: "byTag" })).toBe(0);
     expect((await c.queryIds({})).ids).toEqual(["1", "2"]);
   });
 
@@ -430,8 +435,8 @@ describe("modifyMany", () => {
     });
     expect(gets - before).toBe(0);
     expect(runs).toBe(1);
-    // The catalog, the four rows, and the keys of "c" and "r2".
-    expect(updates).toEqual([{ reads: 7, puts: 5, deletes: 1 }]);
+    // Read: the catalog, the four rows, and the keys of "c" and "r2". Put: three rows, those two keys, and the entries "create" gets in byCreated and byTitle.
+    expect(updates).toEqual([{ reads: 7, puts: 7, deletes: 1 }]);
     expect((await c.queryIds({ index: "bySlug" })).ids).toEqual(["create", "keep", "leave", "replace"]);
   });
 });
@@ -784,7 +789,9 @@ describe("modifyMany on a collection without a unique index", () => {
     await Promise.all([bump(a.c), bump(b.c)]);
     await a.kv.sync();
     expect(await a.c.getMany(["x", "y"])).toEqual([{ id: "x", n: 100, createdAt: 100 }, { id: "y", n: 200 }]);
-    expect((await a.c.query({ index: "byCreated", eq: [100] })).docs.map((d) => d.id)).toEqual(["x"]);
-    expect(await a.c.count({ index: "byCreated" })).toBe(1);
+    expect((await a.c.queryEntries({ index: "byCreated" })).entries).toEqual([
+      { id: "y", values: [null] },
+      { id: "x", values: [100] },
+    ]);
   });
 });
