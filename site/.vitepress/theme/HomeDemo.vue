@@ -5,8 +5,8 @@ import DemoToast from "./DemoToast.vue";
 import type { Visit } from "./demo.ts";
 
 /**
- * LinearLite in a browser frame. The app is the static build of `examples/linearlite-docstore`, served next to the site.
- * It measures itself and posts each timing here (`examples/linearlite-docstore/src/protocol.ts` lists the messages). This
+ * LinearLite in a browser frame. The app is the static build of `examples/linearlite-tanstackdb`, served next to the site.
+ * It measures itself and posts each timing here (`examples/linearlite-tanstackdb/src/demo/protocol.ts` lists the messages). This
  * component keeps the visit those messages tell, and a toast over the frame says it. The toast stays through a reload,
  * until the app's next message replaces it.
  *
@@ -28,7 +28,7 @@ const count = computed(() => Number(countLabel.value.replace(/\D/g, "")));
  * In the server's HTML, so the app loads while the page's own scripts do. It can then post before this component
  * listens: the page's head keeps those messages in `__demoMessages` (see `.vitepress/config.mts`).
  */
-const src = computed(() => withBase(`/demo/index.html?count=${count.value}&theme=dark`));
+const src = computed(() => withBase(`/demo/?count=${count.value}&theme=dark`));
 
 const frame = ref<HTMLIFrameElement>();
 const visit = ref<Visit>({ kind: "waiting" });
@@ -42,8 +42,8 @@ const filter = ref<{ label: string; ms: number }>();
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
 /** Whether this page wrote the issues. It survives a reload of the frame, so the next open is a reopen. */
 let wrote = false;
-/** Whether the next open that finds no issues writes them: true at the page's first open, and after Start over. */
-let writeOnEmpty = true;
+/** Whether the app opened with no issues, so it writes them and its list fills as it does. */
+let writing = false;
 
 /** The visits that have a time to compare a filter's with. */
 const TIMED: Visit["kind"][] = ["written", "reopened", "returning"];
@@ -63,14 +63,8 @@ function onMessage(e: MessageEvent) {
   const m = e.data;
   switch (m.type) {
     case "opened":
-      // With issues stored, the app is still reading its first rows: the frame stays hidden until `first-rows`.
-      if (m.issues > 0) break;
-      shown.value = true;
-      if (writeOnEmpty) {
-        writeOnEmpty = false;
-        post({ type: "generate", count: count.value });
-        enter({ kind: "writing", written: 0, total: count.value });
-      } else enter({ kind: "empty" });
+      writing = m.issues === 0;
+      if (writing) enter({ kind: "writing", written: 0, total: count.value });
       break;
     case "progress":
       enter({ kind: "writing", written: m.written, total: m.total });
@@ -81,7 +75,7 @@ function onMessage(e: MessageEvent) {
       break;
     case "first-rows":
       shown.value = true;
-      enter(wrote ? { kind: "reopened", ms: m.ms } : { kind: "returning", ms: m.ms });
+      if (!writing) enter(wrote ? { kind: "reopened", ms: m.ms } : { kind: "returning", ms: m.ms });
       break;
     case "filter":
       if (!TIMED.includes(visit.value.kind)) break;
@@ -100,14 +94,14 @@ function onMessage(e: MessageEvent) {
   }
 }
 
+/** To the frame's own address: opening an issue moves the frame to a path the static host has no file for. */
 function reload() {
   shown.value = false;
-  frame.value?.contentWindow?.location.reload();
+  frame.value?.contentWindow?.location.replace(src.value);
 }
 
-/** A first visit again: the app deletes its issues and reloads, and the page writes them anew. */
+/** A first visit again: the app deletes its issues and tells the page, which reloads it to write them anew. */
 function startOver() {
-  writeOnEmpty = true;
   shown.value = false;
   post({ type: "delete" });
 }

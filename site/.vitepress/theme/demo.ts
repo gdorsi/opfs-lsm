@@ -5,8 +5,6 @@
 export type Visit =
   /** Before the app's first message. */
   | { kind: "waiting" }
-  /** The app opened with no issue and nothing to write: it shows its own Generate button. */
-  | { kind: "empty" }
   | { kind: "writing"; written: number; total: number }
   /** This page wrote the issues and has not reloaded since. */
   | { kind: "written"; count: number; writeMs: number }
