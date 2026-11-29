@@ -63,6 +63,8 @@ function describe(filter: IssueFilter, before: IssueFilter): string {
  * the page destroys the database.
  */
 export async function connect(app: Linearlite, db: Db, at: number, total: number): Promise<void> {
+  // The page reads `first-rows` as a reopen or a return unless `opened` told it the app is writing, so it comes second.
+  const announced = Promise.withResolvers<void>();
   let shown: { readonly filter: IssueFilter; readonly key: string } | undefined;
   let asked: { readonly key: string; readonly at: number } | undefined;
   watchList({
@@ -73,7 +75,10 @@ export async function connect(app: Linearlite, db: Db, at: number, total: number
       if (shown?.key === key) return;
       const before = shown;
       shown = { filter, key };
-      if (!before) return post({ type: "first-rows", ms: performance.now() - at });
+      if (!before) {
+        const ms = performance.now() - at;
+        return void announced.promise.then(() => post({ type: "first-rows", ms }));
+      }
       if (asked?.key === key) post({ type: "filter", label: describe(filter, before.filter), rowsMs: performance.now() - asked.at });
     },
   });
@@ -85,6 +90,7 @@ export async function connect(app: Linearlite, db: Db, at: number, total: number
   await sync.toArrayWhenReady();
   const state = sync.get("sync");
   post({ type: "opened", ms: performance.now() - at, issues: state?.caughtUp.issues ? total : 0 });
+  announced.resolve();
   if (state?.caughtUp.issues) return;
   const start = performance.now();
   const watch = sync.subscribeChanges(() => {
