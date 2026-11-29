@@ -4,6 +4,7 @@ import { asSeq } from "../seq.js";
 import { bloomHash, bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
+import type { LargeOf } from "./memtable.js";
 import { metaKey, pageKey, type Admit, type PageCache, type Sized } from "./page-cache.js";
 import {
   blockBytes,
@@ -50,13 +51,15 @@ export class SstReader {
   /**
    * `run` is what the run's manifest entry records. `marksThrough` is the
    * one that entry records: the run holds no version past it. By default it
-   * claims nothing, so no mark lets a scan pass the run unread.
+   * claims nothing, so no mark lets a scan pass the run unread. `largeOf`
+   * loads the values of the run's large puts (`BlockBytes.large`).
    */
   constructor(
     private readonly file: RunFile,
     private readonly cache: PageCache,
     private readonly run: RunEnd,
     readonly marksThrough = asSeq(Number.POSITIVE_INFINITY),
+    private readonly largeOf?: LargeOf,
   ) {
     this.runId = cache.nextRunId();
     this.range = run.range;
@@ -94,7 +97,8 @@ export class SstReader {
 
   /**
    * The puts in `bounds` whose value holds every pattern, in key order or
-   * with `reverse` from the largest key down.
+   * with `reverse` from the largest key down, and every large put, whose
+   * bytes the caller loads and judges.
    * Each block is decoded and matched in the wasm engine, and only hits
    * cross back.
    */
@@ -103,7 +107,7 @@ export class SstReader {
     const before = reverse ? isAtOrAbove : isBelow;
     const past = reverse ? isBelow : isAtOrAbove;
     return this.blocks(bounds, reverse, (block, seek, stop) => {
-      const hits = unpackHits(scanBlock(block.buf.subarray(block.start, block.end), packed));
+      const hits = unpackHits(scanBlock(block.buf.subarray(block.start, block.end), packed), block.large);
       const walk = reverse ? [...hits].reverse().values() : hits;
       return () => {
         for (let h = walk.next(); !h.done; h = walk.next()) {
@@ -222,7 +226,7 @@ export class SstReader {
       const from = blockStart[b]!;
       const bytes = blockStart[b + 1]! - from;
       const buf = await this.read(from, bytes);
-      return { value: blockBytes(buf, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, bytes), bytes };
+      return { value: blockBytes(buf, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, bytes, this.largeOf), bytes };
     });
   }
 

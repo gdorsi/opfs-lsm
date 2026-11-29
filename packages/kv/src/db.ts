@@ -32,16 +32,16 @@ import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
 import { TabWal, decodeOps, encodeOps, resolveOps, rowValid, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
 import { GENERATION_NONE, SEQ_ZERO, nextSeq, type Generation, type Seq } from "./seq.js";
-import { Memtable, type MemRow, type WalRecord } from "./store/memtable.js";
+import { Memtable, type LargeOf, type MemRow, type WalRecord } from "./store/memtable.js";
 import { Miss, ReadSet, type Entry, type Maybe } from "./store/cursor.js";
 import { coalesced, serial } from "./turns.js";
 import type { OpenFile, ReadFs, RemovableFolder } from "./opfs/async-fs.js";
 import { findRemovableBrowserFs, openBrowserReadFs, openParent } from "./opfs/browser-fs.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
-import { countOf, keysReader, pointGet, runLevels, type RunLevel } from "./store/read.js";
+import { countOf, keysReader, pointGet, runLevels, withValues, type RunLevel } from "./store/read.js";
 import { ensureEngine } from "./store/engine.js";
-import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, largeKey, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
 import { ViewSnapshotImpl, rangeScan, scanStep, type Decode, type ViewSnapshot } from "./view.js";
 import type { ChangeEvent, ChangeListener } from "./changes.js";
@@ -585,7 +585,15 @@ const GENERATION_GONE =
  */
 class DbImpl implements Db {
   private closed = false;
-  private readonly mem = new Memtable();
+  /**
+   * The loader of the large value under `[seq, at]`, for the memtable and
+   * every run. It goes through the page cache, which shares one load between
+   * the reads that ask for it together and hands it to their `ReadSet`s, but
+   * keeps no large value: each operation reads it from IndexedDB once.
+   */
+  private readonly largeOf: LargeOf = (seq, at) => () =>
+    this.cache.lookup(largeKey(seq, at), "probation", async () => ({ value: await this.wal.large(seq, at), bytes: Infinity }));
+  private readonly mem = new Memtable(this.largeOf);
   private installed: Layers = {
     generation: GENERATION_NONE,
     runs: [],
@@ -800,7 +808,7 @@ class DbImpl implements Db {
       const meta = (await manifest.catch(() => undefined))?.runs[i];
       run = this.runs.get(path);
       if (run || !meta) file.close();
-      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, meta.marksThrough), layers: 0 }));
+      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, meta.marksThrough, this.largeOf), layers: 0 }));
       if (!run) return undefined;
     }
     run.layers += 1;
@@ -1250,7 +1258,7 @@ class DbImpl implements Db {
       start: () => {
         this.ensureOpen();
         const layers = this.installed;
-        const step = scanStep(this.mem, layers.levels, this.point(), range);
+        const step = withValues(scanStep(this.mem, layers.levels, this.point(), range));
         this.retain(layers);
         return { step, release: () => this.release(layers) };
       },

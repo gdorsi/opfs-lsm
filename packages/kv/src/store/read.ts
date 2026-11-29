@@ -1,4 +1,4 @@
-import { compareBytes, copyOut, sharedPrefix } from "../bytes.js";
+import { compareBytes, containsAll, copyOut, sharedPrefix } from "../bytes.js";
 import type { MemRange, MemRow } from "./memtable.js";
 import {
   allMissed,
@@ -52,10 +52,14 @@ function isLiveEntry(e: LayerEntry, inside: Marks): boolean {
   return e.kind === "put" && (inside.length === 0 || e.seq > throughAt(inside, e.block ? e : e.key));
 }
 
-/** A found put's value: a copy `copyOut` made, or what `decode` makes of the bytes where they are stored. */
-function valueOfPut<T>(put: MemRow | RecordWalker, decode: ((value: Uint8Array) => T) | undefined): T {
-  const bytes = put instanceof RecordWalker ? put.valueInPlace() : put.value!;
-  return decode ? decode(bytes) : (copyOut(bytes) as T);
+/**
+ * A found put's value: a copy `copyOut` made, or what `decode` makes of the
+ * bytes where they are stored. A Miss while a large value loads.
+ */
+function valueOfPut<T>(put: MemRow | RecordWalker, decode: ((value: Uint8Array) => T) | undefined): Maybe<T> {
+  const load = put.large;
+  const bytes = load ? load() : put instanceof RecordWalker ? put.valueInPlace() : put.value!;
+  return bytes instanceof Miss ? bytes : decode ? decode(bytes) : (copyOut(bytes) as T);
 }
 
 /** A copy of the value of `key`, or undefined. See `livePut`. */
@@ -99,12 +103,19 @@ export function keysReader<T = Uint8Array>(
       } else found[i] = put;
     }
     missed = still;
+    // The large values load together, and before `decode` runs on any value.
+    if (!misses.length) {
+      for (const put of found) {
+        const bytes = put?.large?.();
+        if (bytes instanceof Miss) misses.push(bytes);
+      }
+    }
     if (misses.length) return allMissed(misses);
     // Pushed, not assigned by index: a key with no value must be an element, not a hole.
     const values: (T | undefined)[] = [];
     for (let i = 0; i < keys.length; i++) {
       const put = found[i];
-      values.push(put === undefined ? undefined : valueOfPut(put, decode));
+      values.push(put === undefined ? undefined : (valueOfPut(put, decode) as T));
     }
     return values;
   };
@@ -377,6 +388,31 @@ function marksIn(marks: Marks, bounds: ScanBounds | undefined): Marks {
  */
 export type ScanStep = () => Maybe<LayerEntry | undefined>;
 
+/** The large put `e` as a row that holds `value`, its loaded bytes. */
+function loaded(e: LayerEntry, value: Uint8Array): MemRow {
+  return { key: e.key, seq: e.seq, kind: "put", value };
+}
+
+/**
+ * `step` for a scan that hands out values: a large put comes back as a row
+ * that holds its loaded bytes, so the caller reads every entry's value where
+ * the entry is. The load runs when the scan reaches the entry, and a scan
+ * that only counts or passes over entries takes the bare step and loads none.
+ */
+export function withValues(step: ScanStep): ScanStep {
+  /** A large put whose value missed, loaded again on the next call. */
+  let held: LayerEntry | undefined;
+  return () => {
+    const e = held ?? step();
+    held = undefined;
+    if (!e || e instanceof Miss || !e.large) return e;
+    const value = e.large();
+    if (!(value instanceof Miss)) return loaded(e, value);
+    held = e;
+    return value;
+  };
+}
+
 /**
  * The live puts of `cursors`, `cursors[0]` newest. With `reverse` every
  * cursor runs backward and so does the merge. Tombstones and covered
@@ -400,8 +436,10 @@ export function liveStep(cursors: readonly LayerCursor[], marks: Marks, reverse 
  * range for `bounds`, newer than every level.
  *
  * Each source filters on its own: memtable rows in JS, each level's runs in
- * wasm per block, so a block with no hit costs no JS per row. The newest
- * source that matches a key wins the merge. A newer source can still hold
+ * wasm per block, so a block with no hit costs no JS per row. A large put
+ * passes every source's filter, since its bytes are stored apart: they are
+ * loaded and judged here, only once the entry is known to be live and not
+ * shadowed. The newest source that matches a key wins the merge. A newer source can still hold
  * that key with a value that does not match, or a tombstone, so the key is
  * kept only when no newer source holds it. That check asks only the newer
  * sources, mostly their Bloom filters, and leaves the page the match came
@@ -421,7 +459,7 @@ export function matchingStep(
     boundsPrefix(bounds),
   );
   const inside = marksIn(marks, bounds);
-  /** A match whose check against the newer sources missed, checked again on the next call. */
+  /** A match whose check against the newer sources, or whose large value, missed: checked again on the next call. */
   let held: LayerEntry | undefined;
   return () => {
     for (;;) {
@@ -439,7 +477,15 @@ export function matchingStep(
         }
         if (newer) continue;
       }
-      if (isLiveEntry(entry, inside)) return entry;
+      if (!isLiveEntry(entry, inside)) continue;
+      const load = entry.large;
+      if (!load) return entry;
+      const value = load();
+      if (value instanceof Miss) {
+        held = entry;
+        return value;
+      }
+      if (containsAll(value, patterns)) return loaded(entry, value);
     }
   };
 }

@@ -8,7 +8,7 @@ import {
   type ResolvedOp,
   type ResolvedSeq,
 } from "../check.js";
-import { ClosedError, CommitError, isQuota, StorageFullError, unavailable } from "../errors.js";
+import { ClosedError, CommitError, CorruptDatabaseError, isQuota, StorageFullError, unavailable } from "../errors.js";
 import {
   asGeneration,
   asSeq,
@@ -573,6 +573,12 @@ export type TabWal = IdBWal & {
    * ask for the commit before that event.
    */
   append(record: ArrayBuffer, large?: LargeValues): Promise<Seq>;
+  /**
+   * The large value stored under `[seq, at]`, a copy the caller owns. One
+   * that is gone rejects with `CorruptDatabaseError`: a value a readable
+   * state refers to is never freed (design.md, "Large values").
+   */
+  large(seq: Seq, at: number): Promise<Uint8Array>;
 };
 
 /** Hears each record a tab's WAL commits, with its encoded bytes. */
@@ -722,6 +728,12 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
     return { seq, ops: decision.ops, record, result: decision.result };
   }
 
+  async function large(seq: Seq, at: number): Promise<Uint8Array> {
+    const value = await reqToPromise<Uint8Array | undefined>(transaction(WAL_STORE, "readonly").objectStore(WAL_STORE).get([seq, at]));
+    if (!value) throw new CorruptDatabaseError(`large value ${seq}.${at} is gone`);
+    return value;
+  }
+
   function append(record: ArrayBuffer, large: LargeValues = []): Promise<Seq> {
     return new Promise((resolve, reject) => {
       const entry: GroupEntry = { record, large, resolve, reject };
@@ -812,6 +824,7 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
     tail,
     appendAfter,
     append,
+    large,
   };
   return wal;
 }

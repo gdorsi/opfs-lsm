@@ -1,16 +1,24 @@
 import { compareBytes } from "../bytes.js";
 import { ROW_OVERHEAD, type ResolvedOp } from "../check.js";
 import { nextSeq, SEQ_ZERO, type Seq } from "../seq.js";
-import { lowerBoundKeys, type LayerCursor, type ScanBounds } from "./cursor.js";
+import { lowerBoundKeys, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { NO_MARKS, type Marks } from "./marks.js";
+
+/** Loads a large value (design.md, "Large values"): its bytes, or a Miss whose load has started. */
+export type LoadLarge = () => Maybe<Uint8Array>;
+
+/** The loader of the large value stored under `[seq, at]`. A handle has one, over its page cache. */
+export type LargeOf = (seq: Seq, at: number) => LoadLarge;
 
 /** The latest op for one user key, and the WAL seq that wrote it. */
 export type MemRow = {
   readonly key: Uint8Array;
   readonly seq: Seq;
   readonly kind: "put" | "del";
-  /** Present iff kind === "put". */
+  /** Present iff kind === "put" and the row holds the value. */
   readonly value?: Uint8Array;
+  /** Present iff kind === "put" and the value is stored apart. The row then holds no byte of it. */
+  readonly large?: LoadLarge;
 };
 
 export type WalRecord = {
@@ -157,7 +165,8 @@ export class Memtable extends Chunks {
   /** The range deletes of the records held, oldest first. Replaced, never mutated. */
   private held: Marks = NO_MARKS;
 
-  constructor() {
+  /** `largeOf` loads the values of the large puts applied. A table that is given none takes no large put. */
+  constructor(private readonly largeOf?: LargeOf) {
     super([[]], [new Uint8Array(0)]);
   }
 
@@ -198,6 +207,9 @@ export class Memtable extends Chunks {
       switch (op.type) {
         case "put":
           this.put({ key: op.key, seq: record.seq, kind: "put", value: op.value });
+          break;
+        case "putLarge":
+          this.put({ key: op.key, seq: record.seq, kind: "put", large: this.largeOf!(record.seq, op.at) });
           break;
         case "del":
           this.put({ key: op.key, seq: record.seq, kind: "del" });

@@ -60,3 +60,17 @@ export async function valueKeys(name: string): Promise<[number, number][]> {
 export async function recordSeqs(name: string): Promise<number[]> {
   return (await withWalStore(name, "readonly", (store) => store.getAllKeys(IDBKeyRange.upperBound(Infinity)))) as number[];
 }
+
+/**
+ * Counts the reads of large values from IndexedDB since the call: each is one `get` of an array key on a `wal`
+ * store. Restore the spies (`vi.restoreAllMocks`) to stop it.
+ */
+export function watchValueReads(spyOn: (object: IDBObjectStore, method: "get") => { mockImplementation(fn: (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) => IDBRequest): unknown }): { count: number } {
+  const reads = { count: 0 };
+  const get = IDBObjectStore.prototype.get;
+  spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (this: IDBObjectStore, key) {
+    if (this.name === "wal" && Array.isArray(key)) reads.count += 1;
+    return get.call(this, key);
+  });
+  return reads;
+}

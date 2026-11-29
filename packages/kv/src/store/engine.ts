@@ -4,7 +4,8 @@
  * so a context where it does not load cannot flush.
  */
 import { TAG_DEL, TAG_LARGE, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
-import { BlockEntry, NO_PREFIX } from "./cursor.js";
+import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
+import type { LargeOf } from "./memtable.js";
 import { encodeMarks, type Marks } from "./marks.js";
 import { CorruptDatabaseError, unavailable } from "../errors.js";
 
@@ -182,18 +183,24 @@ export function packPatterns(patterns: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-/** The puts of `hits`, records of `u32 keyLen, u32 valueLen, u64 seq, key, value`. Bit 31 of `valueLen` marks a large put, whose value is its u32 `at`. */
-export function* unpackHits(hits: Uint8Array): Generator<BlockEntry> {
+/**
+ * The puts of `hits`, records of `u32 keyLen, u32 valueLen, u64 seq, key, value`. Bit 31 of `valueLen` marks a large
+ * put, whose value is its u32 `at`: `largeOf` gives its loader.
+ */
+export function* unpackHits(hits: Uint8Array, largeOf?: LargeOf): Generator<BlockEntry> {
   const view = new DataView(hits.buffer, hits.byteOffset, hits.byteLength);
   let o = 0;
   while (o < hits.length) {
     if (o + 16 > hits.length) throw new CorruptDatabaseError("sst scan hits truncated");
     const keyLen = view.getUint32(o, true);
-    const valueLen = view.getUint32(o + 4, true) & 0x7fffffff;
+    const flagged = view.getUint32(o + 4, true);
+    const valueLen = flagged & 0x7fffffff;
     const seqAt = o + 8;
     o += 16;
     if (o + keyLen + valueLen > hits.length) throw new CorruptDatabaseError("sst scan hits truncated");
-    yield new BlockEntry(hits, "put", seqAt, o + keyLen, valueLen, NO_PREFIX, o, keyLen);
+    // The engine flags only a record whose value is the four bytes of an `at`.
+    const large = flagged > valueLen ? largeOf?.(seqIn(hits, seqAt), view.getUint32(o + keyLen, true)) : undefined;
+    yield new BlockEntry(hits, "put", seqAt, o + keyLen, valueLen, NO_PREFIX, o, keyLen, large);
     o += keyLen + valueLen;
   }
 }

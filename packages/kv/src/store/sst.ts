@@ -2,6 +2,7 @@ import { CorruptDatabaseError } from "../errors.js";
 import type { Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
 import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
+import type { LargeOf, LoadLarge } from "./memtable.js";
 
 /** Magic ASCII "OLST" (opfs-lsm SST). Version and magic sit in the last 8 bytes. */
 const SST_MAGIC = 0x4f4c5354;
@@ -145,6 +146,7 @@ export class RecordWalker {
   valAt = 0;
   valLen = 0;
   private prefix: Uint8Array | undefined = undefined;
+  private readonly largeOf: LargeOf | undefined;
 
   readonly buf: Uint8Array;
   readonly view: DataView;
@@ -160,6 +162,7 @@ export class RecordWalker {
   constructor(b: BlockBytes) {
     this.buf = b.buf;
     this.view = b.view;
+    this.largeOf = b.large;
     this.start = b.start;
     this.o = b.start + 4;
     this.count = b.view.getUint32(b.start, true);
@@ -235,9 +238,14 @@ export class RecordWalker {
     return this.tag !== TAG_DEL;
   }
 
-  /** The value where it is in the block. */
+  /** The value where it is in the block. For a large put it is the `at` of its reference. */
   valueInPlace(): Uint8Array {
     return this.buf.subarray(this.valAt, this.valAt + this.valLen);
+  }
+
+  /** The loader of the record's value when it is a large put. */
+  get large(): LoadLarge | undefined {
+    return this.tag === TAG_LARGE ? this.largeOf?.(this.seq(), this.view.getUint32(this.valAt, true)) : undefined;
   }
 
   /** The record as a scan entry: its key and its value left where they are in the block. */
@@ -251,6 +259,7 @@ export class RecordWalker {
       this.prefixBytes(),
       this.keyAt,
       this.keyLen,
+      this.large,
     );
   }
 
@@ -298,13 +307,17 @@ export function readFooter(tail: Uint8Array, fileSize: number): SstFooter {
   return { dataLen, bloomHashCount };
 }
 
-/** One block's bytes: a u32 record count at `start`, then records up to `end`. */
-export type BlockBytes = { buf: Uint8Array; view: DataView; start: number; end: number };
+/**
+ * One block's bytes: a u32 record count at `start`, then records up to `end`.
+ * `large` loads the values of its large puts. Without it such a record
+ * reads as a put of its `at`, which is what a reader of bare bytes wants.
+ */
+export type BlockBytes = { buf: Uint8Array; view: DataView; start: number; end: number; large?: LargeOf | undefined };
 
-export function blockBytes(buf: Uint8Array, view: DataView, start: number, length: number): BlockBytes {
+export function blockBytes(buf: Uint8Array, view: DataView, start: number, length: number, large?: LargeOf): BlockBytes {
   const end = start + length;
   if (end > buf.byteLength || length < 4) throw new CorruptDatabaseError("sst block OOB");
-  return { buf, view, start, end };
+  return { buf, view, start, end, large };
 }
 
 /** `buf[at, at + len)` compared with `key` from `from` on, like `compareBytes`. */
