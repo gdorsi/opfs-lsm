@@ -52,15 +52,10 @@ export function filtered(q: InitialQueryBuilder, issues: Issues, filter: IssueFi
 
 /**
  * A window of the list: `limit` rows, `offset` rows past the first issue whose sort value is `from` or sorts after it.
- * Two windows that differ only in `offset` and `limit` are one live query, which `useLiveQuery` moves in place.
+ * The window moves in its live query with `setWindow`, so two windows that differ only in `offset` and `limit` are one
+ * live query.
  */
 export type ListWindow = { readonly from?: SortValue; readonly offset: number; readonly limit: number };
-
-/**
- * Whether the filter's title search matches with a function, which TanStack can neither hash nor move in place: a
- * screen builds that query once (`windowQuery`) and moves its window with `setWindow`.
- */
-export const needsFilterFunction = (filter: IssueFilter) => !isLiteralOnly(filter.q);
 
 /** Issues under the filter in its order, from `from` on: a board column's order with `status`. */
 function ordered(q: InitialQueryBuilder, issues: Issues, filter: IssueFilter, status?: StatusCode, from?: SortValue) {
@@ -69,19 +64,13 @@ function ordered(q: InitialQueryBuilder, issues: Issues, filter: IssueFilter, st
   return bounded.orderBy(({ i }) => (status === undefined ? i[ORDER[filter.sort]] : i.statusOrder), status === undefined ? filter.dir : "asc");
 }
 
-/** A window of the issues under the filter: a board column with `status`, else the list. */
-export const listQuery = (issues: Issues, filter: IssueFilter, window: ListWindow, status?: StatusCode) => (q: InitialQueryBuilder) =>
-  ordered(q, issues, filter, status, window.from).offset(window.offset).limit(window.limit);
-
-/** A board column: the issues with `status` under the filter, in board order, for `useLiveInfiniteQuery` to page. */
-export const columnQuery = (issues: Issues, filter: IssueFilter, status: StatusCode) => (q: InitialQueryBuilder) => ordered(q, issues, filter, status);
-
 /**
- * `listQuery` as a live query of its own, for a query `useLiveQuery` cannot hash. It is dropped as soon as no one
- * subscribes: TanStack's default keeps it 5 s, loading rows and filtering every change for no one.
+ * A window of the issues under the filter as a live query of its own: a board column with `status`, else the list. A
+ * screen builds it once and moves its window with `setWindow`. The query is dropped as soon as no one subscribes:
+ * TanStack's default keeps it 5 s, loading rows and filtering every change for no one.
  */
 export const windowQuery = (issues: Issues, filter: IssueFilter, window: ListWindow, status?: StatusCode) =>
-  createLiveQueryCollection({ gcTime: 1, query: listQuery(issues, filter, window, status) });
+  createLiveQueryCollection({ gcTime: 1, query: (q) => ordered(q, issues, filter, status, window.from).offset(window.offset).limit(window.limit) });
 
 /** The issue `id`, unless it is a tombstone. */
 export const issueById = (issues: Issues, id: string) => (q: InitialQueryBuilder) =>

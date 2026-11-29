@@ -1,31 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { createSignal, onSettled } from "solid-js";
 import { model } from "../app/open.ts";
 import type { IssueFilter } from "../model/filter.ts";
 import type { PriorityCode, StatusCode } from "../domain/model.ts";
 import { useAutosize } from "./autosize.ts";
 import { PriorityPicker, StatusPicker } from "./pickers.tsx";
 
-export function CreateModal({ filter, onClose }: { filter: IssueFilter; onClose(): void }) {
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [status, setStatus] = useState<StatusCode>(filter.status[0] ?? 0);
-  const [priority, setPriority] = useState<PriorityCode>(filter.priority[0] ?? 4);
-  const titleRef = useRef<HTMLInputElement>(null);
-  const descRef = useRef<HTMLTextAreaElement>(null);
-  useAutosize(descRef, description);
-  useEffect(() => titleRef.current?.focus(), []);
+export function CreateModal(props: { filter: IssueFilter; onClose(): void }) {
+  const [title, setTitle] = createSignal("");
+  const [description, setDescription] = createSignal("");
+  const [status, setStatus] = createSignal<StatusCode>(props.filter.status[0] ?? 0);
+  const [priority, setPriority] = createSignal<PriorityCode>(props.filter.priority[0] ?? 4);
+  let titleField!: HTMLInputElement;
+  let descriptionField!: HTMLTextAreaElement;
+  useAutosize(() => descriptionField, description);
+  onSettled(() => titleField.focus());
 
-  const ready = title.trim() !== "";
+  const ready = () => title().trim() !== "";
   const submit = () => {
-    if (!ready) return;
-    void model().commands.createIssue({ title: title.trim(), description, status, priority });
-    onClose();
+    if (!ready()) return;
+    void model().commands.createIssue({ title: title().trim(), description: description(), status: status(), priority: priority() });
+    props.onClose();
   };
 
   return (
-    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div class="backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
       <div
-        className="modal"
+        class="modal"
         role="dialog"
         aria-label="New issue"
         onKeyDown={(e) => {
@@ -33,16 +33,22 @@ export function CreateModal({ filter, onClose }: { filter: IssueFilter; onClose(
         }}
       >
         <h2>New issue</h2>
-        <input ref={titleRef} id="new-title" type="text" placeholder="Issue title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <textarea ref={descRef} id="new-description" placeholder="Add a description…" value={description} onChange={(e) => setDescription(e.target.value)} />
-        <div className="modal-foot">
-          <StatusPicker variant="pill" value={status} onPick={setStatus} />
-          <PriorityPicker variant="pill" value={priority} onPick={setPriority} />
-          <span className="spacer" />
-          <button className="btn" onClick={onClose}>
+        <input ref={(el) => (titleField = el)} id="new-title" type="text" placeholder="Issue title" value={title()} onInput={(e) => setTitle(e.currentTarget.value)} />
+        <textarea
+          ref={(el) => (descriptionField = el)}
+          id="new-description"
+          placeholder="Add a description…"
+          value={description()}
+          onInput={(e) => setDescription(e.currentTarget.value)}
+        />
+        <div class="modal-foot">
+          <StatusPicker variant="pill" value={status()} onPick={setStatus} />
+          <PriorityPicker variant="pill" value={priority()} onPick={setPriority} />
+          <span class="spacer" />
+          <button class="btn" onClick={() => props.onClose()}>
             Cancel
           </button>
-          <button className="btn primary" id="create" disabled={!ready} onClick={submit} title="Create (Cmd/Ctrl+Enter)">
+          <button class="btn primary" id="create" disabled={!ready()} onClick={submit} title="Create (Cmd/Ctrl+Enter)">
             Create issue
           </button>
         </div>

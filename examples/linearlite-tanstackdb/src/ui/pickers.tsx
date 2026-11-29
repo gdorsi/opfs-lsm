@@ -10,22 +10,24 @@ interface PickerProps<T> {
   readonly variant: "icon" | "field" | "pill";
 }
 
-export function StatusPicker({ value, onPick, variant }: PickerProps<StatusCode>) {
-  const entries = CODES.map((c: StatusCode) => item(`s${c}`, STATUS_LABELS[c], () => onPick(c), { icon: <StatusIcon status={c} />, checked: c === value }));
+const buttonClass = (variant: PickerProps<unknown>["variant"]) => (variant === "icon" ? "icon-btn" : variant === "pill" ? "pill" : "menu-btn");
+
+export function StatusPicker(props: PickerProps<StatusCode>) {
+  const entries = () => CODES.map((c: StatusCode) => item(STATUS_LABELS[c], () => props.onPick(c), { icon: () => <StatusIcon status={c} />, checked: c === props.value }));
   return (
-    <MenuButton className={variant === "icon" ? "icon-btn" : variant === "pill" ? "pill" : "menu-btn"} entries={entries} title={`Status: ${STATUS_LABELS[value]}`}>
-      <StatusIcon status={value} />
-      {variant !== "icon" && STATUS_LABELS[value]}
+    <MenuButton class={buttonClass(props.variant)} entries={entries()} title={`Status: ${STATUS_LABELS[props.value]}`}>
+      <StatusIcon status={props.value} />
+      {props.variant !== "icon" && STATUS_LABELS[props.value]}
     </MenuButton>
   );
 }
 
-export function PriorityPicker({ value, onPick, variant }: PickerProps<PriorityCode>) {
-  const entries = CODES.map((c: PriorityCode) => item(`p${c}`, PRIORITY_LABELS[c], () => onPick(c), { icon: <PriorityIcon priority={c} />, checked: c === value }));
+export function PriorityPicker(props: PickerProps<PriorityCode>) {
+  const entries = () => CODES.map((c: PriorityCode) => item(PRIORITY_LABELS[c], () => props.onPick(c), { icon: () => <PriorityIcon priority={c} />, checked: c === props.value }));
   return (
-    <MenuButton className={variant === "icon" ? "icon-btn" : variant === "pill" ? "pill" : "menu-btn"} entries={entries} title={`Priority: ${PRIORITY_LABELS[value]}`}>
-      <PriorityIcon priority={value} />
-      {variant !== "icon" && PRIORITY_LABELS[value]}
+    <MenuButton class={buttonClass(props.variant)} entries={entries()} title={`Priority: ${PRIORITY_LABELS[props.value]}`}>
+      <PriorityIcon priority={props.value} />
+      {props.variant !== "icon" && PRIORITY_LABELS[props.value]}
     </MenuButton>
   );
 }

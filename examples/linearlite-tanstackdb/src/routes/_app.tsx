@@ -1,4 +1,4 @@
-import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { createFileRoute, stripSearchParams } from "@tanstack/solid-router";
 import { openApp } from "../app/open.ts";
 import { parseIssueFilter } from "../model/filter.ts";
 import { Shell } from "../ui/shell.tsx";
@@ -15,10 +15,11 @@ export const Route = createFileRoute("/_app")({
   loader: async () => void (await openApp()),
   pendingMs: 200,
   pendingMinMs: 0,
-  pendingComponent: () => <div className="splash">Opening local database…</div>,
+  pendingComponent: () => <div class="splash">Opening local database…</div>,
   component: AppShell,
 });
 
 function AppShell() {
-  return <Shell creating={Route.useSearch().new === 1} />;
+  const search = Route.useSearch();
+  return <Shell creating={search().new === 1} />;
 }

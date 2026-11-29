@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/solid-router";
 import { parseDetailRequest } from "../../domain/wire.ts";
 import { respond } from "../../server/http.ts";
 import { appServer } from "../../server/sqlite.ts";

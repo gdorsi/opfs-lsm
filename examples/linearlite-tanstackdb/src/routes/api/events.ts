@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/solid-router";
 import { appServer } from "../../server/sqlite.ts";
 
 const PING_MS = 25_000;
