@@ -87,7 +87,7 @@ function reads(openBackend: (db: Db) => Promise<Backend>) {
       const list = listAt(filter, TOP);
       const total = keep(watched<number>((emit) => model.index.watchTotal(filter, emit)));
       await shows(() => ({ ...list.read(), total: total.read() }), {
-        ids: ids(all().sort(byModified).slice(0, 100)),
+        ids: ids(all().sort(byModified).slice(0, TOP.limit)),
         offset: 0,
         total: all().length,
       });
@@ -100,7 +100,7 @@ function reads(openBackend: (db: Db) => Promise<Backend>) {
       const filter = parseIssueFilter({ status: "1,3", sort: "priority", dir: "desc" });
       const list = listAt(filter, TOP);
       const total = keep(watched<number>((emit) => model.index.watchTotal(filter, emit)));
-      await shows(() => ({ ...list.read(), total: total.read() }), { ids: ids(want.slice(0, 100)), offset: 0, total: want.length });
+      await shows(() => ({ ...list.read(), total: total.read() }), { ids: ids(want.slice(0, TOP.limit)), offset: 0, total: want.length });
 
       const next = await placed(filter, 100, 200);
       assert.equal(next.anchor, undefined, "a filtered list stays one query from the top");

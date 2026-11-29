@@ -3,6 +3,8 @@ import type { ListWindow } from "./query.ts";
 
 /** Rows the list asks for at a time. */
 export const LIST_WINDOW = 100;
+/** Rows a list reads first: a screen of them, so a new list or filter draws sooner. A scroll asks for `LIST_WINDOW`. */
+const FIRST_WINDOW = 50;
 /** Rows past its anchor that the list's live query may hold before the list anchors again. */
 const REACH = 1000;
 /** Rows an anchor sits above the first row asked for, so a short scroll up stays in the same live query. */
@@ -18,7 +20,7 @@ const ABOVE = 200;
  */
 export type Placement = { readonly anchor?: Anchor; readonly offset: number; readonly limit: number; readonly reach: number };
 
-export const TOP: Placement = { offset: 0, limit: LIST_WINDOW, reach: REACH };
+export const TOP: Placement = { offset: 0, limit: FIRST_WINDOW, reach: REACH };
 
 /** The next placement, or the row whose anchor `locate` must find first. */
 export type Step =
