@@ -102,7 +102,7 @@ function compareStrings(a: string, b: string): number {
   return a.length - b.length;
 }
 
-const sameValue = (a: unknown, b: unknown): boolean => compareValues(a, b) === 0;
+export const sameValue = (a: unknown, b: unknown): boolean => compareValues(a, b) === 0;
 
 /** Whether `v`, a value of the bounds' type, lies between them. */
 function inBounds(v: unknown, lower: Bound | undefined, upper: Bound | undefined): boolean {

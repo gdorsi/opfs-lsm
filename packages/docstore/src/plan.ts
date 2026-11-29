@@ -13,7 +13,7 @@
  */
 import { isDocId, MAX_RANGES } from "./keys.js";
 import type { IndexInfo, QueryInput, Scalar } from "./schema.js";
-import { compareValues, type Bound, type Clause, type OrderKey, type QuerySpec, type RangeType } from "./where.js";
+import { compareValues, sameValue, type Bound, type Clause, type OrderKey, type QuerySpec, type RangeType } from "./where.js";
 
 type Index = { readonly name: string; readonly info: IndexInfo };
 
@@ -229,7 +229,21 @@ export function summarize(plan: ReadPlan): Plan {
   return { kind: index ? "index" : "scan", ...(index && { index: index.name }), ranges: plan.ranges.length, ordered, exact };
 }
 
+/** Whether an index entry with these values lies in one of the ranges. A `match` is not checked: it can only narrow a range. */
+export function entryInRanges(ranges: readonly QueryInput[], values: readonly Scalar[]): boolean {
+  return ranges.some(({ eq = [], gt, gte, lt, lte }) => {
+    const v = values[eq.length];
+    return (
+      eq.every((slot, i) => (Array.isArray(slot) ? slot : [slot]).some((s) => sameValue(s, values[i]))) &&
+      (gt === undefined || compareValues(v, gt) > 0) &&
+      (gte === undefined || compareValues(v, gte) >= 0) &&
+      (lt === undefined || compareValues(v, lt) < 0) &&
+      (lte === undefined || compareValues(v, lte) <= 0)
+    );
+  });
+}
+
 /** Whether a change can tell the entries a document had in this index: `before` reads only an index whose entries are their key. */
-function keyOnly(info: IndexInfo | undefined): info is IndexInfo {
+export function keyOnly(info: IndexInfo | undefined): info is IndexInfo {
   return info !== undefined && info.kind !== "text" && !info.unique && info.include === undefined;
 }

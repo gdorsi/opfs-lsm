@@ -51,10 +51,10 @@ const anything: fc.Arbitrary<Json> = fc.oneof(
 );
 
 const IDS = Array.from({ length: 24 }, (_, i) => `r${String(i).padStart(2, "0")}`);
-const anyId = fc.constantFrom(...IDS);
+export const anyId = fc.constantFrom(...IDS);
 
 /** A document may lack any field but `id`. Its unique value is its own, or missing, and only the first id may hold null. */
-const rowArb = (id: fc.Arbitrary<string> = anyId): fc.Arbitrary<Row> =>
+export const rowArb = (id: fc.Arbitrary<string> = anyId): fc.Arbitrary<Row> =>
   fc
     .record(
       {
@@ -74,6 +74,17 @@ const rowArb = (id: fc.Arbitrary<string> = anyId): fc.Arbitrary<Row> =>
       if (unique === "missing") return row;
       return { ...row, u: unique === "null" && row.id === IDS[0] ? null : `u-${row.id}` };
     });
+
+/** Fields an update sets. `m` stands for `n.m`. */
+export type Patch = { a?: Scalar; b?: Scalar; c?: number | null; t?: string | null; x?: Json; m?: Scalar; tags?: Scalar[] };
+export const patchArb: fc.Arbitrary<Patch> = fc.record(
+  { a: scalar, b: scalar, c: small, t: text, x: anything, m: scalar, tags: fc.array(scalar, { maxLength: 3 }) },
+  { requiredKeys: [], noNullPrototype: true },
+);
+
+export function patched(row: Row, { m, ...fields }: Patch): Row {
+  return { ...row, ...fields, ...(m !== undefined && { n: { m } }) };
+}
 
 /** Rows with distinct ids. */
 export const rowsArb = (max: number): fc.Arbitrary<Row[]> =>

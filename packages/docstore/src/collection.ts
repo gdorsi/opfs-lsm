@@ -252,12 +252,19 @@ function planRows(
 }
 
 export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, Ix, In> {
+  private readonly watchers = new Set<(event: CollectionChange<T, Ix>) => void>();
+  private unfollow: (() => void) | undefined;
+  /** What a query takes of this handle. A query is built and run over stored documents, whatever `T` is. */
+  private readonly source: Source;
+
   constructor(
     private readonly store: StoreCore,
     readonly name: string,
     readonly indexes: ReadonlyMap<string, IndexInfo>,
     private readonly encode: (docs: readonly unknown[]) => EncodedDoc[],
-  ) {}
+  ) {
+    this.source = { indexes, view: (body) => this.view(body as never), follow: (listener) => this.follow(listener as never) };
+  }
 
   get(id: string): Promise<T | undefined> {
     return this.view((snap) => snap.get(id));
@@ -336,9 +343,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     return this.store.clear(this.name);
   }
 
-  /** A query is built and run over stored documents, whatever `T` is. */
   private all(): Query<T> {
-    return new QueryImpl(this as unknown as Source) as unknown as Query<T>;
+    return new QueryImpl(this.source) as unknown as Query<T>;
   }
 
   where(where: Where<T>): Query<T> {
@@ -378,5 +384,18 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
 
   changes(listener: (change: CollectionChange<T, Ix>) => void): () => void {
     return followCollection(this.store, this.name, listener);
+  }
+
+  /** `changes` for a watcher. Every watcher of this handle shares one listener, so an event's documents are parsed once. */
+  private follow(listener: (event: CollectionChange<T, Ix>) => void): () => void {
+    this.unfollow ??= this.changes((event) => {
+      for (const watcher of this.watchers) watcher(event);
+    });
+    this.watchers.add(listener);
+    return () => {
+      if (!this.watchers.delete(listener) || this.watchers.size > 0) return;
+      this.unfollow!();
+      this.unfollow = undefined;
+    };
   }
 }

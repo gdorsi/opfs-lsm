@@ -1,8 +1,9 @@
-import type { Collection } from "./collection.js";
+import type { CollectionChange } from "./changes.js";
 import { badQuery } from "./keys.js";
+import { watchCount, watchDocs } from "./live.js";
 import { planQuery, summarize, type Plan, type ReadPlan } from "./plan.js";
 import { readCount, readDocs, type Compiled, type Reads } from "./run.js";
-import type { At, Field, JsonDoc, Scalar } from "./schema.js";
+import type { At, Field, IndexInfo, JsonDoc, Scalar } from "./schema.js";
 import { comparator, matcher, orderKey, parseWhere, type Dir, type QuerySpec } from "./where.js";
 
 /** A value, or a list of the values the field can have. `null` also stands for a field the document lacks. */
@@ -55,12 +56,27 @@ export interface Query<T extends JsonDoc> {
   first(): Promise<T | undefined>;
   /** How many documents fit `where`, whatever the order, `limit` and `offset`. */
   count(): Promise<number>;
+  /**
+   * `next` gets the documents after the first read, then each time they
+   * change, never synchronously. A document whose stored JSON did not change
+   * is the same object as in the result before. `error` gets what ended the
+   * watch, a ClosedError when kv closed, and nothing is called after it.
+   * Returns the function that stops every call, a read in flight included.
+   */
+  watch(next: (docs: T[]) => void, error?: (err: unknown) => void): () => void;
+  /** As `watch`, for `count()`: `next` gets each count that differs from the one before. */
+  watchCount(next: (n: number) => void, error?: (err: unknown) => void): () => void;
   /** How `docs` reads: the index it picked, and whether it reads in order and only what it returns. */
   explain(): Plan;
 }
 
 /** What a query takes of its collection. */
-export type Source = Pick<Collection<JsonDoc, any>, "indexes" | "view">;
+export type Source = {
+  readonly indexes: ReadonlyMap<string, IndexInfo>;
+  view<R>(body: (snap: Reads) => Promise<R>): Promise<R>;
+  /** `changes`, through one listener for every watcher of the collection handle. */
+  follow(listener: (event: CollectionChange<JsonDoc>) => void): () => void;
+};
 
 function whole(n: number, what: string): number {
   if (!Number.isInteger(n) || n < 0) badQuery(`${what} takes an integer of at least 0`);
@@ -108,7 +124,7 @@ export class QueryImpl implements Query<JsonDoc> {
 
   docs(): Promise<JsonDoc[]> {
     const q = this.compiled();
-    return this.source.view((snap) => readDocs(snap as unknown as Reads, q));
+    return this.source.view((snap) => readDocs(snap, q));
   }
 
   async first(): Promise<JsonDoc | undefined> {
@@ -118,7 +134,15 @@ export class QueryImpl implements Query<JsonDoc> {
   count(): Promise<number> {
     const plan = this.countPlan();
     const matches = matcher(this.spec.where);
-    return this.source.view((snap) => readCount(snap as unknown as Reads, plan, matches));
+    return this.source.view((snap) => readCount(snap, plan, matches));
+  }
+
+  watch(next: (docs: JsonDoc[]) => void, error?: (err: unknown) => void): () => void {
+    return watchDocs(this.source, this.compiled(), next, error);
+  }
+
+  watchCount(next: (n: number) => void, error?: (err: unknown) => void): () => void {
+    return watchCount(this.source, this.countPlan(), matcher(this.spec.where), next, error);
   }
 
   explain(): Plan {
