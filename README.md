@@ -121,6 +121,7 @@ const kv = await openDb({ name: "app" }).catch((err) => {
 
 ## Examples and help
 
+- Other adapters: [TanStack Query](packages/tanstack-query), [Yjs](packages/yjs), and [Automerge](packages/automerge)
 - Example apps: [LinearLite](examples/linearlite-tanstackdb), [LinearLite on docstore](examples/linearlite-docstore), [Whiteboard](examples/whiteboard-yjs), and [Notes](examples/notes-manager-automerge)
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests, benchmarks, and releases
 - Ask a question or report a bug on [GitHub](https://github.com/gdorsi/opfs-lsm/issues)
