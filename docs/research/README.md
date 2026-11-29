@@ -61,6 +61,7 @@ A note's `Status:` line starts with one of four words:
 |---|---|---|
 | [derived-index-prior-art.md](derived-index-prior-art.md) | shipped, 2026-11-06 | Derive index entries above the engine, at write time, from the old row read in the same transaction, and write only the difference. Derivation inside the engine (Tarantool vinyl, Cassandra, RocksDB) was rejected. |
 | [document-store-prior-art.md](document-store-prior-art.md) | shipped, 2026-11-09 | The prior art behind docstore's layout: a catalog with short ids, tuple-encoded values, one index range per query. Holds the rejected options and the lessons from the deleted `collections` package. Not built: reads inside `update`, live queries matched by key range. |
+| [warm-entry-decode.md](warm-entry-decode.md) | shipped, 2026-11-29 | A warm board spent 18% building the entries `queryEntries` returns. Decoding into one array per entry made warm `assigneeLoad` 1.09× faster for 12 brotli bytes. A sorted memtable apply, slab keys and skipping unchanged indexes cost what they saved. |
 
 ## TanStack DB
 
