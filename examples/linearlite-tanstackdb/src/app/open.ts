@@ -23,10 +23,14 @@ export function openApp(): Promise<Linearlite> {
   return (opening ??= (async () => {
     const params = new URLSearchParams(location.search);
     const name = params.get("db") ?? DEFAULT_NAME;
+    const user = params.get("user") ?? "anonymous";
+    // The docs site frames the app as a demo. The build of any other mode leaves the demo's module out.
+    const demo = import.meta.env.MODE === "demo" ? await (await import("../demo/index.ts")).startDemo(params, user) : undefined;
     const db = await openDb({ name });
     for (const retired of RETIRED) if (retired !== name) void destroyDb(retired).catch(() => undefined);
     const backend = await openKvBackend(db, { hidden: () => document.hidden });
-    const model = openLinearlite({ backend, transport: httpTransport(params.get("user") ?? "anonymous") });
+    const model = openLinearlite({ backend, transport: demo?.transport ?? httpTransport(user) });
+    demo?.opened(model, db);
     void navigator.locks.request("linearlite:sync", () => model.sync.lead(new AbortController().signal));
     opened = model;
     return model;

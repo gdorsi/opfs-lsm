@@ -129,6 +129,9 @@ importers:
 
   examples/linearlite-tanstackdb:
     dependencies:
+      '@everr/otel-web':
+        specifier: 0.11.0
+        version: 0.11.0(@opentelemetry/api-logs@0.218.0)(@opentelemetry/api@1.10.0)(react@19.3.1)
       '@opfs-lsm/docstore':
         specifier: workspace:*
         version: link:../../packages/docstore

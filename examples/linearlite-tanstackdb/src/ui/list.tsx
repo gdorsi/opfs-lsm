@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { IssueFilter } from "../model/filter.ts";
 import { usePreloadDetails, useIssueList } from "../app/hooks.ts";
+import { useListMarks } from "../app/marks.ts";
 import { LIST_WINDOW } from "../model/list.ts";
 import { model } from "../app/open.ts";
 import type { Issue } from "../domain/model.ts";
@@ -25,6 +26,7 @@ export function ListScreen() {
   const filter = useIssueFilter();
   const view = useIssueList(filter);
   const filterKey = JSON.stringify(filter);
+  useListMarks(filter, filterKey, view.rows.length > 0);
   const total = view.total ?? (view.rows.length > 0 ? view.offset + view.rows.length : undefined);
   return (
     <>
