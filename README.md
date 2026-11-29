@@ -9,107 +9,122 @@ opfs-lsm stores your web app's data in the browser, in place of IndexedDB or SQL
 >
 > Still, storage is fault-tolerant and heavily tested, so if you want to play around, feedback is very welcome!
 
-## Check that opfs-lsm fits your app
+Here it is under [TanStack DB](https://tanstack.com/db/latest/docs/overview). An app starts with its collections and the indexes its live queries load through, in `db.ts`.
 
-opfs-lsm helps most when your app keeps its data in the browser and reads it on every screen: lists that load, sort, and filter, or documents that reopen. It also helps when users keep several tabs open, and each tab must show the writes of the others.
+```sh
+pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv @tanstack/db @tanstack/react-db
+```
 
-Use another store in these cases:
+```ts [db.ts]
+import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
+import { openDb } from "@opfs-lsm/kv";
+import { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db";
+import { createCollection } from "@tanstack/db";
 
-- **Your users run older browsers.** kv is [Baseline 2026](docs/browser-support.md): every major browser has run it since May 2026, when Chrome on Android added SharedWorker. Samsung Internet and Android WebView run it without SST files, so it never compacts and keeps the whole database in each tab's memory. So does Safari 16 to 25 wherever its SharedWorker cannot write files [without `createWritable()`](docs/browser-support.md#without-createwritable).
-- **Your app stores little and writes one record at a time.** IndexedDB writes a single awaited record about as fast, and it loads no SharedWorker and no wasm engine.
-- **You need SQL.** opfs-lsm has no query language. docstore reads only through the indexes you declare in its schema.
+type Todo = { id: string; title: string; done: boolean; created: number };
 
-## Packages
-
-### Framework adapters
-
-Each adapter stores the data of one framework in opfs-lsm. Your app keeps calling the framework's own API.
-
-- **[`@opfs-lsm/tanstack-db`](packages/tanstack-db)** keeps TanStack DB collections in docstore. Writes from every tab reach every collection live. In on-demand mode, a collection loads only the rows its live queries ask for, through docstore indexes. Example: [LinearLite](examples/linearlite-tanstackdb).
-- **[`@opfs-lsm/tanstack-query`](packages/tanstack-query)** persists the TanStack Query cache one query per kv entry. `createQueryPersister(db)` returns TanStack's per-query persister on kv.
-- **[`@opfs-lsm/yjs`](packages/yjs)** keeps Yjs documents. `KvPersistence` has the `whenSynced`, `clearData`, and `destroy` of y-indexeddb, and merges the stored updates of a document into one when they reach 500. Example: [Whiteboard](examples/whiteboard-yjs).
-- **[`@opfs-lsm/automerge`](packages/automerge)** is a storage adapter for automerge-repo. Pass `kvStorage(db)` to `new Repo({ storage })`. Example: [Notes](examples/notes-manager-automerge).
-
-### Building blocks
-
-- **[`@opfs-lsm/docstore`](packages/docstore)** stores JSON documents in typed collections. You declare indexes in a versioned schema: sorted (with array fields), unique, and text. A Standard Schema validator checks the writes of a collection. Queries read through them in pages, and each collection has counts, snapshot reads, and a change feed. Example: [LinearLite on docstore](examples/linearlite-docstore).
-- **[`@opfs-lsm/kv`](packages/kv)** is the key-value store under every other package. Keys and values are bytes, kept in key order. It has batches, range scans, range deletes, counts, snapshot reads, read-modify-write, a change feed with a sequence number for every write, and a reserve that gives your app room to free space when the browser refuses a write.
-
-## Set it up
-
-Every package runs on a kv database, so setup starts the same way.
-
-1. Install `@opfs-lsm/kv` and the package you use. Each package page lists the other packages it needs.
-2. Open the database when your app starts. Every tab that passes the same `name` shares it.
-3. Decide what your app does when `openDb` rejects with `StorageUnavailableError`. kv never falls back to memory.
-4. Pass `db` to your package, as its page shows.
-
-```ts
-import { openDb, StorageUnavailableError } from "@opfs-lsm/kv";
-
-const db = await openDb({ name: "app" }).catch((err) => {
-	// The browser lacks an API kv needs, or failed to load one.
-	if (err instanceof StorageUnavailableError) return undefined;
-	throw err;
+const schema = defineSchema({
+	version: 1, // raise it when a collection or an index changes
+	collections: {
+		// "open todos, oldest first" loads through this index
+		todos: collection<Todo>().index("byDone", ["done", "created"]),
+	},
 });
-if (!db) {
-	// Run without local data, or ask the user to reload.
+
+const kv = await openDb({ name: "app" }); // every tab that opens "app" shares it
+const store = await openDocStore(kv, schema);
+
+export const todos = createCollection(
+	docstoreCollectionOptions({
+		collection: store.collection("todos"),
+		syncMode: "on-demand", // load only the rows live queries ask for
+	}),
+);
+```
+
+A live query loads its own rows through the index that fits it. It updates when any tab writes.
+
+```tsx [React]
+import { eq, useLiveQuery } from "@tanstack/react-db";
+import { todos } from "./db";
+
+export function OpenTodos() {
+	// Reads byDone, then again on each write, from any tab
+	const { data } = useLiveQuery((q) =>
+		q
+			.from({ t: todos })
+			.where(({ t }) => eq(t.done, false))
+			.orderBy(({ t }) => t.created),
+	);
+	return (
+		<ul>
+			{data.map((todo) => (
+				<li key={todo.id}>{todo.title}</li>
+			))}
+		</ul>
+	);
 }
 ```
 
-## Use it well
+```ts [JavaScript]
+import { createLiveQueryCollection, eq } from "@tanstack/db";
+import { todos } from "./db";
 
-kv is fastest when it reads local data and writes in batches. These rules help your app do both, and keep one tab from losing the writes of another.
+const open = createLiveQueryCollection((q) =>
+	q
+		.from({ t: todos })
+		.where(({ t }) => eq(t.done, false))
+		.orderBy(({ t }) => t.created),
+);
 
-### Open one database for the whole app
+// Called on each write, from any tab
+open.subscribeChanges(() => console.log(open.toArray));
+```
 
-Each database name gets its own SharedWorker and its own files, so a second database costs a second open. The packages keep their keys apart, so they can share one database. Pass the same `db` to every package.
+Write from anywhere. Each call is one transaction, and the other tabs see it a moment after its ack.
 
-Closing an Automerge storage also closes its database, so close that storage last.
+```ts [actions.ts]
+import { todos } from "./db";
 
-### Write in batches
+export const add = (title: string) =>
+	todos.insert({ id: crypto.randomUUID(), title, done: false, created: Date.now() });
 
-Each write waits for an IndexedDB commit before its promise resolves with the ack. A loop that awaits one `put` per row commits one transaction per row, and writes no faster than IndexedDB. Put the rows of one change in one call instead. They share one transaction, and they commit together or not at all.
+// Reads and writes in one transaction, so no other tab writes in between
+export const toggle = (id: string) =>
+	todos.utils.transact([id], ([todo]) => [todo && { ...todo, done: !todo.done }]);
+```
 
-- In kv, call `db.batch((tx) => { ... })`.
-- In docstore, call `collection.putMany(docs)`.
-- In TanStack DB, pass an array to `collection.insert(rows)`.
+If the browser lacks an API that kv needs, `openDb` rejects with `StorageUnavailableError`. kv never falls back to memory.
 
-A batch is at most 8 MiB, so split a large import into several batches.
+```ts [db.ts]
+import { openDb, StorageUnavailableError } from "@opfs-lsm/kv";
 
-### Change a value in one step
+const kv = await openDb({ name: "app" }).catch((err) => {
+	if (err instanceof StorageUnavailableError) return undefined; // run without local data
+	throw err;
+});
+```
 
-To change a value based on what is stored, read and write it in one call: `db.update` in kv, `collection.modify` in docstore, or `collection.utils.transact` in TanStack DB. Another tab can write between a `get` and a later `put`, and the `put` then overwrites that write. A TanStack DB `update` stores the whole row as this tab holds it, so the last tab to write wins.
+## Start here
 
-### Follow changes instead of reading again
+- [How it works](docs/how-it-works.md): one write, from a tab to the disk and to the other tabs
+- [Use it well](docs/use-it-well.md): batches, one-step updates, indexes, and a full disk
+- [Benchmarks](docs/benchmarks.md): against IndexedDB, SQLite, and Dexie, with the bundle size
+- [Browser support](docs/browser-support.md): the minimum version in each browser
 
-`changes` reports every write from every tab, in order. Update your UI from its events, and read again on a `gap` event. The docstore [Changes](packages/docstore/README.md#changes) section shows how to load a snapshot and follow it without missing a write.
+## What you'll learn, in order
 
-A tab sees the write of another tab a moment after its ack. To wait for every write acked so far, call `db.sync()`.
+1. [TanStack DB](packages/tanstack-db): on-demand sync and transactions
+2. [docstore](packages/docstore): schemas, indexes, queries, and the change feed
+3. [kv](packages/kv): bytes in key order, batches, snapshots, and the reserve for a full disk
+4. [Engine design](docs/design.md): the files on disk, the protocols, and the invariants
 
-The TanStack DB adapter applies the writes of other tabs for you. The Yjs adapter loads a document only once, so add a Yjs provider that syncs open tabs.
+## Examples and help
 
-### Read related values from one snapshot
-
-When a screen shows values that must agree, such as a page of rows and their total, read them in one `view`. Another write can commit between two separate reads, so each can see a different state. `db.view` in kv and `collection.view` in docstore read a snapshot that later writes do not change.
-
-### Query through an index
-
-docstore reads through the indexes you declare in its schema. Declare one for each query a screen runs.
-
-With TanStack DB, open a large collection with `syncMode: "on-demand"`. The default, `"eager"`, loads every row when the collection opens. On demand, a live query loads only its own rows, through the docstore index whose leading fields the query pins with `eq` or `inArray`. With no index that fits, the load reads every document.
-
-### Free space when the storage is full
-
-kv never deletes a row on its own. If your data can grow without limit, such as a cache of server data, free space in an `onStorageFull` handler, which kv calls when the browser refuses a write. The kv [Storage quota](packages/kv/README.md#storage-quota) section shows how.
-
-## Read more
-
-- [How opfs-lsm works](docs/how-it-works.md) explains why it is built on IndexedDB and OPFS, and what that costs.
-- [Benchmarks](docs/benchmarks.md) compares it with IndexedDB, SQLite, and Dexie, and lists the bundle size.
-- [Browser support](docs/browser-support.md) lists the minimum version in each browser and what is tested.
-- [Engine design](docs/design.md) describes the files on disk, the protocols, and the invariants.
-- [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests, benchmarks, and releases.
+- Other adapters: [TanStack Query](packages/tanstack-query), [Yjs](packages/yjs), and [Automerge](packages/automerge)
+- Example apps: [LinearLite](examples/linearlite-tanstackdb), [LinearLite on docstore](examples/linearlite-docstore), [Whiteboard](examples/whiteboard-yjs), and [Notes](examples/notes-manager-automerge)
+- [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests, benchmarks, and releases
+- Ask a question or report a bug on [GitHub](https://github.com/gdorsi/opfs-lsm/issues)
 
 ## License
 
