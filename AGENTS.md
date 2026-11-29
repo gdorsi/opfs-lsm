@@ -40,6 +40,14 @@ Create worktrees inside `.claude/worktrees/` in the repository, never change cod
 
 `pnpm tunnel <site|example>` builds the app, serves the build and prints a public HTTPS address for it, to open the app on a phone or another machine. It runs until it is stopped, and it needs `cloudflared` on the PATH.
 
+## Docs
+
+Docs show more than they tell. Every page, a README included, uses as little text as it can and as many code examples, diagrams and images as it can.
+
+- **Code first.** Start each section with an example a reader can copy and run. The text says only what the code cannot show.
+- **Draw each mechanism.** Show a flow, a layout or a change of state as a figure (`<!-- figure: name -->`, from `site/.vitepress/theme/figures.ts`) or an image, not as a paragraph.
+- **Cut text.** Write one or two sentences between code blocks. Use a list or a table, not a paragraph. A change that adds text cuts text elsewhere on the page.
+
 ## docs/design.md
 
 [docs/design.md](docs/design.md) describes the kv engine as it is now: the formats on disk, the protocols, the invariants and the platform assumptions. Keep it a reference:
