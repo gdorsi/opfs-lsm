@@ -56,6 +56,8 @@ const META_DESTROYED_TOP = "destroyedTop";
  * recovery reads only OPFS.
  */
 const META_MANIFEST = "manifest";
+/** The last seq of the newest flush chunk that held a large put. Only its strict commit matters (`syncAppends`). */
+const META_VALUES_SYNCED = "valuesSynced";
 
 /** The `meta` keys that say which log prefix the WAL and the manifest hold. */
 export type WalMeta = {
@@ -949,6 +951,19 @@ export async function emptyWal(
   meta.put(top, META_DESTROYED_TOP);
   await done;
   return head;
+}
+
+/**
+ * Resolves once every commit of the database so far is on disk: one write
+ * at durability "strict", which completes only then. A flush calls it
+ * before it writes a run that refers to a large value, so no power loss
+ * keeps the run and loses the append that stored the value. `through` is
+ * the last seq the flush folds.
+ */
+export async function syncAppends(wal: IdBWal, through: Seq): Promise<void> {
+  const tx = wal.db.transaction(META_STORE, "readwrite", { durability: "strict" });
+  tx.objectStore(META_STORE).put(through, META_VALUES_SYNCED);
+  await txDone(tx);
 }
 
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */

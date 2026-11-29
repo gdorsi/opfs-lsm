@@ -1,5 +1,5 @@
 import type { IdBWal } from "../idb/wal.js";
-import { advanceIngested, readUningested } from "../idb/wal.js";
+import { advanceIngested, readUningested, syncAppends } from "../idb/wal.js";
 import type { AsyncFs } from "../opfs/async-fs.js";
 import { nextGeneration, type Generation, type Seq } from "../seq.js";
 import { reconcile, type Trusted } from "../recover.js";
@@ -38,7 +38,10 @@ export type Chunk = {
  * chunk that starts at or below `head` may take records past it. It folds
  * nothing when L0 is full, so compaction can catch up. Removes no file: the
  * host removes old manifests once no tab is loading a generation
- * (`HostedDb.fold`).
+ * (`HostedDb.fold`). A chunk with a large put first has IndexedDB put the
+ * chunk's appends on disk: the run only refers to the value an append
+ * stored, so the run must not survive a power loss that the append does not
+ * (design.md, "Large values").
  *
  * Builds on the recorded generation, never on a newer manifest file: one
  * that IndexedDB has not recorded is left by a crash, and its seqs are
@@ -66,6 +69,7 @@ export async function ingestChunk(
   const last = records[records.length - 1]!.seq;
 
   const generation = nextGeneration(base.top);
+  if (folded.entries.some((e) => e.kind === "put" && e.large)) await syncAppends(wal, last);
   // A chunk whose range deletes left no entry publishes no run.
   const runs =
     folded.entries.length > 0 ? [await publishL0(fs, `${first}-${last}`, folded.entries, last), ...prev.runs] : prev.runs;
