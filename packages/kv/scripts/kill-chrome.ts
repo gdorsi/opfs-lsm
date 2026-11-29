@@ -681,6 +681,60 @@ class Run {
     this.idb = now;
   }
 
+  /** The database's OPFS paths when the last check ended. */
+  lastTree: { db: string; paths: string[] } | undefined;
+  /** Lines of Chrome's LevelDB logs already looked at. */
+  readonly chromeLogSeen = new Set<string>();
+  /** Every line of those logs saying Chrome dropped records: where it was seen. */
+  readonly chromeDropped: string[] = [];
+
+  /**
+   * Note what OPFS lost or gained since the last check ended, before this
+   * session runs any engine code. Then note any line of Chrome's own
+   * LevelDB logs, for the OPFS paths and for IndexedDB, saying it dropped
+   * records at this launch: a browser kill can tear the last record of such
+   * a log, and the next session appends after it, so the launch after that
+   * drops what that session wrote (docs/verification.md). Listing the tree
+   * first opens the OPFS paths database, so its log is this launch's.
+   */
+  async lookOpfs(page: Page, db: string, where: string, notes: string[]): Promise<void> {
+    const prefix = `opfs-lsm/${db}/`;
+    const now = (await page.call<string[]>("opfsTree", [])).filter((p) => p.startsWith(prefix));
+    if (this.lastTree?.db === db) {
+      const had = new Set(this.lastTree.paths);
+      const has = new Set(now);
+      const missing = this.lastTree.paths.filter((p) => !has.has(p)).map((p) => p.slice(prefix.length));
+      const added = now.filter((p) => !had.has(p)).map((p) => p.slice(prefix.length));
+      if (missing.length > 0 || added.length > 0) {
+        notes.push(`OPFS changed since the last check ended: missing [${missing.join(", ")}], added [${added.join(", ")}]`);
+      }
+    }
+    this.lastTree = undefined;
+    const fileSystem = path.join(this.profile, "Default", "File System");
+    const indexedDb = path.join(this.profile, "Default", "IndexedDB");
+    const logs = [
+      ...(fs.existsSync(fileSystem) ? fs.readdirSync(fileSystem) : []).map((d) => ({ of: "OPFS paths", file: path.join(fileSystem, d, "t", "Paths", "LOG") })),
+      ...(fs.existsSync(indexedDb) ? fs.readdirSync(indexedDb) : []).map((d) => ({ of: "IndexedDB", file: path.join(indexedDb, d, "LOG") })),
+    ];
+    for (const { of, file } of logs) {
+      let text: string;
+      try {
+        text = fs.readFileSync(file, "utf8");
+      } catch {
+        continue;
+      }
+      for (const line of text.split("\n")) {
+        if (!/dropping \d+ bytes|Corruption/.test(line) || this.chromeLogSeen.has(line)) continue;
+        this.chromeLogSeen.add(line);
+        // "<date> <thread> (ignoring error) <path>/000019.log: dropping 3340 bytes; ..."
+        const said = line.replace(/^\S+ \S+ /, "").replace(/\/.*\//, "");
+        const out = `Chrome's ${of} log ${where}: ${said}`;
+        notes.push(out);
+        this.chromeDropped.push(out);
+      }
+    }
+  }
+
   constructor(
     readonly opts: Options,
     readonly origin: string,
@@ -746,6 +800,7 @@ class Run {
     const tabs: Page[] = [];
     for (let t = 0; t < plan.tabs; t++) tabs.push(await this.page());
     await this.lookIdb(tabs[0]!, "before the workload (after the last relaunch)", notes);
+    await this.lookOpfs(tabs[0]!, db.name, "before the workload", notes);
     await Promise.all(
       tabs.map((p, tab) => p.call("start", [{ name: db.name, seed: this.opts.seed, iteration: plan.iteration, tab, maxWalBytes: plan.maxWalBytes }])),
     );
@@ -888,6 +943,7 @@ class Run {
       checker = await this.page();
     }
     await this.lookIdb(checker, "after the relaunch, before the check", notes);
+    await this.lookOpfs(checker, db.name, "after the relaunch, before the check", notes);
     const probeValue = `probe ${plan.iteration} ${Date.now()}`;
     const keys = [...allKeys(), "~probe", "~in-place"];
     const res = await checker.call<CheckResult>("check", [{ name: db.name, keys, probe: probeValue }], 120_000);
@@ -896,6 +952,7 @@ class Run {
     // Chrome leaves a writer's swap file behind when the browser dies mid-write.
     const swaps = tree.filter((p) => p.startsWith(`opfs-lsm/${db.name}/`) && p.includes(".crswap"));
     if (swaps.length > 0) notes.push(`swap files in the database directory: ${swaps.join(", ")}`);
+    this.lastTree = { db: db.name, paths: tree.filter((p) => p.startsWith(`opfs-lsm/${db.name}/`)) };
     swapFiles.max = Math.max(swapFiles.max, swaps.length);
     await this.closeBrowser();
 
@@ -1273,6 +1330,7 @@ async function main(): Promise<number> {
   for (const e of quotaErrors) byError.set(e, (byError.get(e) ?? 0) + 1);
   for (const [e, n] of byError) console.log(`  ingest under quota (${n}x): ${e}`);
   for (const line of run.idbLost) console.log(`  ${line}`);
+  for (const line of run.chromeDropped) console.log(`  ${line}`);
   if (failures === 0) {
     fs.rmSync(profile, { recursive: true, force: true });
     console.log("kill-chrome ok");
