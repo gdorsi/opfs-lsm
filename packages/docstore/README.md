@@ -39,7 +39,7 @@ await todos.query({ index: "open", eq: [false] });
 
 ## Schemas
 
-A schema names each collection, with its document type and its indexes. The rest of this page uses this one.
+A schema names each collection, with its document type and its indexes. The type is not checked at run time: docstore stores the JSON of what it is given. For validated writes, use [`@opfs-lsm/db`](../db/README.md). The rest of this page uses this schema.
 
 ```ts
 type User = { id: string; email?: string };
@@ -158,56 +158,6 @@ await users.modifyMany(["u1", "u2"], ([u1, u2]) => [
 	u1 && { ...u1, id: "u2" }, // u2 takes u1's email
 ]);
 ```
-
-## Validators
-
-Give `collection` a [Standard Schema](https://standardschema.dev) validator in place of a type. zod, valibot, arktype and others implement it, and docstore adds no dependency. The document type is the validator's output, and the indexes are checked against it. A schema can mix validated collections and collections declared with a type.
-
-```ts
-import * as v from "valibot";
-
-const Task = v.object({
-	id: v.string(),
-	title: v.pipe(v.string(), v.minLength(1)),
-	done: v.optional(v.boolean(), false),
-	createdAt: v.number(),
-});
-const schema = defineSchema({
-	version: 1,
-	collections: {
-		tasks: collection(Task).index("byCreated", "createdAt"),
-	},
-});
-const tasks = (await openDocStore(kv, schema)).collection("tasks");
-```
-
-`put`, `putMany`, and every document that `modify` or `modifyMany` returns go through the validator. The store keeps the validator's output, and reads the `id` from it: a validator that rewrites the id stores a `put` under the new one.
-
-```ts
-await tasks.put({ id: "t1", title: "Buy milk", createdAt: 1 });
-await tasks.get("t1");
-// => { id: "t1", title: "Buy milk", done: false, createdAt: 1 }
-await tasks.modify("t1", (t) => ({ ...t, done: true }));
-await tasks.put({ id: "t2", title: "", createdAt: 2 });
-// throws DocStoreError "invalid", and nothing is stored
-// its issues are the validator's: [{ message, path }]
-```
-
-Writes take the validator's input type, and reads return its output type. A transform makes the two differ. `modify` then turns the stored form back into an input.
-
-```ts
-const Visit = v.object({
-	id: v.string(),
-	at: v.pipe(v.date(), v.transform((d) => d.getTime())),
-});
-// with visits, a collection declared with Visit
-await visits.put({ id: "v1", at: new Date() }); // stores at as a number
-await visits.modify("v1", (x) => ({ ...x, at: new Date(x.at) }));
-await visits.modify("v1", (x) => ({ ...x }));
-// type error: at is a number, and the input takes a Date
-```
-
-A validator must be synchronous: one that returns a Promise throws `"invalid"` with no issues. An error it throws itself reaches the caller as it is, and nothing is stored. Reads never validate. The validators are not stored, so a change to one needs no `version` bump. They guard this handle's writes only: another schema, another tab or `kv.ingest` can still write documents they would reject.
 
 ## Deletes
 
@@ -673,7 +623,15 @@ for (const c of event.changes) {
 }
 ```
 
-**Note.** `before` reads nothing, and a write stores nothing for it. It takes the index entries the write removed and added, which kv's record already holds, and the document after the change for an index the write left alone. It takes a sorted or multi index that is not unique and includes no field. A write replaces the value of a text entry or of an entry with included fields in place, and the key of a unique entry does not name its document, so their ops cannot say what the document was: `before` throws `"query"` for them. Every todo has `done` and `createdAt`, so an empty `before("open")` means the write created it. Follow the feed from a snapshot, as below, so that no change is counted twice.
+`written(index)` gives the entries the change added to the index and removed from it, in index order, as `{ added, removed }`. An update that leaves the index alone has none. It reads nothing and decodes no document, so a count kept from the index moves by `added.length - removed.length` with no read. When one record writes a document twice, the last change of that document carries both writes.
+
+```ts
+await todos.modify("t1", (t) => ({ ...t, done: true }));
+// changes[0].written("open") => { added: [{ id: "t1", values: [true, 0] }],
+//                                 removed: [{ id: "t1", values: [false, 0] }] }
+```
+
+**Note.** `before` reads nothing, and a write stores nothing for it. It takes the index entries the write removed and added, which kv's record already holds, and the document after the change for an index the write left alone. `before` and `written` take a sorted or multi index that is not unique and includes no field. A write replaces the value of a text entry or of an entry with included fields in place, and the key of a unique entry does not name its document, so their ops cannot say what the document was: `before` and `written` throw `"query"` for them. Every todo has `done` and `createdAt`, so an empty `before("open")` means the write created it. Follow the feed from a snapshot, as below, so that no change is counted twice.
 
 To follow the collection with no hole and no repeat, subscribe first, read a snapshot, then apply only events above `snap.seq`. Hold the events that arrive while a snapshot loads, and read again on a gap.
 
@@ -756,7 +714,7 @@ await users.get("u1");
 await openDocStore(kv, schema);
 // a lower version uses the stored catalog unchanged
 await openDocStore(kv, { ...v3, collections: { todos: collection<Todo>() } });
-// throws DocStoreError "schema"
+// throws DocStoreError "version"
 // the same version must declare the stored indexes, and drop
 // nothing still stored
 ```
@@ -820,13 +778,13 @@ try {
 
 | Error | When | What to do |
 |---|---|---|
-| `"schema"` | The stored catalog and this schema disagree, the catalog has another format (open a new database name after an upgrade that changes it), the catalog lacks the collection, or a queried index is still building. Or the schema is malformed: a `version` that is not an integer of at least 1, a collection or index name that is not a letter or `_` followed by letters, digits or `_` or is one `Object.prototype` holds, such as `toString`, a `by` or `include` that breaks its limits, or a name both declared and dropped. | Open with the newer schema, or bump `version`. Query a building index again later. Fix or rename what the message names. |
+| `"schema"` | The catalog has another format (open a new database name after an upgrade that changes it), the catalog lacks the collection or a queried index, or a newer schema redefined a queried index or is still building it. Or the schema is malformed: a `version` that is not an integer of at least 1, a collection or index name that is not a letter or `_` followed by letters, digits or `_` or is one `Object.prototype` holds, such as `toString`, a `by` or `include` that breaks its limits, or a name both declared and dropped. | Open with the newer schema. Query a building index again later. Fix or rename what the message names. |
+| `"version"` | This `version` is stored with other collections or indexes than the schema declares. | Bump `version`. |
 | `"unique"` | Two documents would share a unique value. | Change or delete one of `ids`. |
 | `"index-failed"` | A query reads an index whose backfill failed. | Fix the documents in `ids`, then bump `version`. |
 | `"query"` | A query is malformed. | Fix the query. |
 | `"cursor"` | `after` is not a cursor, belongs to another range, or predates a redefinition of its index. | Query again without `after`. |
 | `"document"` | A value that is not a JSON object, a bad or repeated id, a changed id, a `modifyMany` result of the wrong length, or a value an index cannot hold. | Fix the document. Nothing was stored. |
-| `"invalid"` | A validator rejected a document: `issues` lists why, and `ids` names it if it has a string id. Or a validator returned a Promise. | Fix the document, or use a synchronous validator. Nothing was stored. |
 | `ConstraintError` | A write passes kv's batch limit, or a query value makes a key over kv's 8 KiB limit. | Split the write, or shorten the query value. |
 | `ClosedError` | The kv handle closed, also from `changes`. | Open kv again. |
 
@@ -860,16 +818,28 @@ const big = Array.from({ length: 9000 }, (_, i) => ({
 await todos.putMany(big); // throws ConstraintError
 ```
 
+A layer above the store, such as a filter that must agree with an index, can share these rules instead of copying them.
+
+```ts
+import { foldText, isDocId, MAX_ID_BYTES, MAX_RANGES, wordsOf } from "@opfs-lsm/docstore";
+
+isDocId("\uD800"); // => false, the check every id passes
+MAX_ID_BYTES; // => 1024
+wordsOf("Fix the LOGIN-page"); // => ["fix", "the", "login", "page"]
+foldText("ΟΔΟΣ"); // => "οδοσ", the form of those words
+MAX_RANGES; // => 64, the combinations of listed values in eq
+```
+
 ## Types
 
-The package exports these types. A `T` is a document type, `Ix` a collection's declared indexes, and `In` what a write takes, which differs from `T` only with a [validator](#validators).
+The package exports these types. A `T` is a document type and `Ix` a collection's declared indexes.
 
 | Type | What it is |
 |---|---|
 | `Schema` | What `defineSchema` returns and `openDocStore` takes: `version`, `collections` and `drop`. |
-| `CollectionDecl<T, Ix, In>` | What `collection` and each `index`, `unique` and `text` call return. |
+| `CollectionDecl<T, Ix>` | What `collection` and each `index`, `unique` and `text` call return. |
 | `DocStore<S>` | What `openDocStore` returns: `collection(name)` and `whenIdle()`. |
-| `Collection<T, Ix, In>` | A collection handle: `name`, `indexes`, and the reads, writes, `view` and `changes` of this page. |
+| `Collection<T, Ix>` | A collection handle: `name`, `indexes`, and the reads, writes, `view` and `changes` of this page. |
 | `CollectionSnapshot<T, Ix>` | The `snap` that `view` hands its body. |
 | `IndexesOf<S, C>` | The declared indexes of collection `C` of schema `S`. |
 | `IndexInfo` | What `indexes.get(name)` returns: `kind` (`"sorted"`, `"multi"` or `"text"`), `by`, `unique`, and `text` or `include` when the index has them. |
