@@ -14,6 +14,7 @@ export const Route = createFileRoute("/_app")({
   search: { middlewares: [stripSearchParams(DEFAULTS)] },
   loader: async () => void (await openApp()),
   pendingMs: 200,
+  pendingMinMs: 0,
   pendingComponent: () => <div className="splash">Opening local database…</div>,
   component: AppShell,
 });
