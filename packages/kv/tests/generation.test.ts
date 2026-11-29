@@ -8,9 +8,9 @@ import { PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { decodeIndex } from "../src/store/sst.js";
 import { loadLatestGeneration } from "./latest-generation.js";
-import { encodeRunRef, encodeSstRef, indexBlob, sstBlockIndex, sstKeyRange, sstRunEnd } from "./oracle/sst-ref.js";
+import { encodeRunRef, encodeSstRef, indexBlob, refsOf, sstBlockIndex, sstKeyRange, sstRunEnd } from "./oracle/sst-ref.js";
 import { NO_MARKS } from "../src/store/marks.js";
-import { bytesFile, NO_BLOCKS, runGet } from "./runs.js";
+import { bytesFile, NO_BLOCKS, NO_REFS, runGet } from "./runs.js";
 import { indexWorkload } from "./sst-workloads.js";
 
 const NAME = "generation-coherence";
@@ -56,7 +56,7 @@ function rewritten(buf: Uint8Array, change: (view: DataView) => void): Uint8Arra
 }
 
 describe("manifest", () => {
-  it("round-trips each run's size, key range, marksThrough and block index, and the marks", () => {
+  it("round-trips each run's size, key range, marksThrough, block index and references, and the marks", () => {
     const blocks = encodeSstRef(indexWorkload(300), 256);
     // Separators of no byte and of many, and block sizes of one to five varint bytes.
     const edges = {
@@ -68,7 +68,7 @@ describe("manifest", () => {
       generation: 3,
       runs: [
         { path: "l0/1-2.sst", level: 0, ...sstRunEnd(blocks), marksThrough: 9 },
-        { path: "l1/c2.0.sst", level: 1, bytes: 2 ** 32 - 1, marksThrough: 0, index: NO_BLOCKS },
+        { path: "l1/c2.0.sst", level: 1, bytes: 2 ** 32 - 1, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS },
         {
           path: "l2/c9.1.sst",
           level: 2,
@@ -76,6 +76,10 @@ describe("manifest", () => {
           range: { smallest: new Uint8Array(0), largest: new Uint8Array(300).fill(7) },
           marksThrough: 5,
           index: indexBlob(edges),
+          refs: refsOf([
+            { kind: "put", key: utf("k"), value: Uint8Array.of(1, 0, 0, 0), seq: 2 ** 40, large: true },
+            { kind: "put", key: utf("l"), value: Uint8Array.of(62, 0, 0, 0), seq: 5, large: true },
+          ]),
         },
       ],
       through: 9,
@@ -97,21 +101,21 @@ describe("manifest", () => {
   it("refuses marks or a run that reach past the manifest's through", () => {
     const valid = { generation: 2, runs: [], through: 7, marks: NO_MARKS };
     const late = [{ start: utf("c"), through: 6, at: 8 }];
-    const run = { path: "l0/1-1.sst", bytes: 90, marksThrough: 8, index: NO_BLOCKS };
+    const run = { path: "l0/1-1.sst", bytes: 90, marksThrough: 8, index: NO_BLOCKS, refs: NO_REFS };
     for (const meta of [{ ...valid, marks: late }, { ...valid, runs: [run] }]) {
       expect(() => decodeGeneration(encodeGeneration(meta))).toThrow(CorruptDatabaseError);
     }
   });
 
   it.each(["a.sst", "l/a.sst", "lx/a.sst", "m/a.sst", "l1a.sst"])("refuses a run path that names no level: %s", (path) => {
-    const meta = { generation: 2, runs: [{ path, level: 0, bytes: 90, marksThrough: 7, index: NO_BLOCKS }], through: 7, marks: NO_MARKS };
+    const meta = { generation: 2, runs: [{ path, level: 0, bytes: 90, marksThrough: 7, index: NO_BLOCKS, refs: NO_REFS }], through: 7, marks: NO_MARKS };
     const file = encodeGeneration(meta);
     expect(() => decodeGeneration(file)).toThrow("generation run path names no level");
     expect(() => decodeManifestHead(manifestHead(file))).toThrow(CorruptDatabaseError);
   });
 
-  it.each([1, 2, 3, 4, 5])("refuses a version %i manifest rather than read it as version 6", (version) => {
-    const meta = { generation: 2, runs: [{ path: "l0/1-1.sst", bytes: 90, marksThrough: 7, index: NO_BLOCKS }], through: 7, marks: NO_MARKS };
+  it.each([1, 2, 3, 4, 5, 6])("refuses a version %i manifest rather than read it as version 7", (version) => {
+    const meta = { generation: 2, runs: [{ path: "l0/1-1.sst", bytes: 90, marksThrough: 7, index: NO_BLOCKS, refs: NO_REFS }], through: 7, marks: NO_MARKS };
     const buf = rewritten(encodeGeneration(meta), (view) => view.setUint32(4, version, true));
     expect(() => decodeGeneration(buf)).toThrow(CorruptDatabaseError);
     expect(() => decodeGeneration(buf)).toThrow("bad generation version");
@@ -236,7 +240,7 @@ describe("publishL0", () => {
 });
 
 describe("loadLatestGeneration", () => {
-  const a = { path: "l0/a.sst", level: 0, bytes: 1, marksThrough: 0, index: NO_BLOCKS };
+  const a = { path: "l0/a.sst", level: 0, bytes: 1, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS };
 
   it("skips an empty newest manifest and returns the older one", async () => {
     const fs = new MemoryFs();
@@ -276,6 +280,7 @@ describe("loadLatestGeneration", () => {
       range: { smallest: key(i * 2), largest: key(i * 2 + 1) },
       marksThrough: 0,
       index: NO_BLOCKS,
+      refs: NO_REFS,
     }));
     await publishGeneration(fs, { generation: 2, runs, through: 0, marks: NO_MARKS });
     const meta = await loadLatestGeneration(fs);

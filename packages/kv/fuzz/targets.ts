@@ -262,7 +262,8 @@ export function expectedRead(entries: readonly SstEntry[], probe: ReadProbe): Re
     }
     return false;
   };
-  const contains = sorted.filter((e) => e.kind === "put" && holds(e.value)).map(layer);
+  // A run's scan cannot judge a large put, whose bytes are stored apart: it is a candidate whatever the pattern.
+  const contains = sorted.filter((e) => e.kind === "put" && (e.large || holds(e.value))).map(layer);
   const gets = probe.keys.map((k) => sorted.find((e) => compareBytes(e.key, k) === 0));
   return {
     first: gets,

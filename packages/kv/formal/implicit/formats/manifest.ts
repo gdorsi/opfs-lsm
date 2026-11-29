@@ -60,11 +60,12 @@ const metaArb: fc.Arbitrary<GenerationMeta> = fc
         range: fc.option(fc.tuple(bytes, bytes), { nil: undefined }),
         marksThrough: seqUpTo(through),
         index: fc.uint8Array({ maxLength: 64 }),
+        refs: fc.nat(3).chain((n) => fc.uint8Array({ minLength: 12 * n, maxLength: 12 * n })),
       })
-      .map(({ level, name, size, range, marksThrough, index }) => {
+      .map(({ level, name, size, range, marksThrough, index, refs }) => {
         const path = `l${level}/${name}.sst`;
         const ordered = range && (compareBytes(range[0], range[1]) <= 0 ? { smallest: range[0], largest: range[1] } : { smallest: range[1], largest: range[0] });
-        return { path, level, bytes: size, ...(ordered ? { range: ordered } : {}), marksThrough: marksThrough as Seq, index };
+        return { path, level, bytes: size, ...(ordered ? { range: ordered } : {}), marksThrough: marksThrough as Seq, index, refs };
       });
     return fc.record({
       generation: fc.constant(generation as Generation),
@@ -81,6 +82,7 @@ const runShape = (r: RunMeta) => ({
   range: r.range && [hex(r.range.smallest), hex(r.range.largest)],
   marksThrough: r.marksThrough,
   index: hex(r.index),
+  refs: hex(r.refs),
 });
 const markShape = (m: Mark) => [hex(m.start), m.endExclusive && hex(m.endExclusive), m.through, m.at];
 const shape = (m: GenerationMeta) => JSON.stringify({ g: m.generation, t: m.through, marks: m.marks.map(markShape), runs: m.runs.map(runShape) });

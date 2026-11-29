@@ -11,6 +11,9 @@
  * past the install, whose marks join the base's and any later ones and
  * retire what no run can still hold, reads what it read before.
  *
+ * Large puts: a merge judges a large put as it judges a put, and an output
+ * run's references are exactly the large puts it holds.
+ *
  * Sync: latestSstEntry walks levels newest-first; the merge session and its
  * TypeScript oracle keep the earlier source on a tie (`a < b` in engine/merge.ts,
  * `< 0` in tests/oracle/merge-ts.ts); compact.ts passes `plan.bottom` as
@@ -263,7 +266,7 @@ function appliesMarksInSource(): boolean {
   const session = read("../../tests/oracle/merge-ts.ts");
   const compact = read("../../src/host/compact.ts");
   return (
-    /if\s*\(\s*this\.covered\(key,\s*keyLen,\s*winner\.seq\)\s*\)\s*\{\s*this\.retire\(w\);\s*return\s+0;\s*\}\s*if\s*\(\s*winner\.put\s*\|\|\s*!this\.dropTombstones\s*\)/.test(engine) &&
+    /if\s*\(\s*this\.covered\(key,\s*keyLen,\s*winner\.seq\)\s*\)\s*\{\s*this\.retire\(w\);\s*return\s+0;\s*\}\s*const\s+put\s*=\s*winner\.tag\s*!=\s*TAG_DEL;\s*if\s*\(\s*put\s*\|\|\s*!this\.dropTombstones\s*\)/.test(engine) &&
     // A key is in a mark from its start up to its end exclusive, and the highest `through` of those marks judges it.
     /compareBytes\(marks \+ start, end - start, key, keyLen\) <= 0 &&\s*\(!hasEnd \|\| compareBytes\(key, keyLen, stop, stopLen\) < 0\)\s*\)\s*\{[^}]*through = max\(through, load<u64>\(marks \+ next\)\);\s*\}[\s\S]*?return\s+through\s*>\s*0\s*&&\s*seq\s*<=\s*through;/.test(engine) &&
     /private\s+emit\(e:\s*SstEntry\):\s*void\s*\{\s*if\s*\(\s*this\.marks\.length\s*>\s*0\s*&&\s*e\.seq\s*<=\s*throughAt\(\s*this\.marks\s*,\s*e\.key\s*\)\s*\)\s*return;/.test(session) &&
@@ -285,12 +288,91 @@ function dropsTombstonesAtBottomInSource(): boolean {
     /const\s+range\s*=\s*span\(inputs\);\s*const\s+(\w+)\s*=\s*runs\.filter\(\(r\)\s*=>\s*r\.level\s*>=?\s*outputLevel\s*&&\s*!inputs\.includes\(r\)\);[\s\S]*?bottom:\s*!\1\.some\(\(r\)\s*=>\s*overlaps\(r\.range,\s*range\)\)/.test(
       read("../../src/store/levels.ts"),
     ) &&
-    /if \(winner\.put \|\| !this\.dropTombstones\)/.test(read("../../engine/merge.ts")) &&
+    /const put = winner\.tag != TAG_DEL;\s*if \(put \|\| !this\.dropTombstones\)/.test(read("../../engine/merge.ts")) &&
     /if \(e\.kind === "del" && this\.dropTombstones\)/.test(read("../../tests/oracle/merge-ts.ts"))
   );
 }
 if (!dropsTombstonesAtBottomInSource()) {
   console.error("FAIL CompactPreserve — compact.ts / levels.ts / engine/merge.ts / merge-ts.ts no longer drop a delete only in a bottom merge");
+  process.exit(1);
+}
+
+// --- Large puts (design.md, "Large values"). A large put's bytes are stored
+// apart, under a reference its run lists. A merge judges it as it judges a
+// put, and an output run lists exactly the large puts it holds: with one
+// reference too few, garbage collection frees a value a read still reaches,
+// and with one too many the value is never freed.
+
+type Kind = "put" | "large" | "del";
+type Ver = { readonly kind: Kind; readonly seq: number };
+type RefRule = (inputs: readonly (Ver | undefined)[], out: Ver | undefined) => number[];
+
+/** engine/sst.ts `Writer.push`: a reference joins the run's list when its record is written. */
+const refsOfOutput: RefRule = (_inputs, out) => (out?.kind === "large" ? [out.seq] : []);
+/** Broken: listed when a source reads the record, so a shadowed or covered version stays listed. */
+const refsOfInputs: RefRule = (inputs) => inputs.flatMap((v) => (v?.kind === "large" ? [v.seq] : []));
+/** Broken: listed only for the newest source's records. */
+const refsOfNewest: RefRule = (inputs, out) => (out?.kind === "large" && out === inputs[0] ? [out.seq] : []);
+
+function largeCounterexample(isPut: (kind: Kind) => boolean, refs: RefRule): string | undefined {
+  const kinds: (Kind | undefined)[] = [undefined, "put", "large", "del"];
+  for (const k0 of kinds) {
+    for (const k1 of kinds) {
+      for (const base of [0, 2, 3]) {
+        for (const bottom of [true, false]) {
+          const inputs = [k0 && { kind: k0, seq: 3 }, k1 && { kind: k1, seq: 2 }];
+          const winner = inputs.find((v) => v !== undefined);
+          // engine/merge.ts `nextKey`: a covered winner is gone, and a delete drops at the bottom.
+          const out = winner && winner.seq > base && (isPut(winner.kind) || !bottom) ? winner : undefined;
+          const before = winner && winner.kind !== "del" && winner.seq > base ? winner.seq : undefined;
+          const after = out && out.kind !== "del" ? out.seq : undefined;
+          const state = `inputs=${JSON.stringify(inputs)} base=${base} bottom=${bottom}`;
+          if (before !== after) return `${state} read before=${before} after=${after}`;
+          const listed = JSON.stringify(refs(inputs, out));
+          const held = JSON.stringify(out?.kind === "large" ? [out.seq] : []);
+          if (listed !== held) return `${state} references listed=${listed} held=${held}`;
+          if (refs === refsOfOutput) cases++;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+const notDelete = (kind: Kind) => kind !== "del";
+const largeBug = largeCounterexample(notDelete, refsOfOutput);
+if (largeBug) {
+  console.error(`FAIL CompactPreserve (large puts): ${largeBug}`);
+  process.exit(1);
+}
+for (const [name, isPut, refs] of [
+  ["a bottom merge drops a large put as it drops a delete", (kind: Kind) => kind === "put", refsOfOutput],
+  ["an output lists the reference of a version it dropped", notDelete, refsOfInputs],
+  ["an output lists no reference for a large put of an older source", notDelete, refsOfNewest],
+] as const) {
+  if (!largeCounterexample(isPut, refs)) {
+    console.error(`FAIL CompactPreserve (large puts): broken variant not caught: ${name}`);
+    process.exit(1);
+  }
+  console.log(`  broken variant caught: ${name}`);
+}
+
+/** Both sessions carry a winner's tag to the writer, which lists a large put's reference as it writes the record. */
+function listsReferencesInSource(): boolean {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const read = (rel: string) => fs.readFileSync(path.resolve(here, rel), "utf8");
+  const writer = read("../../engine/sst.ts");
+  return (
+    /this\.writer\.push\(key, keyLen, winner\.value\.ptr, valueLen, winner\.seq, winner\.tag, this\.out\)/.test(read("../../engine/merge.ts")) &&
+    /push\(key: usize[^)]*tag: u8, out: Bytes\): i32 \{[\s\S]*?store<u32>\(r, tag, 20\);[\s\S]*?if \(tag == TAG_LARGE\) \{\s*this\.refs\.pushU64\(seq\);\s*this\.refs\.pushU32\(load<u32>\(value\)\);\s*\}/.test(writer) &&
+    /end\.refs\.swap\(this\.refs\);/.test(writer) &&
+    /out\.push\(<u8>load<u32>\(r, 20\)\);/.test(writer) &&
+    // The oracle encodes the entries it gathered for the output run, and lists the large ones among them.
+    /refs: refsOf\(sorted\)/.test(read("../../tests/oracle/sst-ref.ts"))
+  );
+}
+if (!listsReferencesInSource()) {
+  console.error("FAIL CompactPreserve — engine/merge.ts / engine/sst.ts / sst-ref.ts no longer list a run's references as its large puts are written");
   process.exit(1);
 }
 
@@ -302,5 +384,5 @@ if (!newestFirstInSource()) {
 }
 
 console.log(
-  `PASS CompactPreserve — ${cases} run lists and range delete layouts, newest-first latestSstEntry, newer-wins merge sessions, deletes dropped only in a bottom merge, covered winners dropped and only the base marks claimed`,
+  `PASS CompactPreserve — ${cases} run lists and range delete layouts, newest-first latestSstEntry, newer-wins merge sessions, deletes dropped only in a bottom merge, covered winners dropped and only the base marks claimed, large puts judged as puts and listed exactly`,
 );

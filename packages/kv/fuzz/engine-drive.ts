@@ -65,8 +65,10 @@ export const NEED = 1;
 export const DONE = 5;
 const TAG_PUT = 1;
 const TAG_DEL = 2;
+const TAG_LARGE = 3;
 
-type Entry = { del: boolean; key: Uint8Array; value: Uint8Array; seq: bigint };
+/** `large`: a put whose value is the u32 `at` of its reference. */
+type Entry = { del: boolean; large?: boolean; key: Uint8Array; value: Uint8Array; seq: bigint };
 
 function key(r: Source): Uint8Array {
   const shape = r.int(4);
@@ -77,12 +79,16 @@ function key(r: Source): Uint8Array {
 }
 
 export function randomEntries(r: Source, n: number, seq0: number): Entry[] {
-  return Array.from({ length: n }, (_, i) => ({
-    del: r.int(5) === 1,
-    key: key(r),
-    value: r.bytes(r.int(40) === 1 ? 5000 + r.int(70_000) : r.int(200), r.int(2) ? 6 : 256),
-    seq: r.int(50) === 1 ? 2n ** 40n + BigInt(r.int(1000)) : BigInt(seq0 + i),
-  }));
+  return Array.from({ length: n }, (_, i) => {
+    const large = r.int(8) === 1;
+    return {
+      del: !large && r.int(5) === 1,
+      large,
+      key: key(r),
+      value: large ? r.bytes(4, 3) : r.bytes(r.int(40) === 1 ? 5000 + r.int(70_000) : r.int(200), r.int(2) ? 6 : 256),
+      seq: r.int(50) === 1 ? 2n ** 40n + BigInt(r.int(1000)) : BigInt(seq0 + i),
+    };
+  });
 }
 
 /** Entry records (packages/kv/engine/abi.md, "Wire formats"). */
@@ -90,7 +96,7 @@ export function pack(es: readonly Entry[]): Uint8Array {
   const parts: Uint8Array[] = [];
   for (const e of es) {
     const head = new DataView(new ArrayBuffer(13));
-    head.setUint8(0, e.del ? TAG_DEL : TAG_PUT);
+    head.setUint8(0, e.del ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT);
     head.setBigUint64(1, e.seq, true);
     head.setUint32(9, e.key.byteLength, true);
     parts.push(new Uint8Array(head.buffer), e.key);
@@ -163,7 +169,7 @@ export function entryFields(b: Uint8Array): LengthField[] {
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const fields: LengthField[] = [];
   for (let o = 0; o + 13 <= b.byteLength; ) {
-    const put = b[o] === TAG_PUT;
+    const put = b[o] === TAG_PUT || b[o] === TAG_LARGE;
     fields.push({ at: o + 9, width: 4, varint: false });
     o += 13 + view.getUint32(o + 9, true);
     if (!put || o + 4 > b.byteLength) continue;
@@ -196,7 +202,7 @@ export function blockFields(b: Uint8Array): LengthField[] {
   };
   if (!skipLength()) return fields;
   for (let i = 0; i < count && o + 9 < b.byteLength; i++) {
-    const put = b[o] === TAG_PUT;
+    const put = b[o] === TAG_PUT || b[o] === TAG_LARGE;
     o += 9;
     if (!skipLength() || (put && !skipLength())) break;
   }
@@ -258,10 +264,10 @@ export function encoded(encoder: EngineExports, es: readonly Entry[]): Run {
   const input = pack(es);
   const out = call(encoder, input, (ptr) => encoder.encode_sst(ptr, input.byteLength));
   const record = Buffer.from(out.slice(out.indexOf(":") + 1), "hex");
-  const keys = 16 + record.readUInt32LE(4);
+  const keys = 20 + record.readUInt32LE(4);
   return {
-    bytes: new Uint8Array(record.subarray(16, keys)),
-    index: new Uint8Array(record.subarray(keys + record.readUInt32LE(8) + record.readUInt32LE(12))),
+    bytes: new Uint8Array(record.subarray(20, keys)),
+    index: new Uint8Array(record.subarray(keys + record.readUInt32LE(8) + record.readUInt32LE(12) + 12 * record.readUInt32LE(16))),
   };
 }
 
@@ -286,7 +292,7 @@ export function encodeCase(r: Source): EncodeCase {
   const input = pack(randomEntries(r, r.pick([0, 1, 2, 5, 30, 200, 2000]), 1 + r.int(100)));
   const kind = r.int(4);
   if (kind === 1) return { input: corrupt(r, input) };
-  if (kind === 2 && input.byteLength) input[0] = r.pick([0, 3, 255]);
+  if (kind === 2 && input.byteLength) input[0] = r.pick([0, 3, 4, 255]);
   if (kind === 3) return { input: inflate(r, input, entryFields(input)) };
   return { input };
 }

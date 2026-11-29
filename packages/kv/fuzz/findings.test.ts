@@ -6,7 +6,7 @@ import { PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { readFooter, SST_FOOTER_BYTES, type RunEnd } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, sstRunEnd } from "../tests/oracle/sst-ref.js";
-import { bytesFile, loadsDone, mergeRuns, NO_BLOCKS, runGet } from "../tests/runs.js";
+import { bytesFile, loadsDone, mergeRuns, NO_BLOCKS, NO_REFS, runGet } from "../tests/runs.js";
 import { blocksOf, bounded, fixIndexCrc, fixManifestCrc, fixSstCrc, RuleBroken } from "./targets.js";
 import { loadWasm, type FlatEngine } from "./wasm.js";
 import { NO_MARKS } from "../src/store/marks.js";
@@ -113,7 +113,7 @@ describe("decoder bugs the fuzzers found", () => {
       generation: 1,
       through: 0,
       marks: NO_MARKS,
-      runs: [{ path: "l1/a.sst", bytes: 100, range: { smallest: utf("a"), largest: utf("b") }, marksThrough: 0, index: NO_BLOCKS }],
+      runs: [{ path: "l1/a.sst", bytes: 100, range: { smallest: utf("a"), largest: utf("b") }, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS }],
     });
     // Run count and the first path length, inflated (found by "manifests ... reject every change").
     // The run count follows the 32-byte header and the 4-byte empty marks block.

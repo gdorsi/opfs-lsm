@@ -220,8 +220,9 @@ const manifestArb: fc.Arbitrary<GenerationMeta> = fc.integer({ min: 0, max: 2 **
             file: indexArb,
             range: fc.record({ smallest: fc.uint8Array({ maxLength: 12 }), largest: fc.uint8Array({ maxLength: 12 }) }),
             marksThrough: fc.integer({ min: 0, max: through }),
+            refs: fc.uint8Array({ maxLength: 4 * 12 }).map((bytes) => bytes.subarray(0, bytes.byteLength - (bytes.byteLength % 12))),
           },
-          { requiredKeys: ["path", "file", "marksThrough"] },
+          { requiredKeys: ["path", "file", "marksThrough", "refs"] },
         )
         .map(({ file, ...run }) => ({ ...run, level: Number(run.path[1]), ...file })),
       { maxLength: 6 },

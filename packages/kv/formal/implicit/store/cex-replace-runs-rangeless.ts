@@ -31,6 +31,7 @@ const run = (path: string, range?: [number, number]): RunMeta => ({
   bytes: 1,
   ...(range ? { range: { smallest: Uint8Array.of(range[0]), largest: Uint8Array.of(range[1]) } } : {}),
   index: new Uint8Array(0),
+  refs: new Uint8Array(0),
   marksThrough: asSeq(1),
 });
 

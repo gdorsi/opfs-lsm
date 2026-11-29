@@ -4,10 +4,10 @@ import type { AsyncFs } from "../src/opfs/async-fs.js";
 import type { Entry } from "../src/index.js";
 import { entryOf, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type Maybe } from "../src/store/cursor.js";
 import { openMerge, type MergeCore, type MergeInput, type MergeSpec } from "../src/store/engine.js";
-import { NO_MARKS } from "../src/store/marks.js";
+import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import type { ScanStep } from "../src/store/read.js";
 import { PageCache } from "../src/store/page-cache.js";
-import type { EncodedRun, RecordWalker, SstEntry } from "../src/store/sst.js";
+import { TAG_LARGE, type EncodedRun, type RecordWalker, type SstEntry } from "../src/store/sst.js";
 import { indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader, type RunFile } from "../src/store/sst-reader.js";
 
@@ -23,6 +23,8 @@ export function cacheUsage(cache: PageCache) {
 
 /** The index of a manifest entry whose file no test reads: no blocks. */
 export const NO_BLOCKS = indexBlob({ sepBytes: new Uint8Array(0), sepEnd: new Uint32Array(0), blockStart: new Uint32Array(1) });
+/** The references of a run that holds no large put. */
+export const NO_REFS = new Uint8Array(0);
 
 /** A run held in memory as a merge takes it: its size, and the index its manifest entry would record. */
 export function mergeInput(run: Uint8Array): MergeInput {
@@ -42,7 +44,9 @@ export function readerOfBytes(buf: Uint8Array, cache = new PageCache()): SstRead
 /** What a run's `get` found, as an entry that owns its value. A Miss passes through. */
 export function ownedEntry(at: Maybe<RecordWalker | undefined>, key: Uint8Array): Maybe<SstEntry | undefined> {
   if (at === undefined || at instanceof Miss) return at;
-  return at.isPut() ? { kind: "put", key, value: at.valueInPlace().slice(), seq: at.seq() } : { kind: "del", key, seq: at.seq() };
+  if (!at.isPut()) return { kind: "del", key, seq: at.seq() };
+  const put = { kind: "put" as const, key, value: at.valueInPlace().slice(), seq: at.seq() };
+  return at.tag === TAG_LARGE ? { ...put, large: true } : put;
 }
 
 /** `reader.get(key)` once its bytes are loaded, as `ownedEntry` gives it. */
@@ -101,6 +105,7 @@ export async function mergeRuns(
   options: {
     readonly dropTombstones?: boolean;
     readonly targetBytes?: number;
+    readonly marks?: Marks;
     readonly open?: (spec: MergeSpec) => MergeCore | Promise<MergeCore>;
     readonly input?: (run: Uint8Array) => MergeInput;
   } = {},
@@ -112,7 +117,7 @@ export async function mergeRuns(
   const core = await (options.open ?? openMerge)({
     sources: sources.map((runs) => runs.map(options.input ?? mergeInput)),
     dropTombstones: options.dropTombstones ?? false,
-    marks: NO_MARKS,
+    marks: options.marks ?? NO_MARKS,
     targetBytes: options.targetBytes ?? Number.MAX_SAFE_INTEGER,
     chunkBytes: 64 * 1024,
     tailBytes: 128 * 1024,

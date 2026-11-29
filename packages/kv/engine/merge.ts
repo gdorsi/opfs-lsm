@@ -38,6 +38,7 @@ import {
   NO_VALUE,
   OUT_OF_ORDER,
   RunEnd,
+  TAG_DEL,
   TRUNCATED,
   Writer,
 } from "./sst";
@@ -80,7 +81,8 @@ class Slot {
   key: Bytes = new Bytes();
   value: Bytes = new Bytes();
   seq: u64 = 0;
-  put: bool = false;
+  /** The record's tag. `value` holds its value unless it is `TAG_DEL`. */
+  tag: u8 = 0;
 
   /** Copy the record `walk` just read from the block at `block`. */
   fill(walk: BlockWalk, block: usize): i32 {
@@ -90,8 +92,8 @@ class Slot {
     key.append(block + walk.prefixAt, walk.prefixLen);
     key.append(block + walk.suffixAt, walk.suffixLen);
     this.seq = walk.seq;
-    this.put = walk.valueLen != NO_VALUE;
-    if (this.put) {
+    this.tag = walk.tag;
+    if (walk.valueLen != NO_VALUE) {
       const value = this.value;
       value.clear();
       if (!value.tryReserve(walk.valueLen)) return OUT_OF_MEMORY;
@@ -744,10 +746,11 @@ export class MergeSession {
       this.retire(w);
       return 0;
     }
-    if (winner.put || !this.dropTombstones) {
-      const valueLen = winner.put ? winner.value.len : NO_VALUE;
+    const put = winner.tag != TAG_DEL;
+    if (put || !this.dropTombstones) {
+      const valueLen = put ? winner.value.len : NO_VALUE;
       const size = this.filled + entrySize(keyLen, valueLen);
-      const status = this.writer.push(key, keyLen, winner.value.ptr, valueLen, winner.seq, this.out);
+      const status = this.writer.push(key, keyLen, winner.value.ptr, valueLen, winner.seq, winner.tag, this.out);
       if (status < 0) return status;
       if (size >= this.targetBytes) {
         this.writer.finish(this.out, this.ended);

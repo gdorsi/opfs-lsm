@@ -32,7 +32,7 @@ describe("sst", () => {
     const body = encodeSstRef([{ kind: "put", key: utf("a"), value: utf("1"), seq: 7 }]);
     const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
     expect(view.getUint32(0, true)).toBe(1); // first block's record count
-    expect(view.getUint32(body.byteLength - 8, true)).toBe(3); // version
+    expect(view.getUint32(body.byteLength - 8, true)).toBe(4); // version
     expect(view.getUint32(body.byteLength - 4, true)).toBe(0x4f4c5354); // magic
     // One block, the 8 bytes of a one-key Bloom filter, and the footer.
     expect(body.byteLength).toBe(sstBlockIndex(body).blockStart[1]! + 8 + SST_FOOTER_BYTES);
@@ -57,7 +57,7 @@ describe("sst", () => {
     expect((await drain(reader.cursor())).map((e) => e.seq)).toEqual(seqs);
   });
 
-  it("rejects a footer whose version is not 3, and a tab reads the run without its Bloom filter", async () => {
+  it("rejects a footer whose version is not 4, and a tab reads the run without its Bloom filter", async () => {
     const body = encodeSstRef([{ kind: "put", key: utf("a"), value: utf("1"), seq: 7 }]);
     const end = sstRunEnd(body);
     const view = new DataView(body.buffer, body.byteOffset, body.byteLength);

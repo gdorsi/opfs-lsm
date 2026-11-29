@@ -5,7 +5,7 @@ import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
 
 /** Magic ASCII "OLST" (opfs-lsm SST). Version and magic sit in the last 8 bytes. */
 const SST_MAGIC = 0x4f4c5354;
-const VERSION = 3;
+const VERSION = 4;
 export const SST_FOOTER_BYTES = 24;
 /**
  * The most Bloom hashes a footer may name. The encoder writes 7; a get
@@ -15,6 +15,8 @@ const MAX_BLOOM_HASHES = 32;
 
 export const TAG_PUT = 1;
 export const TAG_DEL = 2;
+/** A put whose value is stored apart (design.md, "Large values"): the record's value is the u32 `at` of its reference. */
+export const TAG_LARGE = 3;
 
 /**
  * A block stores the offset of every `OFFSET_STRIDE`th record after
@@ -37,8 +39,10 @@ export type SstEntry =
   | {
       readonly kind: "put";
       readonly key: Uint8Array;
+      /** For a large put, the u32 `at` of its reference. */
       readonly value: Uint8Array;
       readonly seq: Seq;
+      readonly large?: true;
     }
   | { readonly kind: "del"; readonly key: Uint8Array; readonly seq: Seq };
 
@@ -78,6 +82,8 @@ export type RunEnd = {
    * needs it.
    */
   readonly index: Uint8Array;
+  /** The large values the run refers to, in key order: a u64 seq and a u32 `at` each. */
+  readonly refs: Uint8Array;
 };
 
 /**
@@ -191,7 +197,7 @@ export class RecordWalker {
     this.keyAt = o;
     this.keyLen = n;
     o += n;
-    if (tag === TAG_PUT) {
+    if (tag === TAG_PUT || tag === TAG_LARGE) {
       n = buf[o]!;
       if (n < 0x80) o++;
       else if (buf[o + 1]! < 0x80) {
@@ -207,9 +213,9 @@ export class RecordWalker {
       o += n;
     } else if (tag === TAG_DEL) {
       this.valLen = 0;
-    } else {
-      throw new CorruptDatabaseError(`bad sst tag ${tag}`);
     }
+    // A large put's value is its u32 `at`, which `large` reads.
+    if (tag > TAG_LARGE || !tag || (tag === TAG_LARGE && n !== 4)) throw new CorruptDatabaseError(`bad sst tag ${tag}`);
     if (o > this.end) throw new CorruptDatabaseError("sst record OOB");
     this.tag = tag;
     this.o = o;
@@ -224,9 +230,9 @@ export class RecordWalker {
     return (this.prefix ??= this.prefixLen === 0 ? NO_PREFIX : this.buf.subarray(this.prefixAt, this.prefixAt + this.prefixLen));
   }
 
-  /** Whether the record is a put. */
+  /** Whether the record is a put, large or not. */
   isPut(): boolean {
-    return this.tag === TAG_PUT;
+    return this.tag !== TAG_DEL;
   }
 
   /** The value where it is in the block. */
@@ -238,7 +244,7 @@ export class RecordWalker {
   inPlace(): BlockEntry {
     return new BlockEntry(
       this.buf,
-      this.tag === TAG_PUT ? "put" : "del",
+      this.tag === TAG_DEL ? "del" : "put",
       this.seqAt,
       this.valAt,
       this.valLen,

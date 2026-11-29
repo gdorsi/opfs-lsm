@@ -134,9 +134,10 @@ function output(base: EngineExports, head: EngineExports, merges: boolean): Line
     return `${name} ${same}/${cases} identical`;
   };
   // Base writes the runs the scan and merge cases start from, so both builds read the same bytes.
+  // After a change to the run format it cannot encode this checkout's entries, and head writes the blocks.
   const text = [
     family("encode", 300, () => encodeCase(r), driveEncode),
-    family("scan", 300, () => scanCase(r, base), driveScan),
+    family("scan", 300, () => scanCase(r, merges ? base : head), driveScan),
     ...(merges ? [family("merge", 100, () => mergeCase(r, base), driveMerge)] : []),
   ].join(" · ");
   return { axis: "output", text, fails };
