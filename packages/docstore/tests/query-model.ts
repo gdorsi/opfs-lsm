@@ -207,7 +207,7 @@ export function build(rows: Rows, spec: Spec): Query<Row> {
 
 const isScalar = (v: unknown): v is Scalar => v === null || ["boolean", "number", "string"].includes(typeof v);
 
-/** "A field reads by path", through own properties of objects and never into an array. "Missing reads as null." */
+/** A field or a dot path, through own properties of objects and never into an array. "`null` matches a field that is `null` or missing." */
 function at(doc: unknown, path: string): unknown {
   let v = doc;
   for (const key of path.split(".")) {
@@ -233,11 +233,11 @@ function holds(doc: Row, cond: Cond): boolean {
   const v = at(doc, cond.field);
   if ("eq" in cond || "in" in cond) {
     const values = "eq" in cond ? [cond.eq] : cond.in;
-    // "On an array field: holds the value."
+    // "On an array field, a value matches a document whose array holds it."
     return (Array.isArray(v) ? v : [v]).some((element) => values.some((x) => equal(element, x)));
   }
   if ("range" in cond) {
-    // "A range compares values of the bound's type only."
+    // "A range keeps the values of the type of its bounds, so `null`, a missing field and an array are in no range."
     const { gt, gte, lt, lte } = cond.range;
     const type = typeof (gt ?? gte ?? lt ?? lte);
     if (v === null || typeof v !== type) return false;
@@ -249,7 +249,7 @@ function holds(doc: Row, cond: Cond): boolean {
       (lte === undefined || compareScalar(s, lte) <= 0)
     );
   }
-  // "Every word of the pattern is inside some word of the field." No word matches everything, and only a string has words.
+  // "Every word of the pattern occurs inside a word of the field." "A pattern with no words keeps every document", and "a field that is not a string matches no word".
   const words = wordsOf(cond.match);
   if (words.length === 0) return true;
   if (typeof v !== "string") return false;
@@ -257,13 +257,13 @@ function holds(doc: Row, cond: Cond): boolean {
   return words.every((word) => have.some((w) => w.includes(word)));
 }
 
-/** "null < false < true < numbers < strings", and an array or an object after every string. */
+/** "`null`, then `false`, `true`, numbers, and strings by UTF-8 bytes", "and an array or an object after every string". */
 function compareAny(a: unknown, b: unknown): number {
   if (isScalar(a) && isScalar(b)) return compareScalar(a, b);
   return Number(!isScalar(a)) - Number(!isScalar(b));
 }
 
-/** "By each orderBy field, then by id. The id goes descending only when every orderBy field is." A field named twice, or after id, orders nothing. */
+/** By each `orderBy` field, then "in id order: descending, since every orderBy is "desc"". A field named twice, or after id, orders nothing. */
 function order(orderBy: Spec["orderBy"]): (a: Row, b: Row) => number {
   const keys: { field: string; desc: boolean }[] = [];
   for (const key of orderBy) {

@@ -115,7 +115,7 @@ const kv = await openDb({ name: "app" }).catch((err) => {
 ## What you'll learn, in order
 
 1. [TanStack DB](packages/tanstack-db): on-demand sync and transactions
-2. [docstore](packages/docstore): schemas, indexes, queries, and the change feed
+2. [docstore](packages/docstore): schemas, indexes, queries, live results, and the change feed
 3. [kv](packages/kv): bytes in key order, batches, snapshots, and the reserve for a full disk
 4. [Engine design](docs/design.md): the files on disk, the protocols, and the invariants
 

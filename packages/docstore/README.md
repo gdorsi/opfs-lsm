@@ -1,6 +1,6 @@
 # @opfs-lsm/docstore
 
-A typed document store on [`@opfs-lsm/kv`](../kv/README.md) that queries through the indexes you declare.
+A typed document store on [`@opfs-lsm/kv`](../kv/README.md). You say which documents you want, and it reads them through the indexes you declare.
 
 ```sh
 pnpm add @opfs-lsm/docstore @opfs-lsm/kv
@@ -33,8 +33,12 @@ await todos.put({
 	createdAt: 1,
 	tags: ["home"]
 });
-await todos.query({ index: "open", eq: [false] });
-// => { docs: [{ id: "t1", ... }] }
+
+const open = todos.where({ done: false }).orderBy("createdAt", "desc");
+await open.limit(50).docs();
+// => [{ id: "t1", ... }], read through the index "open"
+const stop = open.limit(50).watch((docs) => console.log(docs));
+// logs the list now, and again after each write that changes it
 ```
 
 ## Schemas
@@ -226,9 +230,9 @@ await todos.clear();      // one kv write, at any size
 
 `clear` deletes every document and index entry with one kv range delete, in the write that updates the catalog, so every reader and writer stops seeing them at once. Like any kv range delete, it makes every tab rebuild its memtable once.
 
-## Indexes
+## Queries
 
-`by` takes a field, a dot path such as `"meta.due"` up to four segments, or a list of 1 to 8 fields. The examples start from these todos.
+`where` says which documents you want. `orderBy`, `limit` and `offset` say in which order, and which part. docstore reads them through the declared index that suits the query, and through the documents in id order when none does. The examples start from these todos.
 
 ```ts
 await todos.putMany([
@@ -255,6 +259,249 @@ await todos.putMany([
 	},
 ]);
 ```
+
+```ts
+const open = todos.where({ done: false }).orderBy("createdAt", "desc");
+await open.docs();  // => [{ id: "a", ... }, { id: "c", ... }]
+await open.first(); // => { id: "a", ... }
+await open.count(); // => 2
+```
+
+A query reads nothing until `docs`, `first`, `count` or [`watch`](#live-queries). Each of them reads one kv snapshot. `where`, `orderBy`, `limit` and `offset` each return a new query, so a page and its total share a base.
+
+```ts
+const page = open.limit(1);
+await page.docs();           // => [{ id: "a", ... }]
+await page.offset(1).docs(); // => [{ id: "c", ... }]
+await open.docs();           // => [{ id: "a", ... }, { id: "c", ... }]
+```
+
+### Conditions
+
+`where` takes one condition per field: a value, a list of values, a range, or the words to find. A field can be a dot path of up to four segments, such as `"meta.due"`.
+
+```ts
+await todos.where({ createdAt: 2 }).docs();
+// => [{ id: "c", ... }]
+await todos.where({ createdAt: [1, 3] }).docs();
+// => [{ id: "a", ... }, { id: "b", ... }], one of the values
+await todos.where({ createdAt: { gte: 2 } }).docs();
+// => [{ id: "a", ... }, { id: "c", ... }]
+await todos.where({ createdAt: { gt: 1, lt: 3 } }).docs();
+// => [{ id: "c", ... }]
+await todos.where({ title: { match: "mom ca" } }).docs();
+// => [{ id: "c", ... }], the words a text index finds
+await todos.where({}).count();
+// => 3, every document
+// without orderBy, the documents come in id order
+```
+
+A document must fit every condition, of every `where` call.
+
+```ts
+await todos.where({ done: false, createdAt: { gte: 3 } }).docs();
+// => [{ id: "a", ... }]
+await todos.where({ done: false }).where({ title: { match: "mom" } }).docs();
+// => [{ id: "c", ... }]
+```
+
+On an array field, a value matches a document whose array holds it.
+
+```ts
+await todos.where({ tags: "home" }).docs();
+// => [{ id: "a", ... }, { id: "c", ... }]
+await todos.where({ tags: ["shop", "work"] }).docs();
+// => [{ id: "a", ... }], it holds one of them
+await todos.where({ tags: "home" }).where({ tags: "shop" }).docs();
+// => [{ id: "a", ... }], it holds both
+```
+
+`null` matches a field that is `null` or missing. A range keeps the values of the type of its bounds, so `null`, a missing field and an array are in no range.
+
+```ts
+await users.putMany([{ id: "u1", email: "ada@example.com" }, { id: "u2" }]);
+await users.where({ email: null }).docs();
+// => [{ id: "u2" }]
+await users.where({ email: { gte: "" } }).docs();
+// => [{ id: "u1", email: "ada@example.com" }], every string
+```
+
+`match` keeps a document when every word of the pattern occurs inside a word of the field, whatever the case. A word ends at every character that is not a letter, a combining mark or a digit.
+
+```ts
+await todos.where({ title: { match: "ow" } }).docs();
+// => [{ id: "b", ... }], "ow" is inside "window"
+await todos.where({ title: { match: "MOM ca" } }).docs();
+// => [{ id: "c", ... }], every word must match
+await todos.where({ title: { match: " - " } }).count();
+// => 3, a pattern with no words keeps every document
+// a field that is not a string matches no word
+```
+
+The types refuse a field the document lacks and a value of another type. A mistake they cannot see throws from the call that got it.
+
+```ts
+todos.where({ tite: "x" });           // type error, not a field of Todo
+todos.where({ createdAt: "2024" });   // type error, a number field
+todos.where({ tags: { gte: "a" } });  // type error, an array field
+// takes values
+todos.where({ createdAt: {} });
+// throws DocStoreError "query", no bound
+todos.where({ createdAt: { gt: 1, gte: 1 } });
+// throws DocStoreError "query"
+todos.where({ createdAt: Number.NaN });
+// throws DocStoreError "query"
+// a value is null, a boolean, a finite number, or a string with
+// no lone surrogate
+```
+
+### Order
+
+`orderBy` orders by a field. Chain it for more fields.
+
+```ts
+await todos.orderBy("createdAt").docs();
+// => [{ id: "b", ... }, { id: "c", ... }, { id: "a", ... }]
+await todos.orderBy("done").orderBy("createdAt", "desc").docs();
+// => [{ id: "a", ... }, { id: "c", ... }, { id: "b", ... }]
+await todos.orderBy("done", "desc").docs();
+// => [{ id: "b", ... }, { id: "c", ... }, { id: "a", ... }]
+// a and c tie, and come in id order: descending, since every
+// orderBy is "desc"
+```
+
+Values order as they do in an index: `null`, then `false`, `true`, numbers, and strings by UTF-8 bytes. A missing field orders as `null`, and an array or an object after every string.
+
+### Limit and offset
+
+```ts
+const newest = todos.orderBy("createdAt", "desc");
+await newest.limit(2).docs();
+// => [{ id: "a", ... }, { id: "c", ... }]
+await newest.offset(2).limit(2).docs();
+// => [{ id: "b", ... }]
+await newest.offset(1).first();
+// => { id: "c", ... }
+await newest.limit(2).count();
+// => 3, count ignores orderBy, limit and offset
+newest.limit(-1);
+// throws DocStoreError "query"
+```
+
+### The index a query reads
+
+`explain` shows how a query reads, and reads nothing.
+
+```ts
+todos.where({ done: false }).orderBy("createdAt").explain();
+// => { kind: "index", index: "open", ranges: 1, ordered: true,
+//      exact: true }
+```
+
+| Field | What it says |
+|---|---|
+| `kind` | `"index"`: ranges of `index`. `"scan"`: the documents in id order. `"ids"`: the `where` names the ids, and those documents are read by id. `"none"`: no document can fit, so nothing is read. |
+| `ranges` | How many ranges of the index it reads, one after the other. |
+| `ordered` | The index yields the order, so a `limit` stops the read early. When false, every match is read, then sorted. |
+| `exact` | The index holds only matches. When false, docstore reads more documents and keeps those that fit. A `count` on an exact query counts index entries and reads no document. |
+
+```ts
+todos.where({ tags: "home" }).explain();
+// => { kind: "index", index: "byTag", ranges: 1, ordered: true,
+//      exact: true }
+todos.where({ title: { match: "milk" } }).orderBy("createdAt").explain();
+// => { kind: "index", index: "search", ranges: 1, ordered: true,
+//      exact: true }
+todos.where({ done: false, title: "Buy milk" }).explain();
+// => { kind: "index", index: "open", ranges: 1, ordered: false,
+//      exact: false }
+// it reads the todos that are not done, keeps the one with this
+// title, and sorts by id
+todos.orderBy("title").explain();
+// => { kind: "scan", ranges: 1, ordered: false, exact: true }
+// no index is ordered by title
+todos.where({ id: ["a", "b"] }).explain();
+// => { kind: "ids", ids: ["a", "b"] }
+todos.where({ createdAt: [] }).explain();
+// => { kind: "none" }
+```
+
+An index serves a query whole when its `by` starts with the fields that the `where` gives a value or a list, and goes on with the field it bounds or the fields it orders by.
+
+```ts
+// issues: .index("byStatus", ["projectId", "status", "updatedAt"])
+issues
+	.where({ projectId, status: ["todo", "started"] })
+	.orderBy("updatedAt", "desc")
+	.limit(50)
+	.explain();
+// => { kind: "index", index: "byStatus", ranges: 1, ordered: true,
+//      exact: true }
+// In SQL: WHERE projectId = ? AND status IN ('todo', 'started')
+// ORDER BY updatedAt DESC LIMIT 50
+```
+
+**Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query on an index whose backfill failed throws `"index-failed"`.
+
+## Live queries
+
+`watch` keeps a result up to date. It calls `next` with the documents after a first read, then again each time they change. `watchCount` does the same for `count`.
+
+```ts
+const open = todos.where({ done: false }).orderBy("createdAt", "desc");
+const stop = open.limit(50).watch(
+	(docs) => console.log(docs.map((t) => t.id)),
+	(err) => console.error(err),
+);
+const stopCount = open.watchCount((n) => console.log(n));
+// each logs its first result: ["a", "c"], and 2
+await todos.put({ ...todo, id: "d", done: false, createdAt: 4 });
+// logs ["d", "a", "c"], and 3
+await todos.modify("b", (t) => ({ ...t, title: "Fix door" }));
+// logs nothing: b is done, so neither result changed
+stop();
+stopCount();
+```
+
+A watch follows the writes of this handle, of other handles and of other tabs. A document that did not change is the same object as in the result before, so a keyed list redraws only the rows that changed.
+
+```ts
+let last: Todo[] = [];
+todos.orderBy("createdAt").watch((docs) => {
+	console.log(docs[0] === last[0]);
+	last = docs;
+});
+// logs false, for the first result
+await todos.modify("a", (t) => ({ ...t, title: "Buy oat milk" }));
+// logs true: b comes first, and did not change
+```
+
+`error` gets what ended the watch, and nothing is called after it.
+
+```ts
+import { ClosedError } from "@opfs-lsm/kv";
+
+const total = todos.where({}).watchCount(
+	(n) => console.log(n),
+	(err) => console.log(err instanceof ClosedError),
+);
+await kv.close(); // logs true
+// a read that fails ends the watch with its error
+// with no error callback, any failure but a close is logged
+```
+
+| Promise | Detail |
+|---|---|
+| `next` is never called from inside `watch` or `watchCount` | The first call follows the first read. |
+| `next` is not called for the same result twice | A write that leaves the result as it was calls nothing. |
+| `stop()` stops every call | A read in flight included. |
+| A callback that throws keeps its watch | The error is logged. |
+
+**Note.** A watcher reads again only for a write that may change its result: one whose document fits the `where` now, or may have fit it before. It reads once for a burst of writes, and once more for the writes that land during that read. A count on a query that a sorted index answers alone, with no `include`, follows each write with no read. `watch` is built on [`changes`](#changes), and the watchers of one collection handle share one listener. A [`clear`](#deletes) makes every watcher read again.
+
+## Indexes
+
+An index declares what a query can read fast. `by` takes a field, a dot path such as `"meta.due"` up to four segments, or a list of 1 to 8 fields. The examples read each index by name, as [Index reads](#index-reads) explains, to show its entries. They start from the todos of [Queries](#queries).
 
 ### Sorted
 
@@ -343,11 +590,18 @@ await users.put({ id: "u5", email: "\uD800" });
 // sorted and multi indexes can be unique, text indexes cannot
 ```
 
-## Queries
+## Index reads
 
-A query names an index and a range in it. Without `index`, it reads the documents in id order.
+`query`, `queryIds`, `queryEntries` and `count` read one index by name, and `where` is built on them. Use them for what a `where` query does not give: a cursor to the next page, a prefix, or the entries of an index without their documents.
 
-`index` can be a union, such as a sort the user picks. The query then type-checks if it suits every index in the union.
+```ts
+await todos.query({ index: "open", eq: [false] });
+// => { docs: [{ id: "c", ... }, { id: "a", ... }] }, in index order
+await todos.queryIds({});
+// => { ids: ["a", "b", "c"] }, without index, in id order
+```
+
+`index` can be a union, such as a sort the user picks. The read then type-checks if it suits every index in the union.
 
 ```ts
 declare const sort: "open" | "search";
@@ -387,7 +641,7 @@ await users.queryIds({
 // throws DocStoreError "query"
 ```
 
-### Pages
+### Cursors
 
 `next` is exclusive, and each page reads one kv snapshot. An `after` made before a `clear` stays valid and resumes after its position, so documents written since that sort at or before it are skipped. One made before the index was redefined throws `"cursor"`.
 
@@ -464,22 +718,9 @@ await todos.queryEntries({
 // each entry has its own values
 ```
 
-With more fields, the list sits in the slot of the field it is about. SQL writes the same query with `IN`.
+With more fields, the list sits in the slot of the field it is about: `eq: [projectId, ["todo", "started"]]` on the `byStatus` index of [The index a query reads](#the-index-a-query-reads).
 
-```ts
-// issues: .index("byStatus", ["projectId", "status", "updatedAt"])
-await issues.query({
-	index: "byStatus",
-	eq: [projectId, ["todo", "started"]],
-	// projectId is this one, status is todo or started
-	reverse: true, // newest updatedAt first
-	limit: 50
-});
-// In SQL: WHERE projectId = ? AND status IN ('todo', 'started')
-// ORDER BY updatedAt DESC LIMIT 50
-```
-
-`limit`, `offset`, `after` and `reverse` work as in any query, and the order the values are listed in does not matter. A cursor must belong to a result of the same query, so it throws `"cursor"` when its own value is not listed.
+`limit`, `offset`, `after` and `reverse` work as in any index read, and the order the values are listed in does not matter. A cursor must belong to a result of the same query, so it throws `"cursor"` when its own value is not listed.
 
 ```ts
 const first = await todos.queryIds({
@@ -525,7 +766,7 @@ await todos.count({ index: "byTag", eq: [["home", "shop"]] });
 // => 2
 ```
 
-**Note.** That `count` walks the entries to count each document once, where a count of one value reads none. `offset` also walks the entries it passes on any query with a list.
+**Note.** That `count` walks the entries to count each document once, where a count of one value reads none. `offset` also walks the entries it passes on any read with a list.
 
 Several slots can hold lists. Each combination of one value per slot is a run, and the runs merge as before.
 
@@ -585,7 +826,7 @@ for (const { values: [tag] } of entries)
 
 To show one page of several ranges in one order, put a list in `eq`: see [Several values of a field](#several-values-of-a-field).
 
-### Order
+### Value order
 
 ```ts
 // null < false < true < numbers < strings, and -0 equals 0
@@ -616,7 +857,8 @@ const { page, total } = await todos.view(async (snap) => ({
 // changes events with a seq at or below snap.seq are in the
 // snapshot, later ones are not
 // todos.query, todos.queryIds, todos.queryEntries, and
-// todos.count each run a view with one read
+// todos.count each run a view with one read, and so do the
+// docs, first and count of a where query
 ```
 
 A snapshot reads only. It does not see a write, a `clear`, or a schema change made after it began.
@@ -630,7 +872,7 @@ await todos.view(async (snap) => {
 
 ## Changes
 
-`changes` reports every change to the collection's documents in kv seq order, from this handle, other handles, and other tabs.
+`changes` reports every change to the collection's documents in kv seq order, from this handle, other handles, and other tabs. To keep the result of a query up to date, use [`watch`](#live-queries), which is built on it.
 
 ```ts
 const stop = todos.changes((event) => {
@@ -657,7 +899,7 @@ await todos.delete("t1");
 
 **Note.** A gap means kv skipped records a flush folded, the collection was cleared or dropped, or a kv range delete covered its documents. A write of index entries alone, such as a backfill, and a catalog write that keeps the collection's id send no event, and a listener that throws is logged and skipped.
 
-`before(index)` gives the entries a document had in an index before the change, as `queryEntries` returns them: none when it did not exist or was not in the index. With the entries before and the document after, a list or a count kept from an index follows each change without a read and without a copy of every document.
+`before(index)` gives the entries a document had in an index before the change, as `queryEntries` returns them: none when it did not exist or was not in the index. With the entries before and the document after, a count kept from an index follows each change without a read, as `watchCount` does.
 
 ```ts
 await todos.modify("t1", (t) => ({ ...t, done: true }));
@@ -665,20 +907,9 @@ await todos.modify("t1", (t) => ({ ...t, done: true }));
 // changes[0].doc => { id: "t1", ..., done: true }
 ```
 
-```ts
-// open: counted in a snapshot, then kept by each append above its
-// seq, as following the feed shows below
-for (const c of event.changes) {
-	// [done, createdAt] before the change, or none
-	const [was] = c.before("open");
-	if (was?.values[0] === false) open--;
-	if (c.doc?.done === false) open++;
-}
-```
+**Note.** `before` reads nothing, and a write stores nothing for it. It takes the index entries the write removed and added, which kv's record already holds, and the document after the change for an index the write left alone. It takes a sorted or multi index that is not unique and includes no field. A write replaces the value of a text entry or of an entry with included fields in place, and the key of a unique entry does not name its document, so their ops cannot say what the document was: `before` throws `"query"` for them. `open` holds every todo, so an empty `before("open")` means the write created it. Follow the feed from a snapshot, as below, so that no change is counted twice.
 
-**Note.** `before` reads nothing, and a write stores nothing for it. It takes the index entries the write removed and added, which kv's record already holds, and the document after the change for an index the write left alone. It takes a sorted or multi index that is not unique and includes no field. A write replaces the value of a text entry or of an entry with included fields in place, and the key of a unique entry does not name its document, so their ops cannot say what the document was: `before` throws `"query"` for them. A sorted index holds every document, so an empty `before("open")` means the write created it. Follow the feed from a snapshot, as below, so that no change is counted twice.
-
-To follow the collection with no hole and no repeat, subscribe first, read a snapshot, then apply only events above `snap.seq`. Hold the events that arrive while a snapshot loads, and read again on a gap.
+To follow the whole collection yourself with no hole and no repeat, subscribe first, read a snapshot, then apply only events above `snap.seq`. Hold the events that arrive while a snapshot loads, and read again on a gap.
 
 ```ts
 const rows = new Map<string, Todo>();
@@ -825,13 +1056,13 @@ try {
 |---|---|---|
 | `"schema"` | The stored catalog and this schema disagree, the catalog has another format (open a new database name after an upgrade that changes it), the catalog lacks the collection, or a queried index is still building. Or the schema is malformed: a `version` that is not an integer of at least 1, a collection or index name that is not a letter or `_` followed by letters, digits or `_` or is one `Object.prototype` holds, such as `toString`, a `by` or `include` that breaks its limits, or a name both declared and dropped. | Open with the newer schema, or bump `version`. Query a building index again later. Fix or rename what the message names. |
 | `"unique"` | Two documents would share a unique value. | Change or delete one of `ids`. |
-| `"index-failed"` | A query reads an index whose backfill failed. | Fix the documents in `ids`, then bump `version`. |
-| `"query"` | A query is malformed. | Fix the query. |
+| `"index-failed"` | A query or an index read uses an index whose backfill failed. | Fix the documents in `ids`, then bump `version`. |
+| `"query"` | A `where`, `orderBy`, `limit`, `offset` or index read is malformed. | Fix the query. |
 | `"cursor"` | `after` is not a cursor, belongs to another range, or predates a redefinition of its index. | Query again without `after`. |
 | `"document"` | A value that is not a JSON object, a bad or repeated id, a changed id, a `modifyMany` result of the wrong length, or a value an index cannot hold. | Fix the document. Nothing was stored. |
 | `"invalid"` | A validator rejected a document: `issues` lists why, and `ids` names it if it has a string id. Or a validator returned a Promise. | Fix the document, or use a synchronous validator. Nothing was stored. |
 | `ConstraintError` | A write passes kv's batch limit, or a query value makes a key over kv's 8 KiB limit. | Split the write, or shorten the query value. |
-| `ClosedError` | The kv handle closed, also from `changes`. | Open kv again. |
+| `ClosedError` | The kv handle closed. A `watch` gets it in `error`, and `changes` as its last event. | Open kv again. |
 
 ## Limits
 
@@ -872,10 +1103,13 @@ The package exports these types. A `T` is a document type, `Ix` a collection's d
 | `Schema` | What `defineSchema` returns and `openDocStore` takes: `version`, `collections` and `drop`. |
 | `CollectionDecl<T, Ix, In>` | What `collection` and each `index`, `unique` and `text` call return. |
 | `DocStore<S>` | What `openDocStore` returns: `collection(name)` and `whenIdle()`. |
-| `Collection<T, Ix, In>` | A collection handle: `name`, `indexes`, and the reads, writes, `view` and `changes` of this page. |
+| `Collection<T, Ix, In>` | A collection handle: `name`, `indexes`, and the queries, reads, writes, `view` and `changes` of this page. |
 | `CollectionSnapshot<T, Ix>` | The `snap` that `view` hands its body. |
 | `IndexesOf<S, C>` | The declared indexes of collection `C` of schema `S`. |
 | `IndexInfo` | What `indexes.get(name)` returns: `kind` (`"sorted"`, `"multi"` or `"text"`), `by`, `unique`, and `text` or `include` when the index has them. |
+| `Query<T>` | What `where` and `orderBy` return: a query, with `docs`, `first`, `count`, `watch`, `watchCount` and `explain`. |
+| `Where<T>`, `Cond<V>`, `Field<T>` | What `where` takes, the condition on one field of value type `V`, and a field or dot path that `where` and `orderBy` accept. |
+| `Plan` | What `explain` returns. |
 | `IndexQuery<T, Ix>` | Everything `query`, `queryIds`, `queryEntries` and `count` accept. |
 | `Page<T>`, `IdPage`, `EntryPage` | What `query`, `queryIds` and `queryEntries` return: `docs`, `ids` or `entries`, and `next` when more follow. |
 | `IndexEntry` | One entry: `id`, `values`, and `fields` for an index with `include`. |

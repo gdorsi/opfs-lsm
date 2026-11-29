@@ -24,7 +24,7 @@ To change a value based on what is stored, read and write it in one call: `db.up
 
 ## Follow changes instead of reading again
 
-`changes` reports every write from every tab, in order. Update your UI from its events, and read again on a `gap` event. The docstore [Changes](../packages/docstore/README.md#changes) section shows how to load a snapshot and follow it without missing a write.
+In docstore, [`watch`](../packages/docstore/README.md#live-queries) keeps the result of a query up to date from the writes of every tab. For anything else, `changes` reports every write from every tab, in order: update your UI from its events, and read again on a `gap` event. The docstore [Changes](../packages/docstore/README.md#changes) section shows how to load a snapshot and follow it without missing a write.
 
 A tab sees the write of another tab a moment after its ack. To wait for every write acked so far, call `db.sync()`.
 
@@ -36,7 +36,7 @@ When a screen shows values that must agree, such as a page of rows and their tot
 
 ## Query through an index
 
-docstore reads through the indexes you declare in its schema. Declare one for each query a screen runs.
+docstore reads through the indexes you declare in its schema. Declare one for each query a screen runs: [`explain`](../packages/docstore/README.md#the-index-a-query-reads) shows the index a query reads, and whether it has to filter or sort.
 
 With TanStack DB, open a large collection with `syncMode: "on-demand"`. The default, `"eager"`, loads every row when the collection opens. On demand, a live query loads only its own rows, through the docstore index whose leading fields the query pins with `eq` or `inArray`. With no index that fits, the load reads every document.
 
