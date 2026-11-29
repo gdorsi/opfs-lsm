@@ -249,15 +249,16 @@ function valueAt(key: Uint8Array, at: number, end: number): TupleValue {
 
 /**
  * Decodes `count` fields starting at byte `from`, or every field up to the
- * end of `key` when `count` is not given. `end` is where the last field
- * stops, so a tail is `key.subarray(end)`. A tail can start with any byte
- * but FF, a tag included, so a key with a tail needs its `count`. Throws
- * `CorruptDatabaseError` for bytes `encodeTuple` does not write.
+ * end of `key` when `count` is not given, and pushes them onto `values`.
+ * `end` is where the last field stops, so a tail is `key.subarray(end)`. A
+ * tail can start with any byte but FF, a tag included, so a key with a tail
+ * needs its `count`. Throws `CorruptDatabaseError` for bytes `encodeTuple`
+ * does not write.
  */
-export function decodeTuple(key: Uint8Array, count?: number, from = 0): { values: TupleValue[]; end: number } {
-  const values: TupleValue[] = [];
+export function decodeTuple(key: Uint8Array, count?: number, from = 0, values: TupleValue[] = []): { values: TupleValue[]; end: number } {
+  const stop = count === undefined ? 0 : values.length + count;
   let at = from;
-  while (count === undefined ? at < key.length : values.length < count) {
+  while (count === undefined ? at < key.length : values.length < stop) {
     const end = fieldEnd(key, at);
     values.push(valueAt(key, at, end));
     at = end;
