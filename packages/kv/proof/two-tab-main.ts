@@ -16,7 +16,7 @@
  *   ?hosts=dedicated   each tab hosts its handles in dedicated Workers that write (host-modes.ts)
  *   &staged=1          those hosts stage their files, as where OPFS has no createWritable
  */
-import { DEDICATED, STAGED, hostLabel } from "./host-modes.ts";
+import { STAGED, hostLabel } from "./host-modes.ts";
 
 const params = new URLSearchParams(location.search);
 const ROLE = params.get("role");
@@ -777,8 +777,8 @@ async function twoDatabases(
 /**
  * Every other step opens through the harness, which starts the worker that
  * keeps a meter. This one opens through `openDb`, so the run also loads the
- * worker an app gets: a SharedWorker that flushes, or, with no SharedWorker
- * in the page, a dedicated Worker whose host writes no file.
+ * worker an app gets: a SharedWorker, or, with no SharedWorker in the page,
+ * a dedicated Worker. Both flush.
  */
 async function shippedWorker(): Promise<void> {
   const mod = await import("../dist/index.js");
@@ -790,12 +790,8 @@ async function shippedWorker(): Promise<void> {
     await db.put(enc.encode("k"), enc.encode("v"));
     const { generation } = await testing.ingest(db);
     const files = await opfsFiles(name);
-    if (DEDICATED) {
-      must(generation === 0 && files.length === 0, `the shipped dedicated Worker wrote: generation ${generation}, files ${files}`);
-    } else {
-      must(generation > 0, `the shipped worker flushed nothing: generation ${generation}`);
-      must(files.length > 0, `opfs-lsm/${name}/ holds no files`);
-    }
+    must(generation > 0, `the shipped worker flushed nothing: generation ${generation}`);
+    must(files.length > 0, `opfs-lsm/${name}/ holds no files`);
     must(text(await db.get(enc.encode("k"))) === "v", "the shipped worker lost a write");
     const stats = await testing.readStats(db).then(
       () => "answered",

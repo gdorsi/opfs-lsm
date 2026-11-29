@@ -149,9 +149,9 @@ describe("the worker entry", () => {
     expect(runs().length).toBeGreaterThan(0);
   });
 
-  it("serves its global scope in a dedicated Worker, and writes no run file there", async () => {
+  it("serves its global scope in a dedicated Worker, and writes run files there", async () => {
     const db = await writeAndFlush(startDedicated());
-    expect(runs()).toEqual([]);
+    expect(runs().length).toBeGreaterThan(0);
     expect(dec.decode(await db.get(enc.encode("k")))).toBe("v");
     await db.dangerousDestroy();
     expect(await db.get(enc.encode("k"))).toBeUndefined();

@@ -40,8 +40,8 @@
  * leaves the target file as it was.
  *
  * With `--hosts dedicated` the pages have no SharedWorker, so each handle
- * starts a dedicated Worker, and the testing worker's host writes run files
- * there (proof/host-modes.ts): several hosts flush and compact one database.
+ * starts a dedicated Worker, whose host writes run files (proof/host-modes.ts):
+ * several hosts flush and compact one database.
  * `close-worker` then terminates one tab's hosts, and the `worker-locks`
  * probe terminates a dedicated Worker that holds the locks. `--staged` also
  * has those hosts stage their files, as where OPFS has no `createWritable()`.
