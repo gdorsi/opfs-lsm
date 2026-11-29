@@ -8,8 +8,9 @@ import { PriorityPicker, StatusPicker } from "./pickers.tsx";
 export function CreateModal(props: { filter: IssueFilter; onClose(): void }) {
   const [title, setTitle] = createSignal("");
   const [description, setDescription] = createSignal("");
-  const [status, setStatus] = createSignal<StatusCode>(props.filter.status[0] ?? 0);
-  const [priority, setPriority] = createSignal<PriorityCode>(props.filter.priority[0] ?? 4);
+  // A new issue starts with the status and priority the list is filtered to, and the picks replace them.
+  const [status, setStatus] = createSignal<StatusCode>(() => props.filter.status[0] ?? 0);
+  const [priority, setPriority] = createSignal<PriorityCode>(() => props.filter.priority[0] ?? 4);
   let titleField!: HTMLInputElement;
   let descriptionField!: HTMLTextAreaElement;
   useAutosize(() => descriptionField, description);
