@@ -1,0 +1,32 @@
+/**
+ * LV4 counterexample (internal): `planCompaction(meta, maxSources)` promises
+ * a step of at most `maxSources` sources, and an L0 step takes
+ * `l0.slice(-(maxSources - 1))`. At maxSources 1 that is `slice(-0)`, every
+ * L0 run, so the step reads all of L0 plus L1 instead of none.
+ *
+ * `hostBudget` never gives fewer than 18 sources (budget.z3.py, BU1), so no
+ * public call reaches it; it is a precondition the planner does not state.
+ * Exits 1 while the plan passes maxSources.
+ *
+ *   npx tsx formal/implicit/store/cex-plan-one-source.ts
+ */
+import type { RunMeta } from "../../../src/store/generation.js";
+import { planCompaction } from "../../../src/store/levels.js";
+import { NO_MARKS } from "../../../src/store/marks.js";
+import { asSeq } from "../../../src/seq.js";
+
+const l0 = (i: number): RunMeta => ({
+  path: `l0/${i}.sst`,
+  level: 0,
+  bytes: 1,
+  range: { smallest: Uint8Array.of(i), largest: Uint8Array.of(i) },
+  index: new Uint8Array(0),
+  marksThrough: asSeq(i),
+});
+const runs = [5, 4, 3, 2, 1].map(l0);
+const plan = planCompaction({ runs, marks: NO_MARKS }, 1);
+console.log(`maxSources 1, ${runs.length} L0 runs: the plan reads ${plan?.sources.length ?? 0} sources`);
+if (plan && plan.sources.length > 1) {
+  console.error(`COUNTEREXAMPLE LV4: planCompaction with maxSources 1 plans ${plan.sources.length} sources`);
+  process.exit(1);
+}
