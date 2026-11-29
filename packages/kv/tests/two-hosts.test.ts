@@ -177,7 +177,7 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
 });
 
 describe.skipIf(NO_LOCKS)("two hosts sharing a reserve", () => {
-  /** What a host killed after it saved an offer, and before it posted it, leaves: no file, and an offer no tab heard. */
+  /** What an offer the channel lost leaves: no file, and an offer no tab heard. */
   async function offerNoTabHeard(budget: BudgetFs): Promise<void> {
     const wal = (await openExistingWal(checkDbName(name)))!;
     try {
@@ -211,6 +211,24 @@ describe.skipIf(NO_LOCKS)("two hosts sharing a reserve", () => {
     });
     bus.close();
     expect({ offers, calls }).toEqual({ offers: 1, calls: 1 });
+  });
+
+  it("offer at the next refused write after a host ended between its offer and its save", async () => {
+    const budget = new BudgetFs(fs, 1 << 30);
+    const [a, b] = await heldOnBoth(budget);
+    // The offer went out and was answered before the state said offered: the state still says held, and the file is gone.
+    await budget.remove(RESERVE_PATH);
+    let calls = 0;
+    b.onStorageFull(async () => {
+      calls++;
+      budget.limit += 2 * RESERVE;
+    });
+    budget.limit = budget.used + 16 * KiB;
+    await putRows(a, 8, 72);
+    await ingest(a).catch(() => undefined);
+    await vi.waitFor(() => expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE), { timeout: 10_000 });
+    expect(calls).toBe(1);
+    expect(await keysOf(b)).toEqual(range(0, 72));
   });
 
   it("keep an offer out while another host watches, and write the reserve in the next session, whose hosts start at once", async () => {

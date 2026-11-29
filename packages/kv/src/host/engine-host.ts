@@ -708,19 +708,22 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * effect, in one exclusive section: the state and the file have one
    * writer at a time, across hosts, and a fill never overlaps a flush. An
    * event that leaves the saved state as it is takes no lock, unless it is a
-   * refused write. True when the reserve is released.
+   * refused write, or an answer, which can arrive before the offer's state
+   * is saved. True when the reserve is released.
    */
   async function onReserve(event: ReserveEvent): Promise<boolean> {
-    if (event.kind !== "refused" && (await unmoved(event))) return false;
+    if (event.kind !== "refused" && event.kind !== "done" && (await unmoved(event))) return false;
     return exclusive(() => moveReserve(event));
   }
 
   /**
    * `onReserve` in the exclusive section. A settle's target counts every
    * host's `reserveBytes`. The state is saved after the file work, which
-   * frees the room a full database needs for the save, and the offer goes
-   * out after the save, so no crash posts an offer the state does not hold.
-   * A failed save leaves the state behind the file, as a crash would.
+   * frees the room a full database needs for the save. The offer goes out
+   * before the save: a host that ends between the two leaves a saved state
+   * behind the file, which the next refused write releases and offers again,
+   * and never an offer saved and not posted, which nothing would post again.
+   * A failed save leaves the state behind the file, as such an end does.
    */
   async function moveReserve(event: ReserveEvent): Promise<boolean> {
     const fs = await folder();
@@ -737,9 +740,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           offer ||= moved.effect.kind === "release" || moved.effect.kind === "offer";
           next = await act(fs, moved.effect);
         }
-        const message = offer ? await offerOf(fs, wal, need) : undefined;
+        if (offer) announce(name, await offerOf(fs, wal, need));
         if (state !== saved) await saveReserve(wal, state).catch((err: unknown) => failed("saving the reserve", err));
-        if (message) announce(name, message);
         return state.kind === "released";
       },
       () => false,
