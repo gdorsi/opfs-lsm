@@ -23,7 +23,10 @@ import type { WalRecord } from "../store/memtable.js";
 /**
  * One record per batch, keyed by seq. Holds the seqs above ingestedThrough,
  * and the seqs the last ingest folded, kept until the next one (design.md,
- * "Truncation").
+ * "Truncation"). It also holds each large value, under the key `[seq, at]`
+ * of the `putLarge` that names it (design.md, "Large values"). An array key
+ * sorts after every number, so a range of seqs reads no value, and no
+ * unbounded read of the records may be left open at its upper end.
  */
 const WAL_STORE = "wal";
 const META_STORE = "meta";
@@ -104,6 +107,8 @@ const EMPTY_RECORD = new ArrayBuffer(0);
 
 const OP_PUT = 0;
 const OP_DEL = 1;
+/** A put of a large value: a key and no bytes. It is the `at`-th such op of its row, counted from 0. */
+const OP_PUT_LARGE = 2;
 const OP_DELETE_RANGE = 3;
 /** A row's header, never an op: the type byte, then the `u64` seq the row is valid at. */
 const ROW_VALID_AT = 4;
@@ -128,6 +133,8 @@ function resolveThrough(asked: Seq, seq: Seq): ResolvedSeq {
  * records"). IndexedDB clones one buffer per row instead of an array of op
  * objects with a buffer per key and value. A range delete stores the
  * `through` its caller asked for; readers resolve it against the row's seq.
+ * A large put stores its key alone: its `at` is its place among the row's
+ * large puts, and the ops of a batch already number them so.
  * With `validAt`, the row starts with the header that makes it valid at
  * that seq only (`rowValid`).
  */
@@ -164,7 +171,7 @@ export function encodeOps(ops: readonly CheckedOp[], validAt?: Seq): ArrayBuffer
       u64(op.through);
       continue;
     }
-    view.setUint8(at++, op.type === "put" ? OP_PUT : OP_DEL);
+    view.setUint8(at++, op.type === "put" ? OP_PUT : op.type === "del" ? OP_DEL : OP_PUT_LARGE);
     bytes(op.key);
     if (op.type === "put") bytes(op.value);
   }
@@ -214,6 +221,7 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     at = 1;
     validAt = seqOf("valid at");
   }
+  let large = 0;
   while (at < bytes.byteLength) {
     const type = view.getUint8(at);
     at += 1;
@@ -221,6 +229,8 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     if (type === OP_PUT) {
       const value = take(u32()) as CheckedValue;
       ops.push({ type: "put", key, value });
+    } else if (type === OP_PUT_LARGE) {
+      ops.push({ type: "putLarge", key, at: large++ });
     } else if (type === OP_DEL) {
       ops.push({ type: "del", key });
     } else if (type === OP_DELETE_RANGE) {
@@ -325,7 +335,8 @@ export function txDone(tx: IDBTransaction): Promise<void> {
 async function headOf(tx: IDBTransaction, after: Seq): Promise<Seq> {
   const wal = tx.objectStore(WAL_STORE);
   if ((await reqToPromise(wal.getKey(nextSeq(after)))) === undefined) return after;
-  const last = await reqToPromise(wal.openKeyCursor(IDBKeyRange.lowerBound(after, true), "prev"));
+  // Up to the largest number, which is below the array key of every large value.
+  const last = await reqToPromise(wal.openKeyCursor(IDBKeyRange.bound(after, Infinity, true), "prev"));
   return asSeq(Math.max(num(last?.key), after));
 }
 
@@ -458,7 +469,10 @@ function storageFull(cause: unknown): StorageFullError {
   return new StorageFullError("the browser refused the write: the origin's storage is full", { cause });
 }
 
-type Decide<R> = (tail: WalTail) => { readonly ops: readonly CheckedOp[]; readonly result: R } | undefined;
+/** The bytes of each `putLarge` of a batch, by its `at` (`CheckedBatch.large`). */
+type LargeValues = readonly CheckedValue[];
+
+type Decide<R> = (tail: WalTail) => { readonly ops: readonly CheckedOp[]; readonly large?: LargeValues; readonly result: R } | undefined;
 
 type Appended<R> = {
   readonly seq: Seq | undefined;
@@ -470,6 +484,7 @@ type Appended<R> = {
 
 type GroupEntry = {
   readonly record: ArrayBuffer;
+  readonly large: LargeValues;
   readonly resolve: (seq: Seq) => void;
   readonly reject: (err: unknown) => void;
 };
@@ -550,8 +565,14 @@ export type TabWal = IdBWal & {
    * back, so committed seqs stay gapless. A group the browser refuses for
    * lack of space commits once more, as it was, after the host released
    * the reserve, and then rejects every caller with `StorageFullError`.
+   *
+   * `large` holds the bytes of the record's large puts, by their `at`. Each
+   * is added under `[seq, at]` in the group's transaction, from the event
+   * that tells the record's seq, so a record and its large values commit or
+   * abort together. Such a group commits one round trip later: it cannot
+   * ask for the commit before that event.
    */
-  append(record: ArrayBuffer): Promise<Seq>;
+  append(record: ArrayBuffer, large?: LargeValues): Promise<Seq>;
 };
 
 /** Hears each record a tab's WAL commits, with its encoded bytes. */
@@ -690,7 +711,9 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
     }
     const seq = nextSeq(tail.head);
     const record = encodeOps(decision.ops);
-    tx.objectStore(WAL_STORE).add(record, seq);
+    const records = tx.objectStore(WAL_STORE);
+    records.add(record, seq);
+    decision.large?.forEach((value, at) => records.add(value, [seq, at]));
     // Without this, Chrome waits for the add's success event to reach the
     // tab before it commits: one more round trip per write.
     tx.commit();
@@ -699,9 +722,9 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
     return { seq, ops: decision.ops, record, result: decision.result };
   }
 
-  function append(record: ArrayBuffer): Promise<Seq> {
+  function append(record: ArrayBuffer, large: LargeValues = []): Promise<Seq> {
     return new Promise((resolve, reject) => {
-      const entry: GroupEntry = { record, resolve, reject };
+      const entry: GroupEntry = { record, large, resolve, reject };
       if (open?.joinable) join(open, entry);
       else if (open || recovering) queued.push(entry);
       else commitGroup([entry]);
@@ -709,7 +732,11 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
   }
 
   function join(group: Group, entry: GroupEntry): void {
-    group.adds.push({ entry, add: group.tx.objectStore(WAL_STORE).add(entry.record) });
+    const records = group.tx.objectStore(WAL_STORE);
+    const add = records.add(entry.record);
+    // The key generator's seq is known only now, and the transaction is active in this callback.
+    if (entry.large.length) add.onsuccess = () => entry.large.forEach((value, at) => records.add(value, [add.result, at]));
+    group.adds.push({ entry, add });
   }
 
   function commitGroup(entries: GroupEntry[], retried = false): void {
@@ -727,10 +754,12 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
     open = group;
     // A microtask, so the appends issued synchronously after this one join.
     // Without the commit, Chrome waits for the adds' success events to
-    // reach the tab before it commits: one more round trip per group.
+    // reach the tab before it commits: one more round trip per group. A
+    // group with a large value takes that trip: its values are added from
+    // those events, and it commits by itself after the last of them.
     queueMicrotask(() => {
       group.joinable = false;
-      tx.commit();
+      if (!group.adds.some(({ entry }) => entry.large.length)) tx.commit();
     });
     for (const entry of entries) join(group, entry);
     txDone(tx).then(

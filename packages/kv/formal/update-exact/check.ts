@@ -462,10 +462,10 @@ function sourceSync(): string[] {
   need("idb/wal.ts", /throw new CommitError\(`corrupt wal op \$\{type\}`\);\s*\}\s*\}\s*return rowValid\(validAt, seq\) \? ops : \[\];/, "decodeOps parses the whole row, then gives its ops by rowValid");
   count("idb/wal.ts", /decodeOps\(/g, 3, "the tail read and the flush read decode a row with decodeOps");
   count("db.ts", /decodeOps\(/g, 1, "a BroadcastChannel row is decoded with decodeOps");
-  need("db.ts", /const seq = await this\.wal\.append\(record\);\s*await this\.landed\(seq, rowValid\(validAt, seq\) \? ops : \[\], record\);/, "the writer lands its row with the ops rowValid gives it");
+  need("db.ts", /const seq = await this\.wal\.append\(record, large\);\s*await this\.landed\(seq, rowValid\(validAt, seq\) \? ops : \[\], record\);/, "the writer lands its row with the ops rowValid gives it");
   need(
     "db.ts",
-    /for \(;;\) \{\s*await warm\(\);\s*this\.ensureOpen\(\);\s*(?:\/\/[^\n]*\n\s*)*next = nextSeq\(this\.mem\.appliedThrough\);\s*if \(this\.appending \|\| this\.beaten\) break;\s*let planned: ReturnType<typeof plan> \| undefined;\s*try \{\s*planned = plan\(\);\s*\} catch \{\s*(?:\/\/[^\n]*\n\s*)*\}\s*if \(planned instanceof Miss\) \{\s*(?:\/\/[^\n]*\n\s*)*await planned\.ready\.catch\(\(\) => undefined\);\s*continue;\s*\}\s*if \(planned\?\.ops\.length\) \{\s*if \(rowValid\(next, await this\.commit\(planned\.ops, next\)\)\) return planned\.result;\s*this\.beaten = true;\s*\}\s*break;\s*\}\s*const out = await this\.write\(plan, warm\);/,
+    /for \(;;\) \{\s*await warm\(\);\s*this\.ensureOpen\(\);\s*(?:\/\/[^\n]*\n\s*)*next = nextSeq\(this\.mem\.appliedThrough\);\s*if \(this\.appending \|\| this\.beaten\) break;\s*let planned: ReturnType<typeof plan> \| undefined;\s*try \{\s*planned = plan\(\);\s*\} catch \{\s*(?:\/\/[^\n]*\n\s*)*\}\s*if \(planned instanceof Miss\) \{\s*(?:\/\/[^\n]*\n\s*)*await planned\.ready\.catch\(\(\) => undefined\);\s*continue;\s*\}\s*if \(planned\?\.ops\.length\) \{\s*if \(rowValid\(next, await this\.commit\(planned, next\)\)\) return planned\.result;\s*this\.beaten = true;\s*\}\s*break;\s*\}\s*const out = await this\.write\(plan, warm\);/,
     "update takes appliedThrough + 1, reads and runs body with no await in between, appends no row with an append of its handle in flight, loads again and plans again after a plan that waits for a load, resolves only when rowValid holds, and runs the transaction otherwise, a body that threw included",
   );
   need(
@@ -480,7 +480,7 @@ function sourceSync(): string[] {
     /\(keys\) => \{\s*if \(!miss\) \{\s*const more = keys\.map\(checkKey\);\s*wanted = wanted\.concat\(more\);\s*const got = now\(more\);\s*if \(!\(got instanceof Miss\)\) return got;\s*miss = got;\s*\}\s*throw miss;\s*\}/,
     "tx.read reads the memtable in the turn body runs in, and ends the run when a value has to load",
   );
-  need("db.ts", /\} catch \(err\) \{\s*if \(!miss\) throw err;\s*\}\s*return miss \? held\.keep\(miss\) : \{ ops: ops!, result \};/, "a run of body that ended at tx.read gives no ops, whatever body did after");
+  need("db.ts", /\} catch \(err\) \{\s*if \(!miss\) throw err;\s*\}\s*return miss \? held\.keep\(miss\) : \{ ops: batch!\.ops, large: batch!\.large, result \};/, "a run of body that ended at tx.read gives no ops, whatever body did after");
   need(
     "db.ts",
     /\.appendAfter\(this\.mem\.appliedThrough, \(tail\) => \{\s*missing = this\.catchUp\(tail\);\s*if \(missing !== undefined\) return undefined;\s*const planned = plan\(\);\s*if \(!\(planned instanceof Miss\)\) return planned;\s*miss = planned;\s*return undefined;\s*\}\)/,
@@ -489,6 +489,22 @@ function sourceSync(): string[] {
   need("db.ts", /private readonly updating = serial\(\);[\s\S]*?return this\.updating\(\(\) => this\.updateOnce\(ks, body\)\);/, "the updates of one handle run one at a time");
   need("db.ts", /=== "gap" && ops\.length && !this\.closed\) await this\.sync\(\);/, "a row that lands with no ops waits for no catch-up");
   need("idb/wal.ts", /const nextHead = follows \? head : asSeq\(Math\.max\(past, nextSeq\(head\)\)\);/, "an adopt that drops the records moves the head by at least one");
+  // Large values (design.md, "Large values"). The model's rows carry no bytes, so these hold what it takes for granted:
+  // an op of a large put names its value by the row's seq and its place in the row, the same for every reader, and
+  // the value is written in the transaction that writes the row.
+  need("check.ts", /this\.ops\.push\(large \? \{ type: "putLarge", key, at: this\.large\.push\(value\) - 1 \} : \{ type: "put", key, value \}\);/, "a batch numbers its large puts in op order, and such an op holds no bytes");
+  need("idb/wal.ts", /let large = 0;\s*while \(at < bytes\.byteLength\) \{[\s\S]*?\} else if \(type === OP_PUT_LARGE\) \{\s*ops\.push\(\{ type: "putLarge", key, at: large\+\+ \}\);/, "decodeOps numbers the large puts of a row in op order");
+  need(
+    "idb/wal.ts",
+    /records\.add\(record, seq\);\s*decision\.large\?\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);\s*(?:\/\/[^\n]*\n\s*)*tx\.commit\(\);/,
+    "an update's transaction adds its large values under the seq of its row, before it commits",
+  );
+  need(
+    "idb/wal.ts",
+    /const add = records\.add\(entry\.record\);\s*(?:\/\/[^\n]*\n\s*)*if \(entry\.large\.length\) add\.onsuccess = \(\) => entry\.large\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/,
+    "a group commit adds a row's large values in its transaction, under the seq the row took",
+  );
+  need("idb/wal.ts", /if \(!group\.adds\.some\(\(\{ entry \}\) => entry\.large\.length\)\) tx\.commit\(\);/, "a group with a large value does not ask for the commit before its values are added");
   return out;
 }
 

@@ -465,11 +465,14 @@ async function openStores(
   }
 }
 
-/** The ops `build` chose. `read` answers the `tx.read` of an update. A batch has none. */
+/** A batch to append: its ops, and the bytes of its large puts (`CheckedBatch`). */
+type Batch = Pick<CheckedBatch, "ops" | "large">;
+
+/** The batch `build` chose. `read` answers the `tx.read` of an update. A batch has none. */
 function collectBatch(
   build: (tx: UpdateTx) => unknown,
   read?: UpdateTx["read"],
-): readonly CheckedOp[] {
+): Batch {
   const batch = new CheckedBatch();
   let open = true;
   // A build that catches a check error still rejects the whole batch.
@@ -505,7 +508,7 @@ function collectBatch(
     throw new ConstraintError("callback must not return a thenable");
   }
   if (failure) throw failure.error;
-  return batch.ops;
+  return batch;
 }
 
 /** An open run file and the number of `Layers` that list it. */
@@ -993,7 +996,7 @@ class DbImpl implements Db {
    * appended seq, undefined when `plan` chose no ops, and `plan`'s result.
    */
   private async write<R>(
-    plan: () => Maybe<{ readonly ops: readonly CheckedOp[]; readonly result: R }>,
+    plan: () => Maybe<Batch & { readonly result: R }>,
     warm: () => Promise<unknown>,
   ): Promise<{ readonly seq: Seq | undefined; readonly result: R }> {
     // Only its turn: the handle is checked open again below.
@@ -1094,22 +1097,22 @@ class DbImpl implements Db {
 
   async batch(build: (tx: BatchTx) => void): Promise<number> {
     this.ensureOpen();
-    const ops = collectBatch(build);
-    if (ops.length === 0) return this.mem.appliedThrough;
+    const batch = collectBatch(build);
+    if (batch.ops.length === 0) return this.mem.appliedThrough;
     // After a close that came while it waited its turn, the append rejects with ClosedError.
-    return this.pressure.admit(() => this.commit(ops));
+    return this.pressure.admit(() => this.commit(batch));
   }
 
   /**
-   * Append `ops` by group commit and land the row. With `validAt`, the row
+   * Append a batch by group commit and land the row. With `validAt`, the row
    * has its ops at that seq alone (`rowValid`): at any other it lands with
    * none, here as in every other reader.
    */
-  private async commit(ops: readonly CheckedOp[], validAt?: Seq): Promise<Seq> {
+  private async commit({ ops, large }: Batch, validAt?: Seq): Promise<Seq> {
     const record = encodeOps(ops, validAt);
     this.appending++;
     try {
-      const seq = await this.wal.append(record);
+      const seq = await this.wal.append(record, large);
       await this.landed(seq, rowValid(validAt, seq) ? ops : [], record);
       return seq;
     } finally {
@@ -1167,9 +1170,9 @@ class DbImpl implements Db {
       let result!: T;
       /** The load a `tx.read` waits for. This run of `body` does not count, whatever it did after. */
       let miss: Miss | undefined;
-      let ops: readonly CheckedOp[] | undefined;
+      let batch: Batch | undefined;
       try {
-        ops = collectBatch(
+        batch = collectBatch(
           (tx) => (result = body(values, tx)),
           (keys) => {
             if (!miss) {
@@ -1185,7 +1188,7 @@ class DbImpl implements Db {
       } catch (err) {
         if (!miss) throw err;
       }
-      return miss ? held.keep(miss) : { ops: ops!, result };
+      return miss ? held.keep(miss) : { ops: batch!.ops, large: batch!.large, result };
     };
     const warm = async () => {
       // The rows, levels and marks it reads are all taken now, so the values are the state at `at`.
@@ -1216,7 +1219,7 @@ class DbImpl implements Db {
         continue;
       }
       if (planned?.ops.length) {
-        if (rowValid(next, await this.commit(planned.ops, next))) return planned.result;
+        if (rowValid(next, await this.commit(planned, next))) return planned.result;
         this.beaten = true;
       }
       break;

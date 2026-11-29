@@ -89,14 +89,18 @@ describe("batch limits", () => {
   it("stores a batch of exactly 8 MiB, counting 256 bytes per op, and rejects one byte more", async () => {
     const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
     const limit = 8 * 1024 * 1024;
-    const [a, b] = [enc.encode("a"), enc.encode("b")];
-    await db.batch((tx) => {
-      tx.put(a, new Uint8Array(1000));
-      tx.put(b, new Uint8Array(limit - 2 * 256 - a.byteLength - b.byteLength - 1000));
-    });
-    expect((await db.get(b))?.byteLength).toBe(limit - 2 * 256 - 2 - 1000);
-    await expect(db.put(key(1), new Uint8Array(limit - 256 - key(1).byteLength + 1))).rejects.toBeInstanceOf(ConstraintError);
-    expect(await db.get(key(1))).toBeUndefined();
+    const MiB = 1024 * 1024;
+    // Eight puts of values that each stay in the record: seven of 1 MiB, and one that fills the batch.
+    const last = limit - 8 * (256 + key(0).byteLength) - 7 * MiB;
+    const fill = (extra: number) =>
+      db.batch((tx) => {
+        for (let i = 0; i < 7; i++) tx.put(key(i), new Uint8Array(MiB));
+        tx.put(key(7), new Uint8Array(last + extra));
+      });
+    await expect(fill(1)).rejects.toBeInstanceOf(ConstraintError);
+    expect(await db.get(key(7))).toBeUndefined();
+    await fill(0);
+    expect((await db.get(key(7)))?.byteLength).toBe(last);
     await db.close();
   });
 

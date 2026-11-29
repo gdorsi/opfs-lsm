@@ -5,6 +5,8 @@
  */
 export type ChangeOp =
   | { readonly type: "put"; readonly key: Uint8Array; readonly value: Uint8Array }
+  /** A put of a value over 1 MiB, which the event does not carry: read the key when the value matters. */
+  | { readonly type: "putLarge"; readonly key: Uint8Array }
   | { readonly type: "del"; readonly key: Uint8Array }
   /**
    * Every row in [start, endExclusive) last written at or before seq
