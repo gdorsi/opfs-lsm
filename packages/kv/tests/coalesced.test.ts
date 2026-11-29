@@ -84,4 +84,24 @@ describe("coalesced", () => {
     await turn();
     expect(b.state).toBe("resolved");
   });
+  it("runs one pass at a time when a pass calls its runner before its first await", async () => {
+    let inFlight = 0;
+    let most = 0;
+    let first = true;
+    const call: () => Promise<void> = coalesced(async () => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      if (first) {
+        first = false;
+        void call();
+      }
+      await turn();
+      inFlight--;
+      return "done";
+    });
+    await call();
+    await turn();
+    await turn();
+    expect(most).toBe(1);
+  });
 });

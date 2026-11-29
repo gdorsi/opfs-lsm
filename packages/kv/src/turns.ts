@@ -28,8 +28,11 @@ export function coalesced(pass: () => Promise<"done" | "more">): () => Promise<v
   let queued: Promise<void> | undefined;
   const start = (): Promise<void> => {
     queued = undefined;
-    const ran = pass();
+    // `running` names the pass before it runs, so a pass that calls its runner at once queues behind itself.
+    let adopt!: (pass: Promise<"done" | "more">) => void;
+    const ran = new Promise<"done" | "more">((resolve) => (adopt = resolve));
     running = ran;
+    adopt(pass());
     return ran.then((outcome) => (outcome === "more" ? call() : undefined));
   };
   const call = (): Promise<void> => (running ? (queued ??= running.then(start, start)) : start());
