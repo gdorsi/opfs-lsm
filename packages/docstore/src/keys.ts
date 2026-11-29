@@ -68,39 +68,38 @@ export function indexIdOf(key: Uint8Array): number {
   return key[3]!;
 }
 
-/** Up to this many UTF-16 units `idBytes` encodes into `scratch`. */
+/** Up to this many UTF-16 units `rowKey` encodes into `scratch`. */
 const SCRATCH_UNITS = 1024;
 const scratch = new Uint8Array(SCRATCH_UNITS * 3);
 
-/** Past this many UTF-16 units `encodeInto` beats the loop in `idBytes`. */
+/** Past this many UTF-16 units `encodeInto` beats the loop in `rowKey`. */
 const ASCII_LOOP_MAX = 64;
 
 /**
- * The same bytes as `utf8.encode`. A short ASCII string, nearly every id and
+ * `prefix` then the UTF-8 of `s`. A short ASCII string, nearly every id and
  * query word, is copied unit by unit, which beats the call into TextEncoder.
  * `encode` allocates its result in the browser, which costs several times
  * more than encoding a short string, so any other string that fits is
  * encoded into `scratch` and copied out.
  */
-export function idBytes(s: string): Uint8Array {
+export function rowKey(prefix: Uint8Array, s: string): Uint8Array {
   const n = s.length;
+  const p = prefix.length;
   if (n <= ASCII_LOOP_MAX) {
+    const out = new Uint8Array(p + n);
+    out.set(prefix);
     let i = 0;
-    while (i < n && s.charCodeAt(i) < 0x80) i++;
-    if (i === n) {
-      const out = new Uint8Array(n);
-      for (i = 0; i < n; i++) out[i] = s.charCodeAt(i);
-      return out;
-    }
+    for (let c; i < n && (c = s.charCodeAt(i)) < 0x80; i++) out[p + i] = c;
+    if (i === n) return out;
   }
-  if (n > SCRATCH_UNITS) return utf8.encode(s);
-  return scratch.slice(0, utf8.encodeInto(s, scratch).written);
+  return n > SCRATCH_UNITS ? concat(prefix, utf8.encode(s)) : concat(prefix, scratch, 0, utf8.encodeInto(s, scratch).written);
 }
 
-/** `concat(prefix, idBytes(id))`, encoded into `scratch` and copied once. */
-export function rowKey(prefix: Uint8Array, id: DocId): Uint8Array {
-  return id.length > SCRATCH_UNITS ? concat(prefix, utf8.encode(id)) : concat(prefix, scratch, 0, utf8.encodeInto(id, scratch).written);
+/** The same bytes as `utf8.encode`. */
+export function idBytes(s: string): Uint8Array {
+  return rowKey(NO_BYTES, s);
 }
+const NO_BYTES = new Uint8Array(0);
 
 /** The id whose UTF-8 is `bytes` from `from` on. */
 export function idOf(bytes: Uint8Array, from = 0): string {
@@ -308,7 +307,7 @@ function indexBounds(p: Uint8Array, q: QueryInput): [Uint8Array, Uint8Array] {
 /** The id is raw UTF-8 with no terminator, so the keys equal to `x` end at `x ++ 00`. */
 function rowBounds(prefix: Uint8Array, q: QueryInput, eq: readonly unknown[]): [Uint8Array, Uint8Array] {
   const at = (v: unknown) =>
-    typeof v === "string" && v.isWellFormed() ? concat(prefix, idBytes(v)) : badQuery("an id bound must be a well-formed string");
+    typeof v === "string" && v.isWellFormed() ? rowKey(prefix, v) : badQuery("an id bound must be a well-formed string");
   if (eq.length === 1) {
     const k = at(eq[0]);
     return [k, after(k)];
@@ -352,9 +351,9 @@ export function decodeEntries(
   if (entries.length === 0) return [];
   const { values: eqValues, end: from } = decodeTuple(entries[0]!.key, eqLength, target.prefix.length);
   return entries.map(({ key, value }) => {
-    const { values, end } = decodeTuple(key, target.by.length - eqLength, from);
+    const { values, end } = decodeTuple(key, target.by.length - eqLength, from, eqValues.slice());
     const id = target.unique ? (value as string) : idOf(key, end);
-    return target.include ? { id, values: eqValues.concat(values), fields: value } : { id, values: eqValues.concat(values) };
+    return target.include ? { id, values, fields: value } : { id, values };
   });
 }
 
