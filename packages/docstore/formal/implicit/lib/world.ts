@@ -8,7 +8,7 @@ import type { Db } from "@opfs-lsm/kv";
 import { ingest, openHarnessDb } from "@opfs-lsm/kv/testing";
 import { decodeTuple } from "@opfs-lsm/kv/tuple";
 import { openDocStore, type CollectionChange, type DocStore } from "../../../src/index.js";
-import { compareTuple, entriesOf, entryOf, entryValue, results, stored, uniqueClash, type Doc } from "./oracle.js";
+import { compareTuple, oracleEntries, entryOf, entryValue, results, stored, uniqueClash, type Doc } from "./oracle.js";
 import { INDEXES, KEY_ONLY, schemaAt } from "./schema.js";
 
 export type Cmd =
@@ -52,7 +52,7 @@ function outcome(catalog: ReadonlyMap<string, IndexState>, docs: ReadonlyMap<str
   const maintained = [...catalog].filter(([, s]) => s !== "failed").map(([n]) => INDEXES[n]!);
   for (const [id, d] of next) {
     if (same(docs.get(id), d)) continue;
-    if (maintained.some((ix) => entriesOf(d, ix) === "unindexable")) return "document";
+    if (maintained.some((ix) => oracleEntries(d, ix) === "unindexable")) return "document";
   }
   return maintained.some((ix) => ix.unique && uniqueClash(next.values(), ix)) ? "unique" : undefined;
 }
@@ -181,7 +181,7 @@ export class World {
         this.version++;
         const catalog = new Map<string, IndexState>();
         // A put while an index builds throws "document" for a value that index cannot hold, even one already stored, so whether such a put lands depends on timing.
-        const writes = (cmd.during ?? []).filter((d) => cmd.names.every((n) => entriesOf(stored({ ...this.docs.get(d.id), ...d }), INDEXES[n]!) !== "unindexable"));
+        const writes = (cmd.during ?? []).filter((d) => cmd.names.every((n) => oracleEntries(stored({ ...this.docs.get(d.id), ...d }), INDEXES[n]!) !== "unindexable"));
         const before = new Map(this.docs);
         const after = new Map(this.docs);
         for (const d of writes) after.set(d.id, stored({ ...this.docs.get(d.id), ...d }));
@@ -189,7 +189,7 @@ export class World {
           const kept = this.catalog.get(n) === "ready";
           const ix = INDEXES[n]!;
           // A put during the build can change any field but u and ut, so a field it rewrites decides a value failure as it lands.
-          const bad = (docs: readonly Doc[]) => docs.some((d) => entriesOf(d, ix) === "unindexable") || (ix.unique === true && uniqueClash(docs, ix));
+          const bad = (docs: readonly Doc[]) => docs.some((d) => oracleEntries(d, ix) === "unindexable") || (ix.unique === true && uniqueClash(docs, ix));
           const failsBefore = bad([...before.values()]);
           if (!kept && failsBefore !== bad([...after.values()])) fail(`upgrade outcome of ${n} depends on timing`, cmd.names, "a schedule-free command");
           catalog.set(n, kept || !failsBefore ? "ready" : "failed");
@@ -274,7 +274,7 @@ export class World {
       if (s === "failed") continue;
       const ix = INDEXES[n]!;
       for (const d of this.docs.values()) {
-        const es = entriesOf(d, ix);
+        const es = oracleEntries(d, ix);
         if (es === "unindexable") fail(`model holds ${d.id}, which ${n} cannot hold`, d, "indexable");
         for (const h of es as ReturnType<typeof results>) want.push(`${n} ${show(h.values)} ${h.id} ${ix.unique ? "" : entryValue(h, ix)}`);
       }
@@ -316,7 +316,7 @@ export class World {
       const prev = this.log.findLast((l) => l.seq < b.seq);
       if (!prev) fail("an event at or before the first state", b.seq, `> ${this.log[0]?.seq}`);
       const doc = prev!.docs.get(b.id);
-      const es = doc ? entriesOf(doc, INDEXES[b.index]!) : [];
+      const es = doc ? oracleEntries(doc, INDEXES[b.index]!) : [];
       const want = (es === "unindexable" ? [] : es).sort((x, y) => compareTuple(x.values, y.values)).map((h) => ({ id: h.id, values: h.values }));
       if (!same(b.got, want)) fail(`before("${b.index}") of ${b.id} at seq ${b.seq}`, b.got, want);
     }

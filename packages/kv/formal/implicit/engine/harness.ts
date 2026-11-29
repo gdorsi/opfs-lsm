@@ -18,7 +18,7 @@ import { compareBytes } from "../../../src/bytes.js";
 import { flatEngine, type EngineExports, type FlatEngine } from "../../../src/store/engine.js";
 import { blockBytes, blockEntries, decodeIndex, type EncodedRun } from "../../../src/store/sst.js";
 
-export const KV = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const KV = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SHIPPED_FLAGS = ["--runtime", "engine/runtime", "--use", "abort=", "--noAssert", "--optimizeLevel", "3", "--shrinkLevel", "2"];
 
 const ENGINE_HARNESS = `export * from "./engine/index";

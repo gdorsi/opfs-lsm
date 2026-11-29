@@ -11,7 +11,7 @@ export function deleteWal(name: string): Promise<void> {
   });
 }
 
-export const turn = () => new Promise<void>((r) => setImmediate(r));
+const turn = () => new Promise<void>((r) => setImmediate(r));
 
 export async function turns(n: number): Promise<void> {
   for (let i = 0; i < n; i++) await turn();

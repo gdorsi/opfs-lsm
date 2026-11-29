@@ -8,14 +8,14 @@ import type { Labeled, World } from "./world.js";
  * words of `search`, the included fields of `cov`). P and S share `u`, P and Q
  * share `tags` element 1, S repeats a tag, R has an empty array and a null text.
  */
-export const BODIES: Readonly<Record<string, Omit<Doc, "id">>> = {
+const BODIES: Readonly<Record<string, Omit<Doc, "id">>> = {
   P: { a: 1, b: 1, tags: [1, "a"], u: 1, ut: [1], t: "a b" },
   Q: { a: "a", b: 1, tags: [1], u: "a", ut: ["a"], t: "a" },
   R: { a: 1, tags: [], ut: [], t: null },
   S: { b: "a", tags: ["a", "a"], u: 1, t: "b" },
 };
 /** A value `uniq` cannot hold: refused while it is maintained, stored while it is not, and a failed backfill once it is declared again. */
-export const BAD: Omit<Doc, "id"> = { u: [1] };
+const BAD: Omit<Doc, "id"> = { u: [1] };
 
 const toggleA = (d: Doc): Doc => ({ ...d, a: d["a"] === 1 ? "a" : 1 });
 const swap = ([x, y]: readonly (Doc | undefined)[]) => [y ? { ...y, id: "x" } : null, x ? { ...x, id: "y" } : null];

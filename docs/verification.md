@@ -252,11 +252,11 @@ The Sync commit in `verify-kv` is the commit where those models were last confir
 `packages/*/formal/implicit/` holds a check for each fact the code relies on that no model or test above covers: encodings, planners, budgets, the protocol between tabs and the host, docstore indexes and the adapters. [implicit-invariants.md](research/implicit-invariants.md) gives the verdicts by slice and every counterexample.
 
 ```sh
-pnpm formal:implicit         # every check, about 8 minutes
+pnpm formal:implicit         # every check, 8 to 15 minutes
 pnpm formal:implicit --cex   # each counterexample, with whether it still reproduces
 ```
 
-The checks need python3 with the `z3` module. The first command exits 0 when every check holds and ends with `all implicit-invariant checks passed`. Each slice also has its own `run.sh`. A counterexample `cex-*.ts` exits 1 and prints `COUNTEREXAMPLE` while its bug exists, and exits 0 once it is fixed. After you fix one, `--cex` lists it as `fixed`: move it into its slice's `run.sh`. CI runs neither command.
+The checks need python3 with the `z3` module (`pip install z3-solver`). They run `python3 -I`, which ignores the user site, so `pip install --user` is not enough: install it in a virtualenv whose `python3` is first on `PATH`, or system-wide. The first command exits 0 when every check holds and ends with `all implicit-invariant checks passed`. Each slice also has its own `run.sh`. A counterexample `cex-*.ts` exits 1 and prints `COUNTEREXAMPLE` while its bug exists, and exits 0 once it is fixed. After you fix one, `--cex` lists it as `fixed`: move it into its slice's `run.sh`. CI runs neither command.
 
 ## Run the unit tests
 

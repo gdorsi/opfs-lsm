@@ -45,7 +45,7 @@ export function compareCodePoints(a: string, b: string): number {
 const rank = (v: Scalar) => (v === null ? 0 : v === false ? 1 : v === true ? 2 : typeof v === "number" ? 3 : 4);
 
 /** "null < false < true < numbers < strings, and -0 equals 0". */
-export function compareScalar(a: Scalar, b: Scalar): number {
+function compareScalar(a: Scalar, b: Scalar): number {
   const r = rank(a) - rank(b);
   if (r !== 0) return r;
   if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
@@ -65,7 +65,7 @@ const isScalar = (v: unknown): v is Scalar =>
   v === null || typeof v === "boolean" || typeof v === "number" || (typeof v === "string" && v.isWellFormed());
 
 /** A dot path; no path enters an array. */
-export function at(doc: unknown, path: string): unknown {
+function at(doc: unknown, path: string): unknown {
   let v = doc;
   for (const k of path.split(".")) {
     if (typeof v !== "object" || v === null || Array.isArray(v) || !Object.hasOwn(v, k)) return undefined;
@@ -79,7 +79,7 @@ export function at(doc: unknown, path: string): unknown {
  * digit", lowercased. NFC and the final sigma folded to σ are the package's
  * reading of "lowercased words" (tests/text-sigma.test.ts).
  */
-export function wordsOf(text: string): string[] {
+function wordsOf(text: string): string[] {
   return text
     .normalize("NFC")
     .toLowerCase()
@@ -89,7 +89,7 @@ export function wordsOf(text: string): string[] {
 }
 
 /** The document's entries in `ix`, or "unindexable" when a value at a path cannot be one value of a key. */
-export function entriesOf(doc: Doc, ix: ModelIndex): Hit[] | "unindexable" {
+export function oracleEntries(doc: Doc, ix: ModelIndex): Hit[] | "unindexable" {
   const values = ix.by.map((p) => at(doc, p));
   if (values.some((v) => v === undefined)) return [];
   const firsts = ix.kind === "multi" && Array.isArray(values[0]) ? (values[0] as unknown[]) : [values[0]];
@@ -116,7 +116,7 @@ export function entryValue(hit: Hit, ix: ModelIndex): string {
 export function uniqueClash(docs: Iterable<Doc>, ix: ModelIndex): boolean {
   const seen = new Set<string>();
   for (const d of docs) {
-    const es = entriesOf(d, ix);
+    const es = oracleEntries(d, ix);
     if (es === "unindexable") continue;
     for (const e of es) {
       const k = JSON.stringify(e.values.map((v) => (Object.is(v, -0) ? 0 : v)));
@@ -147,7 +147,7 @@ export function results(docs: Iterable<Doc>, ix: ModelIndex | undefined, q: Quer
   for (const doc of docs) {
     if (!ix) all.push({ id: doc.id, values: [doc.id], doc });
     else {
-      const es = entriesOf(doc, ix);
+      const es = oracleEntries(doc, ix);
       if (es !== "unindexable") all.push(...es);
     }
   }
@@ -168,11 +168,6 @@ export function results(docs: Iterable<Doc>, ix: ModelIndex | undefined, q: Quer
   return q.reverse ? once.reverse() : once;
 }
 
-/** The page `query` returns for `q` with its `offset` and `limit`, as hits. */
-export function page(docs: Iterable<Doc>, ix: ModelIndex | undefined, q: Query): { hits: Hit[]; more: boolean } {
-  const rest = results(docs, ix, q).slice(q.offset ?? 0);
-  return q.limit === undefined ? { hits: rest, more: false } : { hits: rest.slice(0, q.limit), more: rest.length > q.limit };
-}
 
 /** The entry `queryEntries` returns for a hit. */
 export function entryOf(hit: Hit, ix: ModelIndex | undefined): object {

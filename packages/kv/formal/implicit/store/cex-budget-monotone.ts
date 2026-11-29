@@ -6,6 +6,9 @@
  * needs. tests/budget.test.ts "never lowers a figure when the budget grows"
  * samples whole MiB only. Found by budget.z3.py and an integer scan.
  *
+ * Scans every whole-byte budget from 8 to 70 MiB (about 8 s), so it lists
+ * the bug fixed only once no figure drops anywhere in that range.
+ *
  * Reached through `openDb({ compactionMemoryBytes })`: the host derives its
  * budget from the smallest value any tab passed. Exits 1 while the drop
  * exists.
@@ -14,24 +17,29 @@
  */
 import { hostBudget, type HostBudget } from "../../../src/host/budget.js";
 
-const pairs: [number, number][] = [
-  [8497060, 8497061],
-  [25346596, 25346597],
-  [32433535, 32433536],
-];
-let broken = 0;
-for (const [small, large] of pairs) {
-  const a = hostBudget(small);
-  const b = hostBudget(large);
-  for (const key of Object.keys(a) as (keyof HostBudget)[]) {
-    if (b[key] < a[key]) {
-      broken++;
-      console.log(`budget ${small} -> ${large}: ${key} ${a[key]} -> ${b[key]}`);
+const MiB = 1024 * 1024;
+const FROM = 8 * MiB;
+const TO = 70 * MiB;
+
+let prev = hostBudget(FROM);
+const keys = Object.keys(prev) as (keyof HostBudget)[];
+let drops = 0;
+let budgets = 0;
+for (let bytes = FROM + 1; bytes <= TO; bytes++) {
+  const next = hostBudget(bytes);
+  let dropped = false;
+  for (const key of keys) {
+    if (next[key] < prev[key]) {
+      drops++;
+      dropped = true;
+      if (drops <= 5) console.log(`budget ${bytes - 1} -> ${bytes}: ${key} ${prev[key]} -> ${next[key]}`);
     }
   }
+  if (dropped) budgets++;
+  prev = next;
 }
-if (broken > 0) {
-  console.error(`COUNTEREXAMPLE BU5: ${broken} figures drop when the budget grows by one byte`);
+if (drops > 0) {
+  console.error(`COUNTEREXAMPLE BU5: ${drops} figures drop at ${budgets} budgets from ${FROM} to ${TO} bytes when the budget grows by one byte`);
   process.exit(1);
 }
-console.log("BU5 holds at the recorded pairs");
+console.log(`BU5 holds for every budget from ${FROM} to ${TO} bytes`);
