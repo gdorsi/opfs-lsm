@@ -876,7 +876,7 @@ The package exports these types. A `T` is a document type, `Ix` a collection's d
 | `CollectionSnapshot<T, Ix>` | The `snap` that `view` hands its body. |
 | `IndexesOf<S, C>` | The declared indexes of collection `C` of schema `S`. |
 | `IndexInfo` | What `indexes.get(name)` returns: `kind` (`"sorted"`, `"multi"` or `"text"`), `by`, `unique`, and `text` or `include` when the index has them. |
-| `Query<T, Ix>` | Everything `query`, `queryIds`, `queryEntries` and `count` accept. |
+| `IndexQuery<T, Ix>` | Everything `query`, `queryIds`, `queryEntries` and `count` accept. |
 | `Page<T>`, `IdPage`, `EntryPage` | What `query`, `queryIds` and `queryEntries` return: `docs`, `ids` or `entries`, and `next` when more follow. |
 | `IndexEntry` | One entry: `id`, `values`, and `fields` for an index with `include`. |
 | `Cursor` | The opaque string of `next` and `after`. |

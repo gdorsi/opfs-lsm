@@ -342,7 +342,8 @@ function utf8Pooled(text: string): Uint8Array {
   return pool.subarray(at, used);
 }
 
-function readPath(doc: StoredDoc, path: Path): unknown {
+/** The value at `path`, through own properties of plain objects only, or undefined. */
+export function readPath(doc: unknown, path: Path): unknown {
   let v: unknown = doc;
   for (const segment of path) {
     if (!isObject(v) || !Object.hasOwn(v, segment)) return undefined;

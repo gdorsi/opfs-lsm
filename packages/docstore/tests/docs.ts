@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { expect } from "vitest";
-import { collection, defineSchema, type Collection, type Cursor, type Query } from "../src/index.js";
+import { collection, defineSchema, type Collection, type Cursor, type IndexQuery } from "../src/index.js";
 import type { QueryInput, Scalar } from "../src/schema.js";
 import { expected, type ModelIndex } from "./oracle.js";
 import { denseScalarArb, stringArb } from "./order.js";
@@ -45,7 +45,7 @@ export const UNIQUE_TAGS = { name: "utags", model: { kind: "multi", paths: ["ut"
 const UNIQUE: ReadonlySet<string> = new Set(["uniq", UNIQUE_TAGS.name]);
 
 export type Docs = Collection<Doc, (typeof schema)["collections"]["docs"]["indexes"]>;
-export type DocQuery = Query<Doc, (typeof schema)["collections"]["docs"]["indexes"]>;
+export type DocQuery = IndexQuery<Doc, (typeof schema)["collections"]["docs"]["indexes"]>;
 
 export const asQuery = (q: QueryInput) => q as DocQuery;
 

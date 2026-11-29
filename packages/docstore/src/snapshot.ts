@@ -3,7 +3,7 @@ import { readableTarget, type BoundCollection } from "./catalog.js";
 import { JsonBatch, decodeDoc } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { compareBytes, decodeEntries, encodeCursor, entryRowKey, idOf, keyId, parseId, rowKey, scanPlan, type ScanPlan, type ScanTarget } from "./keys.js";
-import type { Cursor, EntryPageOf, IdPage, JsonDoc, Page, Query, QueryInput } from "./schema.js";
+import type { Cursor, EntryPageOf, IdPage, IndexQuery, JsonDoc, Page, QueryInput } from "./schema.js";
 
 /** Reads of one collection from one kv snapshot. */
 export interface CollectionSnapshot<T extends JsonDoc, Ix> {
@@ -17,15 +17,15 @@ export interface CollectionSnapshot<T extends JsonDoc, Ix> {
   /** In the order of `ids`. */
   getMany(ids: readonly string[]): Promise<(T | undefined)[]>;
   /** See `Collection.query`. */
-  query(q: Query<T, Ix>): Promise<Page<T>>;
+  query(q: IndexQuery<T, Ix>): Promise<Page<T>>;
   /** As `query`, without reading the documents. */
-  queryIds(q: Query<T, Ix>): Promise<IdPage>;
+  queryIds(q: IndexQuery<T, Ix>): Promise<IdPage>;
   /** See `Collection.queryEntries`. */
   queryEntries<I extends (keyof Ix & string) | undefined = undefined>(
-    q: Query<T, Ix> & { readonly index?: I | undefined },
+    q: IndexQuery<T, Ix> & { readonly index?: I | undefined },
   ): Promise<EntryPageOf<T, Ix, I>>;
   /** How many results `query` would return, from `offset` and stopping at `limit` if given. */
-  count(q: Query<T, Ix>): Promise<number>;
+  count(q: IndexQuery<T, Ix>): Promise<number>;
 }
 
 function intOf(v: unknown, min: number, name: string): number | undefined {
@@ -123,7 +123,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     return slots.map(batch.done()) as unknown as (T | undefined)[];
   }
 
-  async query(q: Query<T, Ix>): Promise<Page<T>> {
+  async query(q: IndexQuery<T, Ix>): Promise<Page<T>> {
     const plan = this.plan(q, 1);
     const { target, limit, range } = plan;
     // The entry past `limit` only says a next page exists, so its document is not read or parsed.
@@ -154,7 +154,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     return doc as T;
   }
 
-  async queryIds(q: Query<T, Ix>): Promise<IdPage> {
+  async queryIds(q: IndexQuery<T, Ix>): Promise<IdPage> {
     const plan = this.plan(q, 1);
     const { target, limit } = plan;
     const unique = target.kind !== "rows" && target.unique;
@@ -164,7 +164,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   }
 
   async queryEntries<I extends (keyof Ix & string) | undefined = undefined>(
-    q: Query<T, Ix> & { readonly index?: I | undefined },
+    q: IndexQuery<T, Ix> & { readonly index?: I | undefined },
   ): Promise<EntryPageOf<T, Ix, I>> {
     const plan = this.plan(q, 1);
     const { target, limit, range } = plan;
@@ -184,7 +184,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     return { entries, ...next } as EntryPageOf<T, Ix, I>;
   }
 
-  async count(q: Query<T, Ix>): Promise<number> {
+  async count(q: IndexQuery<T, Ix>): Promise<number> {
     const plan = this.plan(q, 0);
     const { range, limit, offset } = plan;
     if (range) return this.snap.count(range);
@@ -202,7 +202,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   }
 
   /** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
-  private plan(q: Query<T, Ix>, peek: number) {
+  private plan(q: IndexQuery<T, Ix>, peek: number) {
     const input = q as QueryInput;
     const limit = intOf(input.limit, 1, "limit");
     const target = input.index === undefined ? this.coll.rows : readableTarget(this.coll, input.index);

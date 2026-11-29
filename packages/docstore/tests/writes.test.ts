@@ -1,7 +1,7 @@
 import { prefixBound, type Db } from "@opfs-lsm/kv";
 import { ingest } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it } from "vitest";
-import { collection, defineSchema, openDocStore, type Query } from "../src/index.js";
+import { collection, defineSchema, openDocStore, type IndexQuery } from "../src/index.js";
 import { idOf, rowPrefix, type CollectionId } from "../src/keys.js";
 import { codeOf, freshName, openKv, openKvWithoutBus, recording, storedCatalog, wrap } from "./harness.js";
 
@@ -26,7 +26,7 @@ const schema = defineSchema({
   },
 });
 
-type NoteQuery = Query<Note, (typeof schema)["collections"]["notes"]["indexes"]>;
+type NoteQuery = IndexQuery<Note, (typeof schema)["collections"]["notes"]["indexes"]>;
 const everyIndex: NoteQuery[] = [{ index: "byCreated" }, { index: "bySlug" }, { index: "byTag" }, { index: "byTitle" }];
 
 const open: Db[] = [];

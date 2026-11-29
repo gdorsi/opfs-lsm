@@ -40,10 +40,12 @@ type PathTo<T, Leaf, D extends number = 3> = [D] extends [never]
 type ScalarPath<T> = PathTo<T, Scalar>;
 /** Paths to an array of scalars: the first field of a multi index, written with a `[]` suffix. */
 type ArrayPath<T> = PathTo<T, readonly Scalar[]>;
+/** A field, or a dot path of up to four segments, whose value compares: a scalar, or an array of scalars. */
+export type Field<T> = ScalarPath<T> | ArrayPath<T>;
 /** Paths to a string or null: the `text` of a text index. Null holds no words. */
 type StringPath<T> = PathTo<T, string | null>;
 
-type At<T, P extends string> = P extends `${infer H}.${infer R}`
+export type At<T, P extends string> = P extends `${infer H}.${infer R}`
   ? At<Defined<T[H & keyof T]>, R>
   : Defined<T[P & keyof T]>;
 
@@ -226,14 +228,14 @@ type Slot<H, Lists> = Lists extends true ? H | readonly H[] : H;
  * has the type of component k + 1. In the other, `eq` fixes at most k
  * components and no bound follows: these are what other indexes share.
  */
-type Where<V extends readonly unknown[], Lists, E extends readonly unknown[] = [], Eqs = readonly []> = V extends readonly [
+type Shapes<V extends readonly unknown[], Lists, E extends readonly unknown[] = [], Eqs = readonly []> = V extends readonly [
   infer H,
   ...infer R,
 ]
   ?
       | (EqOf<E> & Bound<H>)
       | ({ readonly eq?: Eqs | undefined } & Bound<never>)
-      | Where<R, Lists, [...E, Slot<H, Lists>], Eqs | Readonly<[...E, Slot<H, Lists>]>>
+      | Shapes<R, Lists, [...E, Slot<H, Lists>], Eqs | Readonly<[...E, Slot<H, Lists>]>>
   : { readonly eq?: Eqs | undefined } & Bound<never>;
 
 type PageOptions = {
@@ -248,7 +250,7 @@ type PageOptions = {
 };
 
 /** What index `D` takes, less `index` and the page options: a union of shapes. */
-type Takes<T, D> = Where<ValuesOf<T, D> extends readonly unknown[] ? ValuesOf<T, D> : never, D extends { readonly unique: true } ? false : true> &
+type Takes<T, D> = Shapes<ValuesOf<T, D> extends readonly unknown[] ? ValuesOf<T, D> : never, D extends { readonly unique: true } ? false : true> &
   (D extends { readonly text: string }
     ? {
         /** Keep entries where every word of `match` occurs inside a word of the text. A match with no words keeps every entry. */
@@ -263,13 +265,14 @@ type TakenBy<T, Ix, W> = { [J in keyof Ix & string]: W extends Takes<T, Ix[J]> ?
 type Shaped<T, Ix, W> = W extends unknown ? { readonly index: TakenBy<T, Ix, W> } & W & PageOptions : never;
 
 /** No index: the rows in id order. The id is the one component. */
-type RowsQuery = { readonly index?: undefined; readonly match?: undefined } & Where<readonly [string], false> & PageOptions;
+type RowsQuery = { readonly index?: undefined; readonly match?: undefined } & Shapes<readonly [string], false> & PageOptions;
 
 /**
- * Everything `query`, `queryIds` and `count` accept for a collection with
- * indexes `Ix`. `index` can be a union: the query must then suit each index in it.
+ * Everything `query`, `queryIds`, `queryEntries` and `count` accept for a
+ * collection with indexes `Ix`: an index and a range in it. `index` can be a
+ * union: the query must then suit each index in it.
  */
-export type Query<T, Ix> = RowsQuery | { [I in keyof Ix & string]: Shaped<T, Ix, Takes<T, Ix[I]>> }[keyof Ix & string];
+export type IndexQuery<T, Ix> = RowsQuery | { [I in keyof Ix & string]: Shaped<T, Ix, Takes<T, Ix[I]>> }[keyof Ix & string];
 
 export type Page<T> = { readonly docs: T[]; readonly next?: Cursor };
 export type IdPage = { readonly ids: string[]; readonly next?: Cursor };
@@ -310,5 +313,6 @@ export type QueryInput = {
   readonly lt?: Scalar | undefined;
   readonly lte?: Scalar | undefined;
   readonly startsWith?: string | undefined;
-  readonly match?: string | undefined;
+  /** A list holds the words themselves, as a planned query has them. */
+  readonly match?: string | readonly string[] | undefined;
 } & PageOptions;

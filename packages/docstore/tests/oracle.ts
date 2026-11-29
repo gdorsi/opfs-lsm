@@ -75,7 +75,7 @@ export function expected(docs: readonly Doc[], ix: ModelIndex | undefined, q: Qu
     ? indexOrder(docs, ix)
     : [...docs].sort((a, b) => compareCodePoints(a.id, b.id)).map((doc) => ({ id: doc.id, values: [doc.id], doc }));
   const eq = q.eq ?? [];
-  const words = q.match === undefined ? [] : wordsOf(q.match);
+  const words = typeof q.match === "string" ? wordsOf(q.match) : (q.match ?? []);
   const out = all.filter((h) => {
     if (eq.some((slot, i) => !(Array.isArray(slot) ? slot : [slot]).some((v) => compareScalar(h.values[i]!, v) === 0))) return false;
     if (eq.length < h.values.length && !inBound(h.values[eq.length]!, q)) return false;

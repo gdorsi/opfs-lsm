@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { z } from "zod";
-import { collection, defineSchema, type DocStore, type IndexInfo, type Query } from "../src/index.js";
+import { collection, defineSchema, type DocStore, type IndexInfo, type IndexQuery } from "../src/index.js";
 
 type Todo = {
   id: string;
@@ -20,7 +20,7 @@ export const todoSchema = defineSchema({
   },
 });
 
-type TodoQuery = Query<Todo, (typeof todoSchema)["collections"]["todos"]["indexes"]>;
+type TodoQuery = IndexQuery<Todo, (typeof todoSchema)["collections"]["todos"]["indexes"]>;
 declare const cursor: import("../src/index.js").Cursor | undefined;
 
 export const todoQueries: TodoQuery[] = [
@@ -56,9 +56,9 @@ const withEmpty = defineSchema({
   version: 1,
   collections: { drafts: collection<Todo>(), todos: collection<Todo>().index("byCreated", "createdAt") },
 });
-export const emptyKeepsOthers: Query<Todo, (typeof withEmpty)["collections"]["todos"]["indexes"]> = { index: "byCreated", gte: 0 };
+export const emptyKeepsOthers: IndexQuery<Todo, (typeof withEmpty)["collections"]["todos"]["indexes"]> = { index: "byCreated", gte: 0 };
 // @ts-expect-error a collection declared with no indexes has none to query
-export const emptyHasNone: Query<Todo, (typeof withEmpty)["collections"]["drafts"]["indexes"]> = { index: "byCreated" };
+export const emptyHasNone: IndexQuery<Todo, (typeof withEmpty)["collections"]["drafts"]["indexes"]> = { index: "byCreated" };
 
 type HasDate = { id: string; at: Date };
 // @ts-expect-error a Date does not survive JSON
@@ -117,7 +117,7 @@ const notesSchema = defineSchema({
   },
 });
 
-type NoteQuery = Query<Note, (typeof notesSchema)["collections"]["notes"]["indexes"]>;
+type NoteQuery = IndexQuery<Note, (typeof notesSchema)["collections"]["notes"]["indexes"]>;
 declare const since: number;
 
 export const noteQueries: NoteQuery[] = [
@@ -185,12 +185,59 @@ export const pickedQueries: NoteQuery[] = [
   { index: "bySlug" as "bySlug" | "byTag", eq: ["a"], gte: since },
 ];
 
+export async function whereQueries(todoStore: DocStore<typeof todoSchema>, noteStore: DocStore<typeof notesSchema>): Promise<void> {
+  const todos = todoStore.collection("todos");
+  const open = todos.where({ done: false, createdAt: { gte: 0, lt: since } }).orderBy("createdAt", "desc");
+  const page: Todo[] = await open.offset(50).limit(50).docs();
+  const first: Todo | undefined = await open.first();
+  const total: number = await open.count();
+  const kind: "none" | "ids" | "scan" | "index" = open.explain().kind;
+  todos.where({ title: { match: "milk" }, titleSort: ["a", "b"], done: null });
+  todos.where({ id: ["a", "b"] }).where({ id: { gt: "a" } });
+  todos.orderBy("title").orderBy("id", "desc");
+  // @ts-expect-error not a field of Todo
+  todos.where({ tite: "x" });
+  // @ts-expect-error createdAt is a number
+  todos.where({ createdAt: "2024" });
+  // @ts-expect-error nor a list of strings
+  todos.where({ createdAt: ["2024"] });
+  // @ts-expect-error a bound has the type of its field
+  todos.where({ createdAt: { gte: "1" } });
+  // @ts-expect-error match is for string fields
+  todos.where({ createdAt: { match: "1" } });
+  // @ts-expect-error not a field of Todo
+  todos.orderBy("tite");
+  // @ts-expect-error neither "asc" nor "desc"
+  todos.orderBy("title", "down");
+
+  const notes = noteStore.collection("notes");
+  notes.where({ tags: "work" }).where({ tags: ["work", "home"], owner: "ann" }).orderBy("updatedAt");
+  notes.orderBy("tags");
+  // @ts-expect-error the element type of tags is string
+  notes.where({ tags: 1 });
+  // @ts-expect-error an array field takes values, not a range
+  notes.where({ tags: { gte: "a" } });
+  // @ts-expect-error nor words to match
+  notes.where({ tags: { match: "a" } });
+  void [page, first, total, kind];
+}
+
+type Nested = { id: string; meta?: { due?: number | null; owner: { name: string } }; labels: (string | null)[] };
+export function nestedWhere(c: import("../src/index.js").Collection<Nested, {}>): void {
+  c.where({ "meta.due": { gte: 1 }, "meta.owner.name": "ann", labels: [null, "x"] }).orderBy("meta.owner.name");
+  c.where({ "meta.due": null });
+  // @ts-expect-error meta is an object, not a value to compare
+  c.where({ meta: null });
+  // @ts-expect-error a path that names no field
+  c.where({ "meta.owner.nam": "ann" });
+}
+
 type Issue = { id: string; projectId: string; status: "todo" | "started" | "done"; updatedAt: number };
 const issueSchema = defineSchema({
   version: 1,
   collections: { issues: collection<Issue>().index("byStatus", ["projectId", "status", "updatedAt"]) },
 });
-export const issueQueries: Query<Issue, (typeof issueSchema)["collections"]["issues"]["indexes"]>[] = [
+export const issueQueries: IndexQuery<Issue, (typeof issueSchema)["collections"]["issues"]["indexes"]>[] = [
   { index: "byStatus", eq: ["p", ["todo", "started"]], reverse: true, limit: 50 },
   { index: "byStatus", eq: [["p", "q"], ["todo"]], gt: since },
   // @ts-expect-error "open" is not a status of Issue

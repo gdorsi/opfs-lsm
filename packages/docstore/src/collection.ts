@@ -4,7 +4,8 @@ import { followCollection, type CollectionChange } from "./changes.js";
 import { decodeDocs, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { bytesEqual, concat, idBytes, idOf, indexIdOf, keyString, parseId, rowKey, type DocId } from "./keys.js";
-import type { EntryPageOf, IdPage, IndexInfo, JsonDoc, Page, Query } from "./schema.js";
+import { QueryImpl, type Query, type Source, type Where } from "./query.js";
+import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
 import { SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
 import type { StoreCore, WritePlan } from "./store.js";
 
@@ -71,24 +72,33 @@ export interface Collection<T extends JsonDoc, Ix, In = T> {
   clear(): Promise<void>;
 
   /**
+   * A query of the documents that fit `where`: a value, a list of values, a
+   * range or the words of a text per field. It reads through the index that
+   * suits it, and through the rows when none does. See `Query`.
+   */
+  where(where: Where<T>): Query<T>;
+  /** A query of every document, ordered by `field`, then by id. */
+  orderBy(field: Field<T>, dir?: "asc" | "desc"): Query<T>;
+
+  /**
    * One page of documents in index order (`reverse`: descending). `next` is
    * set iff more entries follow; pass it as `after`. A multi index returns a
    * document once per matching element. A slot of `eq` can be a list of
    * values: the order is then that of the fields after `eq`, then the id, and
    * a document found under two of the values comes once.
    */
-  query(q: Query<T, Ix>): Promise<Page<T>>;
+  query(q: IndexQuery<T, Ix>): Promise<Page<T>>;
   /** As `query`, without reading the documents. */
-  queryIds(q: Query<T, Ix>): Promise<IdPage>;
+  queryIds(q: IndexQuery<T, Ix>): Promise<IdPage>;
   /**
    * As `queryIds`, and each entry also carries the values its index orders
    * it by. No document is read.
    */
   queryEntries<I extends (keyof Ix & string) | undefined = undefined>(
-    q: Query<T, Ix> & { readonly index?: I | undefined },
+    q: IndexQuery<T, Ix> & { readonly index?: I | undefined },
   ): Promise<EntryPageOf<T, Ix, I>>;
   /** How many results `query` would return, from `offset` and stopping at `limit` if given. */
-  count(q: Query<T, Ix>): Promise<number>;
+  count(q: IndexQuery<T, Ix>): Promise<number>;
 
   /**
    * Reads from one kv snapshot: every read in `body` sees the same state,
@@ -326,21 +336,34 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     return this.store.clear(this.name);
   }
 
-  query(q: Query<T, Ix>): Promise<Page<T>> {
+  /** A query is built and run over stored documents, whatever `T` is. */
+  private all(): Query<T> {
+    return new QueryImpl(this as unknown as Source) as unknown as Query<T>;
+  }
+
+  where(where: Where<T>): Query<T> {
+    return this.all().where(where);
+  }
+
+  orderBy(field: Field<T>, dir?: "asc" | "desc"): Query<T> {
+    return this.all().orderBy(field, dir);
+  }
+
+  query(q: IndexQuery<T, Ix>): Promise<Page<T>> {
     return this.view((snap) => snap.query(q));
   }
 
-  queryIds(q: Query<T, Ix>): Promise<IdPage> {
+  queryIds(q: IndexQuery<T, Ix>): Promise<IdPage> {
     return this.view((snap) => snap.queryIds(q));
   }
 
   queryEntries<I extends (keyof Ix & string) | undefined = undefined>(
-    q: Query<T, Ix> & { readonly index?: I | undefined },
+    q: IndexQuery<T, Ix> & { readonly index?: I | undefined },
   ): Promise<EntryPageOf<T, Ix, I>> {
     return this.view((snap) => snap.queryEntries(q));
   }
 
-  count(q: Query<T, Ix>): Promise<number> {
+  count(q: IndexQuery<T, Ix>): Promise<number> {
     return this.view((snap) => snap.count(q));
   }
 

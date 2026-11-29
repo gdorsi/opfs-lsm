@@ -37,17 +37,19 @@ export type DocId = string & { readonly __brand: "DocId" };
 export const utf8 = new TextEncoder();
 export const fromUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-/** Every string in a key must be well formed: TextEncoder writes each lone surrogate as U+FFFD, so two strings holding one could share a key. */
+/** Why `id` is no document id, or undefined. Every string in a key must be well formed: TextEncoder writes each lone surrogate as U+FFFD, so two strings holding one could share a key. */
+function idProblem(id: unknown): string | undefined {
+  if (typeof id !== "string" || id === "") return "a document id must be a non-empty string";
+  if (!id.isWellFormed()) return "a document id must not hold a lone surrogate";
+  if (id.length * 3 > MAX_ID_BYTES && utf8.encode(id).length > MAX_ID_BYTES) return `a document id must be at most ${MAX_ID_BYTES} UTF-8 bytes`;
+  return undefined;
+}
+
+export const isDocId = (id: unknown): id is DocId => idProblem(id) === undefined;
+
 export function parseId(id: unknown): DocId {
-  if (typeof id !== "string" || id === "") {
-    throw new DocStoreError("document", "a document id must be a non-empty string");
-  }
-  if (!id.isWellFormed()) {
-    throw new DocStoreError("document", "a document id must not hold a lone surrogate");
-  }
-  if (id.length * 3 > MAX_ID_BYTES && utf8.encode(id).length > MAX_ID_BYTES) {
-    throw new DocStoreError("document", `a document id must be at most ${MAX_ID_BYTES} UTF-8 bytes`);
-  }
+  const problem = idProblem(id);
+  if (problem !== undefined) throw new DocStoreError("document", problem);
   return id as DocId;
 }
 
@@ -168,11 +170,11 @@ export function compareBytes(a: Uint8Array, b: Uint8Array, from = 0, to = 0): nu
   return a.length - from - (b.length - to);
 }
 
-function badQuery(message: string): never {
+export function badQuery(message: string): never {
   throw new DocStoreError("query", message);
 }
 
-function checkQueryValue(value: unknown): Scalar {
+export function checkQueryValue(value: unknown): Scalar {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "string" && value.isWellFormed()) return value;
   if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
@@ -181,7 +183,7 @@ function checkQueryValue(value: unknown): Scalar {
 
 const NON_WORD = /[^\p{L}\p{M}\p{N}]+/u;
 
-function wordsOf(text: string): string[] {
+export function wordsOf(text: string): string[] {
   return text
     .normalize("NFC")
     .toLowerCase()
@@ -198,10 +200,11 @@ export function textValue(text: string): Uint8Array {
 
 /**
  * kv keeps an entry iff its value contains every pattern: every typed word
- * occurs inside a word of the text. A match with no words is no filter.
+ * occurs inside a word of the text. A match with no words is no filter. A
+ * list holds words `wordsOf` already made: making them again could change them.
  */
-function matchPatterns(match: string): Uint8Array[] | undefined {
-  const words = wordsOf(match);
+function matchPatterns(match: string | readonly string[]): Uint8Array[] | undefined {
+  const words = typeof match === "string" ? wordsOf(match) : match;
   return words.length === 0 ? undefined : words.map(idBytes);
 }
 
@@ -211,7 +214,7 @@ export type IndexTarget = IndexInfo & { readonly prefix: Uint8Array; readonly ro
 export type ScanTarget = { readonly kind: "rows"; readonly prefix: Uint8Array } | IndexTarget;
 
 /** The most combinations of listed values one query reads. */
-const MAX_RANGES = 64;
+export const MAX_RANGES = 64;
 
 export type ScanPlan = {
   /** One range per combination of the values `eq` lists, in the order of their prefixes. `skip` is the length of the range's `eq` prefix. */
