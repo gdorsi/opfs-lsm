@@ -41,6 +41,7 @@ Run every row that matches the diff. When several rows match, run `formal:kv`, t
 | The wasm engine (`packages/kv/engine`) | `KV_ENGINE=checked pnpm --filter @opfs-lsm/kv test`, `pnpm --filter @opfs-lsm/kv engine:gate`, then `KV_ENGINE_CASES=3000` on `fuzz/engine-checked.test.ts` and each engine Jazzer.js target for 10 minutes (see [Check the engine](#check-the-engine)) |
 | The engine's checks (`packages/kv/checked`) | `pnpm --filter @opfs-lsm/kv mutant-canary` |
 | The ingest trigger (`pendingBytes`, the idle flush, the limit the tabs ask for) | `tests/ingest-policy.test.ts`, `tests/backpressure.test.ts` and `tests/port-ingest.test.ts`. No formal model covers it. |
+| Code a check under `packages/*/formal/implicit/` names | `pnpm formal:implicit`, and `pnpm formal:implicit --cex` after a fix |
 | Any TypeScript behavior | `pnpm test` |
 | Any TypeScript or JavaScript source, including a removed export | `pnpm static` (oxlint, then `fallow dead-code`) |
 
@@ -245,6 +246,17 @@ The same checks have their own scripts: `formal:ingest-visibility`, `formal:wal-
 The Sync commit in `verify-kv` is the commit where those models were last confirmed against the code they name. The current value is `68c0396bfd63b246a81fd5e656e476bd3faf6900`. Move it only after `formal:kv` passes and you have checked that the models still describe the code. Set it to `git rev-parse HEAD` of that confirmation. A docs-only commit does not move it.
 
 `pendingBytes` is outside the model. A pass says nothing about the ingest trigger, which the unit tests check (see [Pick the check](#pick-the-check)).
+
+## Check the implicit invariants
+
+`packages/*/formal/implicit/` holds a check for each fact the code relies on that no model or test above covers: encodings, planners, budgets, the protocol between tabs and the host, docstore indexes and the adapters. [implicit-invariants.md](research/implicit-invariants.md) gives the verdicts by slice and every counterexample.
+
+```sh
+pnpm formal:implicit         # every check, about 8 minutes
+pnpm formal:implicit --cex   # each counterexample, with whether it still reproduces
+```
+
+The checks need python3 with the `z3` module. The first command exits 0 when every check holds and ends with `all implicit-invariant checks passed`. Each slice also has its own `run.sh`. A counterexample `cex-*.ts` exits 1 and prints `COUNTEREXAMPLE` while its bug exists, and exits 0 once it is fixed. After you fix one, `--cex` lists it as `fixed`: move it into its slice's `run.sh`. CI runs neither command.
 
 ## Run the unit tests
 

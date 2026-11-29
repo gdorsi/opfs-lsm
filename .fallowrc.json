@@ -6,6 +6,7 @@
     "packages/*/scripts/**/*.ts",
     "packages/*/formal/**/check.ts",
     "packages/*/formal/run-all.ts",
+    "packages/*/formal/implicit/**/*.ts",
     "packages/*/fuzz/make-corpus.ts",
     "packages/*/fuzz/jazzer/*.ts",
     "packages/docstore/tests/usage.ts",
