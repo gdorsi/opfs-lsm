@@ -43,8 +43,10 @@ export function useLiveQuery(input: (q: InitialQueryBuilder) => unknown, { key =
     return live;
   });
 
-  // `from` closes the observer when the collection changes and when the owner is disposed. It delivers what the
-  // observer emitted while subscribing without a loading frame, so a result is never read before it exists.
+  // The observer is the contract TanStack's own adapters read a live query through. It is marked internal, so the
+  // app pins `@tanstack/db` to one version. `from` closes the observer when the collection changes and when the owner
+  // is disposed. It delivers what the observer emitted while subscribing without a loading frame, so a result is never
+  // read before it exists.
   const snapshot = createMemo(() => {
     const live = collection();
     return from<LiveQuerySnapshot<object, string | number>>((next) => {
