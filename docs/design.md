@@ -6,8 +6,8 @@ Sorted, immutable SST files in the Origin Private File System (OPFS) hold the da
 been flushed out of the log.
 
 Every tab of an origin can open the same database. Each tab appends to the shared log, keeps its
-own memtable of the writes that are not yet in an SST, and answers reads on its main thread. One
-SharedWorker, the host, turns the log into SST files and compacts them.
+own memtable of the writes that are not yet in an SST, and answers reads on its main thread. The
+host turns the log into SST files and compacts them, in a SharedWorker or one dedicated Worker per handle.
 
 The design ranks its goals in this order:
 1. Read and write latency.
@@ -31,6 +31,7 @@ IndexedDB  "opfs-lsm-wal/<name>"
              "manifest"        -> bytes  the head of the manifest last flushed or compacted
              "topGeneration"   -> n    highest manifest number recovery has seen
              "destroyedTop"    -> n    manifests numbered up to this predate a destroy
+             "reserve"         -> state  the reserve's state, shared by every host
 
 IndexedDB  "opfs-lsm-destroyed"         one per origin
   └── destroyed  <name> -> { head, top }  a database destroyDb removed, until <name> opens again
@@ -345,7 +346,7 @@ Ingest moves WAL records into L0 runs. It runs in the host.
 
 Per database, the host keeps `pendingBytes`, the key and value bytes of the ops that are not yet
 folded. A record counts as at least 32 bytes per op. Each `rows` message adds its `bytes`. When it reaches `maxWalBytes`, 1 MiB by default, the
-host flushes. The limit is the smallest any tab asked for until the last one closes, and each tab
+host flushes. The limit is the smallest any of its tabs asked for until the last one closes, and each tab
 asks for at most 7/8 of its `memtableBytes`. Once an eighth of the limit waits, the host also flushes
 2 s after the last `rows` message, or 5 s after the first since a flush began or the last 5 s wait ended, so an open replays a short tail.
 
@@ -375,15 +376,15 @@ For each run, under the exclusive section for the database, the host:
 7. Deletes the manifests older than the recorded generation, unless a tab holds the reclaim lock.
 
 The exclusive section is a promise chain in the host plus the Web Lock `opfs-lsm-ingest/<name>`,
-which covers several hosts that serve the same database, as two SharedWorkers of two builds do.
+which covers the [several hosts](reserve.md#several-hosts) that can serve one database.
 A compaction install can take the section between two runs.
 
 ### L0 stop
 
 At `l0StopRuns` L0 runs, a flush publishes nothing and waits for the next compaction step to
 install. The stop is one less than the source limit of a merge, so one step can take all of L0. If the compaction
-pass ends without an install, the flush publishes its run anyway. A compaction that cannot help
-delays a flush by one pass and never blocks it. While another host compacts, the flush waits for that host's pass to end.
+pass it waits for ([Installing](#installing)) ends without an install, the flush publishes its run anyway. A compaction that cannot help
+delays a flush by that pass, and the one in progress, and never blocks it. While another host compacts, the flush waits for that host's pass to end.
 
 ## Compaction
 
@@ -445,8 +446,8 @@ and reads its last source, the output level, a window ahead. A corrupt input or 
 
 `openDb({ compactionMemoryBytes })`, 32 MiB by default and at least 8 MiB, is the memory the
 host may spend on flushing and compacting one database. It covers the wasm heap and the run
-data in flight. The host uses the smallest value any tab passed, until the last tab closes the
-database. The other figures follow from it:
+data in flight. The host uses the smallest value any of its tabs passed, until its last tab closes
+the database. The other figures follow from it:
 
 | Budget | `flushRunBytes` | `maxSources` | `l0StopRuns` | Read window | Recycle at |
 |---|---:|---:|---:|---:|---:|
@@ -457,7 +458,7 @@ database. The other figures follow from it:
 Past 64 MiB only the recycle threshold grows. The budget counts live memory. Garbage that the
 browser has not collected yet comes on top of it.
 
-Merges take turns across the databases of one SharedWorker, because the wasm module holds one
+Merges take turns across the databases of one host, because the wasm module holds one
 merge session. A flush does not wait for a merge. It runs between the pumps of the session.
 
 Wasm memory never shrinks. After a flush run or a compaction step, if no merge session is open
@@ -476,8 +477,9 @@ under the exclusive section, the host:
 4. Sweeps (see [Crash behavior](#crash-behavior)): deletes the older manifests, and every run outside `top + 1` that no tab holds open.
    While a tab holds the reclaim lock, it deletes nothing and tries again on the next pass.
 
-A pass runs up to 8 steps, and sweeps if it installs none. A request during a pass starts another,
-and so does a pass that used all 8.
+A pass runs up to 8 steps, sweeps if it installs none, and starts another if it used all 8. A
+request settles with the first pass that starts after it, which the requests during a pass share,
+or, if that pass used all 8, with the first pass after it that did not.
 
 ## Destroy
 
@@ -512,7 +514,7 @@ power loss keeps a remove and loses the commit.
 
 ### Removing
 
-`destroyDb` runs in the calling page and starts no SharedWorker. It:
+`destroyDb` runs in the calling page and starts no host. It:
 
 1. Takes the Web Lock `opfs-lsm-open/<name>` exclusively, then the compaction and ingest locks.
    `openDb` holds the open lock shared until it resolves, so no open is half done, and an open
@@ -671,16 +673,14 @@ of OPFS, independently.
 |---|---|---|
 | Append, memtable, point get, range merge, bloom checks | Tab main thread | TypeScript |
 | Filter a scan inside a block | Tab main thread | wasm |
-| Fold the WAL into L0, encode SSTs | SharedWorker | TypeScript applies range deletes, wasm sorts and encodes |
-| Compaction merge, CRC check | SharedWorker | wasm session, pumped by TypeScript |
+| Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
+| Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 
 A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required: `openDb` rejects with
-`StorageUnavailableError` when it does not load. A SharedWorker's host writes each file through `createWritable()`. Where OPFS has
-none, it writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, provided a scratch file in
-`opfs-lsm/` written that way when the worker starts reads back. Without a SharedWorker, each handle runs the host in a dedicated
-Worker, which writes no file: several hosts keep a database consistent, and do not share one reserve
-([reserve.md](reserve.md#several-hosts)). A host that writes no file answers a flush with the recorded generation and never compacts,
-keeps a reserve or frees a large value, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)).
+`StorageUnavailableError` when it does not load. The host writes each file through `createWritable()`. Where OPFS has none, it
+writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, provided a scratch file in `opfs-lsm/`
+written that way when the worker starts reads back. A host that can do neither writes no file. It answers a flush with the recorded
+generation and never compacts, keeps a reserve or frees a large value, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)).
 
 ## Assumptions about the platform
 

@@ -38,9 +38,10 @@ await openDb({ name: "my notes" });
 // throws ConstraintError. Names match /^[A-Za-z0-9_-]{1,64}$/.
 
 // Where there is no SharedWorker, as in Samsung Internet or inside
-// a dedicated WebWorker, or where the SharedWorker cannot write OPFS
-// files, nothing is flushed: rows stay in the WAL and in each tab's
-// memory (see Browser support).
+// a dedicated WebWorker, each handle runs this work in a dedicated
+// Worker of its own. Where the worker cannot write OPFS files,
+// nothing is flushed: rows stay in the WAL and in each tab's memory
+// (see Browser support).
 
 // In Node, which has neither OPFS nor a Worker:
 await openDb({ name: "notes" });
@@ -487,7 +488,7 @@ dec(await tabB.get(key)); // => "world"
 | `compactionMemoryBytes` | 32 MiB, at least 8 MiB | Memory the SharedWorker spends to flush and compact ([Memory budget](../../docs/design.md#memory-budget)). |
 | `reserveBytes` | 24 MiB | Bytes the SharedWorker keeps in a file and gives back when the browser refuses a write. 0 keeps none. See [Storage quota](#storage-quota). |
 
-When tabs pass different values, the SharedWorker uses the smallest `compactionMemoryBytes` and the largest `reserveBytes` until the last tab closes the database.
+When tabs pass different values, the SharedWorker uses the smallest `compactionMemoryBytes` until the last tab closes the database, and the reserve keeps the largest `reserveBytes` of the tabs open.
 
 ## Errors
 

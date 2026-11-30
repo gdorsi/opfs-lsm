@@ -19,7 +19,7 @@ The asynchronous API, `createWritable()`, also works in a SharedWorker, but it p
 kv is a log-structured merge tree (LSM), the design of LevelDB and RocksDB. An LSM keeps its data in sorted files, called SST files, that it writes once and never changes. That fits an API that publishes whole files. kv splits the work this way:
 
 - **A write is one row in IndexedDB.** Each write appends a row to the write-ahead log (WAL), a list of writes that kv keeps in IndexedDB. The committed row is the ack. IndexedDB already puts the transactions of every tab in one order, so tabs need no other coordination to write.
-- **One SharedWorker writes the files.** A SharedWorker is a worker that every tab of a site shares, and each database has one. It moves the WAL into new SST files in OPFS, then merges SST files in the background. No other code writes to OPFS. Where a browser has no `createWritable()`, the SharedWorker writes each file under another name through the synchronous API and renames it, which also publishes it whole.
+- **One SharedWorker writes the files.** A SharedWorker is a worker that every tab of a site shares, and each database has one. It moves the WAL into new SST files in OPFS, then merges SST files in the background. No other code writes to OPFS. Where a browser has no SharedWorker, each tab that opens the database starts a dedicated WebWorker that does the same work, and those workers take turns. Where a browser has no `createWritable()`, the worker writes each file under another name through the synchronous API and renames it, which also publishes it whole.
 - **Each tab reads by itself.** A tab keeps in memory the writes that are not in an SST file yet, and it reads the SST files directly. A read sends no message to a worker.
 - **Tabs announce their writes.** After a write commits, its tab posts it on a BroadcastChannel, and the other tabs apply it.
 
@@ -32,7 +32,7 @@ The split makes reads and batched writes fast. It also costs something:
 - **Opening has more to load.** The first `openDb` loads the SharedWorker and a wasm engine. A cold open of 100,000 entries takes 7.7 ms. IndexedDB, with nothing to load, takes 23.7 ms for the same data.
 - **A single write costs what it costs in IndexedDB.** Every ack waits for an IndexedDB commit, so one awaited write at a time runs at the speed of IndexedDB. kv gains when writes come in groups.
 - **Other tabs see a write a moment later.** The BroadcastChannel message arrives after the ack. `db.sync()` reads the WAL to catch up.
-- **It needs a SharedWorker that can write files to compact.** Samsung Internet and Android WebView have no SharedWorker, and run kv without writing SST files: every row stays in the WAL and in each tab's memory ([Browser support](browser-support.md#where-the-host-cannot-write)). Safari 16 to 25 has no `createWritable()`, and writes SST files only where its SharedWorker can write them [another way](browser-support.md#without-createwritable).
+- **It needs a worker that can write files to compact.** Safari 16 to 25 has no `createWritable()`, and writes SST files only where its SharedWorker can write them [another way](browser-support.md#without-createwritable). Where it cannot, every row stays in the WAL and in each tab's memory ([Browser support](browser-support.md#where-the-host-cannot-write)).
 
 For an app that reads its data on every screen, the faster reads outweigh these costs. For an app that stores little and opens often, IndexedDB is the better trade.
 
