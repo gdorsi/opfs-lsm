@@ -1,23 +1,26 @@
 /**
- * A1 counterexample. A document a tab loads holds every change stored before
- * the load began. automerge-repo loads a document in two `loadRange` calls,
- * its snapshots and then its incremental chunks, and kv answers each from
- * its own view. When another tab compacts between the two calls, saving a new
- * snapshot and removing the old snapshot and the incrementals it covers, the
- * loading tab reads the old snapshot and no incrementals. It then holds a
- * document without a change that was stored before its load began. Nothing
- * is lost on disk: the new snapshot holds the change, and a later load sees
- * it.
+ * A1. A document a tab loads holds every change stored before the load
+ * began. automerge-repo loads a document in two `loadRange` calls, its
+ * snapshots and then its incremental chunks. Another tab that compacts
+ * between the two reads saves a new snapshot and removes the old snapshot and
+ * the incrementals it covers. Were the reads two views, the loading tab would
+ * hold the old snapshot and no incrementals, without a change stored before
+ * its load began. The adapter answers both from the view of the snapshot read.
  *
- * The gate only fixes the timing: it holds tab B's second `loadRange` until
- * tab A's compaction lands, which a slow first read or a busy main thread
- * gives on its own. Exits 1 while the race exists. IMPLICIT_RACE_CONTROL=1
- * opens the gate before tab A compacts, and tab B then holds x1.
+ * The gate only fixes the timing: it holds tab B's kv scan of the
+ * incrementals until tab A's compaction lands and tab B has followed it,
+ * which a slow read or a busy main thread gives on its own. Exits 1 if tab B
+ * misses the change. IMPLICIT_RACE_CONTROL=1 opens the gate before tab A
+ * compacts.
+ *
+ *   npx tsx --conditions=opfs-lsm-source formal/implicit/load-race.ts
  */
 import "fake-indexeddb/auto";
-import { Repo, type AutomergeUrl, type StorageAdapterInterface } from "@automerge/automerge-repo";
+import { Repo, type AutomergeUrl } from "@automerge/automerge-repo";
+import type { Db, Range, ViewSnapshot } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { kvStorage } from "../../src/index.ts";
+import { encodeKey } from "../../src/key.ts";
 
 type Doc = { items: string[] };
 const name = `amrace${process.pid}`;
@@ -40,23 +43,32 @@ if (!before.includes("incremental")) {
 
 const dbB = await openHarnessDb({ name, forceMemory: true, writerId: "tab-b" });
 await dbB.sync();
-const baseB = kvStorage(dbB);
 let atGate!: () => void;
 const reached = new Promise<void>((resolve) => (atGate = resolve));
 let open!: () => void;
 const gate = new Promise<void>((resolve) => (open = resolve));
-const storageB: StorageAdapterInterface = {
-  ...baseB,
-  async loadRange(prefix) {
-    if (prefix[1] === "incremental") {
-      atGate();
-      await gate;
-      // Tab B's kv follows the log, as a tab does once the other tab's broadcast arrives.
-      await dbB.sync();
-    }
-    return baseB.loadRange(prefix);
-  },
-};
+const incremental = encodeKey([url.slice("automerge:".length), "incremental"]);
+/** `source` whose scan of the incrementals starts only once the gate opens: a slow read, as a page load or a busy main thread gives. */
+function gated<T extends Db | ViewSnapshot>(source: T): T {
+  return new Proxy(source, {
+    get(target, key) {
+      if (key === "view") return (body: (snap: ViewSnapshot) => unknown) => (target as Db).view((snap) => body(gated(snap)));
+      if (key !== "range") return Reflect.get(target, key, target);
+      return (range: Range) => {
+        const start = range?.start;
+        if (start?.length !== incremental.length || !start.every((b, i) => b === incremental[i])) return target.range(range);
+        return (async function* () {
+          atGate();
+          await gate;
+          // Tab B's kv follows the log, as a tab does once the other tab's broadcast arrives.
+          await dbB.sync();
+          yield* target.range(range);
+        })();
+      };
+    },
+  });
+}
+const storageB = kvStorage(gated(dbB));
 const repoB = new Repo({ storage: storageB, network: [] });
 const findB = repoB.find<Doc>(url);
 await reached;

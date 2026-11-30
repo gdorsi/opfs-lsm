@@ -272,6 +272,71 @@ test("second handle misses a save until it syncs", async () => {
   }
 });
 
+test("a load's incremental read sees the state its snapshot read saw, while another tab compacts", async () => {
+  const name = dbName();
+  const a = await openHarnessDb({ name, forceMemory: true, writerId: "tab-a" });
+  const b = await openHarnessDb({ name, forceMemory: true, writerId: "tab-b" });
+  const storageA = kvStorage(a);
+  await storageA.save(["doc", "snapshot", "s1"], Uint8Array.of(1));
+  await storageA.save(["doc", "incremental", "i1"], Uint8Array.of(2));
+  await b.sync();
+
+  let scanning!: () => void;
+  const scanned = new Promise<void>((resolve) => (scanning = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const incremental = encodeKey(["doc", "incremental"]);
+  // Tab B's scan of the incrementals waits for tab A's compaction, as a slow read would.
+  const slow = <T extends object>(source: T): T =>
+    new Proxy(source, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target) as (...args: never[]) => unknown;
+        if (key === "view") return (body: (snap: object) => unknown) => value.call(target, ((snap: object) => body(slow(snap))) as never);
+        if (key !== "range") return typeof value === "function" ? value.bind(target) : value;
+        return (range: { start?: Uint8Array }) =>
+          range.start && bytesStartWith(range.start, incremental)
+            ? (async function* () {
+                scanning();
+                await released;
+                yield* value.call(target, range as never) as AsyncIterable<unknown>;
+              })()
+            : value.call(target, range as never);
+      },
+    });
+  const storageB = kvStorage(slow(b));
+  try {
+    const snapshots = storageB.loadRange(["doc", "snapshot"]);
+    await Promise.race([scanned, snapshots]);
+    await storageA.save(["doc", "snapshot", "s2"], Uint8Array.of(3));
+    await storageA.remove(["doc", "snapshot", "s1"]);
+    await storageA.remove(["doc", "incremental", "i1"]);
+    await b.sync();
+    release();
+    assert.deepEqual((await snapshots).map((c) => c.key), [["doc", "snapshot", "s1"]]);
+    assert.deepEqual((await storageB.loadRange(["doc", "incremental"])).map((c) => c.key), [["doc", "incremental", "i1"]]);
+    assert.deepEqual((await storageB.loadRange(["doc"])).map((c) => c.key), [["doc", "snapshot", "s2"]], "a later read sees the compaction");
+  } finally {
+    await storageA.close();
+    await storageB.close();
+  }
+});
+
+test("an incremental read in a later task than the snapshot read sees the writes between them", async () => {
+  const storage = kvStorage(await openHarnessDb({ name: dbName(), forceMemory: true }));
+  try {
+    await storage.save(["doc", "incremental", "i1"], Uint8Array.of(1));
+    assert.deepEqual(await storage.loadRange(["doc", "snapshot"]), []);
+    await storage.save(["doc", "incremental", "i2"], Uint8Array.of(2));
+    const keys = (await storage.loadRange(["doc", "incremental"])).map((c) => c.key);
+    assert.deepEqual(keys, [
+      ["doc", "incremental", "i1"],
+      ["doc", "incremental", "i2"],
+    ]);
+  } finally {
+    await storage.close();
+  }
+});
+
 function compareKeys(a: readonly string[], b: readonly string[]): number {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
