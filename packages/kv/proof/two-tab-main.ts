@@ -1,7 +1,8 @@
 /**
  * Tab A puts, warms SST readers, and must still get the key after tab B ingests.
  * Then tab A range-deletes rows, some flushed and some not, and tab B must
- * read them as absent before and after it ingests. Last, both tabs open a
+ * read them as absent before and after it ingests. Tab A puts a 64 MiB value
+ * that tab B reads before and after a flush. Last, both tabs open a
  * second database name next to the first: the same keys hold different values
  * in each, and destroying the second leaves the first intact.
  *
@@ -80,6 +81,8 @@ type Rows = [string, string][];
 type OtherTab = {
   put(key: string, value: string, name?: string): Promise<void>;
   get(key: string, name?: string): Promise<string | null>;
+  /** `sizeOf` the value of `key`, after a `sync`: for a value too long to send back. */
+  size(key: string, name?: string): Promise<string | null>;
   ingest(name?: string): Promise<number>;
   /** Every row of `name`, after a `sync`. Opens `name` in that tab when it is not open yet. */
   rows(name: string): Promise<Rows>;
@@ -89,7 +92,7 @@ type OtherTab = {
 
 type PeerCmd =
   | { id: number; op: "put"; key: string; value: string; name?: string }
-  | { id: number; op: "get"; key: string; name?: string }
+  | { id: number; op: "get" | "size"; key: string; name?: string }
   | { id: number; op: "ingest"; name?: string }
   | { id: number; op: "rows"; name: string }
   | { id: number; op: "destroy"; name: string }
@@ -616,6 +619,11 @@ function tabOf(first: Handle, open: (name: string) => Promise<Handle>): Omit<Oth
       await db.sync();
       return text(await db.get(enc.encode(key)));
     },
+    async size(key, name) {
+      const db = await handle(name);
+      await db.sync();
+      return sizeOf(await db.get(enc.encode(key)));
+    },
     async ingest(name) {
       return (await (await handle(name)).ingest()).generation;
     },
@@ -815,6 +823,52 @@ async function hostWrites(self: Handle): Promise<void> {
   log(`host writes=${host.fileWrites} flushes=${host.flushes} compactions=${host.compactionSteps}`);
 }
 
+/** A value's length and the sum of its bytes, as `<bytes>:<sum>`, or null for none. */
+function sizeOf(bytes: Uint8Array | undefined): string | null {
+  if (!bytes) return null;
+  let sum = 0;
+  for (let i = 0; i < bytes.length; i++) sum += bytes[i]!;
+  return `${bytes.byteLength}:${sum}`;
+}
+
+/**
+ * A value of 64 MiB, the most kv takes (design.md, "Large values"). Tab B
+ * reads what tab A put, from IndexedDB and then through the run a flush
+ * wrote. A view that began before an overwrite still reads the first bytes
+ * after the flush that folded both writes. The key is deleted at the end, so
+ * the steps that list every row send no large value between the tabs.
+ */
+async function largeValue(self: Handle, other: OtherTab): Promise<void> {
+  const key = enc.encode("large");
+  const first = new Uint8Array(64 * MiB);
+  for (let i = 0; i < first.length; i += 4093) first[i] = i % 251;
+  const want = sizeOf(first);
+  const t0 = performance.now();
+  await self.put(key, first);
+  const put = Math.round(performance.now() - t0);
+  must(sizeOf(await self.get(key)) === want, "tab A read other bytes than the 64 MiB it put");
+  const t1 = performance.now();
+  const seen = await other.size("large");
+  const read = Math.round(performance.now() - t1);
+  must(seen === want, `the other tab read ${seen} before a flush, not ${want}`);
+  await self.ingest();
+  const flushed = await other.size("large");
+  must(flushed === want, `the other tab read ${flushed} through the run, not ${want}`);
+  const second = new Uint8Array(2 * MiB).fill(7);
+  const held = await self.view(async (snap) => {
+    await self.put(key, second);
+    await self.ingest();
+    return sizeOf(await snap.get(key));
+  });
+  must(held === want, `a view that began before the overwrite read ${held} after it`);
+  const after = await other.size("large");
+  must(after === sizeOf(second), `the other tab read ${after} after the overwrite`);
+  await self.batch((tx) => tx.deleteRange({ start: key, endExclusive: enc.encode("large0") }));
+  const gone = await other.size("large");
+  must(gone === null, `the other tab read ${gone} after the range delete`);
+  log(`large value ok: 64 MiB put in ${put} ms, read by the other tab in ${read} ms`);
+}
+
 async function scenario(self: Handle, other: OtherTab, open: (name: string) => Promise<Handle>): Promise<void> {
   const t0 = performance.now();
   log(`mode=${modeLabel()}`);
@@ -882,6 +936,7 @@ async function scenario(self: Handle, other: OtherTab, open: (name: string) => P
   must(flushed === null, `other tab read gone/1=${flushed} after ingesting the range delete`);
   log("other tab saw gone/1 and gone/2 absent after the range delete");
 
+  await largeValue(self, other);
   await twoDatabases(open, self, other);
   if (!LOCAL) {
     await shippedWorker();
@@ -908,8 +963,8 @@ function parseCmd(value: unknown): PeerCmd | null {
   if (rec.op === "full" && typeof rec.key === "string" && (rec.value === "oldest" || rec.value === "none")) {
     return { id: rec.id, op: "full", key: rec.key, value: rec.value };
   }
-  if (rec.op === "get" && typeof rec.key === "string") {
-    return { id: rec.id, op: "get", key: rec.key, ...name };
+  if ((rec.op === "get" || rec.op === "size") && typeof rec.key === "string") {
+    return { id: rec.id, op: rec.op, key: rec.key, ...name };
   }
   if (
     rec.op === "put" &&
@@ -950,8 +1005,9 @@ async function servePeer(tab: Omit<OtherTab, "watchFull">): Promise<void> {
             error: null,
           });
           break;
-        case "get": {
-          const got = await tab.get(cmd.key, cmd.name);
+        case "get":
+        case "size": {
+          const got = await tab[cmd.op](cmd.key, cmd.name);
           await postResult({
             id: cmd.id,
             ok: true,
@@ -1013,6 +1069,9 @@ async function remoteOther(): Promise<OtherTab> {
     async get(key, name) {
       const result = await callPeer({ op: "get", key, name });
       return result.value;
+    },
+    async size(key, name) {
+      return (await callPeer({ op: "size", key, name })).value;
     },
     async ingest(name) {
       const result = await callPeer({ op: "ingest", name });

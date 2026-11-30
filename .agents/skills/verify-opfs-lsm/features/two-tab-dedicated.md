@@ -26,7 +26,7 @@ Preconditions:
 - **Confirm mode.** Stdout contains `mode=dedicated Worker`, `SharedWorker=false` and `host writes=writable` with a positive `flushes=`.
 - **Run the staged writer.** Execute `.agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive two-tab-staged`. Exit code `0`.
 - **Confirm mode.** Stdout contains `mode=dedicated Worker staged` and `host writes=staged` with a positive `flushes=`.
-- **Confirm scenario.** Both logs contain `two-databases ok`, `shipped-worker ok` and `two-tab ok`.
+- **Confirm scenario.** Both logs contain `large value ok`, `two-databases ok`, `shipped-worker ok` and `two-tab ok`.
 - **Proof.** Keep `artifacts/two-tab-dedicated/<run-id>/stdout.txt` and `artifacts/two-tab-staged/<run-id>/stdout.txt`.
 
 ## Gotchas
