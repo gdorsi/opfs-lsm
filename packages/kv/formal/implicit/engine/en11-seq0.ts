@@ -1,19 +1,14 @@
 /**
- * cex-seq0 (internal). The engine and its TypeScript oracle disagree on
- * which winners a mark drops when an entry's seq is 0:
+ * EN11. The engine and its TypeScript oracle drop the same winners when an
+ * entry's seq is 0. A mark covers an entry when `through > 0 && seq <=
+ * through` (engine/merge.ts `covered`, tests/oracle/merge-ts.ts `emit`), and
+ * throughAt is 0 for a key no mark holds, so a seq-0 entry outside every
+ * mark stays in both. No public path writes seq 0 (src/seq.ts: WAL seqs
+ * start at 1), so this keeps a differential test or a fuzzer that feeds
+ * seq 0 from reporting a mismatch that is in neither. Exits 1 if they
+ * disagree.
  *
- *   engine/merge.ts covered:      through > 0 && seq <= through
- *   tests/oracle/merge-ts.ts emit: marks.length > 0 && seq <= throughAt(...)
- *
- * throughAt is 0 for a key no mark holds, so with any mark listed the oracle
- * drops a seq-0 entry outside every mark and the engine keeps it. No
- * public path writes seq 0 (src/seq.ts: WAL seqs start at 1, 0 is "before
- * the first batch"), so the divergence is outside the domain both claim.
- * It matters only if a differential test or a fuzzer ever feeds seq 0: the
- * two would disagree for a reason that is not a bug in either. Exits 1
- * while they disagree.
- *
- *   npx tsx formal/implicit/engine/cex-seq0.ts
+ *   npx tsx formal/implicit/engine/en11-seq0.ts
  */
 import { encodeRunIn, openMergeIn, type MergeCore, type MergeSpec } from "../../../src/store/engine.js";
 import { asSeq } from "../../../src/seq.js";
@@ -56,6 +51,6 @@ const wasm = drain(openMergeIn(engine, spec), run);
 const oracle = drain(openMergeTs(spec), run);
 console.log(`key "z" at seq 0, one mark over [a, b) through 5: engine keeps ${wasm} entry, oracle keeps ${oracle}`);
 if (wasm !== oracle) {
-  console.error("COUNTEREXAMPLE internal: the wasm merge and its oracle disagree on a seq-0 entry no mark holds");
+  console.error("VIOLATION: the wasm merge and its oracle disagree on a seq-0 entry no mark holds");
   process.exit(1);
 }
