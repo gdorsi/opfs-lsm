@@ -42,8 +42,6 @@ A whole read through `postMessage` takes [15 to 20 µs](../../docs/research/work
 
 Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
 
-The spec doesn't explain it either. All it asks from `arrayBuffer()` is to read the bytes on another thread and to check that the file didn't change in the meantime, which is more or less what my read through `postMessage` does in 15 to 20 µs.
-
 `file.slice().arrayBuffer()` reads through a `Blob`, and every read is a round trip to the browser process.
 
 I [went through the Chromium source](../../docs/research/async-read-overhead.md) to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
