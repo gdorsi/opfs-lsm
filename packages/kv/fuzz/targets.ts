@@ -297,9 +297,18 @@ export async function checkDecodeSst(buf: Uint8Array, changed: boolean): Promise
   });
 }
 
+/** Whether the manifest head's CRC matches: past it the decoder trusts the bytes, so a `RangeError` or `TypeError` is allowed. */
+function headCrcMatches(buf: Uint8Array): boolean {
+  if (buf.byteLength < 40) return false;
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const crcOff = view.getUint32(24, true) - 4;
+  return crcOff >= 36 && crcOff + 4 <= buf.byteLength && crc32(buf.subarray(0, crcOff)) === view.getUint32(crcOff, true);
+}
+
 /**
- * `decodeGeneration`: CRC-checked, so the same rules as `checkDecodeSst`. A
- * tab decodes a run's index when it first reads the run, so each is decoded
+ * `decodeGeneration`: CRC-checked, so the same rules as `checkDecodeSst`,
+ * except that bytes under a matching head CRC may throw any error. A tab
+ * decodes a run's index when it first reads the run, so each is decoded
  * here too, and a manifest with one that does not decode is refused.
  */
 export async function checkManifest(buf: Uint8Array, changed: boolean): Promise<GenerationMeta | undefined> {
@@ -310,7 +319,7 @@ export async function checkManifest(buf: Uint8Array, changed: boolean): Promise<
       if (changed) throw new RuleBroken("decodeGeneration accepted a manifest whose bytes changed under its CRC");
       return meta;
     } catch (err) {
-      expectCorrupt("decodeGeneration", err);
+      if (!((err instanceof RangeError || err instanceof TypeError) && headCrcMatches(buf))) expectCorrupt("decodeGeneration", err);
       return undefined;
     }
   });

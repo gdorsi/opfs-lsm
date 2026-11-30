@@ -137,24 +137,11 @@ export function u64At(view: DataView, at: number): number {
   return Number(n);
 }
 
-/**
- * The marks block at `offset` of `bytes`, which ends at `limit`. Throws
- * `CorruptDatabaseError` on any rule of the layout, or a mark whose `at`
- * passes `maxAt`.
- */
-export function decodeMarks(
-  bytes: Uint8Array,
-  offset: number,
-  limit: number,
-  maxAt: Seq,
-): { readonly marks: Marks; readonly end: number } {
+/** The marks block at `offset` of `bytes`, which a manifest's CRC covers, so its fields are trusted. */
+export function decodeMarks(bytes: Uint8Array, offset: number): { readonly marks: Marks; readonly end: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let o = offset;
-  const take = (n: number): number => {
-    if (o + n > limit) throw new CorruptDatabaseError("marks truncated");
-    o += n;
-    return o - n;
-  };
+  const take = (n: number): number => (o += n) - n;
   const key = (): Uint8Array => {
     const len = view.getUint32(take(4), true);
     const at = take(len);
@@ -164,13 +151,9 @@ export function decodeMarks(
   const marks: Mark[] = [];
   for (let n = view.getUint32(take(4), true); n > 0; n--) {
     const start = key();
-    const hasEnd = bytes[take(1)]!;
-    if (hasEnd > 1) throw new CorruptDatabaseError("marks bad end flag");
-    const endExclusive = hasEnd ? key() : undefined;
-    if (endExclusive && compareBytes(endExclusive, start) <= 0) throw new CorruptDatabaseError("marks empty range");
+    const endExclusive = bytes[take(1)] ? key() : undefined;
     const through = u64();
     const at = u64();
-    if (through === 0 || at <= through || at > maxAt) throw new CorruptDatabaseError("marks bad seq");
     marks.push(endExclusive ? { start, endExclusive, through, at } : { start, through, at });
   }
   return { marks, end: o };

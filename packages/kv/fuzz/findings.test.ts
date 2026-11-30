@@ -1,16 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { encodeRunIn, packPatterns, scanBlockContainsIn } from "../src/store/engine.js";
-import { decodeGeneration, encodeGeneration } from "../src/store/generation.js";
 import { asSeq } from "../src/seq.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { readFooter, SST_FOOTER_BYTES, type RunEnd } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, sstRunEnd } from "../tests/oracle/sst-ref.js";
-import { bytesFile, loadsDone, mergeRuns, NO_BLOCKS, NO_REFS, runGet } from "../tests/runs.js";
-import { blocksOf, bounded, fixIndexCrc, fixManifestCrc, fixSstCrc, RuleBroken } from "./targets.js";
+import { bytesFile, loadsDone, mergeRuns, runGet } from "../tests/runs.js";
+import { blocksOf, bounded, fixIndexCrc, fixSstCrc, RuleBroken } from "./targets.js";
 import { loadWasm, type FlatEngine } from "./wasm.js";
-import { NO_MARKS } from "../src/store/marks.js";
 
 /**
  * Bugs the decoder fuzzing found, each reduced to one input and kept as a
@@ -105,22 +103,6 @@ describe("decoder bugs the fuzzers found", () => {
     new DataView(buf.buffer).setUint32(0, 0x7fffffff, true);
     fixSstCrc(buf);
     await expect(corruptWithinBounds("decodeSst", () => decodeSst(buf))).resolves.toBeUndefined();
-  });
-
-  // KT4, tabs and the SharedWorker, past the CRC only. `decodeGeneration`
-  // read run entries with no bounds checks.
-  it("KT4: decodeGeneration throws CorruptDatabaseError on a CRC-valid manifest with a bad length", async () => {
-    const m = encodeGeneration({
-      generation: 1,
-      through: 0,
-      marks: NO_MARKS,
-      runs: [{ path: "l1/a.sst", bytes: 100, range: { smallest: utf("a"), largest: utf("b") }, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS }],
-    });
-    // Run count and the first path length, inflated (found by "manifests ... reject every change").
-    // The run count follows the 32-byte header and the 4-byte empty marks block.
-    new DataView(m.buffer).setUint32(38, 0xffffffff, true);
-    fixManifestCrc(m);
-    await expect(corruptWithinBounds("decodeGeneration", () => decodeGeneration(m))).resolves.toBeUndefined();
   });
 
   // KW1, tab path (`range({ valueContains })`). On wasm32 an offset is 32

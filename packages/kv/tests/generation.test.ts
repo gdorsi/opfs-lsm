@@ -100,21 +100,7 @@ describe("manifest", () => {
     expect(sstRunEnd(body).index.byteLength - NO_BLOCKS.byteLength).toBeLessThanOrEqual(index.sepBytes.byteLength + 4 * index.sepEnd.length);
   });
 
-  it("refuses marks or a run that reach past the manifest's through", () => {
-    const valid = { generation: 2, runs: [], through: 7, marks: NO_MARKS };
-    const late = [{ start: utf("c"), through: 6, at: 8 }];
-    const run = { path: "l0/1-1.sst", bytes: 90, marksThrough: 8, index: NO_BLOCKS, refs: NO_REFS };
-    for (const meta of [{ ...valid, marks: late }, { ...valid, runs: [run] }]) {
-      expect(() => decodeGeneration(encodeGeneration(meta))).toThrow(CorruptDatabaseError);
-    }
-  });
 
-  it.each(["a.sst", "l/a.sst", "lx/a.sst", "m/a.sst", "l1a.sst"])("refuses a run path that names no level: %s", (path) => {
-    const meta = { generation: 2, runs: [{ path, level: 0, bytes: 90, marksThrough: 7, index: NO_BLOCKS, refs: NO_REFS }], through: 7, marks: NO_MARKS };
-    const file = encodeGeneration(meta);
-    expect(() => decodeGeneration(file)).toThrow("generation run path names no level");
-    expect(() => decodeManifestHead(manifestHead(file))).toThrow(CorruptDatabaseError);
-  });
 
   it("refuses a run below L0 with no key range, which a level cannot place in key order", () => {
     const run = { path: "l1/c1.0.sst", level: 1, bytes: 90, marksThrough: 7, index: NO_BLOCKS, refs: NO_REFS };

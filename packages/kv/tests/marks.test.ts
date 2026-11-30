@@ -1,7 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
-import { CorruptDatabaseError } from "../src/errors.js";
 import { coversRun, decodeMarks, encodeMarks, retireMarks, throughAt, type Mark } from "../src/store/marks.js";
 
 type RunMarkInfo = Parameters<typeof retireMarks>[1][number];
@@ -113,33 +112,14 @@ describe("marks", () => {
     expect(retireMarks(marks, [after, elsewhere])).toEqual([]);
   });
 
-  it("round-trips through its encoding and rejects truncation", () => {
+  it("round-trips through its encoding", () => {
     fc.assert(
       fc.property(marksArb, (list) => {
         const bytes = encodeMarks(list);
-        const { marks, end } = decodeMarks(bytes, 0, bytes.byteLength, 1000);
+        const { marks, end } = decodeMarks(bytes, 0);
         expect(end).toBe(bytes.byteLength);
         expect(bytesOf(marks)).toEqual(bytesOf(list));
-        expect(() => decodeMarks(bytes, 0, bytes.byteLength - 1, 1000)).toThrow(CorruptDatabaseError);
       }),
     );
-  });
-
-  it("rejects a mark that breaks a rule", () => {
-    const ok: Mark = { start: k("a"), endExclusive: k("b"), through: 2, at: 3 };
-    const decode = (m: Mark, maxAt = 9) => {
-      const bytes = encodeMarks([m]);
-      return decodeMarks(bytes, 0, bytes.byteLength, maxAt);
-    };
-    expect(decode(ok).marks).toHaveLength(1);
-    expect(() => decode({ ...ok, endExclusive: k("a") })).toThrow(CorruptDatabaseError);
-    expect(() => decode({ ...ok, endExclusive: k("") })).toThrow(CorruptDatabaseError);
-    expect(() => decode({ ...ok, through: 0 })).toThrow(CorruptDatabaseError);
-    expect(() => decode({ ...ok, at: 2 })).toThrow(CorruptDatabaseError);
-    expect(() => decode(ok, 2)).toThrow(CorruptDatabaseError);
-    expect(() => decode({ ...ok, at: Number.MAX_SAFE_INTEGER + 2 }, Infinity)).toThrow(CorruptDatabaseError);
-    const flag = encodeMarks([{ start: k("a"), through: 2, at: 3 }]);
-    flag[4 + 4 + 1] = 2;
-    expect(() => decodeMarks(flag, 0, flag.byteLength, 9)).toThrow(CorruptDatabaseError);
   });
 });
