@@ -12,10 +12,13 @@ export const FIGURES: Partial<Record<SceneName, string>> = {
   lsm:
     "An LSM storage engine. The log (WAL) holds mango and apple in the order they arrived, and the table in memory holds the same keys in key order: apple, mango. A write of kiwi is appended at the end of the log and placed between apple and mango in the table. A write of cherry does the same, and the table is full. The table is saved to disk as a new sorted file, file 2, with apple, cherry, kiwi and mango, and the log and the table start empty. Compaction then merges file 2 with the older file 1 (fig, lime, pear) into a new, bigger file 3 with all seven keys in order, and files 1 and 2 are removed. No file is ever edited. Three more writes, plum, banana and date, sit in the log in that order and in the table as banana, date, plum.",
   opfs:
-    "OPFS's two file APIs side by side, acting on one file. The async API, which works in a tab or anywhere: file.slice() reads a range of the file. createWritable() writes into a copy of the file, and close() makes the copy replace the file. The sync API, which works only in a WebWorker: createSyncAccessHandle() locks the file, then read() and write() act on the file in place. While the lock is held, a second opener's createSyncAccessHandle() is refused.",
+    "OPFS's two file APIs side by side. The async API, which works in a tab or anywhere: file.slice() reads a range, createWritable() writes a copy, and close() makes the copy replace the file. The sync API, which works only in a WebWorker: createSyncAccessHandle() locks the file, read() and write() act on it in place, and a second opener's createSyncAccessHandle() is refused.",
   stack:
     "A tab puts a record, which becomes a row of the write-ahead log in IndexedDB: that row is the ack. The SharedWorker flushes the rows of the log into one SST file in OPFS and truncates the log. The tab reads the SST files itself.",
 };
+
+/** The illustrations that are still pictures: they show their end at once and have nothing to replay. */
+export const STILLS: ReadonlySet<SceneName> = new Set(["opfs"]);
 
 /** One chapter of an illustration that plays with a player. */
 export type Chapter = {

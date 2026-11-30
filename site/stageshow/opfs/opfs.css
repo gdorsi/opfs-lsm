@@ -1,5 +1,5 @@
-/* One card off the bottom, the async API and the sync API as its two halves. Each half lists its calls, then the
-   file they act on, drawn as a strip of blocks. One 32px gutter. */
+/* The two APIs as two columns on the site's soft gray plate, the same plate as the other illustrations, with no
+   border line. A rule splits the columns; each lists its calls under a header. */
 .op {
   & .ss-stage {
     overflow: hidden;
@@ -9,35 +9,25 @@
     color: var(--ss-text-strong);
   }
 
-  .op-card {
+  /* The columns share the rows, so each row's hairline runs level across both. */
+  .op-sides {
     position: absolute;
-    top: 28px;
-    left: 32px;
-    width: 576px;
-    height: 320px;
+    inset: 20px 28px;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    grid-template-rows: auto auto 1fr;
-    overflow: hidden;
-    border-radius: 12px;
-    background: var(--ss-surface);
-    box-shadow: var(--ss-shadow-ground);
+    grid-template-rows: repeat(4, auto);
+    align-content: start;
   }
 
-  /* The halves share the card's rows, so their calls and their files line up across the rule. */
   .op-half {
     display: grid;
-    grid-row: span 3;
+    grid-row: span 4;
     grid-template-rows: subgrid;
-    padding-top: 14px;
-  }
-
-  .op-head,
-  .op-calls {
-    margin-inline: 16px;
+    padding-right: 24px;
   }
 
   .op-half + .op-half {
+    padding: 0 0 0 24px;
     border-left: 1px solid var(--ss-line);
   }
 
@@ -66,27 +56,15 @@
     min-height: 34px;
     padding-block: 9px;
     border-radius: 0;
-    border-bottom: 1px solid var(--ss-line-faint);
   }
 
-  /* The file band's rule closes the list. */
-  .op-call:last-child {
-    border-bottom: 0;
+  .op-call + .op-call {
+    border-top: 1px solid var(--ss-line-faint);
   }
 
   .op-code {
     font: 11.5px/16px var(--ss-mono);
     white-space: pre;
-    color: var(--ss-text);
-    transition: color 0.6s ease;
-  }
-
-  .op-call[data-ran] .op-code {
-    color: var(--ss-text-strong);
-  }
-
-  .op-call[data-now] .op-code {
-    color: var(--ss-accent-text);
   }
 
   .op-who {
@@ -94,98 +72,21 @@
     font-size: 11.5px;
   }
 
-  .op-result {
-    display: inline-flex;
-    opacity: 0;
-    translate: 0 4px;
-    will-change: transform;
-    transition: opacity 0.5s ease 0.25s, translate 0.8s cubic-bezier(0.25, 0.8, 0.25, 1) 0.25s;
-  }
-
-  .op-result[data-in] {
-    opacity: 1;
-    translate: 0 0;
-  }
-
-  /* The file: a name and its blocks, on a sunken band that runs off the bottom. */
-  .op-file {
-    margin-top: 14px;
-    padding: 8px 16px;
-    border-top: 1px solid var(--ss-line);
-    background: var(--ss-ink-1);
-  }
-
-  .op-line {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 30px;
-  }
-
-  .op-name {
-    flex: none;
-    width: 56px;
-    font: 11.5px/16px var(--ss-mono);
-  }
-
-  .op-blocks {
-    display: flex;
-    gap: 4px;
-  }
-
-  .op-block {
-    width: 14px;
-    height: 14px;
-    border-radius: 3px;
-    background: var(--ss-ink-4);
-    box-shadow: inset 0 0 0 1.5px transparent;
-    transition: background-color 0.5s ease, box-shadow 0.5s ease;
-  }
-
-  .op-block[data-read] {
-    background: color-mix(in srgb, var(--ss-accent) 16%, var(--ss-surface));
-    box-shadow: inset 0 0 0 1.5px var(--ss-accent);
-  }
-
-  /* The write lands a beat after its call, once the copy or the lock is there. */
-  .op-block[data-written] {
-    background: var(--ss-accent);
-    transition-delay: 0.6s;
-  }
-
-  .op-lock {
-    display: inline-flex;
-    margin-left: auto;
-    color: var(--ss-text);
-    opacity: 0;
-    transition: opacity 0.5s ease 0.25s;
-  }
-
-  .op-lock[data-in] {
-    opacity: 1;
-  }
-
-  /* Narrow: the two halves one under the other. */
+  /* Narrow: the two columns one under the other, a rule between. */
   & .ss-stage[data-layout="compact"] {
-    & .op-card {
-      top: 20px;
-      left: 16px;
-      width: 326px;
-      height: 560px;
+    & .op-sides {
+      inset: 16px 20px;
       grid-template-columns: 1fr;
-      grid-template-rows: repeat(5, auto) 1fr;
+      grid-template-rows: repeat(8, auto);
     }
 
-    & .op-head,
-    & .op-calls {
-      margin-inline: 14px;
-    }
-
-    & .op-file {
-      padding-inline: 14px;
+    & .op-half {
+      padding-right: 0;
     }
 
     & .op-half + .op-half {
+      margin-top: 16px;
+      padding: 16px 0 0;
       border-left: 0;
       border-top: 1px solid var(--ss-line);
     }
