@@ -179,14 +179,22 @@ export function followCollection<T extends JsonDoc, Ix>(
   /** The last catalog read failed, so events may have been missed. */
   let stale = false;
 
-  /** Chain a read onto the store's `feedReads`, which then settles once this read and every one before it have: a write resolves once they land. */
+  /** Every record at or below this seq reached the listener, as an event or behind a gap. A new feed owes none before it. */
+  let shown = store.head;
+  /** Settles once the read in flight has landed and replayed what it held. */
+  let reading: Promise<void> | undefined;
+  /** A throw in `read` still surfaces, as an unhandled rejection: `reading` only says it settled. */
   const track = (read: Promise<void>) => {
-    const before = store.feedReads;
-    store.feedReads = read.then(() => before, () => before);
+    reading = new Promise((settled) => void read.finally(settled));
   };
+  /** A write of this collection waits for `reading` while the record at `seq` is behind it. */
+  const behind = (of: string, seq: number) => (of === name && shown < seq ? reading : undefined);
+  store.feeds.add(behind);
 
   const emit = (change: CollectionChange<T, Ix>) => {
     if (!live) return;
+    // The listener reads again, so it holds every record kv announced so far.
+    if (change.kind === "gap") shown = store.head;
     try {
       listener(change);
     } catch (err) {
@@ -206,6 +214,7 @@ export function followCollection<T extends JsonDoc, Ix>(
   };
 
   const append = (seq: number, ops: readonly ChangeOp[]) => {
+    shown = seq;
     let changes: DocChange<T, Ix>[] = [];
     let run = newRun();
     /** Send the changes so far, then a gap. */
@@ -319,7 +328,7 @@ export function followCollection<T extends JsonDoc, Ix>(
         .view(async (snap) => ({ seq: snap.seq, catalog: await snap.get(CATALOG_KEY) }))
         .then(
           (base) => {
-            through = base.seq;
+            shown = through = base.seq;
             follow(collectionIdIn(base.catalog, name), base.catalog);
             if (stale) emit({ kind: "gap" });
             stale = false;
@@ -352,6 +361,7 @@ export function followCollection<T extends JsonDoc, Ix>(
   resync();
   return () => {
     live = false;
+    store.feeds.delete(behind);
     off();
   };
 }
