@@ -99,12 +99,9 @@ export function docEncoder(name: string, validator: StandardSchemaV1 | undefined
   return (values) => encodeDocs(values, validate);
 }
 
-const NOT_AN_OBJECT = "a stored value is not a JSON object";
-
+/** A stored value is a JSON object: `encodeDocs` and `fieldsValue` write no other. */
 export function decodeDoc(bytes: Uint8Array): StoredDoc {
-  const parsed: unknown = JSON.parse(fromUtf8.decode(bytes));
-  if (!isObject(parsed)) throw new CorruptDatabaseError(NOT_AN_OBJECT);
-  return parsed as StoredDoc;
+  return JSON.parse(fromUtf8.decode(bytes)) as StoredDoc;
 }
 
 /** The buffer of the last batch that finished, for the next one to take. */
@@ -152,17 +149,12 @@ export class JsonBatch<V extends Record<string, unknown> = StoredDoc> {
       return;
     }
     this.buf![this.length] = 0x5d;
-    const values: unknown = JSON.parse(fromUtf8.decode(this.buf!.subarray(0, this.length + 1)));
-    // A value that is not one JSON document could shift the others into its slot.
-    if (!Array.isArray(values) || values.length !== this.pending) throw new CorruptDatabaseError(NOT_AN_OBJECT);
-    for (const v of values) this.out.push(this.object(v));
+    const values = JSON.parse(fromUtf8.decode(this.buf!.subarray(0, this.length + 1))) as V[];
+    // A value that is not one JSON document would shift the others into its slot.
+    if (values.length !== this.pending) throw new CorruptDatabaseError("a stored value is not one JSON document");
+    for (const v of values) this.out.push(v);
     this.length = 0;
     this.pending = 0;
-  }
-
-  private object(v: unknown): V {
-    if (!isObject(v)) throw new CorruptDatabaseError(NOT_AN_OBJECT);
-    return v as V;
   }
 }
 

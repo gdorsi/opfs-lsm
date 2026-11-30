@@ -241,14 +241,14 @@ describe("an index with include", () => {
     }
   });
 
-  it("throws CorruptDatabaseError for an entry whose value is not a JSON object, and only when that entry is on the page", async () => {
+  it("throws CorruptDatabaseError for an entry whose value is not one JSON document, and only when that entry is on the page", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const c = (await openDocStore({ db: kv, ...including })).collection("issues");
     await c.putMany(issues.slice(0, 2));
     const keys: Uint8Array[] = [];
     for await (const e of kv.range(prefixBound(await storedPrefix(kv, "issues", "list")))) keys.push(e.key);
-    await kv.put(keys[1]!, new TextEncoder().encode("[1]"));
+    await kv.put(keys[1]!, new TextEncoder().encode("1,2"));
     const first = await c.queryEntries({ index: "list", limit: 1 });
     expect(first.entries.map((e) => e.id)).toStrictEqual(["b"]);
     expect(first.next).toBeDefined();
@@ -275,7 +275,7 @@ describe("an index with include", () => {
     const keys: Uint8Array[] = [];
     for await (const e of kv.range(prefixBound(await storedPrefix(kv, "issues", "list")))) keys.push(e.key);
     // The entries in key order: p/1 b, p/2 c, p/3 a, q/0 d. In the order of the query, d is first and c third.
-    await kv.put(keys[1]!, new TextEncoder().encode("[1]"));
+    await kv.put(keys[1]!, new TextEncoder().encode("1,2"));
     const q = { index: "list", eq: [["q", "p"]] } as const;
     const first = await c.queryEntries({ ...q, limit: 2 });
     expect(first.entries.map((e) => e.id)).toStrictEqual(["d", "b"]);
