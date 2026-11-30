@@ -7,7 +7,7 @@ for check in turns protocol coalesce-reads row-post changes-delivery repair-gap 
   echo "== $check"
   pnpm exec tsx "formal/implicit/coordination/$check/check.ts" || failed="$failed $check"
 done
-for check in full-done-letgo full-handler-after-off; do
+for check in full-done-letgo full-handler-after-off coalesced-reentry; do
   echo "== $check"
   pnpm exec tsx "formal/implicit/coordination/$check.ts" || failed="$failed $check"
 done
