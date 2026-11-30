@@ -252,6 +252,32 @@ describe("the index a query reads", () => {
   });
 });
 
+describe("reads asked together on one handle", () => {
+  it("answer the documents before the count, whichever was asked first", async () => {
+    const c = await todos();
+    const answered: string[] = [];
+    await Promise.all([
+      c.where({ done: false }).count().then(() => answered.push("count")),
+      c.where({ done: false }).limit(2).docs().then(() => answered.push("docs")),
+      c.orderBy("due").first().then(() => answered.push("first")),
+    ]);
+    expect(answered.toSorted()).toEqual(["count", "docs", "first"]);
+    expect(answered[2]).toBe("count");
+
+    const told: string[] = [];
+    await new Promise<void>((done) => {
+      const stopCount = c.where({ done: false }).watchCount(() => {
+        told.push("count");
+        stopCount();
+        stopDocs();
+        done();
+      });
+      const stopDocs = c.where({ done: false }).limit(2).watch(() => told.push("docs"));
+    });
+    expect(told).toEqual(["docs", "count"]);
+  });
+});
+
 describe("a query that cannot be built", () => {
   const code = (build: () => unknown) => {
     try {

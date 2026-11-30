@@ -443,6 +443,8 @@ issues
 
 **Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query on an index whose backfill failed throws `"index-failed"`.
 
+**Note.** A `count` scans every entry it counts in one go. So on one collection handle it starts once no other query is reading, and the documents asked with it come first.
+
 ## Live queries
 
 `watch` keeps a result up to date. It calls `next` with the documents after a first read, then again each time they change. `watchCount` does the same for `count`.

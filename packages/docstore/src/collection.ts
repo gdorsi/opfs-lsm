@@ -263,7 +263,22 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     readonly indexes: ReadonlyMap<string, IndexInfo>,
     private readonly encode: (docs: readonly unknown[]) => EncodedDoc[],
   ) {
-    this.source = { indexes, view: (body) => this.view(body as never), follow: (listener) => this.follow(listener as never) };
+    /** The reads of queries in flight. */
+    const reads = new Set<Promise<unknown>>();
+    this.source = {
+      indexes,
+      follow: (listener) => this.follow(listener as never),
+      // A count scans every entry it counts in one go. So it lets the reads asked with it start, and starts once none
+      // is in flight: one may be waiting for a page.
+      view: async (body, count) => {
+        if (count) do await 0; while (reads.size && (await Promise.allSettled(reads)));
+        const read: Promise<never> = this.view(body as never);
+        const done = () => reads.delete(read);
+        reads.add(read);
+        read.then(done, done);
+        return read;
+      },
+    };
   }
 
   get(id: string): Promise<T | undefined> {

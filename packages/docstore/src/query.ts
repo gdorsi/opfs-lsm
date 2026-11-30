@@ -73,7 +73,8 @@ export interface Query<T extends JsonDoc> {
 /** What a query takes of its collection. */
 export type Source = {
   readonly indexes: ReadonlyMap<string, IndexInfo>;
-  view<R>(body: (snap: Reads) => Promise<R>): Promise<R>;
+  /** A read of one snapshot. One for a `count` starts after the reads asked with it, once none is in flight on the handle. */
+  view<R>(body: (snap: Reads) => Promise<R>, count?: boolean): Promise<R>;
   /** `changes`, through one listener for every watcher of the collection handle. */
   follow(listener: (event: CollectionChange<JsonDoc>) => void): () => void;
 };
@@ -134,7 +135,7 @@ export class QueryImpl implements Query<JsonDoc> {
   count(): Promise<number> {
     const plan = this.countPlan();
     const matches = matcher(this.spec.where);
-    return this.source.view((snap) => readCount(snap, plan, matches));
+    return this.source.view((snap) => readCount(snap, plan, matches), true);
   }
 
   watch(next: (docs: JsonDoc[]) => void, error?: (err: unknown) => void): () => void {
