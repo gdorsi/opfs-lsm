@@ -152,7 +152,7 @@ There is no API to prevent any of this, so all I can do is to make sure that opf
 
 That works when the WAL gets wiped. When Chrome loses the files it doesn't, the database goes back to an older state, which is a real bummer.
 
-## The semi-final design
+## The current design
 
 After all these surprises, this is where opfs-lsm stands today:
 
@@ -162,7 +162,7 @@ After all these surprises, this is where opfs-lsm stands today:
 - TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part.
 - No `navigator.storage.estimate()`. Moved to use a reserve file to catch QuotaExceeded errors before storage space is actually exhausted.
 
-I call it semi-final because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
+I call it current because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
 
 If you have built storage on top of the browser and something here looks wrong to you, I'd love to hear it!
 
