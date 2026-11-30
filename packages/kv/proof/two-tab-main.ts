@@ -642,8 +642,11 @@ async function freezeScenario(): Promise<void> {
   const late = await timedFlush(flush, 20_000);
   must(late !== undefined, "this tab's flush still waits 20 s after tab f resumed");
   log(`tab f resumed: this tab's flush ended ${late} ms later`);
+  // Chrome can abort the IndexedDB transaction the frozen host held, which fails that flush and loses nothing.
   const gen = await devtools("eval", "f", { expr: "holder.flushed()" });
-  must(typeof gen === "number", `tab f's flush ended with ${String(gen)}`);
+  const aborted = typeof gen === "string" && gen.includes("The transaction was aborted");
+  must(typeof gen === "number" || aborted, `tab f's flush ended with ${String(gen)}`);
+  if (aborted) log("tab f's flush failed: Chrome aborted the IndexedDB transaction of its frozen host");
 
   // The same tab mid-flush enters the back/forward cache: its host stops, and starts again when the tab comes back.
   // Chrome evicts a cached page whose lock another tab asks for or even lists with `locks.query()`, so this tab
