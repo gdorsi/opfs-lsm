@@ -224,16 +224,18 @@ export type StoredEntry = { readonly key: Uint8Array; readonly value: Uint8Array
 type Side = "next" | "stored";
 
 /**
- * Every entry of `doc` in every maintained index; `id` is the id's UTF-8.
- * On the "next" side, the document about to be written, a value an index
- * cannot hold throws, so nothing is stored. On the "stored" side it gives no
- * entries: such a row predates a still-building index and never had any.
+ * Every entry of `doc` in every maintained index but `skip`; `id` is the
+ * id's UTF-8. On the "next" side, the document about to be written, a value
+ * an index cannot hold throws, so nothing is stored. On the "stored" side it
+ * gives no entries: such a row predates a still-building index and never had
+ * any.
  */
 export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "next"): Entry[];
-export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "stored"): StoredEntry[];
-export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: Side): StoredEntry[] {
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "stored", skip?: IndexPlan): StoredEntry[];
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: Side, skip?: IndexPlan): StoredEntry[] {
   const out: StoredEntry[] = [];
   for (const plan of coll.maintained) {
+    if (plan === skip) continue;
     const entries = indexEntries(plan, id, doc, side);
     if (Array.isArray(entries)) {
       for (const e of entries) out.push(e);

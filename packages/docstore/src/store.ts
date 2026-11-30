@@ -376,7 +376,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         let size = 0;
         if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
         // One kv batch cannot hold these entries, or the delete of the document with them, so no step may write them.
-        if (size > KV_BATCH_BYTES || (entries && !deletable(row.key, entriesOf(coll, id, doc, "stored")))) {
+        if (size > KV_BATCH_BYTES || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
           entries = undefined;
           size = 0;
         }
