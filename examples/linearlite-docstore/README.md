@@ -47,7 +47,7 @@ export function pageOf(issues: Issues, filter: Filter, page: number) {
 
 The search keeps a title when every word of the query lies inside one of its words, whatever the case. "export tab" finds "Exporting tables is slow", and "csvexport" does not find "Fix the CSV-export of tabs", since a word ends at the hyphen.
 
-docstore picks the index each query reads. This table is what `explain()` returns for a page of each list, at any offset. Every page reads its index in the list's order, so the read stops at the page's last row. "Filtered" means the index holds issues the list does not, so docstore reads those documents too and keeps the ones that fit. Without it, the rows before the page are passed over as index entries, without their documents. The last column is the index `count()` reads for the total: "entries" counts index entries and reads no document.
+docstore picks the index each query reads. This table is `explain()` of each list: its `docs` for a page at any offset, and its `count` in the last column. Every page reads its index in the list's order, so the read stops at the page's last row. "Filtered" means the index holds issues the list does not, so docstore reads those documents too and keeps the ones that fit. Without it, the rows before the page are passed over as index entries, without their documents. "Entries" counts index entries and reads no document.
 
 | List | By modified | By created | By status | By priority | Total |
 |---|---|---|---|---|---|
@@ -102,7 +102,7 @@ A build made with `VITE_EVERR_INGEST_ENDPOINT` set sends the timings and the bro
 
 - `linearlite.open` from `opened`.
 - `linearlite.first_rows` from `first-rows`.
-- `linearlite.filter` from `filter`, with the index the first page read as `linearlite.read_path`, and whether that read was ordered and exact as `linearlite.read_ordered` and `linearlite.read_exact`, all from the query's `explain()`. The search text stays out.
+- `linearlite.filter` from `filter`, with the index the first page read as `linearlite.read_path`, and whether that read was ordered and exact as `linearlite.read_ordered` and `linearlite.read_exact`, all from the `docs` of the query's `explain()`. The search text stays out.
 - `linearlite.write` from `generated`.
 
 Each event carries its time as `linearlite.duration_ms`. A message type with no entry in `KPIS` fails the type check. `failed()` records each error the app catches once. To run the app alone against a local collector:

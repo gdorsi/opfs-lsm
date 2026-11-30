@@ -191,7 +191,7 @@ export async function whereQueries(todoStore: DocStore<typeof todoSchema>, noteS
   const page: Todo[] = await open.offset(50).limit(50).docs();
   const first: Todo | undefined = await open.first();
   const total: number = await open.count();
-  const kind: "none" | "ids" | "scan" | "index" = open.explain().kind;
+  const kind: "none" | "ids" | "scan" | "index" = open.explain().docs.kind;
   todos.where({ title: { match: "milk" }, titleSort: ["a", "b"], done: null });
   todos.where({ id: ["a", "b"] }).where({ id: { gt: "a" } });
   todos.orderBy("title").orderBy("id", "desc");

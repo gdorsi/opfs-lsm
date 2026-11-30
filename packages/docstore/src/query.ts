@@ -66,8 +66,8 @@ export interface Query<T extends JsonDoc> {
   watch(next: (docs: T[]) => void, error?: (err: unknown) => void): () => void;
   /** As `watch`, for `count()`: `next` gets each count that differs from the one before. */
   watchCount(next: (n: number) => void, error?: (err: unknown) => void): () => void;
-  /** How `docs` reads: the index it picked, and whether it reads in order and only what it returns. */
-  explain(): Plan;
+  /** How `docs` and `count` read: the index each picked, and whether it reads in order and only what it returns. */
+  explain(): { readonly docs: Plan; readonly count: Plan };
 }
 
 /** What a query takes of its collection. */
@@ -146,7 +146,7 @@ export class QueryImpl implements Query<JsonDoc> {
     return watchCount(this.source, this.countPlan(), matcher(this.spec.where), next, error);
   }
 
-  explain(): Plan {
-    return summarize(this.compiled().plan);
+  explain(): { docs: Plan; count: Plan } {
+    return { docs: summarize(this.compiled().plan), count: summarize(this.countPlan()) };
   }
 }

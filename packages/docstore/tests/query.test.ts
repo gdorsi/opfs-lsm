@@ -84,7 +84,7 @@ describe("where", () => {
     expect(ids(await c.where({ title: { match: "milk" } }).docs())).toEqual(["a", "f"]);
     expect(ids(await c.where({ note: { match: "ilk tod" } } as never).docs())).toEqual(["f"]);
     expect(await c.where({ title: { match: " - " } }).count()).toBe(7);
-    expect(c.where({ title: { match: "milk" } }).orderBy("due").explain()).toMatchObject({ kind: "index", index: "search", exact: true });
+    expect(c.where({ title: { match: "milk" } }).orderBy("due").explain().docs).toMatchObject({ kind: "index", index: "search", exact: true });
   });
 
   it("matches an array field that holds the value, and an array never lies in a range", async () => {
@@ -157,7 +157,7 @@ describe("limit, offset, first and count", () => {
   it("returns a window of the ordered result, through an index or after a sort", async () => {
     const c = await todos();
     const byDue = c.where({ done: false }).orderBy("due", "desc");
-    expect(byDue.explain()).toMatchObject({ kind: "index", index: "open", ordered: true, exact: true });
+    expect(byDue.explain().docs).toMatchObject({ kind: "index", index: "open", ordered: true, exact: true });
     expect(ids(await byDue.docs())).toEqual(["a", "c", "d"]);
     expect(ids(await byDue.limit(2).docs())).toEqual(["a", "c"]);
     expect(ids(await byDue.offset(1).limit(5).docs())).toEqual(["c", "d"]);
@@ -165,7 +165,7 @@ describe("limit, offset, first and count", () => {
     expect(await byDue.limit(0).docs()).toEqual([]);
 
     const byTitle = c.where({ done: false }).orderBy("title");
-    expect(byTitle.explain()).toMatchObject({ ordered: false });
+    expect(byTitle.explain().docs).toMatchObject({ ordered: false });
     expect(ids(await byTitle.offset(1).limit(1).docs())).toEqual(["a"]);
   });
 
@@ -204,21 +204,21 @@ describe("the index a query reads", () => {
   it("is one that holds every document the where accepts", async () => {
     const c = await todos();
     // byOwner lacks the documents with no owner, which `owner: null` accepts.
-    expect(c.where({ owner: null }).explain()).toEqual({ kind: "scan", ranges: 1, ordered: true, exact: false });
-    expect(c.where({ owner: "ann" }).explain()).toEqual({ kind: "index", index: "byOwner", ranges: 1, ordered: true, exact: true });
-    expect(c.where({ owner: { gte: "b" } }).explain()).toMatchObject({ kind: "index", index: "byOwner", exact: true });
-    expect(c.orderBy("owner").limit(2).explain()).toMatchObject({ kind: "scan" });
+    expect(c.where({ owner: null }).explain().docs).toEqual({ kind: "scan", ranges: 1, ordered: true, exact: false });
+    expect(c.where({ owner: "ann" }).explain().docs).toEqual({ kind: "index", index: "byOwner", ranges: 1, ordered: true, exact: true });
+    expect(c.where({ owner: { gte: "b" } }).explain().docs).toMatchObject({ kind: "index", index: "byOwner", exact: true });
+    expect(c.orderBy("owner").limit(2).explain().docs).toMatchObject({ kind: "scan" });
     expect(ids(await c.orderBy("owner").limit(4).docs())).toEqual(["c", "d", "e", "a"]);
     // byTag lacks the documents with no tag.
-    expect(c.where({ tags: null }).explain()).toMatchObject({ kind: "scan" });
-    expect(c.where({ tags: "home" }).explain()).toEqual({ kind: "index", index: "byTag", ranges: 1, ordered: true, exact: true });
-    expect(c.where({ due: null }).explain()).toMatchObject({ kind: "index", index: "search", exact: true });
+    expect(c.where({ tags: null }).explain().docs).toMatchObject({ kind: "scan" });
+    expect(c.where({ tags: "home" }).explain().docs).toEqual({ kind: "index", index: "byTag", ranges: 1, ordered: true, exact: true });
+    expect(c.where({ due: null }).explain().docs).toMatchObject({ kind: "index", index: "search", exact: true });
   });
 
   it("reads the rows for a list too long to pin on the array field of a multi index", async () => {
     const c = await todos();
     const many = Array.from({ length: 65 }, (_, i) => `t${i}`).concat("home");
-    expect(c.where({ tags: many }).explain()).toMatchObject({ kind: "scan", exact: false });
+    expect(c.where({ tags: many }).explain().docs).toMatchObject({ kind: "scan", exact: false });
     expect(ids(await c.where({ tags: many }).docs())).toEqual(["a", "c"]);
     expect(await c.where({ tags: many }).count()).toBe(2);
   });
@@ -227,25 +227,25 @@ describe("the index a query reads", () => {
     const c = await todos([{ id: "scalar", tags: "home" as never }, { id: "array", tags: ["home", "hobby"] }]);
     const many = Array.from({ length: 65 }, (_, i) => `t${i}`).concat("home", "hobby");
     const q = c.where({ tags: many }).where({ tags: { gte: "h" } } as never);
-    expect(q.explain()).toMatchObject({ kind: "index", index: "byTag", exact: false });
+    expect(q.explain().docs).toMatchObject({ kind: "index", index: "byTag", exact: false });
     expect(ids(await q.docs())).toEqual(["scalar"]);
     expect(await q.count()).toBe(1);
   });
 
   it("is none for a where no document can pass, and the rows by id for a where that names ids", async () => {
     const c = await todos();
-    expect(c.where({ due: [] }).explain()).toEqual({ kind: "none" });
-    expect(c.where({ due: { gt: 3, lt: 3 } }).explain()).toEqual({ kind: "none" });
-    expect(c.where({ due: { gt: 1 } }).where({ due: { lt: "a" } as never }).explain()).toEqual({ kind: "none" });
-    expect(c.orderBy("due").limit(0).explain()).toEqual({ kind: "none" });
-    expect(c.where({ id: ["b", "", "a"] }).where({ done: true }).explain()).toEqual({ kind: "ids", ids: ["a", "b"] });
+    expect(c.where({ due: [] }).explain().docs).toEqual({ kind: "none" });
+    expect(c.where({ due: { gt: 3, lt: 3 } }).explain().docs).toEqual({ kind: "none" });
+    expect(c.where({ due: { gt: 1 } }).where({ due: { lt: "a" } as never }).explain().docs).toEqual({ kind: "none" });
+    expect(c.orderBy("due").limit(0).explain().docs).toEqual({ kind: "none" });
+    expect(c.where({ id: ["b", "", "a"] }).where({ done: true }).explain().docs).toEqual({ kind: "ids", ids: ["a", "b"] });
     expect(ids(await c.where({ id: ["b", "", "a"] }).where({ done: true }).docs())).toEqual(["b"]);
   });
 
   it("leaves to the filter a string too long for an index key", async () => {
     const long = "x".repeat(300);
     const c = await todos([{ id: "a", owner: long }, { id: "b", owner: "y" }]);
-    expect(c.where({ owner: long }).explain()).toMatchObject({ kind: "scan", exact: false });
+    expect(c.where({ owner: long }).explain().docs).toMatchObject({ kind: "scan", exact: false });
     expect(ids(await c.where({ owner: long }).docs())).toEqual(["a"]);
     expect(ids(await c.where({ owner: { gte: "a", lt: long } }).docs())).toEqual([]);
     expect(ids(await c.where({ owner: { gt: long } }).docs())).toEqual(["b"]);

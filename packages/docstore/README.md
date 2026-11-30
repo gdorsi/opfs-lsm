@@ -390,12 +390,16 @@ newest.limit(-1);
 
 ### The index a query reads
 
-`explain` shows how a query reads, and reads nothing.
+`explain` shows how `docs` and `count` read, and reads nothing.
 
 ```ts
 todos.where({ done: false }).orderBy("createdAt").explain();
-// => { kind: "index", index: "open", ranges: 1, ordered: true,
-//      exact: true }
+// => {
+//   docs: { kind: "index", index: "open", ranges: 1, ordered: true,
+//     exact: true },
+//   count: { kind: "index", index: "open", ranges: 1, ordered: false,
+//     exact: true },
+// }
 ```
 
 | Field | What it says |
@@ -406,23 +410,23 @@ todos.where({ done: false }).orderBy("createdAt").explain();
 | `exact` | The index holds only matches. When false, docstore reads more documents and keeps those that fit. A `count` on an exact query counts index entries and reads no document. |
 
 ```ts
-todos.where({ tags: "home" }).explain();
+todos.where({ tags: "home" }).explain().docs;
 // => { kind: "index", index: "byTag", ranges: 1, ordered: true,
 //      exact: true }
-todos.where({ title: { match: "milk" } }).orderBy("createdAt").explain();
+todos.where({ title: { match: "milk" } }).orderBy("createdAt").explain().docs;
 // => { kind: "index", index: "search", ranges: 1, ordered: true,
 //      exact: true }
-todos.where({ done: false, title: "Buy milk" }).explain();
+todos.where({ done: false, title: "Buy milk" }).explain().docs;
 // => { kind: "index", index: "open", ranges: 1, ordered: false,
 //      exact: false }
 // it reads the todos that are not done, keeps the one with this
 // title, and sorts by id
-todos.orderBy("title").explain();
+todos.orderBy("title").explain().docs;
 // => { kind: "scan", ranges: 1, ordered: false, exact: true }
 // no index is ordered by title
-todos.where({ id: ["a", "b"] }).explain();
+todos.where({ id: ["a", "b"] }).explain().docs;
 // => { kind: "ids", ids: ["a", "b"] }
-todos.where({ createdAt: [] }).explain();
+todos.where({ createdAt: [] }).explain().docs;
 // => { kind: "none" }
 ```
 
@@ -434,7 +438,7 @@ issues
 	.where({ projectId, status: ["todo", "started"] })
 	.orderBy("updatedAt", "desc")
 	.limit(50)
-	.explain();
+	.explain().docs;
 // => { kind: "index", index: "byStatus", ranges: 1, ordered: true,
 //      exact: true }
 // In SQL: WHERE projectId = ? AND status IN ('todo', 'started')
@@ -1111,7 +1115,7 @@ The package exports these types. A `T` is a document type, `Ix` a collection's d
 | `IndexInfo` | What `indexes.get(name)` returns: `kind` (`"sorted"`, `"multi"` or `"text"`), `by`, `unique`, and `text` or `include` when the index has them. |
 | `Query<T>` | What `where` and `orderBy` return: a query, with `docs`, `first`, `count`, `watch`, `watchCount` and `explain`. |
 | `Where<T>`, `Cond<V>`, `Field<T>` | What `where` takes, the condition on one field of value type `V`, and a field or dot path that `where` and `orderBy` accept. |
-| `Plan` | What `explain` returns. |
+| `Plan` | How one read goes. `explain` returns one for `docs` and one for `count`. |
 | `IndexQuery<T, Ix>` | Everything `query`, `queryIds`, `queryEntries` and `count` accept. |
 | `Page<T>`, `IdPage`, `EntryPage` | What `query`, `queryIds` and `queryEntries` return: `docs`, `ids` or `entries`, and `next` when more follow. |
 | `IndexEntry` | One entry: `id`, `values`, and `fields` for an index with `include`. |

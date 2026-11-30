@@ -69,7 +69,7 @@ export function createApp(store: Store, opening: { readonly from: number; readon
       const watch: Watch<Issue[]> = (next, error) => query.watch(next, error);
       const mine = read;
       if (at > 0 || !mine) return watch;
-      mine.plan = query.explain();
+      mine.plan = query.explain().docs;
       return firstOf(watch, (rows) => {
         mine.rows = { n: rows.length, at: performance.now() };
         landed(mine);

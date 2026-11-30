@@ -276,7 +276,7 @@ describe("a watched window that starts past rows", () => {
     const ctx = await openIssues();
     await ctx.issues.putMany(docs);
     const window = ctx.issues.where({ status: 1 }).orderBy("modified", dir).offset(offset).limit(2);
-    expect(window.explain()).toMatchObject({ kind: "index", index: "byStatus", exact: true });
+    expect(window.explain().docs).toMatchObject({ kind: "index", index: "byStatus", exact: true });
     const seen = watch(window);
     await until(() => seen.values.length === 1);
     /** A change the window cannot see: no read, and no call. */
@@ -315,7 +315,7 @@ describe("a watched window that starts past rows", () => {
     const { issues, views } = await openIssues();
     await issues.putMany([1, 2, 3, 4].map((n) => issue(n)));
     const window = issues.orderBy("modified").offset(1).limit(2);
-    expect(window.explain()).toMatchObject({ kind: "index", index: "byModified" });
+    expect(window.explain().docs).toMatchObject({ kind: "index", index: "byModified" });
     const seen = watch(window);
     await until(() => seen.values.length === 1);
     const reads = views.views();
@@ -420,7 +420,7 @@ describe("watchCount", () => {
     const { issues, views } = await openIssues();
     await issues.putMany([issue(1), issue(2), issue(3, { status: 2 })]);
     const open = issues.where({ status: 1 });
-    expect(open.orderBy("modified").explain()).toMatchObject({ kind: "index", index: "byStatus", exact: true });
+    expect(open.orderBy("modified").explain().docs).toMatchObject({ kind: "index", index: "byStatus", exact: true });
     const seen = watchCount(open);
     await until(() => seen.values.length === 1);
     const reads = views.reads();
@@ -521,7 +521,7 @@ describe("watchCount", () => {
     const { issues, views } = await openIssues();
     await issues.putMany([issue(1, { owner: "ann" }), issue(2, { owner: "ann" }), issue(3, { owner: "bob" })]);
     const mine = issues.where({ owner: "ann" });
-    expect(mine.explain()).toMatchObject({ kind: "index", index: "byOwner", exact: true });
+    expect(mine.explain().docs).toMatchObject({ kind: "index", index: "byOwner", exact: true });
     const seen = watchCount(mine);
     await until(() => seen.values.length === 1);
     const reads = views.views();

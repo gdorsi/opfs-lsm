@@ -15,7 +15,7 @@ it("docs and count return what a filter and a sort over every document return", 
         await rows.putMany(docs);
         for (const spec of specs) {
           const query = build(rows, spec);
-          const plan = query.explain();
+          const plan = query.explain().docs;
           const want = expected(spec, docs);
           try {
             expect(await query.docs()).toEqual(want.docs);
