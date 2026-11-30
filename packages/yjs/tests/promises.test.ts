@@ -134,14 +134,14 @@ test("an update of 9 MiB is stored and reloads, and one over kv's 64 MiB of a va
   await assert.rejects(p.destroy(), ConstraintError);
 });
 
-test("a name fits while its update keys fit 8 KiB, and a longer one rejects whenSynced with ConstraintError", async (t) => {
+test("a name fits while its update keys fit 8 KiB, and one no stored key fits rejects whenSynced with ConstraintError", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  // A key is the 3-byte prefix, the name, then 12 bytes of session and seq.
+  // A key is the 3-byte prefix, the name, then 12 bytes of session and seq, or 8 in the old layout.
   const { doc, p } = await reopen(db, "x".repeat(8177));
   doc.getText("t").insert(0, "x");
   await p.flush();
-  for (const length of [8178, 70_000]) {
+  for (const length of [8182, 70_000]) {
     await assert.rejects(new KvPersistence(db, "x".repeat(length), new Y.Doc()).whenSynced, ConstraintError);
   }
 });

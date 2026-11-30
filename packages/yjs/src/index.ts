@@ -108,7 +108,8 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    if (this.prefix.byteLength + 12 > MAX_KEY_BYTES) throw new ConstraintError("document name too long for a kv key");
+    // A name whose keys of the old layout fit loads; its next write refuses it.
+    if (this.prefix.byteLength + 8 > MAX_KEY_BYTES) throw tooLong();
     const { updates, through } = await this.readStored();
     this.loadedUpdates = updates.length;
     const storedDuringLoad = this.stored;
@@ -205,6 +206,7 @@ export class KvPersistence {
       this.session = undefined;
       this.seq = 0;
     }
+    if (this.prefix.byteLength + 12 > MAX_KEY_BYTES) throw tooLong();
     const seq = this.seq++;
     const session = await (this.session ??= this.claimSession());
     const key = new Uint8Array(this.prefix.byteLength + 12);
@@ -245,6 +247,7 @@ function getU64(view: DataView, at: number): number {
 
 const DEFAULT_TRIM_SIZE = 500;
 const MAX_KEY_BYTES = 8 * 1024;
+const tooLong = () => new ConstraintError("document name too long for a kv key");
 
 const textEncoder = new TextEncoder();
 

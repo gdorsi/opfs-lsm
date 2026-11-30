@@ -439,6 +439,28 @@ test("persistences of one doc in two tabs keep every update, even when Math.rand
   await Promise.all(tabs.map((db) => db.close()));
 });
 
+test("a name whose old keys fit kv's 8 KiB loads, and refuses a write its new key would not fit", async () => {
+  const db = await openHarnessDb({ name: dbName(), forceMemory: true });
+  try {
+    // A prefix of 3 + 8,178 bytes: with the old 8-byte suffix a key is 8,189 bytes, with the 12-byte one 8,193.
+    const name = "n".repeat(8178);
+    const old = new Y.Doc();
+    old.getText("t").insert(0, "stored before");
+    const prefix = Uint8Array.of(0x79, 8178 >> 8, 8178 & 0xff, ...new TextEncoder().encode(name));
+    await db.put(Uint8Array.of(...prefix, 1, 2, 3, 4, 0, 0, 0, 0), Y.encodeStateAsUpdate(old));
+
+    const a = await reopen(db, name);
+    assert.equal(a.doc.getText("t").toString(), "stored before");
+    a.doc.getText("t").insert(0, "> ");
+    await assert.rejects(a.p.flush(), { name: "ConstraintError", message: /document name too long/ });
+    await a.p.destroy().catch(() => {});
+    const longer = new KvPersistence(db, "n".repeat(8182), new Y.Doc());
+    await assert.rejects(longer.whenSynced, { name: "ConstraintError", message: /document name too long/ });
+  } finally {
+    await db.close();
+  }
+});
+
 test("updates stored under a u32 session still load, and a merge replaces them", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   const old = new Y.Doc();
