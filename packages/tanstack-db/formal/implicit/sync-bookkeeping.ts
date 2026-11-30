@@ -27,8 +27,8 @@
  *   boundary when it has one): eviction leaves no row behind;
  * - D8 every load resolved and the run never failed.
  * D3 and D4 assume no change was missed, so after an append replaced by a gap
- * (IMPLICIT_SYNC_DROPS=1) they are checked only once everything settles,
- * when the gap's reread has landed.
+ * they are checked only once everything settles, when the gap's reread has
+ * landed.
  *
  * Eager (EagerRun). After every step:
  * - E1 TanStack's rows are the stored documents at some seq, or none before
@@ -64,12 +64,8 @@ const SEED = Number(process.env.IMPLICIT_SYNC_SEED ?? 20261130);
 /** IMPLICIT_SYNC_MUTANT=silent-drop drops an append with no gap after it, so a run shows the check sees a missed change. */
 const MUTANT = process.env.IMPLICIT_SYNC_MUTANT;
 const LOG = process.env.IMPLICIT_SYNC_LOG === "1";
-/**
- * IMPLICIT_SYNC_DROPS=1 also replaces an append with a gap, as docstore does
- * for a `clear()` or a kv gap. Off by default: it reproduces
- * cex-stale-after-gap.ts within a few hundred trials.
- */
-const DROPS = process.env.IMPLICIT_SYNC_DROPS === "1";
+/** Also replace an append with a gap, as docstore does for a `clear()` or a kv gap. IMPLICIT_SYNC_DROPS=0 turns it off. */
+const DROPS = process.env.IMPLICIT_SYNC_DROPS !== "0";
 const IDS = ["a", "b", "c", "d", "e", "f"];
 const NS = [null, 0, 1, 2, 3];
 

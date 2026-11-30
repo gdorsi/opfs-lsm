@@ -749,6 +749,25 @@ test("a gap reloads every loaded subset, its puts and its deletes", async () => 
   await polled(() => c.has("X-2") && !c.has("X-1"), "the reload after the gap");
 });
 
+test("a load that a gap took over does not put back a row deleted behind the gap", async () => {
+  const { store } = await open(dbName());
+  const docs = store.collection("todos");
+  const gate = gatedView(docs);
+  const c = onDemand(gate.docs);
+  const titled = (title: string) => tracked(createLiveQueryCollection((q) => q.from({ t: c }).where(({ t }) => eq(t.title, title))));
+  const off = titled("off");
+  const on = titled("on");
+  void off.preload();
+  await gate.reached;
+  await docs.put({ id: "e", title: "on" });
+  const loaded = on.preload();
+  await docs.clear();
+  gate.open();
+  await loaded;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(on.toArray, []);
+});
+
 test("a gap whose reload fails fails the collection instead of reporting stale rows as ready", async () => {
   const name = dbName();
   const writer = (await open(name)).store.collection("comments");

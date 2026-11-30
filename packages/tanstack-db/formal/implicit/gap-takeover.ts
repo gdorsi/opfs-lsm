@@ -1,8 +1,8 @@
 /**
- * An on-demand load that was reading when a gap arrived replays its buffered
- * changes once it lands, after the gap's reread has taken its list of held
- * rows. A buffered put of a row that was not held then, and that the change
- * behind the gap deleted, puts the row back, and nothing reads it again.
+ * G1: an on-demand load that a gap took over puts back no row the change
+ * behind the gap deleted. The gap's reread takes over every demand and reads
+ * after the gap; the load in flight replays none of the changes it buffered
+ * before the gap, since the changes the gap skipped are not among them.
  *
  * Public calls only, on one tab: two live queries, a put and `clear()`. The
  * views are held open the way collection.test.ts's `gatedView` holds them, to
@@ -13,12 +13,10 @@
  * 2. `where g = true` loads (view F2 held).
  * 3. `docs.clear()` deletes e. docstore sends a gap, whose reread takes both
  *    demands and the held rows: none.
- * 4. The views land. F1 replays its buffer: the `g = true` demand is loading
- *    (the reread took it), so it keeps e, and F1 commits e. The reread found
- *    no e and has no e in its list, so it removes nothing.
+ * 4. The views land in the order they started.
  *
- * The `g = true` live query then shows e, which no longer exists, until the
- * next gap or a write to e. Exits 1 while that happens, 0 once fixed.
+ * Holds when the `g = true` live query then shows no e. Exits 1 and prints
+ * COUNTEREXAMPLE when it shows e, which no longer exists.
  */
 import "fake-indexeddb/auto";
 import { collection, defineSchema, openDocStore, type CollectionSnapshot } from "@opfs-lsm/docstore";
@@ -82,4 +80,4 @@ if (stored === undefined && shown.includes("e")) {
   console.log(`COUNTEREXAMPLE: after docs.clear() the "g = true" live query shows ${JSON.stringify(shown)}, and docs.get("e") is undefined`);
   process.exit(1);
 }
-console.log(`fixed: the live query shows ${JSON.stringify(shown)}, the store holds e: ${stored !== undefined}`);
+console.log(`G1 gap takeover: HOLDS, after docs.clear() the "g = true" live query shows ${JSON.stringify(shown)}`);
