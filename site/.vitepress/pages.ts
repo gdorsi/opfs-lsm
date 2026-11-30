@@ -53,7 +53,17 @@ const sections: Section[] = [
   },
 ];
 
-export const pages = sections.flatMap((s) => s.pages);
+/** The blog's index, then its posts, newest first. Blog pages have a nav entry and no sidebar. */
+const blog: Page[] = [
+  { label: "Blog", source: "site/blog/index.md", route: "blog" },
+  {
+    label: "The things I didn't know about browsers before working on OPFS-LSM",
+    source: "site/blog/things-i-didnt-know-about-browsers.md",
+    route: "blog/things-i-didnt-know-about-browsers",
+  },
+];
+
+export const pages = [...sections.flatMap((s) => s.pages), ...blog];
 export const everyPage = [home, ...pages];
 
 export const url = (p: Page) => (p.route ? `/${p.route}/` : "/");
@@ -62,6 +72,7 @@ const bySource = new Map(everyPage.map((p) => [p.source, p]));
 const byUrl = new Map(everyPage.map((p) => [url(p), p]));
 export const pageOf = (source: string) => bySource.get(source);
 export const pageAt = (siteUrl: string) => byUrl.get(siteUrl);
+export const isBlog = (source: string) => blog.some((p) => p.source === source);
 
 export const rewrites = Object.fromEntries(
   everyPage.map((p) => [p.source, p.route ? `${p.route}/index.md` : "index.md"]),
@@ -72,9 +83,10 @@ export const srcExclude = globSync("**/*.md", {
   exclude: (name: string) => name === "node_modules" || name.startsWith("."),
 }).filter((f) => !bySource.has(f));
 
-export const nav = sections
-  .filter((s) => s.nav)
-  .map((s) => ({ text: s.nav, link: url(s.pages[0]) }));
+export const nav = [
+  ...sections.filter((s) => s.nav).map((s) => ({ text: s.nav, link: url(s.pages[0]) })),
+  { text: "Blog", link: url(blog[0]), activeMatch: `^${url(blog[0])}` },
+];
 
 type Heading = { level: number; text: string; slug: string };
 
