@@ -14,9 +14,13 @@ I've anticipated the task to be challenging, but I wasn't expecting it to be thi
 
 A bit of context first.
 
+### What an LSM storage engine is
+
 An LSM storage engine never changes a file in place. Every write goes to a log (the WAL) and to a sorted table in memory. When the table gets big it's saved as a sorted file that never changes, and in the background the files get merged into bigger ones, which is called compaction.
 
 <Illustration name="lsm" />
+
+### The two OPFS APIs
 
 OPFS is a private file system that the browser gives to every origin, and it comes with two APIs.
 
