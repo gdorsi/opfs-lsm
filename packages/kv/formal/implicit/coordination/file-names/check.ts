@@ -55,8 +55,12 @@ for (const first of [1, 9, 10, 99, 2 ** 32, MAX]) for (const last of [1, 9, 10, 
 const mergedNames: string[] = [];
 for (const g of [1, 10, MAX - 1]) for (const i of [0, 1, 10]) mergedNames.push(`c${g + 1}.${i}`);
 
-const runMeta = (path: string, level: number): RunMeta =>
-  ({ path, level, bytes: 3, marksThrough: asSeq(0), index: new Uint8Array(0), refs: new Uint8Array(0), range: undefined, entries: 0 }) as unknown as RunMeta;
+/** A leveled run holds keys, so it gets a one-key range of its own: run `i` holds the key `[i >> 8, i & 255]`. */
+const runMeta = (path: string, level: number, i: number): RunMeta => {
+  const key = Uint8Array.of(i >> 8, i & 255);
+  const range = level > 0 ? { smallest: key, largest: key } : undefined;
+  return { path, level, bytes: 3, marksThrough: asSeq(0), index: new Uint8Array(0), refs: new Uint8Array(0), range, entries: 0 } as unknown as RunMeta;
+};
 
 let runChecks = 0;
 {
@@ -74,7 +78,7 @@ let runChecks = 0;
     if (levelOfDir(dir) === undefined) fail(`SameSpelling: ${p} listed from a directory levelOfDir refuses`);
   }
   const meta = decodeGeneration(
-    encodeGeneration({ generation: asGeneration(1), runs: written.map((w) => runMeta(w.path, w.level)), through: asSeq(0), marks: [] } as never),
+    encodeGeneration({ generation: asGeneration(1), runs: written.map((w, i) => runMeta(w.path, w.level, i)), through: asSeq(0), marks: [] } as never),
   );
   meta.runs.forEach((r, i) => {
     if (r.path !== written[i]!.path || r.level !== written[i]!.level) fail(`SameSpelling: ${written[i]!.path} at level ${written[i]!.level} decodes as ${r.path} at ${r.level}`);
