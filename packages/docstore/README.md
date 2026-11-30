@@ -7,8 +7,7 @@ pnpm add @opfs-lsm/docstore @opfs-lsm/kv
 ```
 
 ```ts
-import { openDb } from "@opfs-lsm/kv";
-import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
+import { collection, openDocStore } from "@opfs-lsm/docstore";
 
 type Todo = {
 	id: string;
@@ -17,14 +16,13 @@ type Todo = {
 	createdAt: number;
 	tags: string[]
 };
-const schema = defineSchema({
+const store = await openDocStore({
+	name: "app",
 	version: 1,
 	collections: {
 		todos: collection<Todo>().index("open", ["done", "createdAt"]),
 	},
 });
-const kv = await openDb({ name: "app" });
-const store = await openDocStore({ db: kv, ...schema });
 const todos = store.collection("todos");
 await todos.put({
 	id: "t1",
@@ -43,9 +41,11 @@ const stop = open.limit(50).watch((docs) => console.log(docs));
 
 ## Schemas
 
-A schema names each collection, with its document type and its indexes. The rest of this page uses this one.
+A schema names each collection, with its document type and its indexes. `defineSchema` declares one apart from `openDocStore`, and the rest of this page uses this one.
 
 ```ts
+import { defineSchema } from "@opfs-lsm/docstore";
+
 type User = { id: string; email?: string };
 const schema = defineSchema({
 	version: 1,
@@ -69,17 +69,27 @@ const withSearch = base.text("search", "createdAt", "title");
 // base is unchanged
 ```
 
-You open and close `kv` yourself, and other layers can keep using it.
+`openDocStore` takes the schema's fields beside `name`, so a schema declared apart spreads in. It opens kv by `name`, and takes kv's other [options](../kv/README.md#options) too.
 
 ```ts
-const kv = await openDb({ name: "app" });
-const store = await openDocStore({ db: kv, ...schema });
+const store = await openDocStore({ name: "app", ...schema });
 // the first open stores the schema, with every index ready
 const todos = store.collection("todos");
 const users = store.collection("users");
 await store.whenIdle();
 // this handle's background backfills are done
 // docstore owns the kv keys that start with byte 0x64
+```
+
+`store.db` is the kv handle, to share with other packages, such as `@opfs-lsm/yjs`. `store.close()` closes it. To open kv yourself, pass it as `db` instead of `name`. Then you close it: `store.close()` leaves a `db` you passed open.
+
+```ts
+import { openDb } from "@opfs-lsm/kv";
+
+const kv = await openDb({ name: "app" });
+const shared = await openDocStore({ db: kv, ...schema });
+await shared.close(); // kv stays open
+await kv.close();
 ```
 
 ## Documents
@@ -182,7 +192,7 @@ const schema = defineSchema({
 		tasks: collection(Task).index("byCreated", "createdAt"),
 	},
 });
-const tasks = (await openDocStore({ db: kv, ...schema })).collection("tasks");
+const tasks = (await openDocStore({ name: "app", ...schema })).collection("tasks");
 ```
 
 `put`, `putMany`, and every document that `modify` or `modifyMany` returns go through the validator. The store keeps the validator's output, and reads the `id` from it: a validator that rewrites the id stores a `put` under the new one.
@@ -509,7 +519,7 @@ const total = todos.where({}).watchCount(
 	(n) => console.log(n),
 	(err) => console.log(err instanceof ClosedError),
 );
-await kv.close(); // logs true
+await store.close(); // logs true
 // a read that fails ends the watch with its error
 // with no error callback, any failure but a close is logged
 ```
@@ -987,7 +997,7 @@ const v2 = defineSchema({
 		users: schema.collections.users,
 	},
 });
-await openDocStore({ db: kv, ...v2 });
+await openDocStore({ name: "app", ...v2 });
 // resolves once byCreated is ready or failed
 await todos.put(todo);
 // a v1 handle keeps byCreated up to date too
@@ -1004,16 +1014,16 @@ const v3 = defineSchema({
 	// a name not stored is ignored. Declared again later, it starts
 	// empty
 });
-await openDocStore({ db: kv, ...v3 });
+await openDocStore({ name: "app", ...v3 });
 await users.get("u1");
 // throws DocStoreError "schema" on a v1 or v2 handle
 // a name cannot be both declared and dropped
 ```
 
 ```ts
-await openDocStore({ db: kv, ...schema });
+await openDocStore({ name: "app", ...schema });
 // a lower version uses the stored catalog unchanged
-await openDocStore({ db: kv, ...v3, collections: { todos: collection<Todo>() } });
+await openDocStore({ name: "app", ...v3, collections: { todos: collection<Todo>() } });
 // throws DocStoreError "schema"
 // the same version must declare the stored indexes, and drop
 // nothing still stored
@@ -1033,7 +1043,7 @@ const v4 = defineSchema({
 		todos: v3.collections.todos.unique("byTitle", "title"),
 	},
 });
-const todos4 = (await openDocStore({ db: kv, ...v4 })).collection("todos");
+const todos4 = (await openDocStore({ name: "app", ...v4 })).collection("todos");
 await todos4.query({ index: "byTitle" });
 // throws DocStoreError "index-failed"
 // err.ids names the documents. Fix them, then bump the version to
@@ -1047,12 +1057,11 @@ await todos4.query({ index: "byTitle" });
 Documents and index entries count against the origin's storage quota. Answer kv's `onStorageFull`, as kv's [Storage quota](../kv/README.md#storage-quota) explains.
 
 ```ts
-const kv = await openDb({ name: "app" });
-const store = await openDocStore({ db: kv, ...schema });
+const store = await openDocStore({ name: "app", ...schema });
 // a cache your app can fetch again
 const users = store.collection("users");
 
-kv.onStorageFull(async () => {
+store.db.onStorageFull(async () => {
 	// kv can ask again before the space is free, so skip an
 	// empty collection. Clearing one still sends every changes
 	// listener a gap.
@@ -1086,7 +1095,7 @@ try {
 | `"document"` | A value that is not a JSON object, a bad or repeated id, a changed id, a `modifyMany` result of the wrong length, or a value an index cannot hold. | Fix the document. Nothing was stored. |
 | `"invalid"` | A validator rejected a document: `issues` lists why, and `ids` names it if it has a string id. Or a validator returned a Promise. | Fix the document, or use a synchronous validator. Nothing was stored. |
 | `ConstraintError` | A write passes kv's batch limit, or a query value makes a key over kv's 8 KiB limit. | Split the write, or shorten the query value. |
-| `ClosedError` | The kv handle closed. A `watch` gets it in `error`, and `changes` as its last event. | Open kv again. |
+| `ClosedError` | The kv handle closed. A `watch` gets it in `error`, and `changes` as its last event. | Open the store again. |
 
 ## Limits
 
@@ -1124,9 +1133,10 @@ The package exports these types. A `T` is a document type, `Ix` a collection's d
 
 | Type | What it is |
 |---|---|
-| `Schema` | What `defineSchema` returns and `openDocStore` takes: `version`, `collections` and `drop`. |
+| `Schema` | What `defineSchema` returns: `version`, `collections` and `drop`. |
+| `DocStoreOptions` | What `openDocStore` takes: a schema's fields, and either `name` with kv's other open options, or `db`. |
 | `CollectionDecl<T, Ix, In>` | What `collection` and each `index`, `unique` and `text` call return. |
-| `DocStore<S>` | What `openDocStore` returns: `collection(name)` and `whenIdle()`. |
+| `DocStore<S>` | What `openDocStore` returns: `db`, `collection(name)`, `whenIdle()` and `close()`. |
 | `Collection<T, Ix, In>` | A collection handle: `name`, `indexes`, and the queries, reads, writes, `view` and `changes` of this page. |
 | `CollectionSnapshot<T, Ix>` | The `snap` that `view` hands its body. |
 | `IndexesOf<S, C>` | The declared indexes of collection `C` of schema `S`. |

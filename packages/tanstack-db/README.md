@@ -9,17 +9,15 @@ pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv \
 
 ```ts
 import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
-import { openDb } from "@opfs-lsm/kv";
 import { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db";
 import { createCollection } from "@tanstack/db";
 
 type Todo = { id: string; title: string; done: boolean };
-const schema = defineSchema({
+const store = await openDocStore({
+	name: "app",
 	version: 1,
 	collections: { todos: collection<Todo>() },
 });
-const kv = await openDb({ name: "app" });
-const store = await openDocStore({ db: kv, ...schema });
 const options = docstoreCollectionOptions({
 	collection: store.collection("todos"),
 });
@@ -40,8 +38,7 @@ const tracker = defineSchema({
 		issues: collection<Issue>().index("byStatus", ["status", "modified"]),
 	},
 });
-const trackerKv = await openDb({ name: "tracker" });
-const trackerStore = await openDocStore({ db: trackerKv, ...tracker });
+const trackerStore = await openDocStore({ name: "tracker", ...tracker });
 const issuesOptions = docstoreCollectionOptions({
 	collection: trackerStore.collection("issues"),
 	syncMode: "on-demand",
@@ -83,4 +80,4 @@ todos.get("1"); // => { id: "1", title: "Buy milk", done: true }
 
 ## Closing
 
-You own `kv` and the store. Closing `kv` stops every collection on it, and later writes throw `ClosedError`.
+You own the store. `store.close()` closes its kv, which stops every collection on it, and later writes throw `ClosedError`. A store you opened on your own `db` leaves it open, and closing that `db` does the same.

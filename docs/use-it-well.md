@@ -4,7 +4,7 @@ kv is fastest when it reads local data and writes in batches. These rules help y
 
 ## Open one database for the whole app
 
-Each database name gets its own SharedWorker and its own files, so a second database costs a second open. The packages keep their keys apart, so they can share one database. Pass the same `db` to every package.
+Each database name gets its own SharedWorker and its own files, so a second database costs a second open. The packages keep their keys apart, so they can share one database. Pass the same `db` to every package. A docstore opened by name holds its kv handle as `store.db`, to pass to the others.
 
 Closing an Automerge storage also closes its database, so close that storage last.
 

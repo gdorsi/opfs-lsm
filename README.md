@@ -16,21 +16,18 @@ pnpm add @opfs-lsm/docstore @opfs-lsm/kv
 ```
 
 ```ts [db.ts]
-import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
-import { openDb } from "@opfs-lsm/kv";
+import { collection, openDocStore } from "@opfs-lsm/docstore";
 
 export type Todo = { id: string; title: string; done: boolean; created: number };
 
-const schema = defineSchema({
+const store = await openDocStore({
+	name: "app", // every tab that opens "app" shares it
 	version: 1, // raise it when a collection or an index changes
 	collections: {
 		// "open todos, oldest first" reads through this index
 		todos: collection<Todo>().index("byDone", ["done", "created"]),
 	},
 });
-
-const kv = await openDb({ name: "app" }); // every tab that opens "app" shares it
-const store = await openDocStore({ db: kv, ...schema });
 
 export const todos = store.collection("todos");
 ```
@@ -103,12 +100,14 @@ export const add = (title: string) =>
 export const toggle = (id: string) => todos.modify(id, (todo) => ({ ...todo, done: !todo.done }));
 ```
 
-If the browser lacks an API that kv needs, `openDb` rejects with `StorageUnavailableError`. kv never falls back to memory.
+If the browser lacks an API that kv needs, `openDocStore` rejects with kv's `StorageUnavailableError`, as kv's own `openDb` does. kv never falls back to memory.
 
 ```ts [db.ts]
-import { openDb, StorageUnavailableError } from "@opfs-lsm/kv";
+import { openDocStore } from "@opfs-lsm/docstore";
+import { StorageUnavailableError } from "@opfs-lsm/kv";
 
-const kv = await openDb({ name: "app" }).catch((err) => {
+// collections as in the db.ts above
+const store = await openDocStore({ name: "app", version: 1, collections }).catch((err) => {
 	if (err instanceof StorageUnavailableError) return undefined; // run without local data
 	throw err;
 });
