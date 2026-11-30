@@ -118,4 +118,9 @@ describe("coalesceReads", () => {
     const settled = await Promise.allSettled([f.read(0, 100), f.read(10 * MiB, 100), f.read(10 * MiB + 100, 100)]);
     expect(settled.map((s) => s.status)).toEqual(["fulfilled", "rejected", "rejected"]);
   });
+
+  it("rejects a read that its span cannot hold instead of leaving it pending", async () => {
+    const read = coalesceReads(async () => new ArrayBuffer(50));
+    await expect(read(0, 100)).rejects.toThrow(RangeError);
+  });
 });
