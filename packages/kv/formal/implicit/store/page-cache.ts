@@ -4,10 +4,10 @@
  * loads that land or fail in any order, run drops, and reads inside a
  * ReadSet.
  *
- *   PC1 Accounting: after every step, `resident` is the sum of the entries'
- *       bytes, each queue's byte count is the sum of its entries, every entry
- *       sits in exactly the queue it names, every queued key has an entry,
- *       and `resident` stays within the budget.
+ *   PC1 Accounting: after every step, each queue's byte count is the sum of
+ *       its entries' bytes, every entry sits in exactly the queue it names,
+ *       every queued key has an entry, and the queues' bytes together stay
+ *       within the budget.
  *   PC2 Values: a lookup returns the value loaded for that very key (a page's
  *       bytes are a function of its run and block, so this is "a cached page
  *       equals the bytes on disk"), or a Miss; and once a run is dropped, no
@@ -31,7 +31,6 @@ type Inner = {
   loading: Map<number, Promise<unknown>>;
   queues: Record<Admit, Set<number>>;
   queueBytes: Record<Admit, number>;
-  resident: number;
 };
 
 type Step =
@@ -56,8 +55,7 @@ function accounting(cache: PageCache): void {
     for (const key of c.queues[q]) if (!c.entries.has(key)) throw new Violation(`PC1: queue ${q} holds key ${key} with no entry`);
     if (c.queueBytes[q] !== per[q]) throw new Violation(`PC1: queue ${q} counts ${c.queueBytes[q]} bytes, its entries hold ${per[q]}`);
   }
-  if (c.resident !== sum) throw new Violation(`PC1: resident ${c.resident}, entries hold ${sum}`);
-  if (c.resident > cache.budget) throw new Violation(`PC1: resident ${c.resident} over the budget ${cache.budget}`);
+  if (sum > cache.budget) throw new Violation(`PC1: entries hold ${sum}, over the budget ${cache.budget}`);
 }
 
 const settle = () => new Promise((r) => setImmediate(r));

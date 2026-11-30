@@ -59,7 +59,6 @@ export class PageCache {
     meta: new Set(),
   };
   private readonly queueBytes: Record<Admit, number> = { probation: 0, main: 0, meta: 0 };
-  private resident = 0;
 
   constructor(readonly budget: number = DEFAULT_CACHE_BYTES) {}
 
@@ -120,9 +119,9 @@ export class PageCache {
    */
   private insert(key: CacheKey, s: Sized<unknown>, admit: Admit): void {
     if (s.bytes > this.budget) return;
-    this.resident += s.bytes;
-    this.queueBytes[admit] += s.bytes;
-    while (this.resident > this.budget && (this.evictPage() || this.evictFrom("meta"))) {}
+    const q = this.queueBytes;
+    q[admit] += s.bytes;
+    while (q.meta + q.main + q.probation > this.budget && (this.evictPage() || this.evictFrom("meta"))) {}
     this.entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
     this.queues[admit].add(key);
   }
@@ -170,6 +169,5 @@ export class PageCache {
   private remove(key: CacheKey, e: Entry): void {
     this.dequeue(key, e);
     this.entries.delete(key);
-    this.resident -= e.bytes;
   }
 }
