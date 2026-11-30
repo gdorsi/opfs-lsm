@@ -38,21 +38,31 @@ export const todos = store.collection("todos");
 A query says which documents it wants and in which order. docstore picks the index that fits it, and `watch` keeps the result up to date when any tab writes.
 
 ```tsx [React]
-import { useSyncExternalStore } from "react";
-import { todos, type Todo } from "./db";
+import type { JsonDoc, Query } from "@opfs-lsm/docstore";
+import { useMemo, useSyncExternalStore } from "react";
+import { todos } from "./db";
+
+// The result of `query`, undefined until the first read. Each component keeps its own
+function useWatch<T extends JsonDoc>(query: Query<T>): T[] | undefined {
+	const store = useMemo(() => {
+		let latest: T[] | undefined;
+		return {
+			subscribe: (onChange: () => void) =>
+				query.watch((rows) => {
+					latest = rows;
+					onChange();
+				}),
+			snapshot: () => latest,
+		};
+	}, [query]);
+	return useSyncExternalStore(store.subscribe, store.snapshot);
+}
 
 const open = todos.where({ done: false }).orderBy("created");
 
-// Reads byDone, then again on each write that changes the result, from any tab
-let latest: Todo[] = [];
-const subscribe = (onChange: () => void) =>
-	open.watch((rows) => {
-		latest = rows;
-		onChange();
-	});
-
 export function OpenTodos() {
-	const rows = useSyncExternalStore(subscribe, () => latest);
+	// Reads byDone, then again on each write that changes the result, from any tab
+	const rows = useWatch(open) ?? [];
 	return (
 		<ul>
 			{rows.map((todo) => (
