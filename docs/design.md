@@ -679,7 +679,8 @@ runs in a dedicated Worker and writes `<name>.crswap` through a sync access hand
 scratch file in `opfs-lsm/` written that way at worker start reads back. A host that can do neither writes no file. It answers a
 flush with the recorded generation and never compacts, keeps a reserve or frees a large value, so every record stays in the WAL
 ([costs](browser-support.md#where-the-host-cannot-write)). A tab ends its dedicated Worker host at a `pagehide` into the
-back/forward cache and starts another at `pageshow`, which gets the tab's watches and unanswered calls.
+back/forward cache and starts another at `pageshow`, which gets the tab's watches and unanswered calls. An unanswered
+`dangerousDestroy` rejects instead, since it may have run.
 
 ## Assumptions about the platform
 
