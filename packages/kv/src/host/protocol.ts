@@ -58,8 +58,9 @@ export type StorageFull = {
 /**
  * What goes on `layersChannel`: a tab posts the records it appends, the host posts `ingest` for a new generation
  * and `full` for an offer, after the browser refused a write. The tab holding `fullLock` posts `full-pull` when it
- * takes the lock, for the open offer. `full-done` answers an offer: the holder posts it when its handlers settle,
- * and a handle with no handler when no handle holds the lock.
+ * takes the lock, for the open offer, with an `id` of its own, so the hosts that hear it offer once. `full-done`
+ * answers an offer: the holder posts it when its handlers settle, and a handle with no handler when no handle
+ * holds the lock.
  * A build that does not know a kind catches up from the WAL, so a new shape takes a new kind.
  */
 export type BusMessage =
@@ -73,7 +74,8 @@ export type BusMessage =
     }
   | { readonly kind: "ingest" }
   | { readonly kind: "full"; readonly full: StorageFull }
-  | { readonly kind: "full-pull" | "full-done" };
+  | { readonly kind: "full-pull"; readonly id: string }
+  | { readonly kind: "full-done" };
 
 export type BusRow = { readonly seq: Seq; readonly record: ArrayBuffer };
 

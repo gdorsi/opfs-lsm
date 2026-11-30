@@ -107,6 +107,51 @@ export function ingestLock(name: string): string {
   return `opfs-lsm-ingest/${name}`;
 }
 
+/**
+ * Held shared by every host while a tab of it watches `name`. The host that
+ * finds it free starts the reserve's session (docs/reserve.md).
+ */
+export function watchLock(name: string): string {
+  return `opfs-lsm-watch/${name}`;
+}
+
+/**
+ * Held shared by each host whose tabs ask for a reserve of `bytes`, while
+ * they do. The browser lets go of a host's locks when it ends, so the names
+ * held are the reserve sizes of the hosts alive.
+ */
+export function reserveLock(name: string, bytes: number): string {
+  return `opfs-lsm-reserve/${name}/${bytes}`;
+}
+
+/** The largest bytes a reserve lock of `name` held or asked for names. 0 for none, and without Web Locks. */
+export async function reserveTarget(name: string): Promise<number> {
+  const prefix = reserveLock(name, 0).slice(0, -1);
+  const locks = await webLocks()?.query();
+  let target = 0;
+  for (const { name: lock = "" } of [...(locks?.held ?? []), ...(locks?.pending ?? [])]) {
+    if (lock.startsWith(prefix)) target = Math.max(target, Number(lock.slice(prefix.length)) || 0);
+  }
+  return target;
+}
+
+/**
+ * Hold Web Lock `name` shared until `until` settles. True when no context
+ * held it or asked for it: of contexts that ask at once, one finds it free.
+ * Without Web Locks, every caller does.
+ */
+export function shareLock(name: string, until: Promise<void>): Promise<boolean> {
+  const locks = webLocks();
+  if (!locks) return Promise.resolve(true);
+  return locks
+    .request(name, { ifAvailable: true }, (lock) => {
+      // Asked while the probe holds it, so a context that probes next finds it taken.
+      locks.request(name, { mode: "shared" }, () => until).catch(() => undefined);
+      return lock !== null;
+    })
+    .catch(() => false);
+}
+
 /** Held shared while a reader has the run open; the host removes it only when it can take it exclusively. */
 export function runLock(dbName: string, path: string): string {
   return `opfs-lsm:${dbName}:run:${path}`;

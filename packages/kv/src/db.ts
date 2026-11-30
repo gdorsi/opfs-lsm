@@ -80,8 +80,7 @@ export type OpenOptions = {
    * the browser refuses a write, so the write and the flush and compaction
    * that free space have room (docs/reserve.md). Default 24 MiB, an
    * integer of at least 0. 0 keeps none, and never calls `onStorageFull`.
-   * When tabs differ, the host keeps the largest, until the last tab closes
-   * the database.
+   * When tabs differ, the largest wins.
    */
   readonly reserveBytes?: number;
 };
