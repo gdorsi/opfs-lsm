@@ -251,6 +251,17 @@ function planRows(
   };
 }
 
+/** The declared indexes that `coll` holds ready under their declared definition. Without the collection, every declared one. */
+function readyIndexes(coll: BoundCollection | undefined, declared: ReadonlyMap<string, IndexInfo>): ReadonlyMap<string, IndexInfo> {
+  if (!coll) return declared;
+  const ready = new Map<string, IndexInfo>();
+  for (const [name, info] of declared) {
+    const r = coll.readable.get(name);
+    if (r && !("kind" in r) && r.state.kind === "ready") ready.set(name, info);
+  }
+  return ready;
+}
+
 export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, Ix, In> {
   private readonly watchers = new Set<(event: CollectionChange<T, Ix>) => void>();
   private unfollow: (() => void) | undefined;
@@ -266,12 +277,18 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     /** The reads of queries in flight. */
     const reads = new Set<Promise<unknown>>();
     this.source = {
-      indexes,
+      // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
+      get indexes() {
+        return readyIndexes(store.collectionNow(name), indexes);
+      },
       follow: (listener) => this.follow(listener as never),
-      // A count scans every entry it counts in one go. So it lets the reads asked with it start, and starts once none
-      // is in flight: one may be waiting for a page.
+      // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
+      // reads in flight, not for later ones: watchers that keep reading would hold it back for good.
       view: async (body, count) => {
-        if (count) do await 0; while (reads.size && (await Promise.allSettled(reads)));
+        if (count) {
+          await 0;
+          await Promise.allSettled([...reads]);
+        }
         const read: Promise<never> = this.view(body as never);
         const done = () => reads.delete(read);
         reads.add(read);

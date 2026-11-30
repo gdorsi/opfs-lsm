@@ -389,6 +389,33 @@ describe("reads asked together on one handle", () => {
     });
     expect(told).toEqual(["docs", "count"]);
   });
+
+  it("start a count once the reads in flight end, not the reads asked after it", async () => {
+    const kv = await openKv(freshName());
+    open.push(kv);
+    const c = (await openDocStore({ db: kv, ...schema })).collection("todos");
+    await c.putMany(TODOS);
+    const view = kv.view.bind(kv);
+    const gates: (() => void)[] = [];
+    let counting = false;
+    kv.view = ((body: Parameters<Db["view"]>[0]) =>
+      new Promise<void>((go) => gates.push(go)).then(() => view(body))) as Db["view"];
+    const first = c.where({ done: false }).limit(1).docs();
+    const total = c.where({ done: false }).count().then((n) => ((counting = true), n));
+    await new Promise((r) => setTimeout(r, 0));
+    const later = c.orderBy("due").limit(1).docs();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gates).toHaveLength(2);
+    gates[0]!();
+    await first;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gates).toHaveLength(3);
+    gates[2]!();
+    expect(await total).toBe(3);
+    expect(counting).toBe(true);
+    gates[1]!();
+    await later;
+  });
 });
 
 describe("a query that cannot be built", () => {
@@ -430,19 +457,37 @@ describe("a query that cannot be built", () => {
     expect(ids(await c.where({ due: -0 }).docs())).toEqual(["a"]);
     expect(ids(await c.where({ due: { gte: 1, lt: undefined } }).docs())).toEqual(["b"]);
     expect(ids(await c.where({ due: undefined }).docs())).toEqual(["a", "b"]);
+    expect(ids(await c.where({ due: { gte: undefined, lte: undefined } }).docs())).toEqual(["a", "b"]);
+    expect(ids(await c.where({ title: { match: undefined } }).docs())).toEqual(["a", "b"]);
     expect(c.where({ due: undefined }).explain()).toEqual(c.where({}).explain());
   });
 });
 
-describe("a query on an index this handle cannot read", () => {
-  it("rejects with the error a read of that index gives", async () => {
+describe("a query beside an index this handle cannot read", () => {
+  it("passes over an index whose backfill failed", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const v1 = defineSchema({ version: 1, collections: { todos: collection<Todo>() } });
-    await (await openDocStore({ db: kv, ...v1 })).collection("todos").putMany([{ id: "a", owner: "x" }, { id: "b", owner: "x" }]);
-    const v2 = defineSchema({ version: 2, collections: { todos: collection<Todo>().unique("byOwner", "owner") } });
+    await (await openDocStore({ db: kv, ...v1 })).collection("todos").putMany([{ id: "a", owner: "x" }, { id: "b", owner: "x" }, { id: "c", tags: ["t"] }]);
+    const v2 = defineSchema({ version: 2, collections: { todos: collection<Todo>().unique("byOwner", "owner").index("byTags", "tags") } });
     const c = (await openDocStore({ db: kv, ...v2 })).collection("todos");
-    await expect(c.where({ owner: "x" }).docs()).rejects.toMatchObject({ code: "index-failed" });
-    expect(ids(await c.where({ owner: null }).docs())).toEqual([]);
+    await expect(c.query({ index: "byOwner" })).rejects.toMatchObject({ code: "index-failed" });
+    expect(ids(await c.where({ owner: "x" }).docs())).toEqual(["a", "b"]);
+    expect(await c.where({}).count()).toBe(3);
+    expect(c.where({ owner: "x" }).explain().docs.kind).toBe("scan");
+  });
+
+  it("passes over an index a newer schema redefined", async () => {
+    const kv = await openKv(freshName());
+    open.push(kv);
+    const v1 = defineSchema({ version: 1, collections: { todos: collection<Todo>().index("byDue", "due") } });
+    const old = (await openDocStore({ db: kv, ...v1 })).collection("todos");
+    await old.putMany([{ id: "a", due: 1 }, { id: "b", due: 2 }]);
+    const v2 = defineSchema({ version: 2, collections: { todos: collection<Todo>().index("byDue", ["due", "owner"]) } });
+    await (await openDocStore({ db: kv, ...v2 })).collection("todos").put({ id: "c", due: 3 });
+    await kv.sync();
+    await expect(old.query({ index: "byDue" })).rejects.toMatchObject({ code: "schema" });
+    expect(await old.where({}).count()).toBe(3);
+    expect(ids(await old.where({ due: { gte: 2 } }).docs())).toEqual(["b", "c"]);
   });
 });

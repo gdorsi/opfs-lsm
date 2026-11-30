@@ -473,7 +473,7 @@ issues.where({ projectId }).orderBy("updatedAt", "desc").limit(50).explain().doc
 // one range per status the project holds, merged by updatedAt
 ```
 
-**Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query on an index whose backfill failed throws `"index-failed"`.
+**Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query plans only over the indexes this handle can read now: one that is building, failed, or redefined by a newer schema is passed over, and the query reads another index or the documents. An [index read](#index-reads) of such an index throws.
 
 **Note.** A `count` scans every entry it counts in one go. So on one collection handle it starts once no other query is reading, and the documents asked with it come first.
 
@@ -1089,7 +1089,7 @@ try {
 |---|---|---|
 | `"schema"` | The stored catalog and this schema disagree, the catalog has another format (open a new database name after an upgrade that changes it), the catalog lacks the collection, or a queried index is still building. Or the schema is malformed: a `version` that is not an integer of at least 1, a collection or index name that is not a letter or `_` followed by letters, digits or `_` or is one `Object.prototype` holds, such as `toString`, a `by` or `include` that breaks its limits, or a name both declared and dropped. | Open with the newer schema, or bump `version`. Query a building index again later. Fix or rename what the message names. |
 | `"unique"` | Two documents would share a unique value. | Change or delete one of `ids`. |
-| `"index-failed"` | A query or an index read uses an index whose backfill failed. | Fix the documents in `ids`, then bump `version`. |
+| `"index-failed"` | An index read uses an index whose backfill failed. | Fix the documents in `ids`, then bump `version`. |
 | `"query"` | A `where`, `orderBy`, `limit`, `offset` or index read is malformed. | Fix the query. |
 | `"cursor"` | `after` is not a cursor, belongs to another range, or predates a redefinition of its index. | Query again without `after`. |
 | `"document"` | A value that is not a JSON object, a bad or repeated id, a changed id, a `modifyMany` result of the wrong length, or a value an index cannot hold. | Fix the document. Nothing was stored. |

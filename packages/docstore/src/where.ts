@@ -53,6 +53,7 @@ export function parseWhere(where: unknown): Clause[] {
       continue;
     }
     const keys = Object.keys(cond).filter((key) => cond[key] !== undefined);
+    if (keys.length === 0 && Object.keys(cond).length > 0) continue;
     if (keys.length === 0 || keys.some((key) => key !== "match" && !BOUNDS.includes(key as never))) {
       badQuery(`the condition on "${path}" takes ${BOUNDS.join(", ")} or match`);
     }

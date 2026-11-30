@@ -33,9 +33,9 @@ The list is two queries built from the filter in `src/list.ts`: one per page of 
 ```ts
 const matching = (issues: Issues, { status, priority, q }: Filter) =>
   issues.where({
-    ...(status.length > 0 && { status }),
-    ...(priority.length > 0 && { priority }),
-    ...(q !== "" && { title: { match: q } }),
+    status: status.length > 0 ? status : undefined,
+    priority: priority.length > 0 ? priority : undefined,
+    title: { match: q },
   });
 
 export function pageOf(issues: Issues, filter: Filter, page: number) {

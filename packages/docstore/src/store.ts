@@ -94,6 +94,8 @@ export interface StoreCore {
   readonly db: Db;
   /** The collection in the catalog that `snap` holds. A promise only when the catalog has to be read. */
   collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection>;
+  /** The collection in this handle's latest catalog, or undefined when it has none. */
+  collectionNow(name: string): BoundCollection | undefined;
   /** The collection in catalog `bytes`, which a record or a snapshot holds. */
   collectionIn(bytes: Uint8Array | undefined, name: string): BoundCollection;
   /** One kv `update`, planned against this handle's catalog and planned again whenever the stored catalog differs. */
@@ -214,6 +216,10 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
 
   async close(): Promise<void> {
     if (this.ownsDb) await this.db.close();
+  }
+
+  collectionNow(name: string): BoundCollection | undefined {
+    return this.bound.collections.get(name);
   }
 
   collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection> {
