@@ -132,6 +132,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm lint:engine
       - run: pnpm check:docs
+      - run: pnpm check:data-version
       - run: pnpm deadcode
 
   wasm-fresh:

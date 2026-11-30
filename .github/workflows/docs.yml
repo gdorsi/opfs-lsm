@@ -25,6 +25,8 @@ jobs:
           cache: pnpm
       # The home page frames a build of the linearlite-docstore example, so its packages are installed and built too.
       - run: pnpm install --frozen-lockfile --filter @opfs-lsm/site --filter "@opfs-lsm/example-linearlite-docstore..."
+      # A storage format change without a new DATA_VERSION breaks the home page demo for returning visitors.
+      - run: pnpm check:data-version
       - run: pnpm --filter @opfs-lsm/site check
       - run: pnpm docs:build
         env:
