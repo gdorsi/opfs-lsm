@@ -63,6 +63,8 @@ The findings and the scripts that drive a phone over adb are in [the Android dev
 
 Hosts in dedicated Workers ran in desktop Chrome 158 with SharedWorker removed from each page, so each handle started its own and the hosts of two tabs wrote one database. The two-tab proof passed with hosts that write through `createWritable()` and with hosts that stage their files. The kill loop ran 10 minutes for each, over all six kill kinds: 149 of 149 iterations passed with `createWritable()` and 145 of 145 with staged files.
 
+Where hosts run in dedicated Workers, a frozen tab freezes its host too. A tab frozen while its host flushes or compacts makes every other tab's flush wait until it resumes or closes. Puts go on until a tab's memtable reaches `memtableBytes`. In Chrome 158, with the freeze forced through DevTools, the other tab's flush ended within about 100 ms of the resume and no row was lost. A tab frozen while its host is idle delays nothing. Freezes that the browser decides on itself, such as Chrome's Energy Saver or Android's background tabs, are not tested. Chrome's Energy Saver does not freeze a tab whose Web Lock another tab waits on ([Chrome for Developers](https://developer.chrome.com/blog/freezing-on-energy-saver)).
+
 The host that writes without `createWritable()` ran in two places:
 
 - **Desktop Chrome 158**, in those dedicated Workers, with `createWritable()` hidden in the testing worker. Chrome gives a sync access handle to a dedicated Worker only.
