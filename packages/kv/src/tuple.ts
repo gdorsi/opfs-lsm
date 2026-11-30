@@ -1,5 +1,4 @@
 import { pooledCopier, successor } from "./bytes.js";
-import { MAX_KEY_BYTES } from "./check.js";
 import type { KeyBounds } from "./db.js";
 import { CorruptDatabaseError } from "./errors.js";
 
@@ -8,6 +7,8 @@ export type TupleValue = null | boolean | number | string;
 /** `KeyBounds` with an upper bound, which `tupleBounds` and `stringPrefixBounds` always set. */
 export type TupleBounds = Required<KeyBounds>;
 
+/** kv's key limit. */
+const MAX_KEY_BYTES = 8 * 1024;
 const TAG_NULL = 0x01;
 const TAG_FALSE = 0x02;
 const TAG_TRUE = 0x03;

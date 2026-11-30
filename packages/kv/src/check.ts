@@ -2,10 +2,8 @@ import { compareBytes, copyIn } from "./bytes.js";
 import { ConstraintError } from "./errors.js";
 import { asSeq, type Seq } from "./seq.js";
 
-export const MAX_KEY_BYTES = 8 * 1024;
-
 const LIMITS = {
-  keyBytes: MAX_KEY_BYTES,
+  keyBytes: 8 * 1024,
   batchBytes: 8 * 1024 * 1024,
 } as const;
 
@@ -78,7 +76,7 @@ export function checkDbName(name: string): DbName {
  * so only an empty one needs the look at its buffer, which V8 has to allocate
  * for a small array.
  */
-function assertBuffer(bytes: Uint8Array, label: string): void {
+export function assertBuffer(bytes: Uint8Array, label: string): void {
   if (!ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1) {
     throw new ConstraintError(`${label} must be a Uint8Array`);
   }
@@ -105,15 +103,6 @@ export function checkKey(bytes: Uint8Array): CheckedKey {
 function storedKey(bytes: Uint8Array): CheckedKey {
   assertKey(bytes);
   return copyIn(bytes) as CheckedKey;
-}
-
-/** Checked copies of `valueContains`, so a caller that changes a pattern mid-scan changes no answer. */
-export function checkPatterns(patterns: readonly Uint8Array[]): Uint8Array[] {
-  if (!Array.isArray(patterns)) throw new ConstraintError("valueContains must be an array of Uint8Array");
-  return patterns.map((p) => {
-    assertBuffer(p, "valueContains pattern");
-    return new Uint8Array(p);
-  });
 }
 
 export function checkValue(bytes: Uint8Array): CheckedValue {

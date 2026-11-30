@@ -115,13 +115,7 @@ function orderOf(clause: IR.OrderByClause | undefined): Order | undefined {
  * Sorted and text indexes may be read. A text index holds only documents with a string or null at `text`, so reading one
  * assumes every document has one, as reading any index assumes every document has its `by` fields.
  */
-/**
- * A unique index holds one `null`, so an optional unique field is left out
- * and its documents have no entry. Such an index is read only when the
- * `where` pins or bounds every component, which no document without one passes.
- */
-const usable = (info: IndexInfo, facts: Facts) =>
-  info.kind !== "multi" && (!info.unique || info.by.every((p) => facts.pins.has(p) || facts.lower.has(p) || facts.upper.has(p)));
+const usable = (info: IndexInfo) => info.kind !== "multi";
 
 function matchOf(info: IndexInfo, facts: Facts): string | undefined {
   const words = info.text === undefined ? undefined : facts.words.get(info.text);
@@ -187,7 +181,7 @@ function boundsOn(path: string, facts: Facts): Pick<DocstoreQuery, "gt" | "gte" 
 function orderedRanges(facts: Facts, order: Order, indexes: ReadonlyMap<string, IndexInfo>): DocstoreQuery[] | undefined {
   const choices: Choice[] = [];
   for (const [name, info] of indexes) {
-    if (!usable(info, facts)) continue;
+    if (!usable(info)) continue;
     const at = info.by.indexOf(order.path);
     if (at < 0 || pinnedPrefix(info.by, facts, at) < at) continue;
     const own = facts.pins.get(order.path)?.length ?? 1;
@@ -224,7 +218,7 @@ function orderedRanges(facts: Facts, order: Order, indexes: ReadonlyMap<string, 
 function unorderedRanges(facts: Facts, indexes: ReadonlyMap<string, IndexInfo>): Plan | undefined {
   const choices: Choice[] = [];
   for (const [name, info] of indexes) {
-    if (!usable(info, facts)) continue;
+    if (!usable(info)) continue;
     const k = pinnedPrefix(info.by, facts, info.by.length);
     const next = info.by[k];
     const bounded = next !== undefined && (facts.lower.has(next) || facts.upper.has(next)) ? 1 : 0;
