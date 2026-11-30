@@ -14,20 +14,20 @@ async function kvOf(name: string): Promise<Db> {
   return kv;
 }
 
-type Doc = { id: string; a?: unknown };
+type Doc = { id: string; a?: number };
 
 describe("before on a building index", () => {
   it("gives the entries before the change while a query on the index throws schema", async () => {
     const name = freshName();
     const kv = await kvOf(name);
-    const byA = collection<Doc>().index("byA", "a" as never);
+    const byA = collection<Doc>().index("byA", "a");
     const v1 = defineSchema({ version: 1, collections: { docs: collection<Doc>() } });
     const v2 = defineSchema({ version: 2, collections: { docs: byA } });
     const v3 = defineSchema({ version: 3, collections: { docs: byA } });
     // 600 rows, so the backfill takes two steps; one value an index cannot hold fails byA in v2.
     await (await openDocStore(kv, v1))
       .collection("docs")
-      .putMany(Array.from({ length: 600 }, (_, i) => ({ id: `d${String(i).padStart(3, "0")}`, a: i === 0 ? { not: "scalar" } : i })));
+      .putMany(Array.from({ length: 600 }, (_, i) => ({ id: `d${String(i).padStart(3, "0")}`, a: i === 0 ? ({ not: "scalar" } as never) : i })));
     const old = (await openDocStore(kv, v2)).collection("docs");
     expect(await codeOf(old.queryIds({ index: "byA" }))).toBe("index-failed");
     await old.put({ id: "d000", a: 0 });
