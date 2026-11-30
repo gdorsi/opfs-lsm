@@ -151,6 +151,10 @@ And it's not only OPFS. Sometimes Chrome [damages its own IndexedDB store](../..
 
 I use IndexedDB with relaxed durability (the default setting), so losing the newest writes is expected. Losing every database is not!
 
+Chrome is [moving IndexedDB from LevelDB to SQLite](https://chromestatus.com/release-notes/156#feature-5161589557821440), so I expect this one to go away once that rollout is complete.
+
+Sadly that won't help with the OPFS issue, because OPFS keeps its file names in a separate LevelDB database that isn't moving anywhere.
+
 There is no API to prevent any of this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, with the newest writes lost but nothing missing in the middle.
 
 That works when the WAL gets wiped. When Chrome loses the files it doesn't, the database goes back to an older state, which is a real bummer.
