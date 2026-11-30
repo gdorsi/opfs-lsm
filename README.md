@@ -38,15 +38,21 @@ export const todos = store.collection("todos");
 A query says which documents it wants and in which order. docstore picks the index that fits it, and `watch` keeps the result up to date when any tab writes.
 
 ```tsx [React]
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { todos, type Todo } from "./db";
 
 const open = todos.where({ done: false }).orderBy("created");
 
+// Reads byDone, then again on each write that changes the result, from any tab
+let latest: Todo[] = [];
+const subscribe = (onChange: () => void) =>
+	open.watch((rows) => {
+		latest = rows;
+		onChange();
+	});
+
 export function OpenTodos() {
-	const [rows, setRows] = useState<Todo[]>([]);
-	// Reads byDone, then again on each write that changes the result, from any tab
-	useEffect(() => open.watch(setRows), []);
+	const rows = useSyncExternalStore(subscribe, () => latest);
 	return (
 		<ul>
 			{rows.map((todo) => (
