@@ -469,7 +469,7 @@ describe("a query beside an index this handle cannot read", () => {
     open.push(kv);
     const v1 = defineSchema({ version: 1, collections: { todos: collection<Todo>() } });
     await (await openDocStore({ db: kv, ...v1 })).collection("todos").putMany([{ id: "a", owner: "x" }, { id: "b", owner: "x" }, { id: "c", tags: ["t"] }]);
-    const v2 = defineSchema({ version: 2, collections: { todos: collection<Todo>().unique("byOwner", "owner").index("byTags", "tags") } });
+    const v2 = defineSchema({ version: 2, collections: { todos: collection<Todo>().unique("byOwner", "owner").index("byTags", "tags" as never) } });
     const c = (await openDocStore({ db: kv, ...v2 })).collection("todos");
     await expect(c.query({ index: "byOwner" })).rejects.toMatchObject({ code: "index-failed" });
     expect(ids(await c.where({ owner: "x" }).docs())).toEqual(["a", "b"]);

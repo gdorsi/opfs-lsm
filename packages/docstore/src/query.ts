@@ -21,7 +21,7 @@ export type Cond<V extends Scalar> =
       readonly lt?: Exclude<V, null> | undefined;
       readonly lte?: Exclude<V, null> | undefined;
     }
-  | (V extends string ? { readonly match: string } : never);
+  | (V extends string ? { readonly match: string | undefined } : never);
 
 /** One condition per field or dot path, none when undefined. On an array field, the values one of its elements can have. */
 export type Where<T> = {
