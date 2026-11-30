@@ -290,9 +290,8 @@ asks a tab to free space. kv never removes a row itself. The steps are in [reser
 
 ### Seeing other tabs' writes
 
-After an append commits, a tab posts `{ kind: "rows", writerId, rows, bytes }` on the
-BroadcastChannel `opfs-lsm-layers/<name>`: the WAL rows it appended, each `{ seq, record }`, and
-what their ops count toward a flush (see [Trigger](#trigger)). A row is posted when it commits, unless the tab posted in
+After an append commits, a tab posts `{ kind: "rows", writerId, rows }` on the
+BroadcastChannel `opfs-lsm-layers/<name>`: the WAL rows it appended, each `{ seq, record }`. A row is posted when it commits, unless the tab posted in
 the last 4 ms. Then it waits for the first commit past that time, a timer, or `close`, and one
 message carries every row that waited: a post costs per message, not per row. A row that commits after `close` is posted at once. A hidden page
 posts every row when it commits, and what waits when it becomes hidden, because browsers slow
@@ -345,7 +344,7 @@ Ingest moves WAL records into L0 runs. It runs in the host.
 ### Trigger
 
 Per database, the host keeps `pendingBytes`, the key and value bytes of the ops that are not yet
-folded. A record counts as at least 32 bytes per op. Each `rows` message adds its `bytes`. When it reaches `maxWalBytes`, 1 MiB by default, the
+folded. A record counts as at least 32 bytes per op. Each `rows` message adds what its records count. When it reaches `maxWalBytes`, 1 MiB by default, the
 host flushes. The limit is the smallest any of its tabs asked for until the last one closes, and each tab
 asks for at most 7/8 of its `memtableBytes`. Once an eighth of the limit waits, the host also flushes
 2 s after the last `rows` message, or 5 s after the first since a flush began or the last 5 s wait ended, so an open replays a short tail.

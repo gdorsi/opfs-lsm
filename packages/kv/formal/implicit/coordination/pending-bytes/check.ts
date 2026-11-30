@@ -4,14 +4,11 @@
  *
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/pending-bytes/check.ts
  *
- * Part 1, SameCount (property, real code): what a tab posts for a landed row
- * (`flushBytes` of the ops it landed, none for an update row that lost its
- * seq) is what the host counts for the same WAL record when it folds or
- * measures it (`flushBytes(decodeOps(record, seq))`). The host subtracts
- * the second from a sum of the first, so a mismatch drifts the trigger on
- * every row.
+ * A row adds what the host counts for its WAL record when it folds or
+ * measures it (`flushBytes(decodeOps(record, seq))`): the host computes
+ * both, so the sum it subtracts from never drifts.
  *
- * Part 2, a model of the trigger, exhaustive over every interleaving:
+ * A model of the trigger, exhaustive over every interleaving:
  * tabs commit records and their `rows` messages arrive later, in any order
  * across rows; the host folds (one chunk at a time, up to `flushRunBytes`,
  * starting from the head it read), a fold may fail, a tab may ask for a
@@ -47,45 +44,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import fc from "fast-check";
-import { CheckedBatch, flushBytes, type BatchOp } from "../../../../src/check.js";
-import { decodeOps, encodeOps, rowValid } from "../../../../src/idb/wal.js";
-import { asSeq } from "../../../../src/seq.js";
-
-const RUNS = Number(process.env.FORMAL_PENDING_RUNS ?? 20_000);
-const SEED = Number(process.env.FORMAL_PENDING_SEED ?? 7);
-
-const key = fc.uint8Array({ minLength: 0, maxLength: 40 });
-const op: fc.Arbitrary<BatchOp> = fc.oneof(
-  fc.record({ type: fc.constant("put" as const), key, value: fc.uint8Array({ minLength: 0, maxLength: 200 }) }),
-  fc.record({ type: fc.constant("del" as const), key }),
-  fc.record({
-    type: fc.constant("deleteRange" as const),
-    start: fc.option(key, { nil: undefined }),
-    endExclusive: fc.option(key, { nil: undefined }),
-    through: fc.option(fc.integer({ min: 0, max: 2 ** 40 }), { nil: undefined }),
-  }),
-);
-let counted = 0;
-fc.assert(
-  fc.property(fc.array(op, { minLength: 1, maxLength: 6 }), fc.integer({ min: 1, max: 2 ** 40 }), fc.constantFrom("none", "same", "other"), (raw, s, header) => {
-    const batch = new CheckedBatch();
-    try {
-      for (const o of raw) batch.add(o);
-    } catch {
-      return;
-    }
-    const seq = asSeq(s);
-    const validAt = header === "none" ? undefined : asSeq(header === "same" ? s : s + 1);
-    const record = encodeOps(batch.ops, validAt);
-    const posted = flushBytes(rowValid(validAt, seq) ? batch.ops : []);
-    const folded = flushBytes(decodeOps(record, seq));
-    counted++;
-    if (posted !== folded) throw new Error(`SameCount: the tab posts ${posted} bytes for seq ${seq}, the host folds ${folded}`);
-  }),
-  { numRuns: RUNS, seed: SEED },
-);
-console.log(`SameCount holds for ${counted} valid batches of ${RUNS} runs (seed ${SEED})`);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const host = fs.readFileSync(path.resolve(here, "../../../../src/host/engine-host.ts"), "utf8");
@@ -94,7 +52,7 @@ const guards: readonly [string, RegExp][] = [
   ["a chunk subtracts its folded bytes and resets the trigger", /watch\.pendingBytes = Math\.max\(0, watch\.pendingBytes - chunk\.foldedBytes\);\s*watch\.triggerAt = watch\.maxWalBytes;/],
   ["a fold ends at an empty chunk or the head it read", /if \(chunk\.kind === "empty" \|\| chunk\.ingestedThrough >= head\)/],
   ["a fold that folded nothing subtracts what it heard", /if \(foldedBytes === 0 && watched\) watched\.pendingBytes = Math\.max\(0, watched\.pendingBytes - heard\);/],
-  ["a row adds its bytes and may start an ingest", /watch\.pendingBytes \+= msg\.bytes;\s*maybeIngest\(watch\);/],
+  ["a row adds the bytes the host counts for its record and may start an ingest", /for \(const row of msg\.rows\) watch\.pendingBytes \+= flushBytes\(decodeOps\(row\.record, row\.seq\)\);\s*maybeIngest\(watch\);/],
   ["the idle trigger", /idle && watch\.triggerAt === watch\.maxWalBytes \? watch\.maxWalBytes \/ IDLE_FLUSH_SHARE : watch\.triggerAt/],
   ["one ingest at a time, past the trigger", /if \(watch\.state !== "idle" \|\| watch\.pendingBytes < trigger \|\| watching !== watch\) return;/],
   ["a failed ingest raises the trigger", /watch\.triggerAt = watch\.pendingBytes \+ watch\.maxWalBytes;/],

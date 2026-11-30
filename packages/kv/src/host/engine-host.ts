@@ -1,6 +1,6 @@
-import { checkDbName, type DbName } from "../check.js";
+import { checkDbName, flushBytes, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
+import { decodeOps, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, recordEmpty, type Trusted } from "../recover.js";
@@ -447,7 +447,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       watch.bus.onmessage = (ev: MessageEvent<BusMessage>) => {
         const msg = ev.data;
         if (msg.kind === "rows") {
-          watch.pendingBytes += msg.bytes;
+          for (const row of msg.rows) watch.pendingBytes += flushBytes(decodeOps(row.record, row.seq));
           maybeIngest(watch);
           quiet(watch);
         } else if (msg.kind === "full-pull") {

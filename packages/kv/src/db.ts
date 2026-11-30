@@ -5,7 +5,6 @@ import {
   checkDbName,
   checkKey,
   newWriterId,
-  flushBytes,
   type BatchOp,
   type CheckedKey,
   type CheckedOp,
@@ -576,8 +575,7 @@ type Retry = "behind" | "gone";
 function finished<T>(step: T | Retry): step is T {
   return step !== "behind" && step !== "gone";
 }
-const GENERATION_GONE =
-  "SST files for the recorded generation stayed missing after retries";
+const GENERATION_GONE = "the recorded generation's runs are missing";
 
 /**
  * Reads come from this tab's memtable over the installed SST generation and
@@ -1000,7 +998,7 @@ class DbImpl implements Db {
     this.pressure.landed();
     this.announce();
     // Tell the other tabs and the host about the row.
-    this.rows?.add({ seq, record }, flushBytes(ops));
+    this.rows?.add({ seq, record });
   }
 
   /** One flush for the backpressure gate. True when it moved this tab to a newer generation. */
