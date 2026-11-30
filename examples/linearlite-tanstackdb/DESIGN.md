@@ -1,7 +1,7 @@
 # LinearLite on kv: design
 
 A Linear clone with LinearLite's feature set (list, board, issue detail, comments, filters, sort, title search,
-create, a per-issue "not synced yet" mark) on TanStack Start, TanStack DB and its React hooks, `@opfs-lsm/tanstack-db`
+create, a per-issue "not synced yet" mark) on TanStack Start, TanStack DB and Solid 2, `@opfs-lsm/tanstack-db`
 and SQLite.
 It shows how a local-first data layer shapes the UX at LinearLite's scale of 100,000 issues with 0–1 comment
 each.
@@ -21,13 +21,13 @@ headless: `openLinearlite({ backend, transport })` returns the collections, the 
 and runs in Node over the in-memory server. It builds no view: `src/model/query.ts` holds the query builders,
 and pure functions (`place`, `threadOf`, `syncStatus`) say what a read means. The app (`src/app/`) brings the
 browser, the HTTP transport, the sync lock and the docstore backend (`src/backends/kv.ts`), and its hooks read
-every row with `@tanstack/react-db`'s `useLiveQuery` and `useLiveInfiniteQuery` over those builders. The model reaches storage only through its `Backend` (`src/model/backend.ts`), and
+every row with `useLiveQuery` (`src/app/live.ts`, a Solid 2 version of `@tanstack/solid-db`'s) over those builders. The model reaches storage only through its `Backend` (`src/model/backend.ts`), and
 `src/backends/contract.ts` is the suite the backend passes.
 
 ## Why nothing is eager
 
 An eager collection reads, decodes and indexes every row before the list can paint, and holds them all, so its
-open time and memory grow with the replica. On demand, a warm start reads one index page of the list's 100 rows and
+open time and memory grow with the replica. On demand, a warm start reads one index page of the list's first 50 rows and
 counts index entries for the total.
 
 ## Data
@@ -174,7 +174,7 @@ PushOp = { stream, id, fields: Record<string, unknown>, clocks: Clocks, create?:
   raised only when more than 100 threads are cached, so it does not come back for the few rows the screen reloads.
 - **Pull order on a first sync.** Pages come in version order. The seed stamps versions newest `modified` first,
   so the first page is the default view's top rows: the list's window fills from the first slice and then holds
-  its 100 rows, and every later row sorts past it and stays out of memory. A real server's history arrives in
+  its 50 rows, and every later row sorts past it and stays out of memory. A real server's history arrives in
   write order, oldest first; the window would then take a newer row on most slices, which costs a TanStack
   update each, not memory.
 - **Page size.** 2,000 rows per pull: a larger page catches up sooner, but its merge holds the main thread longer.
@@ -262,11 +262,10 @@ stale copy can erase a newer field another tab wrote. This app never calls `coll
 
 - **The URL holds the view.** `?status=1,2&priority=0&q=sync&sort=modified&dir=desc` via `validateSearch`.
   List and board share it. Back and forward restore a view; a link reproduces it.
-- **List.** `@tanstack/react-virtual` over `useLiveQuery` of a windowed query (`orderBy`, `offset`, `limit`). A
-  render that changes only `offset` and `limit` moves the live query's window in place. No TanStack index: the
-  collection holds a few hundred rows. Title search is `ilike`; a query holding `%` or `_` uses a filter function
-  instead, since `ilike` has no escape. TanStack can neither hash nor move such a query, so the list builds it once
-  per filter and moves it with `utils.setWindow`.
+- **List.** The rows in view of a fixed-height list over `useLiveQuery` of a windowed query (`orderBy`, `offset`,
+  `limit`). The list builds that query once per filter and moves its window with `utils.setWindow`. No TanStack
+  index: the collection holds a few hundred rows. Title search is `ilike`; a query holding `%` or `_` uses a filter
+  function instead, since `ilike` has no escape.
 - **Counts.** The scroll height and the toolbar total come from `countTotal` and the board's column counts from
   `countByStatus` (`src/backends/kv.ts`), which count docstore index entries and read no document. The total is
   the sum of the column counts. A query of one plain word, the words a user types one key at a time, is counted
@@ -300,8 +299,8 @@ stale copy can erase a newer field another tab wrote. This app never calls `coll
   come in opposite orders, so a row's place in the index is not always its place in the list.
 - **Scroll.** The list keeps its scroll position per filter for the session, in memory, not in the URL, so Back
   from an issue lands where the user left.
-- **Board.** Five `useLiveInfiniteQuery` columns ordered by `statusOrder`, which is `kanbanorder` within a column,
-  a page of 50 more as a column scrolls, counts from `countByStatus`. A sort change keeps them. A drop writes `status` and a fractional key between its
+- **Board.** Five windowed live queries, one per column, ordered by `statusOrder`, which is `kanbanorder` within a column,
+  a page of 50 more as a column scrolls (the window grows by a page and one row, which says whether another page follows), counts from `countByStatus`. A sort change keeps them. A drop writes `status` and a fractional key between its
   neighbours in one `transact`.
 - **Detail.** The summary is a live query by id: from the list's rows when they hold it, else one document
   read. Description and comments load from kv on demand (a few ms), preloaded when the issue was on screen, else from

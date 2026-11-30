@@ -368,10 +368,10 @@
             "patterns": [
               {
                 "group": [
-                  "react",
-                  "react-dom",
-                  "react-dom/*",
-                  "@tanstack/react-*",
+                  "solid-js",
+                  "solid-js/*",
+                  "@solidjs/*",
+                  "@tanstack/solid-*",
                   "../app/*",
                   "../ui/*",
                   "../routes/*"

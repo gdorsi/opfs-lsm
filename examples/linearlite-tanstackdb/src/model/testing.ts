@@ -5,7 +5,7 @@ import type { Linearlite } from "./index.ts";
 import { syncRow } from "./query.ts";
 import { pressureOf, syncStatus, type Pressure, type SyncStatus } from "./sync.ts";
 
-/** A live query subscribed as a screen holds it, until `release`. `read` returns what `useLiveQuery` would. */
+/** A live query subscribed as a screen holds it, until `release`. `read` returns what the app's `useLiveQuery` reads. */
 export type Shown<R> = { read(): { readonly data: R; readonly isReady: boolean }; readonly collection: Collection<any, any, any>; release: Unsubscribe };
 
 export function show<R>(collection: Collection<any, any, any>): Shown<R> {

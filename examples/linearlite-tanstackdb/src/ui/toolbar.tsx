@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createEffect, createSignal, onSettled, Show, untrack } from "solid-js";
 import { SORT_FIELDS, type IssueFilter, type SortField } from "../model/filter.ts";
 import { PRIORITY_LABELS, STATUS_LABELS, type PriorityCode, type StatusCode } from "../domain/model.ts";
 import { PriorityIcon, StatusIcon } from "./icons.tsx";
@@ -15,85 +15,93 @@ function summarize(labels: readonly string[], picked: readonly number[], none: s
   return picked.length <= 2 ? picked.map((c) => labels[c]).join(", ") : `${picked.length} selected`;
 }
 
-export function Toolbar({ title, count, filter }: { title: string; count: number | undefined; filter: IssueFilter }) {
+export function Toolbar(props: { title: string; count: number | undefined; filter: IssueFilter }) {
   const setFilter = useSetFilter();
-  const active = filter.status.length > 0 || filter.priority.length > 0 || filter.q !== "";
+  const active = () => props.filter.status.length > 0 || props.filter.priority.length > 0 || props.filter.q !== "";
 
-  const statusEntries: MenuEntry[] = CODES.map((c: StatusCode) =>
-    item(`s${c}`, STATUS_LABELS[c], () => setFilter({ status: toggle(filter.status, c) }), { icon: <StatusIcon status={c} />, checked: filter.status.includes(c) }),
-  );
-  const priorityEntries: MenuEntry[] = CODES.map((c: PriorityCode) =>
-    item(`p${c}`, PRIORITY_LABELS[c], () => setFilter({ priority: toggle(filter.priority, c) }), { icon: <PriorityIcon priority={c} />, checked: filter.priority.includes(c) }),
-  );
-  const sortEntries: MenuEntry[] = [
+  const statusEntries = (): MenuEntry[] =>
+    CODES.map((c: StatusCode) =>
+      item(STATUS_LABELS[c], () => setFilter({ status: toggle(props.filter.status, c) }), { icon: () => <StatusIcon status={c} />, checked: props.filter.status.includes(c) }),
+    );
+  const priorityEntries = (): MenuEntry[] =>
+    CODES.map((c: PriorityCode) =>
+      item(PRIORITY_LABELS[c], () => setFilter({ priority: toggle(props.filter.priority, c) }), { icon: () => <PriorityIcon priority={c} />, checked: props.filter.priority.includes(c) }),
+    );
+  const sortEntries = (): MenuEntry[] => [
     { kind: "heading", label: "Order by" },
-    ...SORT_FIELDS.map((f) => item(f, SORT_LABELS[f], () => setFilter({ sort: f }), { checked: filter.sort === f })),
+    ...SORT_FIELDS.map((f) => item(SORT_LABELS[f], () => setFilter({ sort: f }), { checked: props.filter.sort === f })),
     { kind: "separator" },
-    item("desc", "Descending", () => setFilter({ dir: "desc" }), { checked: filter.dir === "desc" }),
-    item("asc", "Ascending", () => setFilter({ dir: "asc" }), { checked: filter.dir === "asc" }),
+    item("Descending", () => setFilter({ dir: "desc" }), { checked: props.filter.dir === "desc" }),
+    item("Ascending", () => setFilter({ dir: "asc" }), { checked: props.filter.dir === "asc" }),
   ];
 
   return (
-    <div className="topbar">
-      <span className="title">{title}</span>
-      <span className="count mono" id="count" aria-live="polite">
-        {count?.toLocaleString()}
+    <div class="topbar">
+      <span class="title">{props.title}</span>
+      <span class="count mono" id="count" aria-live="polite">
+        {props.count?.toLocaleString()}
       </span>
-      <div className="chips">
-        <MenuButton className={`chip${filter.status.length ? " on" : ""}`} entries={statusEntries} keepOpen title="Filter by status">
-          Status{filter.status.length > 0 && `: ${summarize(STATUS_LABELS, filter.status, "")}`}
+      <div class="chips">
+        <MenuButton class={["chip", { on: props.filter.status.length > 0 }]} entries={statusEntries()} keepOpen title="Filter by status">
+          Status{props.filter.status.length > 0 && `: ${summarize(STATUS_LABELS, props.filter.status, "")}`}
         </MenuButton>
-        <MenuButton className={`chip${filter.priority.length ? " on" : ""}`} entries={priorityEntries} keepOpen title="Filter by priority">
-          Priority{filter.priority.length > 0 && `: ${summarize(PRIORITY_LABELS, filter.priority, "")}`}
+        <MenuButton class={["chip", { on: props.filter.priority.length > 0 }]} entries={priorityEntries()} keepOpen title="Filter by priority">
+          Priority{props.filter.priority.length > 0 && `: ${summarize(PRIORITY_LABELS, props.filter.priority, "")}`}
         </MenuButton>
-        {active && (
-          <button className="chip plain" onClick={() => setFilter({ status: [], priority: [], q: "" })}>
+        <Show when={active()}>
+          <button class="chip plain" onClick={() => setFilter({ status: [], priority: [], q: "" })}>
             Clear
           </button>
-        )}
+        </Show>
       </div>
-      <MenuButton className="chip plain" entries={sortEntries} title="Sort">
-        {SORT_LABELS[filter.sort]} {filter.dir === "desc" ? "↓" : "↑"}
+      <MenuButton class="chip plain" entries={sortEntries()} title="Sort">
+        {SORT_LABELS[props.filter.sort]} {props.filter.dir === "desc" ? "↓" : "↑"}
       </MenuButton>
-      <SearchBox q={filter.q} />
+      <SearchBox q={props.filter.q} />
     </div>
   );
 }
 
 const DEBOUNCE_MS = 80;
 
-function SearchBox({ q }: { q: string }) {
+function SearchBox(props: { q: string }) {
   const setFilter = useSetFilter();
-  const [text, setText] = useState(q);
-  const sent = useRef(q);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // The text starts as the search of the URL; later changes of it reach `text` through the effect below.
+  let sent = untrack(() => props.q);
+  const [text, setText] = createSignal(sent);
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  useEffect(() => {
-    if (q === sent.current) return;
-    sent.current = q;
-    setText(q);
-  }, [q]);
-
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // A search that changes from elsewhere, such as Clear, replaces the text.
+  createEffect(
+    () => props.q,
+    (q) => {
+      if (q === sent) return;
+      sent = q;
+      setText(q);
+    },
+  );
+  onSettled(() => () => clearTimeout(timer));
 
   return (
-    <div className="search">
+    <div class="search">
       <input
         id="search"
         type="search"
         placeholder="Search titles"
-        value={text}
-        onChange={(e) => {
-          const next = e.target.value;
+        value={text()}
+        onInput={(e) => {
+          const next = e.currentTarget.value;
           setText(next);
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => {
-            sent.current = next;
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            sent = next;
             setFilter({ q: next }, true);
           }, DEBOUNCE_MS);
         }}
       />
-      {text === "" && <kbd>/</kbd>}
+      <Show when={text() === ""}>
+        <kbd>/</kbd>
+      </Show>
     </div>
   );
 }

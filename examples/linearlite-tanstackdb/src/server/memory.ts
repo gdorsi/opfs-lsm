@@ -3,7 +3,7 @@ import { WireError } from "../domain/parse.ts";
 import { STREAMS, type Stream } from "../domain/stores.ts";
 import { parsePushRequest } from "../domain/wire.ts";
 import { type Transport, TransportError } from "../model/transport.ts";
-import { generate, type Generated } from "./generate.ts";
+import { seeded, type Seed } from "./generate.ts";
 import { syncServer, type SyncServer, type Tables } from "./protocol.ts";
 
 /**
@@ -24,9 +24,15 @@ function above(log: readonly ServerRow[], version: number): number {
   return lo;
 }
 
-function mapTables({ rows, head: seeded }: Generated, epoch: string): Tables {
-  const tables = Object.fromEntries(STREAMS.map((s) => [s, { byId: new Map(rows[s].map((r) => [r.id, r])), log: [...rows[s]] }])) as {
-    [S in Stream]: Table<ServerRow<S>>;
+/**
+ * The seed's threads join the tables in version order as reads reach them, so the first page does not wait for the
+ * whole seed. A read that must know every row (a lookup that finds none, a put) makes the rest first.
+ */
+function mapTables(seed: Seed, epoch: string): Tables {
+  const tables: { [S in Stream]: Table<ServerRow<S>> } = {
+    issues: { byId: new Map(), log: [] },
+    bodies: { byId: new Map(), log: [] },
+    comments: { byId: new Map(), log: [] },
   };
   const commentIds = new Map<string, string[]>();
   const indexComment = (c: ServerRow<"comments">) => {
@@ -34,8 +40,25 @@ function mapTables({ rows, head: seeded }: Generated, epoch: string): Tables {
     if (ids) ids.push(c.id);
     else commentIds.set(c.issue_id, [c.id]);
   };
-  rows.comments.forEach(indexComment);
-  let head = seeded;
+  const add = <S extends Stream>(stream: S, row: ServerRow<S>) => {
+    tables[stream].byId.set(row.id, row);
+    tables[stream].log.push(row);
+  };
+  let made = 0;
+  /** Makes seed threads until `enough` holds or the seed is done. */
+  const grow = (enough: () => boolean) => {
+    while (made < seed.threads && !enough()) {
+      const t = seed.thread(made++);
+      add("issues", t.issue);
+      add("bodies", t.body);
+      for (const c of t.comments) {
+        add("comments", c);
+        indexComment(c);
+      }
+    }
+  };
+  const all = () => grow(() => false);
+  let head = seed.head;
   let undo: (() => void)[] | undefined;
   const current = <S extends Stream>(t: Table<ServerRow<S>>, r: ServerRow<S>) => t.byId.get(r.id) === r;
   return {
@@ -60,19 +83,29 @@ function mapTables({ rows, head: seeded }: Generated, epoch: string): Tables {
     },
     page(stream, after, limit) {
       const t = tables[stream];
+      // Until a put, which makes the whole seed, every row in the log is current.
+      grow(() => t.log.length - above(t.log, after) > limit);
       const out: ServerRow<typeof stream>[] = [];
       for (let i = above(t.log, after); i < t.log.length && out.length < limit; i++) if (current(t, t.log[i]!)) out.push(t.log[i]!);
       return out;
     },
     group(stream, version) {
       const t = tables[stream];
+      grow(() => (t.log.at(-1)?.version ?? 0) > version);
       const out: ServerRow<typeof stream>[] = [];
       for (let i = above(t.log, version - 1); t.log[i]?.version === version; i++) if (current(t, t.log[i]!)) out.push(t.log[i]!);
       return out;
     },
-    newer: (stream, version) => (tables[stream].log.at(-1)?.version ?? 0) > version,
-    get: (stream, id) => tables[stream].byId.get(id),
+    newer(stream, version) {
+      grow(() => (tables[stream].log.at(-1)?.version ?? 0) > version);
+      return (tables[stream].log.at(-1)?.version ?? 0) > version;
+    },
+    get(stream, id) {
+      if (!tables[stream].byId.has(id)) all();
+      return tables[stream].byId.get(id);
+    },
     put(stream, row) {
+      all();
       const t = tables[stream] as Table<ServerRow>;
       const prev = t.byId.get(row.id);
       const length = t.log.length;
@@ -86,7 +119,10 @@ function mapTables({ rows, head: seeded }: Generated, epoch: string): Tables {
         if (!prev && stream === "comments") commentIds.get((row as ServerRow<"comments">).issue_id)!.pop();
       });
     },
-    commentsOf: (issue) => (commentIds.get(issue) ?? []).map((id) => tables.comments.byId.get(id)!),
+    commentsOf(issue) {
+      if (!tables.issues.byId.has(issue)) all();
+      return (commentIds.get(issue) ?? []).map((id) => tables.comments.byId.get(id)!);
+    },
   };
 }
 
@@ -105,9 +141,12 @@ export interface MemoryServer extends SyncServer {
   onReconnect(listener: () => void): () => void;
 }
 
-/** Seeded with `generate(issues, seed)`, the rows `pnpm seed` writes, under an epoch of its own. */
-export function memoryServer({ issues, seed = 1 }: { readonly issues: number; readonly seed?: number }): MemoryServer {
-  const tables = mapTables(generate(issues, seed), crypto.randomUUID());
+/**
+ * Seeded with `seeded(issues, seed)`'s threads, the rows `pnpm seed` writes, under `epoch`: a new one unless given, so a
+ * replica of another server starts over.
+ */
+export function memoryServer({ issues, seed = 1, epoch = crypto.randomUUID() }: { readonly issues: number; readonly seed?: number; readonly epoch?: string }): MemoryServer {
+  const tables = mapTables(seeded(issues, seed), epoch);
   const server = syncServer(tables);
   const listeners = new Set<(head: number) => void>();
   const reconnects = new Set<() => void>();

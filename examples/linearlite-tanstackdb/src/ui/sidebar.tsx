@@ -1,34 +1,35 @@
-import { Link } from "@tanstack/react-router";
+import { Link } from "@tanstack/solid-router";
+import { createMemo, Show } from "solid-js";
 import { keepSearch } from "./nav.ts";
 import { useSyncStatus } from "../app/hooks.ts";
 import type { SyncStatus } from "../model/sync.ts";
 
-export function Sidebar({ onNew }: { onNew(): void }) {
+export function Sidebar(props: { onNew(): void }) {
   return (
-    <aside className="sidebar">
-      <div className="brand">
-        <span className="brand-mark">L</span>LinearLite
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">L</span>LinearLite
       </div>
-      <button className="new-btn" onClick={onNew}>
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
-          <path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <button class="new-btn" onClick={() => props.onNew()}>
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
         </svg>
         New issue <kbd>C</kbd>
       </button>
-      <Link to="/" search={keepSearch} className="nav" activeProps={{ className: "nav active" }} activeOptions={{ exact: true }}>
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
-          <path d="M2 3.5h10M2 7h10M2 10.5h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <Link to="/" search={keepSearch} class="nav" activeProps={{ class: "active" }} activeOptions={{ exact: true }}>
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <path d="M2 3.5h10M2 7h10M2 10.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
         </svg>
         All issues
       </Link>
-      <Link to="/board" search={keepSearch} className="nav" activeProps={{ className: "nav active" }}>
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
-          <rect x="2" y="2.5" width="3.2" height="9" rx="1" stroke="currentColor" strokeWidth="1.4" />
-          <rect x="8.8" y="2.5" width="3.2" height="6" rx="1" stroke="currentColor" strokeWidth="1.4" />
+      <Link to="/board" search={keepSearch} class="nav" activeProps={{ class: "active" }}>
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <rect x="2" y="2.5" width="3.2" height="9" rx="1" stroke="currentColor" stroke-width="1.4" />
+          <rect x="8.8" y="2.5" width="3.2" height="6" rx="1" stroke="currentColor" stroke-width="1.4" />
         </svg>
         Board
       </Link>
-      <div className="spacer" />
+      <div class="spacer" />
       <SyncFooter />
     </aside>
   );
@@ -39,18 +40,21 @@ const n = (x: number) => x.toLocaleString("en-US");
 
 function SyncFooter() {
   const status = useSyncStatus();
-  const view = describe(status);
-  if (!view) return <div className="sync" />;
+  const view = createMemo(() => describe(status()));
   return (
-    <div className={`sync ${status.kind === "offline" ? "sync-offline" : status.kind === "syncing" ? "sync-live" : ""}`} id="sync" role="status">
-      <b>{view.text}</b>
-      {view.detail && <span className="mono">{view.detail}</span>}
-      {view.progress !== undefined && (
-        <div className="bar">
-          <i style={{ width: `${Math.min(100, view.progress * 100)}%` }} />
+    <Show when={view()} fallback={<div class="sync" />}>
+      {(shown) => (
+        <div class={["sync", { "sync-offline": status().kind === "offline", "sync-live": status().kind === "syncing" }]} id="sync" role="status">
+          <b>{shown().text}</b>
+          <Show when={shown().detail}>{(detail) => <span class="mono">{detail()}</span>}</Show>
+          <Show when={shown().progress !== undefined}>
+            <div class="bar">
+              <i style={{ width: `${Math.min(100, shown().progress! * 100)}%` }} />
+            </div>
+          </Show>
         </div>
       )}
-    </div>
+    </Show>
   );
 }
 

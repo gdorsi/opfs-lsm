@@ -1,112 +1,133 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Portal, type JSX } from "@solidjs/web";
+import { createSignal, For, onSettled, Show, type ParentProps } from "solid-js";
 import { Check } from "./icons.tsx";
 
-export type MenuEntry =
-  | { readonly kind: "item"; readonly key: string; readonly label: string; readonly icon?: ReactNode; readonly checked?: boolean; onSelect(): void }
-  | { readonly kind: "heading"; readonly label: string }
-  | { readonly kind: "separator" };
+type Choice = { readonly kind: "item"; readonly label: string; readonly icon?: () => JSX.Element; readonly checked?: boolean; onSelect(): void };
+export type MenuEntry = Choice | { readonly kind: "heading"; readonly label: string } | { readonly kind: "separator" };
 
-export const item = (key: string, label: string, onSelect: () => void, extra: { icon?: ReactNode; checked?: boolean } = {}): MenuEntry => ({
+export const item = (label: string, onSelect: () => void, extra: { icon?: () => JSX.Element; checked?: boolean } = {}): Choice => ({
   kind: "item",
-  key,
   label,
   onSelect,
   ...extra,
 });
 
 interface MenuButtonProps {
-  readonly className: string;
+  readonly class: JSX.ClassValue;
   readonly title?: string;
   readonly entries: readonly MenuEntry[];
   readonly keepOpen?: boolean;
-  readonly children: ReactNode;
 }
 
-export function MenuButton({ className, title, entries, keepOpen, children }: MenuButtonProps) {
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  const close = () => setAnchor(null);
+export function MenuButton(props: ParentProps<MenuButtonProps>) {
+  const [anchor, setAnchor] = createSignal<DOMRect>();
+  let button!: HTMLButtonElement;
   return (
     <>
       <button
-        className={className}
-        title={title}
+        ref={(el) => (button = el)}
+        class={props.class}
+        title={props.title}
         aria-haspopup="menu"
-        aria-expanded={anchor !== null}
+        aria-expanded={anchor() ? "true" : "false"}
         onClick={(e) => {
           e.stopPropagation();
-          setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect());
+          setAnchor(anchor() ? undefined : e.currentTarget.getBoundingClientRect());
         }}
       >
-        {children}
+        {props.children}
       </button>
-      {anchor && <Popover anchor={anchor} entries={entries} keepOpen={keepOpen} onClose={close} />}
+      <Show when={anchor()}>
+        {(rect) => <Popover anchor={rect()} button={button} entries={props.entries} keepOpen={props.keepOpen} onClose={() => setAnchor(undefined)} />}
+      </Show>
     </>
   );
 }
 
-function Popover({ anchor, entries, keepOpen, onClose }: { anchor: DOMRect; entries: readonly MenuEntry[]; keepOpen?: boolean; onClose(): void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ top: anchor.bottom + 4, left: anchor.left });
+interface PopoverProps {
+  readonly anchor: DOMRect;
+  readonly button: HTMLElement;
+  readonly entries: readonly MenuEntry[];
+  readonly keepOpen?: boolean;
+  onClose(): void;
+}
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
-    const top = anchor.bottom + 4 + height > innerHeight - 8 ? Math.max(8, anchor.top - height - 4) : anchor.bottom + 4;
-    setPos({ top, left: Math.max(8, Math.min(anchor.left, innerWidth - width - 8)) });
-    el.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-  }, [anchor]);
+function Popover(props: PopoverProps) {
+  let menu!: HTMLDivElement;
+  // Under its button until the menu is measured, then moved to stay on screen.
+  const [measured, setPos] = createSignal<{ top: number; left: number }>();
+  const pos = () => measured() ?? { top: props.anchor.bottom + 4, left: props.anchor.left };
 
-  useEffect(() => {
-    const down = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+  onSettled(() => {
+    const { width, height } = menu.getBoundingClientRect();
+    const top = props.anchor.bottom + 4 + height > innerHeight - 8 ? Math.max(8, props.anchor.top - height - 4) : props.anchor.bottom + 4;
+    setPos({ top, left: Math.max(8, Math.min(props.anchor.left, innerWidth - width - 8)) });
+    menu.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+
+    const down = (e: PointerEvent) => {
+      if (!menu.contains(e.target as Node) && !props.button.contains(e.target as Node)) props.onClose();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // The menu takes the key, so the page or dialog under it stays open.
         e.stopPropagation();
-        onClose();
+        props.onClose();
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+        const items = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
         const at = items.indexOf(document.activeElement as HTMLElement);
         items.at((at + (e.key === "ArrowDown" ? 1 : -1)) % items.length)?.focus();
       }
     };
-    document.addEventListener("mousedown", down, true);
+    document.addEventListener("pointerdown", down, true);
     document.addEventListener("keydown", key, true);
     return () => {
-      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("keydown", key, true);
     };
-  }, [onClose]);
+  });
 
-  return createPortal(
-    <div ref={ref} className="menu" role="menu" style={pos} onClick={(e) => e.stopPropagation()}>
-      {entries.map((e, i) =>
-        e.kind === "separator" ? (
-          <div key={i} className="menu-sep" />
-        ) : e.kind === "heading" ? (
-          <div key={i} className="menu-head">
-            {e.label}
-          </div>
-        ) : (
-          <button
-            key={e.key}
-            role="menuitem"
-            className="menu-item"
-            onClick={() => {
-              e.onSelect();
-              if (!keepOpen) onClose();
-            }}
-          >
-            {e.icon}
-            <span>{e.label}</span>
-            <span className="tick">{e.checked && <Check />}</span>
-          </button>
-        ),
+  const pick = (entry: Choice) => {
+    entry.onSelect();
+    if (!props.keepOpen) props.onClose();
+  };
+
+  return (
+    <Portal>
+      {/* A click in the menu stays in it: the list row it may sit in opens the issue on a click. */}
+      <div ref={(el) => (menu = el)} class="menu" role="menu" style={{ top: `${pos().top}px`, left: `${pos().left}px` }} onClick={(e) => e.stopPropagation()}>
+        <For each={props.entries} keyed={false}>
+          {(entry) => <Entry entry={entry()} pick={pick} />}
+        </For>
+      </div>
+    </Portal>
+  );
+}
+
+function Entry(props: { entry: MenuEntry; pick(entry: Choice): void }) {
+  return (
+    <>
+      {props.entry.kind === "separator" ? (
+        <div class="menu-sep" />
+      ) : props.entry.kind === "heading" ? (
+        <div class="menu-head">{props.entry.label}</div>
+      ) : (
+        <ChoiceItem entry={props.entry} pick={props.pick} />
       )}
-    </div>,
-    document.body,
+    </>
+  );
+}
+
+function ChoiceItem(props: { entry: Choice; pick(entry: Choice): void }) {
+  return (
+    <button role="menuitem" class="menu-item" onClick={() => props.pick(props.entry)}>
+      {props.entry.icon?.()}
+      <span>{props.entry.label}</span>
+      <span class="tick">
+        <Show when={props.entry.checked}>
+          <Check />
+        </Show>
+      </span>
+    </button>
   );
 }

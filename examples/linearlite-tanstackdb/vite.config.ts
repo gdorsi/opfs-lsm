@@ -1,5 +1,5 @@
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-import react from "@vitejs/plugin-react";
+import solid from "@solidjs/vite-plugin";
+import { tanstackStart } from "@tanstack/solid-start/plugin/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -8,5 +8,5 @@ export default defineConfig({
   worker: { format: "es" },
   // Keep kv as real files so `new URL("…", import.meta.url)` finds the worker and wasm next to them.
   optimizeDeps: { exclude: ["@opfs-lsm/kv", "@opfs-lsm/docstore", "@opfs-lsm/tanstack-db"] },
-  plugins: [tanstackStart(), react()],
+  plugins: [tanstackStart(), solid({ ssr: true })],
 });

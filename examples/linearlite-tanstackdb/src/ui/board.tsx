@@ -1,5 +1,5 @@
-import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState, type DragEvent } from "react";
+import { useNavigate } from "@tanstack/solid-router";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import type { IssueFilter } from "../model/filter.ts";
 import { useBoardColumn, usePreloadDetails, useStatusCounts } from "../app/hooks.ts";
 import { model } from "../app/open.ts";
@@ -15,14 +15,14 @@ const NEAR_BOTTOM = 400;
 export function BoardScreen() {
   const filter = useIssueFilter();
   const counts = useStatusCounts(filter);
-  const [dragging, setDragging] = useState<string | null>(null);
+  const [dragging, setDragging] = createSignal<string | null>(null);
   return (
     <>
-      <Toolbar title="Board" count={counts?.reduce((a, b) => a + b, 0)} filter={filter} />
-      <div className="board">
-        {COLUMNS.map((status) => (
-          <Column key={status} status={status} count={counts?.[status]} filter={filter} dragging={dragging} setDragging={setDragging} />
-        ))}
+      <Toolbar title="Board" count={counts()?.reduce((a, b) => a + b, 0)} filter={filter()} />
+      <div class="board">
+        <For each={COLUMNS}>
+          {(status) => <Column status={status} count={counts()?.[status]} filter={filter} dragging={dragging()} setDragging={setDragging} />}
+        </For>
       </div>
     </>
   );
@@ -31,22 +31,24 @@ export function BoardScreen() {
 interface ColumnProps {
   readonly status: StatusCode;
   readonly count: number | undefined;
-  readonly filter: IssueFilter;
+  readonly filter: () => IssueFilter;
   readonly dragging: string | null;
   setDragging(id: string | null): void;
 }
 
-function Column({ status, count, filter, dragging, setDragging }: ColumnProps) {
+function Column(props: ColumnProps) {
   const navigate = useNavigate();
-  const { rows, hasMore, showMore } = useBoardColumn(status, filter);
-  usePreloadDetails(rows.map((r) => r.id));
-  const body = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<number | null>(null);
+  const column = useBoardColumn(props.status, props.filter);
+  usePreloadDetails(() => column.rows.map((r) => r.id));
+  let body!: HTMLDivElement;
+  const [at, setAt] = createSignal<number | null>(null);
 
-  const others = rows.filter((r) => r.id !== dragging);
+  const others = createMemo(() => column.rows.filter((r) => r.id !== props.dragging));
+  /** The card the drop line sits above: the one at the drop place among the cards that are not dragged. */
+  const lineAbove = () => (at() === null ? undefined : others()[at()!]?.id);
 
   const indexAt = (e: DragEvent) => {
-    const cards = [...(body.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [])].filter((c) => c.dataset.card !== dragging);
+    const cards = [...body.querySelectorAll<HTMLElement>("[data-card]")].filter((c) => c.dataset.card !== props.dragging);
     const i = cards.findIndex((c) => {
       const r = c.getBoundingClientRect();
       return e.clientY < r.top + r.height / 2;
@@ -56,22 +58,21 @@ function Column({ status, count, filter, dragging, setDragging }: ColumnProps) {
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
-    const id = e.dataTransfer.getData("text/plain") || dragging;
+    const id = e.dataTransfer?.getData("text/plain") || props.dragging;
     const index = indexAt(e);
     setAt(null);
-    setDragging(null);
-    if (id) void model().commands.moveIssue(id, status, others[index - 1]?.kanbanorder ?? null, others[index]?.kanbanorder ?? null);
+    props.setDragging(null);
+    if (id) void model().commands.moveIssue(id, props.status, others()[index - 1]?.kanbanorder ?? null, others()[index]?.kanbanorder ?? null);
   };
 
-  let seen = 0;
   return (
     <section
-      className={`col${at !== null ? " over" : ""}`}
-      data-status={status}
+      class={["col", { over: at() !== null }]}
+      data-status={props.status}
       onDragOver={(e) => {
-        if (!dragging) return;
+        if (!props.dragging) return;
         e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
+        e.dataTransfer!.dropEffect = "move";
         setAt(indexAt(e));
       }}
       onDragLeave={(e) => {
@@ -79,58 +80,69 @@ function Column({ status, count, filter, dragging, setDragging }: ColumnProps) {
       }}
       onDrop={onDrop}
     >
-      <header className="col-head">
-        <StatusIcon status={status} />
-        {STATUS_LABELS[status]}
-        <span className="count mono" data-count>
-          {count?.toLocaleString()}
+      <header class="col-head">
+        <StatusIcon status={props.status} />
+        {STATUS_LABELS[props.status]}
+        <span class="count mono" data-count>
+          {props.count?.toLocaleString()}
         </span>
       </header>
       <div
-        ref={body}
-        className="cards"
+        ref={(el) => (body = el)}
+        class="cards"
         onScroll={(e) => {
           const el = e.currentTarget;
-          if (hasMore && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM) void showMore();
+          if (column.hasMore && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM) column.showMore();
         }}
       >
-        {count === 0 && <div className="col-empty">No issues</div>}
-        {rows.map((issue) => {
-          const mine = issue.id === dragging;
-          const line = !mine && at === seen++;
-          return (
-            <div key={issue.id}>
-              {line && <div className="drop-line" data-drop />}
-              <Card issue={issue} dragging={mine} onOpen={() => void navigate({ to: "/issue/$id", params: { id: issue.id }, search: keepSearch })} setDragging={setDragging} />
+        <Show when={props.count === 0}>
+          <div class="col-empty">No issues</div>
+        </Show>
+        <For each={column.rows}>
+          {(issue) => (
+            <div>
+              <Show when={lineAbove() === issue.id}>
+                <div class="drop-line" data-drop />
+              </Show>
+              <Card
+                issue={issue}
+                dragging={issue.id === props.dragging}
+                onOpen={() => void navigate({ to: "/issue/$id", params: { id: issue.id }, search: keepSearch })}
+                setDragging={props.setDragging}
+              />
             </div>
-          );
-        })}
-        {at !== null && at >= others.length && <div className="drop-line" data-drop />}
+          )}
+        </For>
+        <Show when={at() !== null && at()! >= others().length}>
+          <div class="drop-line" data-drop />
+        </Show>
       </div>
     </section>
   );
 }
 
-function Card({ issue, dragging, onOpen, setDragging }: { issue: Issue; dragging: boolean; onOpen(): void; setDragging(id: string | null): void }) {
+function Card(props: { issue: Issue; dragging: boolean; onOpen(): void; setDragging(id: string | null): void }) {
   return (
     <article
-      className={`card${dragging ? " dragging" : ""}`}
-      data-card={issue.id}
-      draggable
-      onClick={onOpen}
+      class={["card", { dragging: props.dragging }]}
+      data-card={props.issue.id}
+      draggable="true"
+      onClick={() => props.onOpen()}
       onDragStart={(e) => {
-        e.dataTransfer.setData("text/plain", issue.id);
-        e.dataTransfer.effectAllowed = "move";
-        setDragging(issue.id);
+        e.dataTransfer!.setData("text/plain", props.issue.id);
+        e.dataTransfer!.effectAllowed = "move";
+        props.setDragging(props.issue.id);
       }}
-      onDragEnd={() => setDragging(null)}
+      onDragEnd={() => props.setDragging(null)}
     >
-      <div className="card-top">
-        <PriorityIcon priority={issue.priority} />
-        <span>{shortId(issue.id)}</span>
-        {issue.dirty && <span className="dot" title="Not synced yet" data-dirty />}
+      <div class="card-top">
+        <PriorityIcon priority={props.issue.priority} />
+        <span>{shortId(props.issue.id)}</span>
+        <Show when={props.issue.dirty}>
+          <span class="dot" title="Not synced yet" data-dirty />
+        </Show>
       </div>
-      <div className="card-title">{issue.title}</div>
+      <div class="card-title">{props.issue.title}</div>
     </article>
   );
 }

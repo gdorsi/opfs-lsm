@@ -5,7 +5,7 @@ import { openSync, type Sync } from "./sync.ts";
 import type { Transport } from "./transport.ts";
 
 /**
- * LinearLite without React or the browser: the app and Node tests drive the same model. Rows are read with live
+ * LinearLite without a UI framework or the browser: the app and Node tests drive the same model. Rows are read with live
  * queries over `collections`, built by `query.ts`.
  */
 export interface Linearlite {

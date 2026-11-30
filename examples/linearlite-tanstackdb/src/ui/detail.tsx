@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { useIssue, useIssueThread } from "../app/hooks.ts";
 import { model } from "../app/open.ts";
 import type { Comment, Issue } from "../domain/model.ts";
@@ -10,24 +10,38 @@ import { useGoBack } from "./nav.ts";
 
 const DESCRIPTION_DEBOUNCE_MS = 500;
 
-export function DetailScreen({ id }: { id: string }) {
-  const row = useIssue(id);
+export function DetailScreen(props: { id: string }) {
+  const row = useIssue(() => props.id);
+  const issue = () => (row()?.deleted ? undefined : row());
   const goBack = useGoBack();
-  const [gone, setGone] = useState(false);
-  if (gone) return null;
-  if (!row || row.deleted) return <NotFound id={id} onBack={goBack} />;
-  return <Detail issue={row} onBack={goBack} onDeleted={() => { setGone(true); goBack(); }} />;
+  const [gone, setGone] = createSignal(false);
+  return (
+    <Show when={!gone()}>
+      <Show when={issue()} fallback={<NotFound id={props.id} onBack={goBack} />}>
+        {(issue) => (
+          <Detail
+            issue={issue()}
+            onBack={goBack}
+            onDeleted={() => {
+              setGone(true);
+              goBack();
+            }}
+          />
+        )}
+      </Show>
+    </Show>
+  );
 }
 
-function NotFound({ id, onBack }: { id: string; onBack(): void }) {
+function NotFound(props: { id: string; onBack(): void }) {
   return (
-    <div className="not-found" id="not-found">
+    <div class="not-found" id="not-found">
       <div>
         <h2>Issue not found</h2>
         <p>
-          There is no issue <span className="mono">{id.slice(0, 8)}</span> in this replica. It may have been deleted, or not synced yet.
+          There is no issue <span class="mono">{props.id.slice(0, 8)}</span> in this replica. It may have been deleted, or not synced yet.
         </p>
-        <button className="btn" onClick={onBack}>
+        <button class="btn" onClick={() => props.onBack()}>
           Back to issues
         </button>
       </div>
@@ -35,81 +49,79 @@ function NotFound({ id, onBack }: { id: string; onBack(): void }) {
   );
 }
 
-function Detail({ issue, onBack, onDeleted }: { issue: Issue; onBack(): void; onDeleted(): void }) {
-  const [confirming, setConfirming] = useState(false);
-  const thread = useIssueThread(issue.id);
+function Detail(props: { issue: Issue; onBack(): void; onDeleted(): void }) {
+  const [confirming, setConfirming] = createSignal(false);
+  const thread = useIssueThread(() => props.issue.id);
   return (
     <>
-      <div className="topbar">
-        <div className="crumbs">
-          <button className="btn" onClick={onBack} title="Back (Esc)">
+      <div class="topbar">
+        <div class="crumbs">
+          <button class="btn" onClick={() => props.onBack()} title="Back (Esc)">
             {"←"} Issues
           </button>
-          <span className="mono">{shortId(issue.id)}</span>
+          <span class="mono">{shortId(props.issue.id)}</span>
         </div>
-        <span className="spacer" style={{ flex: 1 }} />
-        {confirming ? (
-          <span className="confirm">
+        <span class="spacer" style="flex: 1" />
+        <Show
+          when={confirming()}
+          fallback={
+            <button class="btn danger" id="delete" onClick={() => setConfirming(true)}>
+              Delete
+            </button>
+          }
+        >
+          <span class="confirm">
             Delete this issue?
-            <button className="btn" onClick={() => setConfirming(false)}>
+            <button class="btn" onClick={() => setConfirming(false)}>
               Cancel
             </button>
-            <button
-              className="btn danger"
-              id="confirm-delete"
-              onClick={() => void model().commands.deleteIssue(issue.id).then(onDeleted)}
-            >
+            <button class="btn danger" id="confirm-delete" onClick={() => void model().commands.deleteIssue(props.issue.id).then(props.onDeleted)}>
               Delete
             </button>
           </span>
-        ) : (
-          <button className="btn danger" id="delete" onClick={() => setConfirming(true)}>
-            Delete
-          </button>
-        )}
+        </Show>
       </div>
-      <div className="detail">
-        <div className="detail-grid">
+      <div class="detail">
+        <div class="detail-grid">
           <div>
-            <TitleField issue={issue} />
-            <Description id={issue.id} thread={thread} />
-            <Comments issueId={issue.id} thread={thread} />
+            <TitleField issue={props.issue} />
+            <Description id={props.issue.id} thread={thread()} />
+            <Comments issueId={props.issue.id} thread={thread()} />
           </div>
-          <Properties issue={issue} />
+          <Properties issue={props.issue} />
         </div>
       </div>
     </>
   );
 }
 
-function TitleField({ issue }: { issue: Issue }) {
-  const [draft, setDraft] = useState(issue.title);
-  const focused = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setDraft(issue.title);
-  }, [issue.title]);
+function TitleField(props: { issue: Issue }) {
+  let field!: HTMLInputElement;
+  // A change from elsewhere shows at once, unless the title is being edited. The title is read on every run, so a
+  // change that lands while the field has focus keeps it tracked.
+  const [draft, setDraft] = createSignal<string>((editing) => {
+    const saved = props.issue.title;
+    return editing !== undefined && document.activeElement === field ? editing : saved;
+  });
   const commit = () => {
-    const title = draft.trim();
-    if (title === "") setDraft(issue.title);
-    else if (title !== issue.title) void model().commands.setTitle(issue.id, title);
+    const title = draft().trim();
+    if (title === "") setDraft(props.issue.title);
+    else if (title !== props.issue.title) void model().commands.setTitle(props.issue.id, title);
   };
   return (
     <input
-      className="field-title"
+      ref={(el) => (field = el)}
+      class="field-title"
       id="title"
-      value={draft}
+      value={draft()}
       aria-label="Title"
-      onFocus={() => (focused.current = true)}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        focused.current = false;
-        commit();
-      }}
+      onInput={(e) => setDraft(e.currentTarget.value)}
+      onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
         else if (e.key === "Escape") {
           e.stopPropagation();
-          setDraft(issue.title);
+          setDraft(props.issue.title);
           e.currentTarget.blur();
         }
       }}
@@ -117,45 +129,49 @@ function TitleField({ issue }: { issue: Issue }) {
   );
 }
 
-function Description({ id, thread }: { id: string; thread: Thread }) {
-  if (thread.kind === "loading") return <div className="loading">Loading description…</div>;
-  return <DescriptionField id={id} saved={thread.kind === "ready" ? thread.body.description : ""} />;
+function Description(props: { id: string; thread: Thread }) {
+  return (
+    <Show when={props.thread.kind !== "loading"} fallback={<div class="loading">Loading description…</div>}>
+      <DescriptionField id={props.id} saved={props.thread.kind === "ready" ? props.thread.body.description : ""} />
+    </Show>
+  );
 }
 
-function DescriptionField({ id, saved }: { id: string; saved: string }) {
-  const [draft, setDraft] = useState(saved);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const unsaved = useRef(false);
-  const latest = useRef(draft);
-  latest.current = draft;
-  useAutosize(ref, draft);
+function DescriptionField(props: { id: string; saved: string }) {
+  let field!: HTMLTextAreaElement;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsaved = false;
+  let latest = "";
+  // The saved text shows at once, unless there are edits of this tab it has not saved yet. It is read on every run, so
+  // a save that lands while the field has focus keeps it tracked.
+  const [draft, setDraft] = createSignal<string>((editing) => {
+    const saved = props.saved;
+    return editing !== undefined && (unsaved || document.activeElement === field) ? editing : saved;
+  });
+  useAutosize(() => field, draft);
 
   const flush = () => {
-    clearTimeout(timer.current);
-    if (!unsaved.current) return;
-    unsaved.current = false;
-    void model().commands.setDescription(id, latest.current);
+    clearTimeout(timer);
+    if (!unsaved) return;
+    unsaved = false;
+    void model().commands.setDescription(props.id, latest);
   };
-
-  useEffect(() => {
-    if (!unsaved.current && document.activeElement !== ref.current) setDraft(saved);
-  }, [saved]);
-  useEffect(() => flush, []);
+  onSettled(() => flush);
 
   return (
     <textarea
-      ref={ref}
-      className="field-desc"
+      ref={(el) => (field = el)}
+      class="field-desc"
       id="description"
       aria-label="Description"
       placeholder="Add a description…"
-      value={draft}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        unsaved.current = true;
-        clearTimeout(timer.current);
-        timer.current = setTimeout(flush, DESCRIPTION_DEBOUNCE_MS);
+      value={draft()}
+      onInput={(e) => {
+        latest = e.currentTarget.value;
+        setDraft(latest);
+        unsaved = true;
+        clearTimeout(timer);
+        timer = setTimeout(flush, DESCRIPTION_DEBOUNCE_MS);
       }}
       onBlur={flush}
       onKeyDown={(e) => {
@@ -165,99 +181,101 @@ function DescriptionField({ id, saved }: { id: string; saved: string }) {
   );
 }
 
-function Comments({ issueId, thread }: { issueId: string; thread: Thread }) {
-  const comments = thread.kind === "loading" ? [] : thread.comments;
+function Comments(props: { issueId: string; thread: Thread }) {
+  const comments = createMemo(() => (props.thread.kind === "loading" ? [] : props.thread.comments));
   return (
     <section>
-      <h3 className="section-h">{comments.length === 0 ? "Comments" : `Comments · ${comments.length}`}</h3>
-      {thread.kind === "loading" && <div className="loading">Loading comments…</div>}
+      <h3 class="section-h">{comments().length === 0 ? "Comments" : `Comments · ${comments().length}`}</h3>
+      <Show when={props.thread.kind === "loading"}>
+        <div class="loading">Loading comments…</div>
+      </Show>
       <div id="comments">
-        {comments.map((c) => (
-          <CommentItem key={c.key} comment={c} />
-        ))}
+        <For each={comments()}>{(comment) => <CommentItem comment={comment} />}</For>
       </div>
-      <Compose issueId={issueId} />
+      <Compose issueId={props.issueId} />
     </section>
   );
 }
 
-function CommentItem({ comment }: { comment: Comment }) {
+function CommentItem(props: { comment: Comment }) {
   return (
-    <div className="comment">
-      <span className="avatar">{initial(comment.username)}</span>
-      <div className="comment-body">
-        <div className="comment-meta">
-          <b>{comment.username}</b>
-          <span>{formatDateTime(comment.created)}</span>
-          {comment.dirty && <span className="dot" title="Not synced yet" data-dirty />}
+    <div class="comment">
+      <span class="avatar">{initial(props.comment.username)}</span>
+      <div class="comment-body">
+        <div class="comment-meta">
+          <b>{props.comment.username}</b>
+          <span>{formatDateTime(props.comment.created)}</span>
+          <Show when={props.comment.dirty}>
+            <span class="dot" title="Not synced yet" data-dirty />
+          </Show>
         </div>
-        <div className="comment-text">{comment.body}</div>
+        <div class="comment-text">{props.comment.body}</div>
       </div>
     </div>
   );
 }
 
-function Compose({ issueId }: { issueId: string }) {
-  const [text, setText] = useState("");
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useAutosize(ref, text);
+function Compose(props: { issueId: string }) {
+  const [text, setText] = createSignal("");
+  let field!: HTMLTextAreaElement;
+  useAutosize(() => field, text);
   const submit = () => {
-    const body = text.trim();
+    const body = text().trim();
     if (body === "") return;
     setText("");
-    void model().commands.addComment(issueId, body);
+    void model().commands.addComment(props.issueId, body);
   };
   return (
-    <div className="compose">
+    <div class="compose">
       <textarea
-        ref={ref}
+        ref={(el) => (field = el)}
         id="comment-box"
         aria-label="Add a comment"
         placeholder="Leave a comment…"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
+        value={text()}
+        onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
           else if (e.key === "Escape") e.currentTarget.blur();
         }}
       />
-      <button className="btn primary" id="comment-submit" disabled={text.trim() === ""} onClick={submit}>
+      <button class="btn primary" id="comment-submit" disabled={text().trim() === ""} onClick={submit}>
         Comment
       </button>
     </div>
   );
 }
 
-function Properties({ issue }: { issue: Issue }) {
+function Properties(props: { issue: Issue }) {
   return (
-    <aside className="props">
-      <div className="prop">
-        Status <StatusPicker variant="field" value={issue.status} onPick={(s) => void model().commands.setStatus(issue.id, s)} />
+    <aside class="props">
+      <div class="prop">
+        Status <StatusPicker variant="field" value={props.issue.status} onPick={(s) => void model().commands.setStatus(props.issue.id, s)} />
       </div>
-      <div className="prop">
-        Priority <PriorityPicker variant="field" value={issue.priority} onPick={(p) => void model().commands.setPriority(issue.id, p)} />
+      <div class="prop">
+        Priority <PriorityPicker variant="field" value={props.issue.priority} onPick={(p) => void model().commands.setPriority(props.issue.id, p)} />
       </div>
-      <div className="prop">
+      <div class="prop">
         Created by{" "}
-        <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-          <span className="avatar">{initial(issue.username)}</span>
-          {issue.username}
+        <span style="display: inline-flex; gap: 8px; align-items: center">
+          <span class="avatar">{initial(props.issue.username)}</span>
+          {props.issue.username}
         </span>
       </div>
-      <div className="prop">
-        Created <span>{formatDateTime(issue.created)}</span>
+      <div class="prop">
+        Created <span>{formatDateTime(props.issue.created)}</span>
       </div>
-      <div className="prop">
-        Modified <span>{formatDateTime(issue.modified)}</span>
+      <div class="prop">
+        Modified <span>{formatDateTime(props.issue.modified)}</span>
       </div>
-      {issue.dirty && (
-        <div className="prop">
+      <Show when={props.issue.dirty}>
+        <div class="prop">
           Sync{" "}
-          <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }} id="unsynced">
-            <span className="dot" /> Not synced yet
+          <span style="display: inline-flex; gap: 8px; align-items: center" id="unsynced">
+            <span class="dot" /> Not synced yet
           </span>
         </div>
-      )}
+      </Show>
     </aside>
   );
 }
