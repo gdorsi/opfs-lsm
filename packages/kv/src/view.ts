@@ -1,4 +1,4 @@
-import { checkKey } from "./check.js";
+import { checkKey, checkPatterns } from "./check.js";
 import { ClosedError, ConstraintError } from "./errors.js";
 import type { Range } from "./db.js";
 import type { MemRows } from "./store/memtable.js";
@@ -66,7 +66,7 @@ function boundsOf(range?: Range): ScanBounds | undefined {
 export function scanStep(mem: MemRows, levels: readonly RunLevel[], at: Marks, range: Range | undefined): ScanStep {
   const bounds = boundsOf(range);
   const rows = mem.range(bounds);
-  const patterns = range?.valueContains;
+  const patterns = range?.valueContains && checkPatterns(range.valueContains);
   const reverse = range?.reverse ?? false;
   const step =
     patterns && patterns.length > 0
