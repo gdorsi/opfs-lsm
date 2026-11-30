@@ -58,10 +58,10 @@ export type OpenWithOptions = OpenOptions & OpenKnobs & Backing;
 /** `openDb` on a backing and with knobs the caller picks. */
 export async function openDbWith(options: OpenWithOptions): Promise<Db> {
   return openOn(options, () => {
-    const parent = options.fs || !canUseBrowserOpfs() ? undefined : openParent();
+    if (!options.fs && !canUseBrowserOpfs()) throw new StorageUnavailableError(NEEDS_BROWSER);
+    const parent = options.fs ? undefined : openParent();
     parent?.catch(() => undefined);
     return (name) => {
-      if (!options.fs && !parent) throw new StorageUnavailableError(NEEDS_BROWSER);
       const fs = options.fs ?? openBrowserReadFs(name, parent!);
       return {
         fs: options.wrapFs?.(fs) ?? fs,

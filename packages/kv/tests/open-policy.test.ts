@@ -131,6 +131,11 @@ describe("openDb storage policy", () => {
     await expect(openDb({ name: NAME })).rejects.toBeInstanceOf(StorageUnavailableError);
   });
 
+  it("rejects on a page that is not a secure context, where navigator has neither storage nor locks", async () => {
+    putGlobal("navigator", {});
+    await expect(openDb({ name: NAME })).rejects.toBeInstanceOf(StorageUnavailableError);
+  });
+
   it("rejects in a context with OPFS and no worker of either kind", async () => {
     installCaps(() => Promise.reject(new Error("opfs-getDirectory")));
     Reflect.deleteProperty(globalThis, "SharedWorker");

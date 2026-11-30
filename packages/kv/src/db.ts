@@ -303,19 +303,18 @@ export function dbInternals(db: Db): DbInternals {
 
 export async function openDb(options: OpenOptions): Promise<Db> {
   return openOn(options, () => {
+    // Before the open lock: a page that is not a secure context has no Web Locks either.
+    if (!canUseBrowserOpfs()) throw new StorageUnavailableError(NEEDS_BROWSER);
     // `opfs-lsm/` names no database, so its lookup runs while the lock is requested.
-    const parent = canUseBrowserOpfs() ? openParent() : undefined;
-    parent?.catch(() => undefined);
-    return (name) => {
-      if (!parent) throw new StorageUnavailableError(NEEDS_BROWSER);
-      return {
-        fs: openBrowserReadFs(name, parent),
-        ingest: workerIngest(name),
-        writerId: newWriterId(),
-        rowPostMs: ROW_POST_MS,
-        maxWalBytes: DEFAULT_MAX_WAL_BYTES,
-      };
-    };
+    const parent = openParent();
+    parent.catch(() => undefined);
+    return (name) => ({
+      fs: openBrowserReadFs(name, parent),
+      ingest: workerIngest(name),
+      writerId: newWriterId(),
+      rowPostMs: ROW_POST_MS,
+      maxWalBytes: DEFAULT_MAX_WAL_BYTES,
+    });
   });
 }
 
