@@ -76,19 +76,24 @@ export function docstoreCollectionOptions<T extends JsonDoc, Ix>(config: Docstor
   const id = base.id ?? `opfs-lsm:${collection.name}`;
   // Every collection created from these options shares their handlers and utils.
   const owners = new Set<unknown>();
-  const runs = new Set<EagerRun | DemandRun>();
+  // An on-demand run applies every change as it arrives, so only an eager
+  // run can hold a write back while it loads.
+  const runs = new Set<EagerRun>();
 
   const sync: SyncConfig<JsonDoc, string>["sync"] = (params) => {
     owners.add(params.collection);
-    const run = syncMode === "on-demand" ? new DemandRun(docs, params) : new EagerRun(docs, params);
+    if (syncMode === "on-demand") {
+      const run = new DemandRun(docs, params);
+      run.start();
+      return { cleanup: () => run.stop(), loadSubset: (options) => run.load(options), unloadSubset: (options) => run.unload(options) };
+    }
+    const run = new EagerRun(docs, params);
     runs.add(run);
     run.start();
-    const cleanup = () => {
+    return () => {
       run.stop();
       runs.delete(run);
     };
-    if (run instanceof EagerRun) return cleanup;
-    return { cleanup, loadSubset: (options) => run.load(options), unloadSubset: (options) => run.unload(options) };
   };
 
   const settled = () => Promise.all([...runs].map((run) => run.settled()));
@@ -325,11 +330,6 @@ class DemandRun {
   private fail(err: unknown): void {
     this.stop();
     this.p.fail(err);
-  }
-
-  /** Every change is applied as it arrives, so a write shows without waiting for a load. */
-  settled(): Promise<void> {
-    return Promise.resolve();
   }
 
   load(options: LoadSubsetOptions): Promise<void> {
