@@ -24,7 +24,7 @@ import { kvStorage } from "../../src/index.ts";
 import { encodeKey } from "../../src/key.ts";
 import { collection, defineSchema, openDocStore } from "../../../docstore/src/index.ts";
 import { KvPersistence } from "../../../yjs/src/index.ts";
-import * as Y from "../../../yjs/node_modules/yjs/dist/yjs.mjs";
+import * as Y from "yjs";
 
 function fail(message: string, detail: unknown = {}): never {
   console.error(`A4 violated: ${message}`, JSON.stringify(detail));
