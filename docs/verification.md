@@ -29,7 +29,6 @@ Run every row that matches the diff. When several rows match, run `formal:kv`, t
 | What one host holds while another host writes the same database (`trusted`, `pendingBytes`, the L0 stop, the reserve's state) | `tests/two-hosts.test.ts`, and `KV_TWOHOSTS_SEEDS=400` on `tests/sim/two-hosts.test.ts` (`KV_TWOHOSTS_FIRST=<seed> KV_TWOHOSTS_SEEDS=1` replays a seed), then `drive two-tab-dedicated` and `kill-chrome --hosts dedicated --minutes 5` |
 | `packages/automerge/src/`, or a kv change claimed to speed up Automerge | `drive bench automerge/`. For a performance claim, run it with `--reps 5` before and after, then `node bench/cli.ts compare`. |
 | `packages/yjs/src/index.ts`, or a kv change claimed to speed up Yjs | `drive bench yjs/`. For a performance claim, run it with `--reps 5` before and after, then `node bench/cli.ts compare`. |
-| `packages/tanstack-query/src/index.ts`, or a kv change claimed to speed up TanStack Query's persister | `pnpm --filter @opfs-lsm/tanstack-query test` and `drive bench tanstack-query/`. For a performance claim, run it with `--reps 5` before and after, then `node bench/cli.ts compare`. |
 | BroadcastChannel wiring | `drive two-tab` and `drive two-tab-nobc`. |
 | In-page `EngineHost` | `drive two-tab-local`. |
 | `reserveBytes`, `onStorageFull`, the reserve file, the storage-full offer or its Web Lock | `tests/reserve.test.ts`, `tests/reserve-step.test.ts`, `tests/wal-full.test.ts`, and `KV_WALFULL_SEEDS=400` on `tests/sim/wal-full-random.test.ts` (`KV_WALFULL_FIRST=<seed> KV_WALFULL_SEEDS=1` replays a seed), then `drive quota`. Add `formal:kv` when the WAL append changed. |
@@ -59,7 +58,7 @@ From the repo root, in this order:
 .agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm cleanup
 ```
 
-`<feature>` is one of `two-tab`, `two-tab-nobc`, `two-tab-local`, `two-tab-dedicated`, `two-tab-staged`, `quota`, `destroy`, `bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]` and `bench-smoke`. A selector is a family (`kv/`, `tracker/`, `tanstack-live/`, `automerge/`, `yjs/`, `tanstack-query/`) or one workload such as `kv/fillrandom`. Drive each feature that the table above names. Run `doctor` again after a drive that fails, then `cleanup`, before the next drive.
+`<feature>` is one of `two-tab`, `two-tab-nobc`, `two-tab-local`, `two-tab-dedicated`, `two-tab-staged`, `quota`, `destroy`, `bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]` and `bench-smoke`. A selector is a family (`kv/`, `tracker/`, `tanstack-live/`, `automerge/`, `yjs/`) or one workload such as `kv/fillrandom`. Drive each feature that the table above names. Run `doctor` again after a drive that fails, then `cleanup`, before the next drive.
 
 `launch` installs dependencies when `node_modules` is missing, builds `@opfs-lsm/kv`, `@opfs-lsm/docstore`, `@opfs-lsm/yjs` and `@opfs-lsm/automerge`, and runs `doctor`. A checkout with no `dist` fails the first `doctor` (`kv dist: MISSING`). `launch` is the repair.
 
@@ -266,7 +265,7 @@ The checks need python3 with the `z3` module (`pip install z3-solver`). They run
 pnpm test
 ```
 
-Exit 0. The root script checks that `README.md` still contains its required phrases and builds the six packages. Then it runs the unit suites of `@opfs-lsm/kv`, `@opfs-lsm/docstore`, `@opfs-lsm/yjs`, `@opfs-lsm/automerge`, `@opfs-lsm/tanstack-db` and `@opfs-lsm/tanstack-query` (`test:suites`) while it builds the example apps (`test:examples`). A failure in either fails the command.
+Exit 0. The root script checks that `README.md` still contains its required phrases and builds the five packages. Then it runs the unit suites of `@opfs-lsm/kv`, `@opfs-lsm/docstore`, `@opfs-lsm/yjs`, `@opfs-lsm/automerge` and `@opfs-lsm/tanstack-db` (`test:suites`) while it builds the example apps (`test:examples`). A failure in either fails the command.
 
 The kv suite includes a model-based test (`packages/kv/tests/sim/model.test.ts`): random histories of writes, reads, views, ingests, compactions and reopens on one handle, checked against a log-prefix oracle, with `checkDatabase` (`tests/sim/check-database.ts`) walking the WAL, manifest and runs after every run. It runs 100 + 25 histories by default. For a longer sweep, or to replay a failure from the seed, path and `replayPath` it prints:
 

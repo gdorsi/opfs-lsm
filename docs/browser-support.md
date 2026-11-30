@@ -20,7 +20,7 @@ kv with a host that writes this way is Baseline 2026. [Baseline](https://web.dev
 - Code inside a dedicated WebWorker has no SharedWorker in any browser, so an `openDb` called there starts its host in another dedicated Worker, which writes no file. A page of the origin that opens the same database runs a host that flushes the worker's writes too. While no such page is open, nothing flushes.
 - `@opfs-lsm/tanstack-db` also calls `Promise.withResolvers()`, which raises its minimum to Chrome and Edge 119, Firefox and Firefox Android 121.
 - `@opfs-lsm/kv/tuple` also calls `String.prototype.isWellFormed()`, which raises its minimum to Chrome and Edge 111, and Firefox and Firefox Android 119.
-- `@opfs-lsm/docstore` also calls `String.prototype.isWellFormed()`, itself and through `@opfs-lsm/kv/tuple`, so it has the same minimum. So do `@opfs-lsm/yjs` and `@opfs-lsm/tanstack-query`, which call it on a document name and on a storage key.
+- `@opfs-lsm/docstore` also calls `String.prototype.isWellFormed()`, itself and through `@opfs-lsm/kv/tuple`, so it has the same minimum. So does `@opfs-lsm/yjs`, which calls it on a document name.
 
 ## Without createWritable
 

@@ -14,7 +14,7 @@ pnpm test
 pnpm bench kv/
 ```
 
-`pnpm test` checks the README, builds the packages and the examples, and runs the unit suites. `pnpm bench` runs the benchmarks in headless Chrome: kv against raw IndexedDB, docstore against Dexie, the TanStack DB adapter against TanStack DB's IndexedDB and SQLite adapters, and the Yjs, Automerge and TanStack Query adapters against their IndexedDB counterparts. docstore also runs against SQLite on OPFS. `pnpm bench:size` prints the bundle sizes. See [bench/README.md](bench/README.md). Set `CHROME_PATH` when Chrome is not on the default macOS path or on `PATH` as `google-chrome`. The formal suite and the Chrome proof helper are in [docs/verification.md](docs/verification.md).
+`pnpm test` checks the README, builds the packages and the examples, and runs the unit suites. `pnpm bench` runs the benchmarks in headless Chrome: kv against raw IndexedDB, docstore against Dexie, the TanStack DB adapter against TanStack DB's IndexedDB and SQLite adapters, and the Yjs and Automerge adapters against their IndexedDB counterparts. docstore also runs against SQLite on OPFS. `pnpm bench:size` prints the bundle sizes. See [bench/README.md](bench/README.md). Set `CHROME_PATH` when Chrome is not on the default macOS path or on `PATH` as `google-chrome`. The formal suite and the Chrome proof helper are in [docs/verification.md](docs/verification.md).
 
 ## Figures show what the engine does
 
@@ -22,7 +22,7 @@ A site figure that shows a kv mechanism, such as the WAL, a flush, a broadcast o
 
 ## Add a changeset when you change a published package
 
-The repository publishes six packages to npm: `@opfs-lsm/kv`, `@opfs-lsm/docstore`, `@opfs-lsm/tanstack-db`, `@opfs-lsm/tanstack-query`, `@opfs-lsm/yjs`, and `@opfs-lsm/automerge`. [Changesets](https://github.com/changesets/changesets) versions them and writes each package's `CHANGELOG.md`.
+The repository publishes five packages to npm: `@opfs-lsm/kv`, `@opfs-lsm/docstore`, `@opfs-lsm/tanstack-db`, `@opfs-lsm/yjs`, and `@opfs-lsm/automerge`. [Changesets](https://github.com/changesets/changesets) versions them and writes each package's `CHANGELOG.md`.
 
 If your pull request changes what one of these packages does, add a changeset:
 
@@ -46,7 +46,7 @@ Pick the bump type by what a user of the package sees:
 
 Changes to tests, benchmarks, examples, or docs need no changeset. The examples and `bench` are private and never publish.
 
-All six packages are fixed to one version, the `fixed` setting in `.changeset/config.json`: a bump to any one of them bumps all of them, so the packages always publish together at the same version and their published dependency ranges always match.
+All five packages are fixed to one version, the `fixed` setting in `.changeset/config.json`: a bump to any one of them bumps all of them, so the packages always publish together at the same version and their published dependency ranges always match.
 
 ## Release
 

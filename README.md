@@ -127,7 +127,7 @@ const store = await openDocStore({ name: "app", version: 1, collections }).catch
 
 ## Examples and help
 
-- Adapters, to keep a library's API on opfs-lsm: [TanStack DB](packages/tanstack-db), [TanStack Query](packages/tanstack-query), [Yjs](packages/yjs), and [Automerge](packages/automerge)
+- Adapters, to keep a library's API on opfs-lsm: [TanStack DB](packages/tanstack-db), [Yjs](packages/yjs), and [Automerge](packages/automerge)
 - Example apps: [LinearLite](examples/linearlite-docstore), [LinearLite on TanStack DB](examples/linearlite-tanstackdb), [Whiteboard](examples/whiteboard-yjs), and [Notes](examples/notes-manager-automerge)
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests, benchmarks, and releases
 - Ask a question or report a bug on [GitHub](https://github.com/gdorsi/opfs-lsm/issues)
