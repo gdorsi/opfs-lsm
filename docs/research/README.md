@@ -46,7 +46,7 @@ A note's `Status:` line starts with one of four words:
 | Note | Status | Learning |
 |---|---|---|
 | [corruption-hardening-test-suite.md](corruption-hardening-test-suite.md) | shipped, 2026-11-08 | Ten techniques that keep corruption out of kv, each with its prior art and where it lives in the suite. Not built: a deterministic simulator, StrykerJS, coverage. Two prefix-check failures of the 2026-11-08 kill loop are still open. |
-| [implicit-invariants.md](implicit-invariants.md) | shipped, 2026-11-30 | About 160 facts the code relied on without a check now have one. 20 counterexamples, 17 fixed: docstore field order and kv `coalesced()` re-entry (both on main), undeletable documents, an automerge load during compaction, yjs session collisions, kv repair gaps, budget steps, storage-full answers and key-limit bounds, and two tanstack-db sync races. Three kv preconditions no public call reaches stay as documented counterexamples. |
+| [implicit-invariants.md](implicit-invariants.md) | shipped, 2026-11-30 | About 160 facts the code relied on without a check now have one. 20 counterexamples, 17 fixed: docstore field order and kv `coalesced()` re-entry (both on main), undeletable documents, an automerge load during compaction, yjs session collisions, kv repair gaps, budget steps, storage-full answers and key-limit bounds, and two tanstack-db sync races. A review found five more in the fixes, all fixed. Three kv preconditions no public call reaches stay as documented counterexamples. |
 
 ## Browsers and devices
 
