@@ -82,7 +82,7 @@ So on paper the async API looked like the natural fit.
 
 ### The initial design
 
-My initial design was:
+This is the plan I started with:
 
 - use IndexedDB for the WAL, because this way I don't need to coordinate writes across tabs
 - use an LSM storage, with a SharedWorker for compaction, this way the performance limitations around OPFS createWritable can be worked around and I don't need to deal with the locks that are on OPFS sync handle
