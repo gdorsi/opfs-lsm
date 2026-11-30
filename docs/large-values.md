@@ -91,15 +91,16 @@ A tab holds a shared Web Lock for each state it can read.
 ## Freeing a value
 
 A stored value is referred to while its record is past `ingestedThrough`, or a run of the recorded
-manifest lists it. After each sweep the host notes the values nothing refers to. It deletes one only when:
+manifest lists it. After each sweep, and 60 s after a tab opens, the host notes the values nothing refers to. It deletes one only when:
 
 1. It has been unreferenced for 60 s.
 2. Every pin names the recorded state, and no tab is inside `openDb`.
 3. `m/` holds the recorded manifest and no other.
 4. The recorded state is unchanged in the transaction that deletes.
 
-While values wait, the host runs a pass when the first is due. A long `view`, a scan left open or
-a frozen tab delays the delete and nothing else.
+While values wait, the host runs a pass when the first is due, and again after another 60 s when a
+tab loading a generation holds the reclaim lock. A long `view`, a scan left open or a frozen tab
+delays the delete and nothing else.
 
 ## Recovery
 
@@ -116,7 +117,7 @@ manifest and takes the newest intact one before it.
 |---|---|
 | A value over 64 MiB, or a batch with over 64 MiB of large values | `ConstraintError` |
 | A read of a large value | an IndexedDB read and a copy, every time |
-| An overwritten or deleted large value | stored until a merge drops its record, then 60 s more. With the default `maxWalBytes`, a key overwritten again and again holds up to about ten values at once |
+| An overwritten or deleted large value | stored until a merge drops its record, then 60 s more. A key overwritten again and again keeps every value of the last 60 s, and each older one that no merge has dropped yet |
 | The browser throws the WAL database away | the values go with it: the open reads the newest manifest that lists none |
 | A power loss keeps a delete and loses OPFS writes older than 60 s | the open reads an older log prefix |
 | A host that writes no file, or a browser with no Web Locks | no value is ever freed |
