@@ -369,7 +369,7 @@ async function holder(): Promise<void> {
       /** Puts `rows` rows of 1 KiB under `prefix`, then starts a flush and returns before it ends. */
       async startFlush(prefix: string, rows: number) {
         await putBulk(db, prefix, rows);
-        flushed = testing.ingest(db).then((r) => r.generation, errorName);
+        flushed = testing.ingest(db).then((r) => r.generation, (err: unknown) => (err instanceof Error ? `${err.name}: ${err.message}` : String(err)));
         return "started";
       },
       flushed: () => flushed,
