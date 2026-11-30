@@ -29,7 +29,7 @@ import { storageFullResponder, type StorageFullResponder } from "./host/storage-
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
-import { TabWal, decodeOps, encodeOps, resolveOps, rowValid, type WalTail } from "./idb/wal.js";
+import { decodeOps, encodeOps, openTabWal, resolveOps, rowValid, type TabWal, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
 import { GENERATION_NONE, SEQ_ZERO, nextSeq, type Generation, type Seq } from "./seq.js";
 import { Memtable, type LargeOf, type MemRow, type WalRecord } from "./store/memtable.js";
@@ -95,9 +95,8 @@ const MIN_CACHE_BYTES = 1024 * 1024;
  */
 export type OpenParts = {
   readonly fs: ReadFs;
+  /** Closed with the handle. */
   readonly ingest: IngestClient;
-  /** Close `ingest` with the handle. */
-  readonly ownsIngestClient: boolean;
   readonly writerId: WriterId;
   /** See `ROW_POST_MS`. */
   readonly rowPostMs: number;
@@ -313,7 +312,6 @@ export async function openDb(options: OpenOptions): Promise<Db> {
       return {
         fs: openBrowserReadFs(name, parent),
         ingest: workerIngest(name),
-        ownsIngestClient: true,
         writerId: newWriterId(),
         rowPostMs: ROW_POST_MS,
         maxWalBytes: DEFAULT_MAX_WAL_BYTES,
@@ -402,14 +400,14 @@ async function openStores(
   engine: Promise<unknown>,
   parts: OpenParts,
 ): Promise<Db> {
-  const { fs: tabFs, ingest, ownsIngestClient } = parts;
+  const { fs: tabFs, ingest } = parts;
   // What the catch below closes: the Db once it exists, else the WAL and an owned port.
   let heldWal: TabWal | undefined;
   let heldDb: DbImpl | undefined;
   const head: HeadStart = { files: new Map() };
   headStart(tabFs, head).catch(() => undefined);
   try {
-    const wal = await TabWal.open(
+    const wal = await openTabWal(
       name,
       () => void heldDb?.closeFor("destroyed"),
       () => ingest.makeRoom(name),
@@ -429,7 +427,6 @@ async function openStores(
       tabFs,
       cache,
       ingest,
-      ownsIngestClient,
       caps,
       parts.rowPostMs,
     );
@@ -447,7 +444,7 @@ async function openStores(
   } catch (err) {
     if (heldDb) await heldDb.close();
     else {
-      if (ownsIngestClient) ingest.close();
+      ingest.close();
       heldWal?.close();
     }
     throw err;
@@ -632,8 +629,6 @@ class DbImpl implements Db {
   /** Batches this tab's rows onto `bus`. */
   private readonly rows: RowPost | undefined;
   private readonly pressure: Backpressure;
-  /** The last read point and the two tables it joined. */
-  private lastPoint: { readonly installed: Marks; readonly mem: Marks; readonly at: Marks } | undefined;
   private readonly full: StorageFullResponder;
   /** Appends of this handle that have not joined the memtable yet. A read now would miss them. */
   private appending = 0;
@@ -651,7 +646,6 @@ class DbImpl implements Db {
     readonly fs: ReadFs,
     private readonly cache: PageCache,
     readonly ingestClient: IngestClient,
-    private readonly ownsIngestClient: boolean,
     caps: MemtableCaps,
     rowPostMs: number,
   ) {
@@ -670,7 +664,7 @@ class DbImpl implements Db {
 
   private onMessage(data: BusMessage): void {
     if (this.closed) return;
-    if (data?.kind === "rows" && Array.isArray(data.rows)) {
+    if (data?.kind === "rows") {
       if (data.writerId === this.writerId) return;
       for (const row of data.rows) {
         // The catch-up reads the rest of the message's rows too.
@@ -682,7 +676,6 @@ class DbImpl implements Db {
       return this.announce();
     }
     if (data?.kind === "full") return void this.full.answer(data.full).catch(() => undefined);
-    if (data?.kind === "full-pull" || data?.kind === "full-done") return;
     // An `ingest`, or a message this build does not know: catch up from the WAL.
     void this.sync().catch(() => undefined);
   }
@@ -1092,11 +1085,7 @@ class DbImpl implements Db {
   private point(): Marks {
     const installed = this.installed.marks;
     const mem = this.mem.marks;
-    const last = this.lastPoint;
-    if (last?.installed === installed && last.mem === mem) return last.at;
-    const at = mem.length > 0 ? [...installed, ...mem] : installed;
-    this.lastPoint = { installed, mem, at };
-    return at;
+    return mem.length > 0 ? [...installed, ...mem] : installed;
   }
 
   async get(key: Uint8Array): Promise<Uint8Array | undefined> {
@@ -1373,7 +1362,7 @@ class DbImpl implements Db {
     this.rows?.close();
     this.bus?.close();
     if (this.watched) this.ingestClient.unwatch(this.name);
-    if (this.ownsIngestClient) this.ingestClient.close();
+    this.ingestClient.close();
     this.wal.close();
     this.release(this.installed);
     if (this.loaded) this.release(this.loaded);

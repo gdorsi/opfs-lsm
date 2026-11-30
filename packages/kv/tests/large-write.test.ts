@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ConstraintError, type ChangeEvent, type Db } from "../src/index.js";
 import { CheckedBatch, checkDbName, flushBytes } from "../src/check.js";
-import { decodeOps, encodeOps, TabWal } from "../src/idb/wal.js";
+import { decodeOps, encodeOps, openTabWal } from "../src/idb/wal.js";
 import { asSeq } from "../src/seq.js";
 import { createLocalIngestClient, EngineHost, MemoryFs } from "../src/testing.js";
 import { refuseWalAppends } from "./sim/byte-budget.js";
@@ -87,7 +87,7 @@ describe("a large put", () => {
     expect(await db.put(utf("b"), utf("v"))).toBe(first + 1);
     expect(await db.put(utf("c"), bytesOf(INLINE_MAX + 1))).toBe(first + 2);
     await db.close();
-    const wal = await TabWal.open(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name));
     expect((await wal.meta()).head).toBe(first + 2);
     expect((await wal.tail(asSeq(0))).records.map((record) => record.seq)).toEqual([first, first + 1, first + 2]);
     wal.close();
@@ -103,7 +103,7 @@ describe("a large put", () => {
     await db.put(utf("n"), utf("0"));
     // The other handle writes first, so the update's row loses its seq and it writes in a transaction of its own.
     await Promise.all([other.put(utf("x"), utf("y")), db.update([utf("n")], (_values, tx) => tx.put(utf("big"), bytesOf(INLINE_MAX + 5, 9)))]);
-    const wal = await TabWal.open(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name));
     const { records } = await wal.tail(asSeq(0));
     wal.close();
     const written = records.filter((record) => record.ops.some((op) => op.type === "putLarge"));

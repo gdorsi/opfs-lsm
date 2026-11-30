@@ -35,10 +35,10 @@ import { bloomHash, bloomMightContain } from "../../../src/store/bloom.js";
 import { crc32 } from "../../../src/store/crc32.js";
 import { untilHit, type ScanBounds } from "../../../src/store/cursor.js";
 import { encodeRun } from "../../../src/store/engine.js";
-import { PageCache } from "../../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { blockBytes, decodeIndex, readFooter, RecordWalker, SST_FOOTER_BYTES, type SstEntry } from "../../../src/store/sst.js";
 import { SstReader } from "../../../src/store/sst-reader.js";
-import type { Seq } from "../../../src/seq.js";
+import { asSeq, type Seq } from "../../../src/seq.js";
 import { bloomAdd, createBloom } from "../../../tests/oracle/sst-ref.js";
 import { bytesFile, drain, ownedEntry } from "../../../tests/runs.js";
 import { fail, hex, pass, SEED } from "./lib.ts";
@@ -148,7 +148,7 @@ async function checkRun(input: SstEntry[], bounds: [number, number, boolean, boo
   if (hex(oracle.bits) !== hex(bits)) return `S-BLOOM: wasm filter (${bits.length} bytes) differs from the oracle's (${oracle.bits.length})`;
   for (const e of model) if (!bloomMightContain({ bits, hashCount: footer.bloomHashCount }, bloomHash(e.key))) return `S-BLOOM: false negative for ${hex(e.key)}`;
 
-  const reader = new SstReader(bytesFile(body), new PageCache(), run.end);
+  const reader = new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), run.end, asSeq(Number.POSITIVE_INFINITY));
   const byKey = new Map(model.map((e) => [hex(e.key), e]));
   const probes = new Map<string, Uint8Array>();
   const seps = Array.from({ length: blocks }, (_, i) => sep(i).slice());
@@ -160,7 +160,7 @@ async function checkRun(input: SstEntry[], bounds: [number, number, boolean, boo
   seen.probes += probes.size;
   for (const [h, p] of probes) {
     for (let pass2 = 0; pass2 < 2; pass2++) {
-      const got = await untilHit(() => ownedEntry(reader.get(p), p));
+      const got = await untilHit(() => ownedEntry(reader.get(p, bloomHash(p)), p));
       const want = byKey.get(h);
       if (want ? !got || !sameEntry(want, got) : got !== undefined) return `S-GET: get(${h}) gave ${JSON.stringify(got && show(got))}, want ${JSON.stringify(want && show(want))} (pass ${pass2})`;
     }

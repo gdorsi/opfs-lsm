@@ -62,7 +62,7 @@ export class PageCache {
   };
   private readonly queueBytes: Record<Admit, number> = { probation: 0, main: 0, meta: 0 };
 
-  constructor(readonly budget: number = DEFAULT_CACHE_BYTES) {}
+  constructor(readonly budget: number) {}
 
   /**
    * A fresh run id. No other run has it, in this cache or another, so a

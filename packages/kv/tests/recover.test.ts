@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName, checkKey, checkValue, flushBytes, type CheckedOp } from "../src/check.js";
 import { ClosedError, CorruptDatabaseError } from "../src/errors.js";
 import type { ChangeEvent } from "../src/index.js";
-import { adopt, TabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
+import { adopt, openTabWal, type TabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { advance } from "./advance.js";
 import { forgetDestroyed, recordDestroyed } from "../src/idb/destroyed.js";
@@ -39,7 +39,7 @@ function put(i: number): CheckedOp[] {
 
 async function walWith(appends: number): Promise<TabWal> {
   name = `recover-${++n}`;
-  const wal = await TabWal.open(checkDbName(name));
+  const wal = await openTabWal(checkDbName(name));
   for (let i = 1; i <= appends; i++) await wal.append(encodeOps(put(i)));
   return wal;
 }

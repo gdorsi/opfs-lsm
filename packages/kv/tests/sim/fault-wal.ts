@@ -1,4 +1,4 @@
-import { TabWal } from "../../src/idb/wal.js";
+import { openTabWal } from "../../src/idb/wal.js";
 import { checkDbName } from "../../src/check.js";
 import type { DurableOp, Faults, IdbMutation } from "./fault-fs.js";
 import { walStore } from "./check-database.js";
@@ -189,8 +189,8 @@ export async function materializeWal(name: string, ops: readonly DurableOp[], co
   });
   const commits = kept.slice(start).filter((op) => op.db === undefined);
   if (start === 0 || commits.length > 0) {
-    // The schema, as `TabWal.open` creates it.
-    (await TabWal.open(checkDbName(name))).close();
+    // The schema, as `openTabWal` creates it.
+    (await openTabWal(checkDbName(name))).close();
     if (commits.length > 0) {
       await walStore(name, "readwrite", (wal, meta) => {
         for (const { muts } of commits) {

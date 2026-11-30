@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb } from "../src/index.js";
+import { BrowserFile } from "./fake-opfs.js";
 
 let n = 0;
 let NAME = "";
@@ -27,7 +28,7 @@ class FakeDir {
   async getFileHandle(name: string) {
     const bytes = this.children.get(name);
     if (!(bytes instanceof Uint8Array)) throw new DOMException(name, "NotFoundError");
-    return { getFile: async () => new File([bytes], name) };
+    return { getFile: async () => new BrowserFile([bytes], name) };
   }
   async *entries(): AsyncIterableIterator<[string, unknown]> {
     yield* this.children.entries();

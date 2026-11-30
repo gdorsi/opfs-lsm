@@ -1,4 +1,5 @@
 import fc from "fast-check";
+import { asSeq } from "../src/seq.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { compareBytes, containsAll } from "../src/bytes.js";
 import { Miss, untilHit, type LayerCursor, type ScanBounds } from "../src/store/cursor.js";
@@ -8,7 +9,7 @@ import { NO_ROWS } from "../src/store/memtable.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { encodeSstRef, sstBlockIndex, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { bytesFile, entries, loadsDone, ownedEntry, readerOfBytes, runGet } from "./runs.js";
 import { coversRun, NO_MARKS, type Mark, type Marks } from "../src/store/marks.js";
 import { ensureEngine } from "../src/store/engine.js";
@@ -60,13 +61,13 @@ function layoutBodies() {
 type Reads = { blocks: number; tails: number };
 
 /** A reader of `body` that counts each file read in `reads`. */
-function countedReader(body: Uint8Array, reads: Reads, cache = new PageCache()): SstReader {
+function countedReader(body: Uint8Array, reads: Reads, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
   const file = bytesFile(body);
   const end = sstRunEnd(body);
   const index = sstBlockIndex(body);
   const dataEnd = index.blockStart[index.sepEnd.length]!;
   const read = (offset: number, length: number) => (reads[offset < dataEnd ? "blocks" : "tails"]++, file.read(offset, length));
-  return new SstReader({ size: file.size, read }, cache, end);
+  return new SstReader({ size: file.size, read }, cache, end, asSeq(Number.POSITIVE_INFINITY));
 }
 
 function range(from: number, to: number, step: number): number[] {
@@ -146,7 +147,7 @@ describe("runLevels", () => {
     const versions = ["new", "mid", "old"].map((tag) =>
       encodeSstRef(range(0, 40, 1).map((i) => ({ kind: "put" as const, key: key(i), value: enc.encode(tag), seq: 1 })), 64),
     );
-    const cache = new PageCache();
+    const cache = new PageCache(DEFAULT_CACHE_BYTES);
     const reads = versions.map((): Reads => ({ blocks: 0, tails: 0 }));
     const readers = versions.map((body, r) => countedReader(body, reads[r]!, cache));
     const levels = runLevels([0, 0, 1], readers);
@@ -166,7 +167,7 @@ describe("runLevels", () => {
     const broken = new Error("unreadable run");
     const open = () => runLevels([0, 1], [
       readerOfBytes(newer),
-      new SstReader({ size: older.byteLength, read: () => Promise.reject(broken) }, new PageCache(), sstRunEnd(older)),
+      new SstReader({ size: older.byteLength, read: () => Promise.reject(broken) }, new PageCache(DEFAULT_CACHE_BYTES), sstRunEnd(older), asSeq(Number.POSITIVE_INFINITY)),
     ]);
     const levels = open();
     const got = await untilHit(() => ownedEntry(latestSstEntry(levels, key(1)), key(1)));
@@ -236,7 +237,7 @@ describe("a scan under range deletes", () => {
           ...(b.start === undefined ? {} : { start: key(b.start) }),
           ...(b.end === undefined ? {} : { endExclusive: key(b.end) }),
         };
-        const cache = new PageCache();
+        const cache = new PageCache(DEFAULT_CACHE_BYTES);
         const readers = runs.map((r) => new SstReader(bytesFile(r.body), cache, sstRunEnd(r.body), r.marksThrough));
         const levels = runLevels(runs.map((r) => levelOf(r.path)), readers);
         passedOver += readers.filter((r) => r.range && coversRun(marks, { range: r.range, marksThrough: r.marksThrough }, bounds)).length;

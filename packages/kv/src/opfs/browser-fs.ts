@@ -1,6 +1,6 @@
 import type { AsyncFs, FileWrites, FileWriter, OpenFile, ReadFs, RemovableFolder } from "./async-fs.js";
 import { checkDbName, type DbName } from "../check.js";
-import { CorruptDatabaseError, hasErrorName } from "../errors.js";
+import { hasErrorName } from "../errors.js";
 import { runLock } from "../locks.js";
 import { coalesceReads } from "./coalesce-reads.js";
 
@@ -54,8 +54,7 @@ class BrowserReadFs implements ReadFs {
   /** The directory of the file at `path`, and the file's name in it. */
   protected async entry(path: string, create: boolean): Promise<[FileSystemDirectoryHandle, string]> {
     const parts = splitPath(path);
-    const name = parts.pop();
-    if (name === undefined) throw new Error("empty path");
+    const name = parts.pop()!;
     return [await this.dir(parts, create), name];
   }
 
@@ -91,17 +90,7 @@ class BrowserReadFs implements ReadFs {
       if (hasErrorName(err, "NotFoundError")) return undefined;
       throw err;
     }
-    const read = coalesceReads((offset, length) => file.slice(offset, offset + length).arrayBuffer());
-    return {
-      size: file.size,
-      read: async (offset, length) => {
-        if (offset + length > file.size) {
-          throw new CorruptDatabaseError(`short read: ${path}`);
-        }
-        return read(offset, length);
-      },
-      close: release,
-    };
+    return { size: file.size, read: coalesceReads((offset, length) => file.slice(offset, offset + length).arrayBuffer()), close: release };
   }
 
   async read(
@@ -112,10 +101,7 @@ class BrowserReadFs implements ReadFs {
     try {
       const handle = await this.fileHandle(path, false);
       const file = await handle.getFile();
-      if (offset >= file.size) return new Uint8Array(0);
-      const end = Math.min(file.size, offset + length);
-      const buf = await file.slice(offset, end).arrayBuffer();
-      return new Uint8Array(buf);
+      return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
     } catch (err) {
       if (hasErrorName(err, "NotFoundError")) return undefined;
       throw err;

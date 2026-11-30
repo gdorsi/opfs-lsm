@@ -1,5 +1,5 @@
 import { CorruptDatabaseError } from "./errors.js";
-import { forgetDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
+import { forgetDestroyed, hasDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
 import type { IdBWal, WalMeta } from "./idb/wal.js";
 import { adopt, emptyWal, hasValues, recordNew } from "./idb/wal.js";
 import type { ReadFs } from "./opfs/async-fs.js";
@@ -127,7 +127,7 @@ export async function reconcileOpen(wal: IdBWal, fs: ReadFs, repair: () => Promi
   if (meta.generation !== undefined) {
     // The host looks for the large values of the one it finds: the tab only asks.
     if (!(await longerPrefix(fs, meta, numbers, (m) => isIntact(fs, m)))) return true;
-  } else if (numbers.length === 0 && meta.head === SEQ_ZERO && !(await readDestroyed(wal.dbName))) {
+  } else if (numbers.length === 0 && meta.head === SEQ_ZERO && !(await hasDestroyed(wal.dbName))) {
     if (await recordNew(wal, meta)) return false;
   }
   await repair();

@@ -112,8 +112,7 @@ const ASYNC_ITERATOR: object = Object.getPrototypeOf(Object.getPrototypeOf((asyn
  * memory resolves in the call itself. It keeps what a generator promises a
  * caller: calls are answered in the order they were made, a `return()` or a
  * failed read ends the scan and frees its layers once, and nothing is taken
- * before the first `next()`. A `throw()` ends it as a failed read does.
- * `return()` ignores its argument.
+ * before the first `next()`. `return()` ignores its argument.
  */
 export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefined> {
   /** Set from the first `next()` until the scan ends. */
@@ -186,13 +185,6 @@ export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefine
   const iterator: AsyncIterableIterator<Entry, undefined> = Object.create(ASYNC_ITERATOR);
   iterator.next = () => run(advance);
   iterator.return = () => run(finish);
-  // As a generator paused at a yield: the error passes through the scan's own handling. One not started, or over, only rejects.
-  iterator.throw = (err) =>
-    run(() => {
-      if (scan) fail(err);
-      ended = true;
-      throw err;
-    });
   return iterator;
 }
 

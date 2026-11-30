@@ -1,14 +1,7 @@
-/** The Web Locks manager, or undefined where the platform has none. */
-export function webLocks(): LockManager | undefined {
-  return (globalThis as { navigator?: { locks?: LockManager } }).navigator?.locks;
-}
-
-/** Run `fn` holding Web Lock `name`, or unprotected where the platform has none. */
-export function withLock<T>(name: string, fn: () => Promise<T>, mode: LockMode = "exclusive"): Promise<T> {
-  const locks = webLocks();
-  if (!locks) return fn();
+/** Run `fn` holding Web Lock `name`. */
+export function withLock<T>(name: string, fn: () => Promise<T>, mode: LockMode): Promise<T> {
   // The DOM lib types the callback's promise as the result, unwrapped at runtime.
-  return locks.request(name, { mode }, fn) as unknown as Promise<T>;
+  return navigator.locks.request(name, { mode }, fn) as unknown as Promise<T>;
 }
 
 /** The BroadcastChannel where tabs share appends and new generations. */
@@ -34,7 +27,7 @@ export function reclaimLock(name: string): string {
  * Run `fn` holding the reclaim lock shared. While any tab holds it, the
  * host removes no run file and no manifest, so a generation recorded
  * during `fn` keeps its files until `fn` returns. Waits only for a
- * reclaim already running. Without Web Locks it runs `fn` unprotected.
+ * reclaim already running.
  */
 export function holdingFiles<T>(name: string, fn: () => Promise<T>): Promise<T> {
   return withLock(reclaimLock(name), fn, "shared");
@@ -45,12 +38,7 @@ export function holdingFiles<T>(name: string, fn: () => Promise<T>): Promise<T> 
  * holds it. Never waits, so no tab can stall the host.
  */
 export async function unlessHeld(name: string, fn: () => Promise<void>): Promise<boolean> {
-  const manager = webLocks();
-  if (!manager) {
-    await fn();
-    return true;
-  }
-  return manager.request(reclaimLock(name), { mode: "exclusive", ifAvailable: true }, async (lock) => {
+  return navigator.locks.request(reclaimLock(name), { mode: "exclusive", ifAvailable: true }, async (lock) => {
     if (!lock) return false;
     await fn();
     return true;
@@ -73,8 +61,7 @@ function pinLock(name: string, state: string): string {
 /**
  * Ask for the pin of `state`, and return what lets go of it, before or
  * after it is granted. The host counts a pin from the moment it is asked for
- * (`pinsOf`), so no caller waits for the grant. Without Web Locks it holds
- * nothing.
+ * (`pinsOf`), so no caller waits for the grant.
  */
 export function holdPin(name: string, state: string): () => void {
   let unpin!: () => void;
@@ -87,13 +74,10 @@ export function holdPin(name: string, state: string): () => void {
 /**
  * What the tabs of `name` pin, held or asked for: a state each, and `open`
  * for a tab inside `openDb`, which holds the open lock from before its first
- * read until its first state is pinned. Undefined without Web Locks, where
- * nothing says what a tab reads.
+ * read until its first state is pinned.
  */
-export async function pinsOf(name: string): Promise<string[] | undefined> {
-  const locks = webLocks();
-  if (!locks) return undefined;
-  const { held = [], pending = [] } = await locks.query();
+export async function pinsOf(name: string): Promise<string[]> {
+  const { held = [], pending = [] } = await navigator.locks.query();
   const prefix = pinLock(name, "");
   return [...held, ...pending].flatMap(({ name: lock }) => (lock === openLock(name) ? ["open"] : lock?.startsWith(prefix) ? [lock.slice(prefix.length)] : []));
 }
@@ -125,23 +109,20 @@ export function reserveLock(name: string, bytes: number): string {
 }
 
 /**
- * True when a context holds Web Lock `name` or asks for it, false without
- * Web Locks. Unlike `locks.query()`, it asks nothing of the locks a page
- * holds, so Chrome evicts no page from the back/forward cache for it.
+ * True when a context holds Web Lock `name` or asks for it. Unlike
+ * `locks.query()`, it asks nothing of the locks a page holds, so Chrome
+ * evicts no page from the back/forward cache for it.
  */
 export function heldElsewhere(name: string): Promise<boolean> {
-  const locks = webLocks();
-  return locks ? locks.request(name, { ifAvailable: true }, (lock) => lock === null) : Promise.resolve(false);
+  return navigator.locks.request(name, { ifAvailable: true }, (lock) => lock === null);
 }
 
 /**
  * Hold Web Lock `name` shared until `until` settles. True when no context
  * held it or asked for it: of contexts that ask at once, one finds it free.
- * Without Web Locks, every caller does.
  */
 export function shareLock(name: string, until: Promise<void>): Promise<boolean> {
-  const locks = webLocks();
-  if (!locks) return Promise.resolve(true);
+  const { locks } = navigator;
   return locks
     .request(name, { ifAvailable: true }, (lock) => {
       // Asked while the probe holds it, so a context that probes next finds it taken.

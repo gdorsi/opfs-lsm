@@ -1,5 +1,5 @@
 import type { DbName } from "../check.js";
-import { fullLock, webLocks } from "../locks.js";
+import { fullLock } from "../locks.js";
 import type { BusMessage, StorageFull } from "./protocol.js";
 
 type StorageFullHandler = (full: StorageFull) => Promise<void>;
@@ -39,8 +39,8 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
       abort.abort();
       release();
     });
-    webLocks()
-      ?.request(fullLock(name), { signal: abort.signal }, () => {
+    navigator.locks
+      .request(fullLock(name), { signal: abort.signal }, () => {
         // Granted before `unlock` could abort the request: `held` is settled, so the lock goes back.
         if (unlock !== mine) return held;
         holding = true;
@@ -69,19 +69,17 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
           try {
             await handler(full);
           } catch (err) {
-            console.error(`opfs-lsm: an onStorageFull handler of ${name} failed`, err);
+            console.error("onStorageFull failed", err);
           }
         }
         answering = false;
         if (!closed) post({ kind: "full-done" });
       } else if (handlers.size === 0) {
-        const free = await webLocks()?.request(fullLock(name), { mode: "shared", ifAvailable: true }, (lock) => lock !== null);
+        const free = await navigator.locks.request(fullLock(name), { mode: "shared", ifAvailable: true }, (lock) => lock !== null);
         if (!free || closed) return;
         if (!warned) {
           warned = true;
-          console.warn(
-            `opfs-lsm: the browser refused a write to ${name}, and no tab has an onStorageFull handler to free ${full.need} bytes`,
-          );
+          console.warn(`opfs-lsm: ${name} is full, add onStorageFull to free space`);
         }
         post({ kind: "full-done" });
       }

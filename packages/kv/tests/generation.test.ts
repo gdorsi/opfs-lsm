@@ -1,10 +1,12 @@
 import { crc32 } from "../src/store/crc32.js";
+import { bloomHash } from "../src/store/bloom.js";
+import { asSeq } from "../src/seq.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { __resetMemoryFsForTests, MemoryFs } from "../src/testing.js";
 import { publishGeneration, publishL0 } from "../src/host/publish.js";
 import { decodeGeneration, decodeManifestHead, encodeGeneration, manifestHead, runsOfCopy } from "../src/store/generation.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { decodeIndex } from "../src/store/sst.js";
 import { loadLatestGeneration } from "./latest-generation.js";
@@ -173,8 +175,8 @@ describe("manifest", () => {
       const body = encodeSstRef([{ kind: "put", key: utf("k"), value: utf("v"), seq: 1 }]);
       const good = { path: "l0/1-1.sst", ...sstRunEnd(body), marksThrough: 1 };
       const meta = { generation: 2, runs: [{ ...good, path: "l0/2-2.sst", index: bad }, good], through: 1, marks: NO_MARKS };
-      const runs = decodeGeneration(encodeGeneration(meta)).runs.map((r) => new SstReader(bytesFile(body), new PageCache(), r));
-      expect(() => runs[0]!.get(utf("k"))).toThrow(CorruptDatabaseError);
+      const runs = decodeGeneration(encodeGeneration(meta)).runs.map((r) => new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), r, asSeq(Number.POSITIVE_INFINITY)));
+      expect(() => runs[0]!.get(utf("k"), bloomHash(utf("k")))).toThrow(CorruptDatabaseError);
       expect(() => runs[0]!.cursor()).toThrow(CorruptDatabaseError);
       expect((await runGet(runs[1]!, utf("k")))?.seq).toBe(1);
     });

@@ -2,7 +2,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { encodeRunIn, packPatterns, scanBlockContainsIn } from "../src/store/engine.js";
 import { decodeGeneration, encodeGeneration } from "../src/store/generation.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { asSeq } from "../src/seq.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { readFooter, SST_FOOTER_BYTES, type RunEnd } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, sstRunEnd } from "../tests/oracle/sst-ref.js";
@@ -40,8 +41,8 @@ const recorded = sstRunEnd(encodeSstRef(entries));
  * wait for the footer, and the second asks the filter when it loaded.
  */
 async function tabGet(buf: Uint8Array, key: Uint8Array, run: RunEnd = recorded) {
-  const cache = new PageCache();
-  const reader = new SstReader(bytesFile(buf), cache, run);
+  const cache = new PageCache(DEFAULT_CACHE_BYTES);
+  const reader = new SstReader(bytesFile(buf), cache, run, asSeq(Number.POSITIVE_INFINITY));
   await runGet(reader, key);
   await loadsDone(cache);
   return runGet(reader, key);

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { asSeq } from "../src/seq.js";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { untilHit } from "../src/store/cursor.js";
 import { decodeSst, encodeSstRef, sstBlockIndex, sstRunEnd } from "./oracle/sst-ref.js";
 import { pointGet, runLevels } from "../src/store/read.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { SST_FOOTER_BYTES } from "../src/store/sst.js";
 import { bytesFile, cacheUsage, drain, loadsDone, readerOfBytes, runGet } from "./runs.js";
@@ -63,8 +64,8 @@ describe("sst", () => {
     const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
     view.setUint32(body.byteLength - 8, 2, true);
     expect(() => decodeSst(body)).toThrow(/unsupported sst version 2/);
-    const cache = new PageCache();
-    const reader = new SstReader(bytesFile(body), cache, end);
+    const cache = new PageCache(DEFAULT_CACHE_BYTES);
+    const reader = new SstReader(bytesFile(body), cache, end, asSeq(Number.POSITIVE_INFINITY));
     expect(await runGet(reader, utf("a"))).toEqual({ kind: "put", key: utf("a"), value: utf("1"), seq: 7 });
     await loadsDone(cache);
     expect(cacheUsage(cache).metadata).toBe(0);
@@ -75,7 +76,7 @@ describe("sst", () => {
     for (const size of [body.byteLength - 1, body.byteLength + 1]) {
       let reads = 0;
       const file = { size, read: async () => (reads++, body) };
-      const reader = new SstReader(file, new PageCache(), sstRunEnd(body));
+      const reader = new SstReader(file, new PageCache(DEFAULT_CACHE_BYTES), sstRunEnd(body), asSeq(Number.POSITIVE_INFINITY));
       await expect(runGet(reader, utf("a"))).rejects.toThrow(CorruptDatabaseError);
       await expect(drain(reader.cursor())).rejects.toThrow(CorruptDatabaseError);
       expect(reads).toBe(0);

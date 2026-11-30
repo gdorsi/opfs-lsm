@@ -62,7 +62,7 @@ export async function collectValues(wal: IdBWal, fs: ReadFs, doomed: Doomed, now
     const pins = await pinsOf(wal.dbName);
     const numbers = await manifestNumbers(fs);
     const alone = generation === GENERATION_NONE ? numbers.length === 0 : numbers.length === 1 && numbers[0] === generation;
-    if (!pins?.every((pin) => pin === `${generation}.${ingestedThrough}`) || !alone || !(await deleteValues(wal, generation, ingestedThrough, due))) {
+    if (!pins.every((pin) => pin === `${generation}.${ingestedThrough}`) || !alone || !(await deleteValues(wal, generation, ingestedThrough, due))) {
       // A tab that lags, a view or a manifest in the way: look again after another wait.
       return grace;
     }

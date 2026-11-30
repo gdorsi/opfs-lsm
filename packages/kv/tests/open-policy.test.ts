@@ -56,6 +56,7 @@ function installCaps(getDirectory: () => Promise<never>): void {
   );
   putGlobal("Worker", class Worker {});
   putGlobal("navigator", {
+    locks: (saved.navigator as Navigator).locks,
     storage: { getDirectory },
   });
 }
@@ -253,7 +254,7 @@ describe("openDb where an API it needs is there and fails", () => {
     );
     putGlobal("Worker", class {});
     const folder = { getDirectoryHandle: async () => folder };
-    putGlobal("navigator", { storage: { getDirectory: async () => folder } });
+    putGlobal("navigator", { locks: (saved.navigator as Navigator).locks, storage: { getDirectory: async () => folder } });
 
     const failed = await failure(openDb({ name: NAME }));
 
@@ -272,7 +273,7 @@ describe("openDb where an API it needs is there and fails", () => {
       },
     );
     const folder = { getDirectoryHandle: async () => folder };
-    putGlobal("navigator", { storage: { getDirectory: async () => folder } });
+    putGlobal("navigator", { locks: (saved.navigator as Navigator).locks, storage: { getDirectory: async () => folder } });
 
     const failed = await failure(openDb({ name: NAME }));
 

@@ -12,10 +12,10 @@
  *   npx tsx formal/implicit/store/cex-page-key.ts
  */
 import { Miss } from "../../../src/store/cursor.js";
-import { pageKey, PageCache } from "../../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, pageKey, PageCache } from "../../../src/store/page-cache.js";
 
 const run = 2 ** 29;
-const cache = new PageCache();
+const cache = new PageCache(DEFAULT_CACHE_BYTES);
 const block = (page: number) => async () => ({ value: `bytes of block ${page}`, bytes: 1 });
 const first = cache.lookup(pageKey(run, 0), "main", block(0));
 if (first instanceof Miss) await first.ready;

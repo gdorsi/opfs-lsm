@@ -65,14 +65,18 @@ export async function openDbWith(options: OpenWithOptions): Promise<Db> {
       const fs = options.fs ?? openBrowserReadFs(name, parent!);
       return {
         fs: options.wrapFs?.(fs) ?? fs,
-        ingest: options.ingest ?? meteredWorker(name),
-        ownsIngestClient: !options.ingest,
+        ingest: options.ingest ? keepOpen(options.ingest) : meteredWorker(name),
         writerId: (options.writerId ?? newWriterId()) as WriterId,
         rowPostMs: options.rowPostMs ?? ROW_POST_MS,
         maxWalBytes: options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES,
       };
     };
   });
+}
+
+/** A client the caller owns: the handle's close leaves it open. */
+function keepOpen(client: IngestClient): IngestClient {
+  return { ...client, close: () => undefined };
 }
 
 /** `workerIngest` on the worker that runs a `MeteredHost`, so `readStats` answers in a browser. */

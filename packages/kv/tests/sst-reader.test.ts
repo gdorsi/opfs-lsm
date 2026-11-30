@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { bloomHash } from "../src/store/bloom.js";
+import { asSeq } from "../src/seq.js";
 import { compareBytes } from "../src/bytes.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
@@ -35,6 +37,7 @@ function openRun(body: Uint8Array, cache: PageCache, reads = new Reads(), tail: 
     },
     cache,
     end,
+    asSeq(Number.POSITIVE_INFINITY),
   );
 }
 
@@ -64,7 +67,7 @@ describe("lazy sst reader", () => {
     it(`get agrees with decodeSst: ${name}`, async () => {
       const body = encodeSstRef(entries);
       const all = decodeSst(body);
-      const reader = openRun(body, new PageCache());
+      const reader = openRun(body, new PageCache(DEFAULT_CACHE_BYTES));
       const probes = probesOf(all);
       const got: string[] = [];
       for (const k of probes) got.push(show(await runGet(reader, k)));
@@ -85,10 +88,10 @@ describe("lazy sst reader", () => {
     const blockReads = { absent: 0, loading: 0, resident: 0 };
     for (const state of ["absent", "loading", "resident"] as const) {
       const reads = new Reads();
-      const cache = new PageCache();
+      const cache = new PageCache(DEFAULT_CACHE_BYTES);
       const reader = openRun(body, cache, reads, tails[state]);
       // Starts the filter's load. Only the read that loads lets it land.
-      reader.get(all[0]!.key);
+      reader.get(all[0]!.key, bloomHash(all[0]!.key));
       if (state !== "loading") await loadsDone(cache);
       expect(cacheUsage(cache).metadata > 0, `filter ${state}`).toBe(state === "resident");
 
@@ -110,7 +113,7 @@ describe("lazy sst reader", () => {
     const reads = new Reads();
     const body = encodeSstRef(indexWorkload(2_000));
     const e = decodeSst(body)[5_000]!;
-    const reader = openRun(body, new PageCache(), reads, () => new Promise(() => {}));
+    const reader = openRun(body, new PageCache(DEFAULT_CACHE_BYTES), reads, () => new Promise(() => {}));
     expect(show(await runGet(reader, e.key))).toBe(show(e));
     expect(reads).toMatchObject({ count: 2, tails: 1 });
   });
@@ -118,7 +121,7 @@ describe("lazy sst reader", () => {
   it("with a budget larger than the database, a second pass of gets reads nothing", async () => {
     const reads = new Reads();
     const body = encodeSstRef(indexWorkload(2_000));
-    const reader = openRun(body, new PageCache(), reads);
+    const reader = openRun(body, new PageCache(DEFAULT_CACHE_BYTES), reads);
     const all = decodeSst(body);
     for (const e of all) await runGet(reader, e.key);
     expect(reads.count).toBeGreaterThan(0);
@@ -134,8 +137,8 @@ describe("lazy sst reader", () => {
 
     const metaBytes: number[] = [];
     for (const body of bodies) {
-      const cache = new PageCache();
-      openRun(body, cache).get(decodeSst(body)[0]!.key);
+      const cache = new PageCache(DEFAULT_CACHE_BYTES);
+      openRun(body, cache).get(decodeSst(body)[0]!.key, bloomHash(decodeSst(body)[0]!.key));
       await loadsDone(cache);
       metaBytes.push(cacheUsage(cache).metadata);
     }
@@ -175,11 +178,11 @@ describe("lazy sst reader", () => {
     const sameBlock = all.slice(100, 104).map((e) => e.key);
 
     const alone = new Reads();
-    const one = openRun(body, new PageCache(), alone);
+    const one = openRun(body, new PageCache(DEFAULT_CACHE_BYTES), alone);
     await runGet(one, sameBlock[0]!);
 
     const together = new Reads();
-    const many = openRun(body, new PageCache(), together);
+    const many = openRun(body, new PageCache(DEFAULT_CACHE_BYTES), together);
     const got = await Promise.all(sameBlock.map((k) => runGet(many, k)));
 
     expect(got.map(show)).toEqual(all.slice(100, 104).map(show));
@@ -206,7 +209,7 @@ describe("lazy sst reader", () => {
         if (offset + length > dataEnd) reads.tails++;
         return body.slice(offset, offset + length).buffer;
       });
-      return new SstReader({ size: body.byteLength, read }, new PageCache(), end);
+      return new SstReader({ size: body.byteLength, read }, new PageCache(DEFAULT_CACHE_BYTES), end, asSeq(Number.POSITIVE_INFINITY));
     }
 
     for (const reverse of [false, true]) {

@@ -29,7 +29,7 @@ import { compareBytes } from "../../../src/bytes.js";
 import { BlockEntry, compareEntries, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type ScanBounds } from "../../../src/store/cursor.js";
 import { NO_MARKS } from "../../../src/store/marks.js";
 import { liveStep } from "../../../src/store/read.js";
-import { PageCache } from "../../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { asSeq } from "../../../src/seq.js";
 import type { SstEntry } from "../../../src/store/sst.js";
 import { encodeSstRef } from "../../../tests/oracle/sst-ref.js";
@@ -62,7 +62,7 @@ async function drainCursor(c: LayerCursor): Promise<LayerEntry[]> {
 /** Run records of `keys` in blocks of about `target` bytes, read back in place from a cold run. */
 async function blockEntries(keys: readonly Uint8Array[], target: number): Promise<LayerEntry[]> {
   const entries: SstEntry[] = keys.map((key, i) => ({ kind: i % 3 === 2 ? "del" : "put", key, value: Uint8Array.of(i), seq: asSeq(i + 1) }) as SstEntry);
-  return drainCursor(readerOfBytes(encodeSstRef(entries, target), new PageCache()).cursor());
+  return drainCursor(readerOfBytes(encodeSstRef(entries, target), new PageCache(DEFAULT_CACHE_BYTES)).cursor());
 }
 
 /** The same record, compared by nothing yet. */
@@ -230,7 +230,7 @@ async function sm2Runs(): Promise<number> {
           if (s === 1) return cursorOf(rowsOf(cells, keys, s, reverse), (i) => i === 0);
           const entries = rowsOf(cells, keys, s, false).map((e) => ({ ...e, value: e.kind === "put" ? valueOf(e) : undefined }) as SstEntry);
           if (entries.length === 0) return cursorOf([], () => false);
-          return readerOfBytes(encodeSstRef(entries, s === 0 ? 1 : 32 * 1024), new PageCache()).cursor(bounds, reverse);
+          return readerOfBytes(encodeSstRef(entries, s === 0 ? 1 : 32 * 1024), new PageCache(DEFAULT_CACHE_BYTES)).cursor(bounds, reverse);
         });
         n++;
         const got = await collect(cursors, keys, reverse, bounds);

@@ -22,7 +22,9 @@ import { decodeOps } from "../src/idb/wal.js";
 import { crc32 } from "../src/store/crc32.js";
 import { Miss, valueOf, type LayerCursor, type LayerEntry, type Maybe } from "../src/store/cursor.js";
 import { decodeGeneration, type GenerationMeta } from "../src/store/generation.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { asSeq } from "../src/seq.js";
+import { bloomHash } from "../src/store/bloom.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { decodeIndex, SST_FOOTER_BYTES, type RunEnd, type SstEntry } from "../src/store/sst.js";
 import { blockLength, decodeSst } from "../tests/oracle/sst-ref.js";
@@ -208,8 +210,8 @@ export type ReadResult = {
  */
 export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<ReadResult> {
   return bounded("a tab read of a run", async () => {
-    const cache = new PageCache();
-    const reader = new SstReader(bytesFile(buf), cache, probe.run);
+    const cache = new PageCache(DEFAULT_CACHE_BYTES);
+    const reader = new SstReader(bytesFile(buf), cache, probe.run, asSeq(Number.POSITIVE_INFINITY));
     const max = buf.byteLength;
     const one = async <T>(what: string, run: () => Promise<T>): Promise<T | "error"> => {
       try {
@@ -219,7 +221,7 @@ export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<R
         return "error";
       }
     };
-    const get = (key: Uint8Array) => one("SstReader.get", () => settleBounded("SstReader.get", () => ownedEntry(reader.get(key), key)));
+    const get = (key: Uint8Array) => one("SstReader.get", () => settleBounded("SstReader.get", () => ownedEntry(reader.get(key, bloomHash(key)), key)));
     const first: ReadResult["gets"] = [];
     for (const key of probe.keys) first.push(await get(key));
     await loadsDone(cache);

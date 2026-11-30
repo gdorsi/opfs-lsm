@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClosedError, ConstraintError, prefixBound, type Db, type Range, type UpdateTx, type ViewSnapshot } from "../src/index.js";
 import { openHarnessDb, __resetMemoryFsForTests, ingest, MemoryFs } from "../src/testing.js";
 import { CheckedBatch, checkDbName } from "../src/check.js";
-import { TabWal } from "../src/idb/wal.js";
+import { openTabWal } from "../src/idb/wal.js";
 import { watchWalGroups } from "./wal-groups.js";
 
 const NAME = "update";
@@ -40,7 +40,7 @@ function putOps(key: string, value: string) {
 
 /** A write of another connection that posts nothing, so an open handle hears of it only from the WAL. */
 async function unheard(key: string, value: string): Promise<void> {
-  const silent = await TabWal.open(checkDbName(NAME));
+  const silent = await openTabWal(checkDbName(NAME));
   await silent.appendAfter(0, () => ({ ops: putOps(key, value), result: undefined }));
   silent.close();
 }

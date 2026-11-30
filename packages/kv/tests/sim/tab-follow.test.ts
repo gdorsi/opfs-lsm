@@ -37,10 +37,10 @@
  * The broken variants patch one decision of the real `DbImpl` and must each
  * fail, so the check is shown to be able to.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { compareBytes } from "../../src/bytes.js";
 import type { ChangeEvent, Db, ViewSnapshot } from "../../src/index.js";
-import { TabWal, decodeOps } from "../../src/idb/wal.js";
+import * as walModule from "../../src/idb/wal.js";
 import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb } from "../../src/testing.js";
 import { checkDatabase, deleteWal, walMeta } from "./check-database.js";
 import { keyToString, Oracle, show, type OracleEntry, type OracleOp } from "./oracle.js";
@@ -117,13 +117,13 @@ let world: World | undefined;
 let restore = () => {};
 
 beforeAll(() => {
-  const open = TabWal.open;
-  TabWal.open = async (...args) => {
+  const open = walModule.openTabWal;
+  const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async (...args) => {
     const wal = await open(...args);
     const { append, appendAfter } = wal;
     wal.append = async (record) => {
       const seq = await append(record);
-      world?.commit(seq, decodeOps(record, seq));
+      world?.commit(seq, walModule.decodeOps(record, seq));
       return seq;
     };
     wal.appendAfter = (async (since: Parameters<typeof appendAfter>[0], decide: Parameters<typeof appendAfter>[1]) => {
@@ -132,12 +132,12 @@ beforeAll(() => {
       return out;
     }) as typeof appendAfter;
     return wal;
-  };
+  });
   const g = globalThis as { BroadcastChannel?: unknown };
   const realChannel = g.BroadcastChannel;
   g.BroadcastChannel = QueuedChannel;
   restore = () => {
-    TabWal.open = open;
+    spy.mockRestore();
     g.BroadcastChannel = realChannel;
   };
 });

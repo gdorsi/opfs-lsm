@@ -262,14 +262,12 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
 type OpenHow = {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
-  /** Asks for an upgrade to this version (`destroyDb`'s fence). Every other open is version-less. */
-  readonly version?: number;
   /** Runs once another context's upgrade or delete, or the browser, closed the connection. */
   readonly onAskedToClose?: () => void;
 };
 
 /**
- * Open IndexedDB database `name`. A version-less open takes the database at
+ * Open IndexedDB database `name`. It takes the database at
  * whatever version a fence left it. An open without `create` that would
  * create the database aborts its upgrade, so the browser drops it, and
  * resolves undefined. The connection closes on `versionchange`, so it never
@@ -277,7 +275,7 @@ type OpenHow = {
  */
 export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | undefined> {
   return new Promise((resolve, reject) => {
-    const req = how.version === undefined ? indexedDB.open(name) : indexedDB.open(name, how.version);
+    const req = indexedDB.open(name);
     let refused = false;
     req.onupgradeneeded = (ev) => {
       if (ev.oldVersion !== 0) return;
@@ -512,7 +510,7 @@ type Group = {
  * recovery write. `TabWal` adds the tab's reads and appends. The host's
  * transactions are the functions below it.
  *
- * Only `TabWal.open`, which only `openDb` calls, creates the database.
+ * Only `openTabWal`, which only `openDb` calls, creates the database.
  */
 export type IdBWal = {
   readonly dbName: DbName;
@@ -605,7 +603,7 @@ export function watchAppends(next: AppendWatcher): void {
  * `makeRoom` has the host release the reserve. With it, an append the
  * browser refuses for lack of space runs once more.
  */
-async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?: () => Promise<void>): Promise<TabWal> {
+export async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?: () => Promise<void>): Promise<TabWal> {
   let connection = (await openDatabase(idbName(dbName), { create: createWalStores, ...(onAskedToClose ? { onAskedToClose } : {}) }))!;
   /** The group whose transaction is open, from its creation to its end. */
   let open: Group | undefined;
@@ -836,8 +834,6 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
   };
   return wal;
 }
-
-export const TabWal = { open: openTabWal };
 
 /**
  * Pair the WAL with manifest `generation`, whose runs hold the log
