@@ -6,9 +6,9 @@ description: What surprised me while building a key-value store on OPFS and Inde
 
 30 November 2026 · Guido D'Orsi
 
-[opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps.
+[opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps, built on OPFS.
 
-It has been born out of my need of having a storage layer that's better than what's shipped in the browser and lighter than compiling a general purpose DB in WASM.
+I started it because I wanted something better than IndexedDB and lighter than shipping SQLite as WASM.
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
 
