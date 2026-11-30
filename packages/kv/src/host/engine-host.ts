@@ -225,8 +225,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   let reserve: Reserve = { kind: "unknown" };
   /** The large values no recorded state referred to when this host last looked, and since when (`collectValues`). */
   const doomed: Doomed = new Map();
-  /** Starts the pass that frees the first of them to have waited long enough. */
+  /** Starts the pass that frees the first of them to have waited long enough, at `valuesDueAt` (`performance.now`). */
   let valuesDue: ReturnType<typeof setTimeout> | undefined;
+  let valuesDueAt = 0;
   /** Run compaction passes until no request arrives during one. */
   const compact = coalesced(() => withLock(compactLock(name), compactPass));
 
@@ -414,6 +415,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     clearTimeout(watch.idle);
     clearTimeout(watch.due);
     clearTimeout(valuesDue);
+    valuesDue = undefined;
     watching = undefined;
     reserve = step(reserve, { kind: "last-unwatch" }).next;
   }
@@ -771,10 +773,20 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     if (wait !== undefined) freeAfter(wait);
   }
 
-  /** With no tab left there is no reader to wait for, and the next tab to open looks again. */
+  /**
+   * Run `freeIdle` in `wait` ms, unless a pass is due sooner: tabs that keep
+   * opening must not push a due value back. With no tab left there is no
+   * reader to wait for, and the next tab to open looks again.
+   */
   function freeAfter(wait: number): void {
+    const at = performance.now() + wait;
+    if (!watching || (valuesDue !== undefined && valuesDueAt <= at)) return;
     clearTimeout(valuesDue);
-    if (watching) valuesDue = setTimeout(freeIdle, wait);
+    valuesDueAt = at;
+    valuesDue = setTimeout(() => {
+      valuesDue = undefined;
+      freeIdle();
+    }, wait);
   }
 
   /**

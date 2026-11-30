@@ -126,6 +126,21 @@ describe("freeing a large value nothing refers to", () => {
     await vi.waitFor(async () => expect(await valueKeys(name)).toEqual([[live, 0]]), WAIT);
   });
 
+  it("frees it when it is due while other handles keep opening", async () => {
+    const name = freshName("large-gc");
+    const fs = new MemoryFs();
+    const host = new EngineHost(() => fs, { valueGraceMs: 100 });
+    const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
+    opened.push(db);
+    const { live } = await overwritten(db);
+    for (let i = 0; i < 12; i++) {
+      const other = await openLarge(name, fs, { ingest: createLocalIngestClient(host), writerId: `opener-${i}` });
+      await other.close();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(await valueKeys(name)).toEqual([[live, 0]]);
+  });
+
   it("frees what an earlier host left unreferenced, in a later session that only reads", async () => {
     const name = freshName("large-gc");
     const fs = new MemoryFs();
