@@ -174,3 +174,43 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
     expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
   });
 });
+
+/**
+ * Asks the handles in turn for a flush that waits for compaction, while each
+ * of them, on a host of its own, keeps writing. What each flush did within 3 s.
+ */
+async function flushWhileWriting(hosts: number): Promise<string[]> {
+  const dbs: Db[] = [];
+  for (let i = 0; i < hosts; i++) {
+    const host = new EngineHost(() => fs);
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: KiB, reserveBytes: 0 });
+    opened.push(db);
+    dbs.push(db);
+  }
+  let writing = true;
+  let n = 0;
+  const writers = dbs.map(async (db) => {
+    while (writing) await db.put(key(n++ % 500), new Uint8Array(300).fill(n));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const answered: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    answered.push(await Promise.race([ingest(dbs[i % hosts]!).then(() => "answered"), new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 3000))]));
+  }
+  writing = false;
+  await Promise.all(writers);
+  return answered;
+}
+
+describe.skipIf(NO_LOCKS)("two writing hosts", () => {
+  /** Every flush that waits for compaction answers while both hosts' tabs keep writing. */
+  it("answer a flush that waits for compaction while both write", async () => {
+    expect(await flushWhileWriting(2)).toEqual(["answered", "answered", "answered"]);
+  }, 20_000);
+});
+
+describe.skipIf(NO_LOCKS)("three writing hosts", () => {
+  it("answer a flush that waits for compaction while all three write", async () => {
+    expect(await flushWhileWriting(3)).toEqual(["answered", "answered", "answered"]);
+  }, 20_000);
+});

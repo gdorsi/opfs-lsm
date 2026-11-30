@@ -623,6 +623,7 @@ class DbImpl implements Db {
     await this.retrying<"done">(() =>
       this.closed ? Promise.resolve("done") : this.wal.tail(this.mem.appliedThrough, this.installed.generation).then((tail) => this.follow(tail)),
     );
+    return "done";
   });
   private readonly listeners = new Set<ChangeListener>();
   /** Applied and not yet announced, in seq order. Drained outside IndexedDB callbacks. */

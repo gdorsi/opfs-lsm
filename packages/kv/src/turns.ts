@@ -15,28 +15,23 @@ export function serial(): <T>(fn: () => Promise<T>) => Promise<T> {
 }
 
 /**
- * One `pass` at a time. A call during a pass asks for one more after it and
- * gets the promise of the passes in flight, so any number of calls made
- * during a pass cost one more pass. A pass that throws ends the run.
+ * One `pass` at a time. A call settles with the first pass that starts after
+ * it, so the calls made during a pass share the one pass queued after it,
+ * and no call waits for a pass a later call asked for. A pass that ends
+ * "more" runs the next one, called or not, and its calls settle with that
+ * one. A pass that throws rejects only its own calls.
  */
-export function coalesced(pass: () => Promise<void>): () => Promise<void> {
-  let running: Promise<void> | undefined;
-  let again = false;
-  return () => {
-    if (running) {
-      again = true;
-      return running;
-    }
-    running = (async () => {
-      try {
-        do {
-          again = false;
-          await pass();
-        } while (again);
-      } finally {
-        running = undefined;
-      }
-    })();
-    return running;
+export function coalesced(pass: () => Promise<"done" | "more">): () => Promise<void> {
+  /** The latest pass started, settled or not. */
+  let running: Promise<unknown> | undefined;
+  /** The pass after `running`, which every call made meanwhile shares. */
+  let queued: Promise<void> | undefined;
+  const start = (): Promise<void> => {
+    queued = undefined;
+    const ran = pass();
+    running = ran;
+    return ran.then((outcome) => (outcome === "more" ? call() : undefined));
   };
+  const call = (): Promise<void> => (running ? (queued ??= running.then(start, start)) : start());
+  return call;
 }
