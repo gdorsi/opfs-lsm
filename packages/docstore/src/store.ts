@@ -92,6 +92,12 @@ const RETRY: unique symbol = Symbol("retry");
 
 export interface StoreCore {
   readonly db: Db;
+  /**
+   * Settles once every read the change feeds started so far has landed: of
+   * the catalog, or of documents over 1 MiB. A feed holds the events that
+   * arrive meanwhile, so a write resolves once they land.
+   */
+  feedReads?: Promise<unknown>;
   /** The collection in the catalog that `snap` holds. A promise only when the catalog has to be read. */
   collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection>;
   /** The collection in this handle's latest catalog, or undefined when it has none. */
@@ -140,6 +146,7 @@ function building(bound: Bound, collection: CollectionId, index: IndexId): { rea
 
 class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   private readonly jobs = new Set<Promise<void>>();
+  feedReads?: Promise<unknown>;
   /**
    * The kv seq whose state has `bound` as its catalog, or NaN when none is
    * known, as at open, whose catalog read has no seq. A handle reads one
@@ -268,7 +275,9 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         }
         return plan.apply(values, tx);
       });
-      if (out !== RETRY) return out;
+      if (out === RETRY) continue;
+      for (let read; read !== this.feedReads; ) await (read = this.feedReads);
+      return out;
     }
   }
 
@@ -292,6 +301,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const next = edit(this.adopt(stored).catalog);
       if (next) storeEdit(tx, next);
     });
+    for (let read; read !== this.feedReads; ) await (read = this.feedReads);
   }
 
   /** The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. */

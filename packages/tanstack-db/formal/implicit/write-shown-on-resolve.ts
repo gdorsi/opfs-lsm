@@ -1,25 +1,22 @@
 /**
- * `persist` and `transact` treat a write as shown once docstore resolved it
- * and the eager runs settled: an on-demand run applies each change as the
- * feed delivers it, and a live eager run too. That rests on docstore's feed
- * delivering a write's change before the write resolves. After a kv gap,
- * docstore holds every event until it has read the catalog again, so a write
- * that lands meanwhile resolves first.
+ * W1: `utils.transact` resolves once the collection shows the write, in both
+ * sync modes, even when the write lands while docstore's change feed reads
+ * the catalog after a kv gap. `persist` and `transact` rely on docstore
+ * delivering a write's change before the write resolves: an on-demand run
+ * applies each change as it arrives, and a live eager run too. docstore holds
+ * the events that arrive while it reads the catalog, and resolves a write
+ * once those reads have landed.
  *
  * kv sends a gap when a tab's memtable jumps past seqs it never announced,
- * after another tab's flush or a repair (kv's cex-repair-gap.ts shows one);
- * the script sends kv's gap event to docstore's listeners itself. The views
+ * after another tab's flush or a repair; the script sends kv's gap event to
+ * docstore's listeners itself. The views
  * that start while the gap is handled (the run's reread, then docstore's
- * catalog read) are held open and let go in the order they started, to stand
- * in for a catalog read that is still running when the write lands.
+ * catalog read) are held open and let go in the order they started, one
+ * each round until `transact` resolves, to stand in for a catalog read that
+ * is still running when the write lands.
  *
- * Then `utils.transact(["x"], ...)` resolves while the collection still shows
- * the old x, in both sync modes. The README says it resolves once the
- * collection shows the write (an on-demand one when a loaded query keeps the
- * document). On-demand, it resolves right after the write; eager, once the
- * reread that started before the write lands. A TanStack mutation takes the
- * same `persist` path: its optimistic row goes before the synced one comes.
- * Exits 1 while that happens, 0 once fixed.
+ * Holds when the collection shows v 2 as `transact` resolves. Exits 1 and
+ * prints COUNTEREXAMPLE when it still shows v 1.
  */
 import "fake-indexeddb/auto";
 import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
@@ -61,7 +58,7 @@ const tapped = new Proxy(kv, {
   },
 }) as Db;
 
-const raw = (await openDocStore(tapped, schema)).collection("docs");
+const raw = (await openDocStore({ db: tapped, ...schema })).collection("docs");
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 };
@@ -110,4 +107,4 @@ if (results.length) {
   console.log(`COUNTEREXAMPLE:\n${results.join("\n")}`);
   process.exit(1);
 }
-console.log("fixed: transact resolved once the collection showed the write, on-demand and eager");
+console.log("W1 write shown on resolve: HOLDS, transact resolved once the collection showed the write, on-demand and eager");

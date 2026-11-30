@@ -179,6 +179,12 @@ export function followCollection<T extends JsonDoc, Ix>(
   /** The last catalog read failed, so events may have been missed. */
   let stale = false;
 
+  /** Chain a read onto the store's `feedReads`, which then settles once this read and every one before it have: a write resolves once they land. */
+  const track = (read: Promise<void>) => {
+    const before = store.feedReads;
+    store.feedReads = read.then(() => before, () => before);
+  };
+
   const emit = (change: CollectionChange<T, Ix>) => {
     if (!live) return;
     try {
@@ -261,21 +267,24 @@ export function followCollection<T extends JsonDoc, Ix>(
    */
   const load = (seq: number, ops: readonly ChangeOp[], keys: readonly Uint8Array[]) => {
     held = [];
-    kv.view((snap) => (snap.seq === seq ? snap.getMany(keys) : undefined))
-      .catch(() => undefined)
-      .then((values) => {
-        const after = held!;
-        held = undefined;
-        if (!values || values.includes(undefined)) {
-          // A later record landed first, or the read failed: what the documents were at `seq` is not known.
-          emit({ kind: "gap" });
-          return resync(after);
-        }
-        let next = 0;
-        const isRow = (op: ChangeOp) => op.type === "putLarge" && keys.includes(op.key);
-        append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: (op as { key: Uint8Array }).key, value: values[next++]! } : op)));
-        for (const event of after) deliver(event);
-      });
+    track(
+      kv
+        .view((snap) => (snap.seq === seq ? snap.getMany(keys) : undefined))
+        .catch(() => undefined)
+        .then((values) => {
+          const after = held!;
+          held = undefined;
+          if (!values || values.includes(undefined)) {
+            // A later record landed first, or the read failed: what the documents were at `seq` is not known.
+            emit({ kind: "gap" });
+            return resync(after);
+          }
+          let next = 0;
+          const isRow = (op: ChangeOp) => op.type === "putLarge" && keys.includes(op.key);
+          append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: (op as { key: Uint8Array }).key, value: values[next++]! } : op)));
+          for (const event of after) deliver(event);
+        }),
+    );
   };
 
   const apply = (event: ChangeEvent) => {
@@ -305,27 +314,30 @@ export function followCollection<T extends JsonDoc, Ix>(
    */
   const resync = (first: ChangeEvent[] = []) => {
     held = first;
-    kv.view(async (snap) => ({ seq: snap.seq, catalog: await snap.get(CATALOG_KEY) }))
-      .then(
-        (base) => {
-          through = base.seq;
-          follow(collectionIdIn(base.catalog, name), base.catalog);
-          if (stale) emit({ kind: "gap" });
-          stale = false;
-          return held!;
-        },
-        (err: unknown) => {
-          follow(undefined, undefined);
-          if (err instanceof ClosedError) return held!;
-          console.error("docstore changes() could not read the catalog", err);
-          stale = true;
-          return held!.filter((event) => event.kind === "closed");
-        },
-      )
-      .then((replay) => {
-        held = undefined;
-        for (const event of replay) deliver(event);
-      });
+    track(
+      kv
+        .view(async (snap) => ({ seq: snap.seq, catalog: await snap.get(CATALOG_KEY) }))
+        .then(
+          (base) => {
+            through = base.seq;
+            follow(collectionIdIn(base.catalog, name), base.catalog);
+            if (stale) emit({ kind: "gap" });
+            stale = false;
+            return held!;
+          },
+          (err: unknown) => {
+            follow(undefined, undefined);
+            if (err instanceof ClosedError) return held!;
+            console.error("docstore changes() could not read the catalog", err);
+            stale = true;
+            return held!.filter((event) => event.kind === "closed");
+          },
+        )
+        .then((replay) => {
+          held = undefined;
+          for (const event of replay) deliver(event);
+        }),
+    );
   };
 
   /** A replayed gap starts another resync, and the events after it wait for that one. */

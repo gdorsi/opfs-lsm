@@ -64,6 +64,20 @@ describe("the change feed over a document over 1 MiB", () => {
     expect([...seqs].sort((x, y) => x - y)).toEqual(seqs);
   });
 
+  it("reports a write of its own handle before the write resolves", async () => {
+    const { notes } = await handle();
+    const events: CollectionChange<Note>[] = [];
+    notes.changes((e) => events.push(e));
+    const seen: number[] = [];
+    await notes.put(small("a", "x"));
+    seen.push(events.length);
+    await notes.put(large("big", "first"));
+    seen.push(events.length);
+    await notes.delete("big");
+    seen.push(events.length);
+    expect(seen).toEqual([1, 2, 3]);
+  });
+
   it("gives the entries the document had before a write that replaced it with a larger one", async () => {
     const { notes } = await handle();
     await notes.put(small("1", "old title"));
