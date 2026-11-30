@@ -1,5 +1,4 @@
 import { compareBytes } from "../bytes.js";
-import { CorruptDatabaseError } from "../errors.js";
 import { asSeq, SEQ_ZERO, type Seq } from "../seq.js";
 import type { BlockEntry, ScanBounds } from "./cursor.js";
 import type { KeyRange } from "./sst.js";
@@ -130,13 +129,6 @@ export function encodeMarks(marks: Marks): Uint8Array {
   return out;
 }
 
-/** The u64 at `at`, refused as corrupt past 2^53 - 1 rather than rounded to a number that is not on disk. */
-export function u64At(view: DataView, at: number): number {
-  const n = view.getBigUint64(at, true);
-  if (n >> 53n) throw new CorruptDatabaseError("u64 out of range");
-  return Number(n);
-}
-
 /** The marks block at `offset` of `bytes`, which a manifest's CRC covers, so its fields are trusted. */
 export function decodeMarks(bytes: Uint8Array, offset: number): { readonly marks: Marks; readonly end: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -147,7 +139,7 @@ export function decodeMarks(bytes: Uint8Array, offset: number): { readonly marks
     const at = take(len);
     return bytes.slice(at, at + len);
   };
-  const u64 = (): Seq => asSeq(u64At(view, take(8)));
+  const u64 = (): Seq => asSeq(Number(view.getBigUint64(take(8), true)));
   const marks: Mark[] = [];
   for (let n = view.getUint32(take(4), true); n > 0; n--) {
     const start = key();
