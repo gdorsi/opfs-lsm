@@ -84,7 +84,7 @@ export function checkDbName(name: string): DbName {
  * so only an empty one needs the look at its buffer, which V8 has to allocate
  * for a small array.
  */
-function assertBuffer(bytes: Uint8Array, label: string): void {
+export function assertBuffer(bytes: Uint8Array, label: string): void {
   if (!ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1) {
     throw new ConstraintError(`${label} must be a Uint8Array`);
   }

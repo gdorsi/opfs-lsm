@@ -39,19 +39,14 @@ import type { OpenFile, ReadFs, RemovableFolder } from "./opfs/async-fs.js";
 import { findRemovableBrowserFs, openBrowserReadFs, openParent } from "./opfs/browser-fs.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
-import { countOf, keysReader, pointGet, runLevels, withValues, type RunLevel } from "./store/read.js";
+import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
 import { ensureEngine } from "./store/engine.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
-import { ViewSnapshotImpl, rangeScan, scanStep, type Decode, type ViewSnapshot } from "./view.js";
+import { ViewSnapshotImpl, rangeScan, scanStep, type ViewSnapshot } from "./view.js";
 import type { ChangeEvent, ChangeListener } from "./changes.js";
 
-export type { Entry } from "./store/cursor.js";
-export type { Decode, ViewSnapshot } from "./view.js";
-export type { StorageFull } from "./host/protocol.js";
-export type { ChangeEvent, ChangeListener, ChangeKind, ChangeOp } from "./changes.js";
-
-/** Public open options. Apps pass a database name; the library owns the rest. */
+/** Public open options. */
 export type OpenOptions = {
   readonly name: string;
   /**
@@ -522,9 +517,10 @@ type Run = {
 
 /**
  * One generation's runs. `refs` counts its holders: the `installed` and
- * `loaded` slots, each open view, and each live `range()` iterator. The
- * last release lets go of its runs, so the host may delete their files,
- * and of its pin, so the host may free the large values only it reaches.
+ * `loaded` slots, each open view, each live scan or count, and each get
+ * that waits for a page. The last release lets go of its runs, so the host
+ * may delete their files, and of its pin, so the host may free the large
+ * values only it reaches.
  */
 type Layers = {
   readonly generation: Generation;

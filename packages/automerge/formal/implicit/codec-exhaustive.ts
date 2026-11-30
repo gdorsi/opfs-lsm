@@ -16,7 +16,8 @@
  */
 import "fake-indexeddb/auto";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
-import { decodeKey, encodeKey, kvStorage } from "../../src/index.ts";
+import { kvStorage } from "../../src/index.ts";
+import { decodeKey, encodeKey } from "../../src/key.ts";
 
 const SEGMENTS = ["", "a", "b", "ab", "ba", "\u0000", "a\u0000", "\u0000a", "é", "\u{1F600}", "x".repeat(255), "x".repeat(256)];
 

@@ -19,7 +19,7 @@ import * as Y from "yjs";
 export class KvPersistence {
   readonly whenSynced: Promise<this>;
   synced = false;
-  /** Updates found by the last load (before any trim). */
+  /** Updates the load found, before any merge. */
   loadedUpdates = 0;
   /** How long the doc must go without an update, once it has `trimSize` stored updates, before they are merged while it is open. */
   trimDelayMs = 1000;
@@ -74,7 +74,8 @@ export class KvPersistence {
     this.doc.off("destroy", this.docDestroyed);
     // An update that went pending while attached fired no update event.
     const { pendingStructs, pendingDs } = this.doc.store;
-    if (pendingStructs || pendingDs) this.write(Y.encodeStateAsUpdate(this.doc));
+    // Against its own state vector the update holds only what is pending, which stays small on a doc too big to write whole.
+    if (pendingStructs || pendingDs) this.write(Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.doc)));
     await this.flush();
   }
 
@@ -169,14 +170,10 @@ export class KvPersistence {
     const state = Y.encodeStateAsUpdate(this.doc);
     const key = this.nextKey();
     this.stored = Math.max(1, this.stored - count + 1);
-    // The batch lands whole or not at all, so a failed merge, such as a state
-    // over kv's limit of a value, loses no update and is no failure to repair.
-    await this.db
-      .batch((tx) => {
-        tx.deleteRange(prefixBound(this.prefix), { through });
-        tx.put(key, state);
-      })
-      .catch(() => {});
+    await this.db.batch((tx) => {
+      tx.deleteRange(prefixBound(this.prefix), { through });
+      tx.put(key, state);
+    });
   }
 
   private write(update: Uint8Array): void {

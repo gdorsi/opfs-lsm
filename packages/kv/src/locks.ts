@@ -41,8 +41,8 @@ export function holdingFiles<T>(name: string, fn: () => Promise<T>): Promise<T> 
 }
 
 /**
- * Run `fn` holding the reclaim lock exclusively, or skip it and return
- * false when a tab holds it. Never waits, so no tab can stall the host.
+ * Run `fn` holding the reclaim lock exclusively, or skip it and return false when a tab
+ * holds it. Never waits, so no tab can stall the host.
  */
 export async function unlessHeld(name: string, fn: () => Promise<void>): Promise<boolean> {
   const manager = webLocks();

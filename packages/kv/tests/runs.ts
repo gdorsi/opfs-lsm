@@ -18,7 +18,8 @@ export function bytesFile(buf: Uint8Array): RunFile {
 
 /** What a cache holds now: resident bytes, the Bloom filters among them, and the loads in flight. */
 export function cacheUsage(cache: PageCache) {
-  return { budget: cache.budget, resident: cache["resident"], metadata: cache["queueBytes"].meta, inFlight: cache["loading"].size };
+  const q = cache["queueBytes"];
+  return { budget: cache.budget, resident: q.probation + q.main + q.meta, metadata: q.meta, inFlight: cache["loading"].size };
 }
 
 /** The index of a manifest entry whose file no test reads: no blocks. */

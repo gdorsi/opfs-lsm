@@ -51,11 +51,17 @@ class BrowserReadFs implements ReadFs {
     return found;
   }
 
-  protected async fileHandle(path: string, create: boolean): Promise<FileSystemFileHandle> {
+  /** The directory of the file at `path`, and the file's name in it. */
+  protected async entry(path: string, create: boolean): Promise<[FileSystemDirectoryHandle, string]> {
     const parts = splitPath(path);
-    if (parts.length === 0) throw new Error("empty path");
-    const dir = await this.dir(parts.slice(0, -1), create);
-    return dir.getFileHandle(parts[parts.length - 1]!, { create });
+    const name = parts.pop();
+    if (name === undefined) throw new Error("empty path");
+    return [await this.dir(parts, create), name];
+  }
+
+  protected async fileHandle(path: string, create: boolean): Promise<FileSystemFileHandle> {
+    const [dir, name] = await this.entry(path, create);
+    return dir.getFileHandle(name, { create });
   }
 
   protected lockName(path: string): string {
@@ -183,13 +189,6 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
         return true;
       },
     );
-  }
-
-  /** The directory of the file at `path`, and the file's name in it. */
-  private async entry(path: string, create: boolean): Promise<[FileSystemDirectoryHandle, string]> {
-    const parts = splitPath(path);
-    const name = parts.pop()!;
-    return [await this.dir(parts, create), name];
   }
 
   async remove(path: string): Promise<void> {

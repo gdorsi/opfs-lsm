@@ -1,4 +1,4 @@
-import { checkKey } from "./check.js";
+import { assertBuffer, checkKey } from "./check.js";
 import { ClosedError, ConstraintError } from "./errors.js";
 import type { Range } from "./db.js";
 import type { MemRows } from "./store/memtable.js";
@@ -10,6 +10,7 @@ import {
   matchingStep,
   keysReader,
   withValues,
+  type Decode,
   type RunLevel,
   type ScanStep,
 } from "./store/read.js";
@@ -19,13 +20,6 @@ interface Joined<T> {
   /** Undefined when `keyOf` returned no key or the key has no value. */
   readonly joined: T | undefined;
 }
-
-/**
- * What a read makes of a value in place of a copy. It gets the bytes where
- * they are stored, so it must neither change them nor keep them past its
- * return.
- */
-export type Decode<T> = (value: Uint8Array) => T;
 
 export interface ViewSnapshot {
   /** The seq of the last record the snapshot includes, as write acks and `changes` count it. */
@@ -69,6 +63,8 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], at: Marks, r
   const bounds = boundsOf(range);
   const rows = mem.range(bounds);
   const patterns = range?.valueContains;
+  // Iterating a lone Uint8Array in place of the array yields numbers, which this refuses too.
+  if (patterns) for (const p of patterns) assertBuffer(p, "valueContains");
   const reverse = range?.reverse ?? false;
   const step =
     patterns && patterns.length > 0
@@ -223,7 +219,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     if (this.closed) throw new ClosedError("view snapshot is closed");
   }
 
-  /** Release after the view callback settles. */
+  /** Called once the view callback settles: later reads throw `ClosedError`. */
   close(): void {
     this.closed = true;
   }

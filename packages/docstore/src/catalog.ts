@@ -3,7 +3,8 @@
  * writer in every tab derives entries from it, not from its own code, so a
  * tab on an older app version maintains indexes it never declared.
  *
- * Everything here is pure. store.ts reads and writes the key; this module
+ * Everything here is pure except the random revision `encodeCatalog` draws.
+ * store.ts reads and writes the key; this module
  * decides what the bytes mean and what the next catalog is.
  */
 import { CorruptDatabaseError } from "@opfs-lsm/kv";
@@ -19,8 +20,6 @@ const MAX_INDEX_ID = 0xff;
 const MAX_FIELDS = 8;
 const MAX_INCLUDE = 16;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** The catalog keeps names as object keys, so a declared name `Object.prototype` holds, such as `toString`, is refused. A drop may still name one, which an older version could store. */
-const isName = (name: string) => NAME.test(name) && !(name in Object.prototype);
 /** Ends the first field of `by` when it holds an array. */
 const ARRAY_MARK = "[]";
 const OPTIONS = ["by", "unique", "text", "include"];
@@ -73,9 +72,15 @@ function badSchema(message: string): never {
   throw new DocStoreError("schema", message);
 }
 
+/** The deepest dot path the types of `by` accept. */
+const MAX_SEGMENTS = 4;
+
 function checkField(field: unknown, where: string): string {
-  if (typeof field !== "string" || field.split(".").includes("") || field.includes(ARRAY_MARK)) {
-    badSchema(`${where}: ${JSON.stringify(field)} is not a field such as "a.b", and only the first field of by can end in ${ARRAY_MARK}`);
+  const segments = typeof field === "string" ? field.split(".") : [];
+  if (typeof field !== "string" || segments.includes("") || segments.length > MAX_SEGMENTS || field.includes(ARRAY_MARK)) {
+    badSchema(
+      `${where}: ${JSON.stringify(field)} is not a field such as "a.b" of up to ${MAX_SEGMENTS} segments, and only the first field of by can end in ${ARRAY_MARK}`,
+    );
   }
   return field;
 }
@@ -94,8 +99,9 @@ function checkInclude(include: unknown, where: string): readonly string[] {
   return [...include];
 }
 
+/** The catalog keeps names as object keys, so a declared name `Object.prototype` holds, such as `toString`, is refused. A drop may still name one, which an older version could store. */
 function checkName(name: string, what: string): void {
-  if (!isName(name)) badSchema(`${what}: the name must match ${NAME} and not name an Object.prototype member`);
+  if (!NAME.test(name) || name in Object.prototype) badSchema(`${what}: the name must match ${NAME} and not name an Object.prototype member`);
 }
 
 export function normalizeSchema(decl: Schema): DeclaredSchema {
@@ -148,6 +154,14 @@ const sameList = (a: readonly string[] = [], b: readonly string[] = []) => a.len
 function sameSpec(a: IndexInfo, b: IndexInfo): boolean {
   return a.kind === b.kind && sameList(a.by, b.by) && a.unique === b.unique && a.text === b.text && sameList(a.include, b.include);
 }
+
+/**
+ * The stored bytes are a revision, then the JSON. Each encoding draws a new
+ * random revision, so two catalogs with the same revision are the same write,
+ * and a catalog written after `dangerousDestroy` never matches one a handle
+ * still holds.
+ */
+const REV_BYTES = 8;
 
 /** A catalog of another format is a "schema" error: this library cannot read it. A wrong shape is corruption. */
 export function parseCatalog(bytes: Uint8Array): StoredCatalog {
@@ -208,14 +222,6 @@ function isState(s: unknown): boolean {
     isStrings(s["ids"])
   );
 }
-
-/**
- * The stored bytes are a revision, then the JSON. Each encoding draws a new
- * random revision, so two catalogs with the same revision are the same write,
- * and a catalog written after `dangerousDestroy` never matches one a handle
- * still holds.
- */
-const REV_BYTES = 8;
 
 export function encodeCatalog(catalog: StoredCatalog): Uint8Array {
   const json = utf8.encode(JSON.stringify(catalog));

@@ -32,9 +32,9 @@
     "test:examples": "pnpm --filter './examples/*' run build",
     "test:kv": "pnpm --filter @opfs-lsm/kv run build && pnpm --filter @opfs-lsm/kv test:unit",
     "test:docstore": "pnpm --filter @opfs-lsm/docstore test && pnpm --filter @opfs-lsm/yjs test && pnpm --filter @opfs-lsm/automerge test",
-    "bench": "pnpm --filter './packages/*' build && node bench/cli.ts run",
-    "bench:smoke": "pnpm --filter './packages/*' build && node bench/cli.ts smoke",
-    "bench:size": "pnpm --filter './packages/*' build && node bench/cli.ts size"
+    "bench": "node bench/cli.ts run",
+    "bench:smoke": "node bench/cli.ts smoke",
+    "bench:size": "node bench/cli.ts size"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

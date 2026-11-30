@@ -2,7 +2,7 @@ import { compareBytes } from "../bytes.js";
 import { CorruptDatabaseError } from "../errors.js";
 import { asSeq } from "../seq.js";
 import { bloomHash, bloomMightContain, type BloomFilter } from "./bloom.js";
-import { Miss, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
+import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
 import type { LargeOf } from "./memtable.js";
 import { metaKey, pageKey, type Admit, type PageCache, type Sized } from "./page-cache.js";
@@ -75,11 +75,11 @@ export class SstReader {
    * The record for `key`, where it is in its block, as `findInBlock` gives
    * it. Misses once on a cold run, on that block. The Bloom filter is asked
    * only when it is resident, and a Miss says when it was not. `hash` is
-   * `bloomHash(key)`, which a read of several runs computes once.
+   * `bloomHash(key)`, which a read of several runs computes once. `key` is
+   * inside the run's range: a level asks only the run whose range holds it.
    */
   get(key: Uint8Array, hash = bloomHash(key)): Maybe<RecordWalker | undefined> {
-    const { range, index } = this;
-    if (!range || compareBytes(key, range.largest) > 0) return undefined;
+    const { index } = this;
     const bloom = this.bloom();
     if (bloom && !bloomMightContain(bloom, hash)) return undefined;
     const b = findBlock(index, key);
@@ -139,7 +139,7 @@ export class SstReader {
     open: (block: BlockBytes, seek: Uint8Array | undefined, stop: Uint8Array | undefined) => () => BlockEntry | undefined,
   ): LayerCursor {
     const { range, index } = this;
-    if (!range) return { peek: () => undefined, next() {} };
+    if (!range) return NO_ENTRIES;
     const blockCount = index.sepEnd.length;
     const start = bounds?.start;
     const end = bounds?.endExclusive;

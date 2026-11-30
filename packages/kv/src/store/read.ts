@@ -4,7 +4,9 @@ import {
   allMissed,
   compareEntries,
   filterCursor,
+  lowerBoundKeys,
   Miss,
+  NO_ENTRIES,
   untilHit,
   type LayerCursor,
   type LayerEntry,
@@ -53,10 +55,17 @@ function isLiveEntry(e: LayerEntry, inside: Marks): boolean {
 }
 
 /**
+ * What a read makes of a value in place of a copy. It gets the bytes where
+ * they are stored, so it must neither change them nor keep them past its
+ * return.
+ */
+export type Decode<T> = (value: Uint8Array) => T;
+
+/**
  * A found put's value: a copy `copyOut` made, or what `decode` makes of the
  * bytes where they are stored. A Miss while a large value loads.
  */
-function valueOfPut<T>(put: MemRow | RecordWalker, decode: ((value: Uint8Array) => T) | undefined): Maybe<T> {
+function valueOfPut<T>(put: MemRow | RecordWalker, decode: Decode<T> | undefined): Maybe<T> {
   const load = put.large;
   const bytes = load ? load() : put instanceof RecordWalker ? put.valueInPlace() : put.value!;
   return bytes instanceof Miss ? bytes : decode ? decode(bytes) : (copyOut(bytes) as T);
@@ -86,7 +95,7 @@ export function keysReader<T = Uint8Array>(
   mems: readonly (MemRow | undefined)[],
   keys: readonly Uint8Array[],
   at: Marks,
-  decode?: (value: Uint8Array) => T,
+  decode?: Decode<T>,
 ): (levels: readonly RunLevel[]) => Maybe<(T | undefined)[]> {
   const found = new Array<MemRow | RecordWalker | undefined>(keys.length);
   let missed: number[] | undefined;
@@ -145,9 +154,6 @@ export function latestSstEntry(
 
 type Ranged = SstReader & { readonly range: NonNullable<SstReader["range"]> };
 
-/** The cursor of a run a scan passes over. */
-const NOTHING: LayerCursor = { peek: () => undefined, next() {} };
-
 /**
  * Runs whose key ranges never overlap, in key order: one level from L1
  * down, or a single L0 run. Routes by the key range each run's manifest
@@ -157,27 +163,17 @@ const NOTHING: LayerCursor = { peek: () => undefined, next() {} };
 export class RunLevel {
   /** Runs with no keys have no range to route by, so they are dropped. */
   private readonly runs: Ranged[];
+  /** Each run's largest key, as `lowerBoundKeys` searches them. */
+  private readonly largest: { readonly key: Uint8Array }[];
 
   constructor(readers: readonly SstReader[]) {
     this.runs = readers.filter((reader): reader is Ranged => reader.range !== undefined);
-  }
-
-  /** The first run whose `side` key is at or after `key`. */
-  private seek(side: "smallest" | "largest", key: Uint8Array): number {
-    const { runs } = this;
-    let lo = 0;
-    let hi = runs.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (compareBytes(runs[mid]!.range[side], key) < 0) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
+    this.largest = this.runs.map((run) => ({ key: run.range.largest }));
   }
 
   /** `hash` is `bloomHash(key)`. */
   get(key: Uint8Array, hash?: number): Maybe<RecordWalker | undefined> {
-    const r = this.seek("largest", key);
+    const r = lowerBoundKeys(this.largest, key);
     if (r >= this.runs.length || compareBytes(this.runs[r]!.range.smallest, key) > 0) return undefined;
     return this.runs[r]!.get(key, hash);
   }
@@ -208,8 +204,10 @@ export class RunLevel {
     const start = bounds?.start;
     const end = bounds?.endExclusive;
     const step = reverse ? -1 : 1;
-    let r = reverse ? (end ? this.seek("smallest", end) : runs.length) - 1 : start ? this.seek("largest", start) : 0;
-    const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NOTHING : cursorOf(run));
+    let r = reverse ? Math.min(end ? lowerBoundKeys(this.largest, end) : runs.length, runs.length - 1) : start ? lowerBoundKeys(this.largest, start) : 0;
+    // Backward, the first run that reaches `end` may start at or past it: it is not opened, so a cold scan reads none of its blocks.
+    if (reverse && end && r >= 0 && compareBytes(runs[r]!.range.smallest, end) >= 0) r--;
+    const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NO_ENTRIES : cursorOf(run));
     const open = reverse
       ? () => (r >= 0 && !(start && compareBytes(runs[r]!.range.largest, start) < 0) ? cursorAt(runs[r]!) : undefined)
       : () => (r < runs.length && !(end && compareBytes(runs[r]!.range.smallest, end) >= 0) ? cursorAt(runs[r]!) : undefined);
