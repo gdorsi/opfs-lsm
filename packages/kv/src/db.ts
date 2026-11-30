@@ -593,6 +593,8 @@ const GENERATION_GONE =
  * installed generation never holds seqs past it, so every read sees the
  * state after one WAL prefix. Other tabs' writes arrive over BroadcastChannel.
  */
+let handles = 0;
+
 class DbImpl implements Db {
   private closed = false;
   /**
@@ -600,10 +602,12 @@ class DbImpl implements Db {
    * every run. It goes through the page cache, which shares one load between
    * the reads that ask for it together and hands it to their `ReadSet`s, but
    * keeps no large value: each operation reads it from IndexedDB once. Its
-   * cache key is below zero, which no page's key is, and `at` is under 64:
-   * fewer large values fit one batch.
+   * cache key is a string, which no page's key is, and names this handle:
+   * a read of another database started inside this one's attempt shares
+   * its `ReadSet`, and seqs repeat across databases.
    */
-  private readonly largeOf: LargeOf = (seq, at) => () => this.cache.lookup(-(seq * 64 + at) - 1, "probation", () => this.wal.large(seq, at));
+  private readonly largeOf: LargeOf = (seq, at) => () => this.cache.lookup(`${this.handle}.${seq}.${at}`, "probation", () => this.wal.large(seq, at));
+  private readonly handle = handles++;
   private readonly mem = new Memtable(this.largeOf);
   private installed: Layers = {
     generation: GENERATION_NONE,

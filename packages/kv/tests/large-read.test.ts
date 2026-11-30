@@ -123,6 +123,18 @@ describe("getMany with large values", () => {
     expect(seen).toEqual([7, LARGE, LARGE + 7]);
   });
 
+  it("lets decode read another database whose large value sits at the same seq, and get that database's bytes", async () => {
+    const a = await open();
+    const b = await open();
+    expect(await a.put(utf("k"), bytesOf(LARGE, 1))).toBe(await b.put(utf("k"), bytesOf(LARGE, 2)));
+    let fromB: Promise<Uint8Array | undefined> | undefined;
+    await a.getMany([utf("k")], (value) => {
+      fromB ??= b.get(utf("k"));
+      return value.byteLength;
+    });
+    expect(same(await fromB, bytesOf(LARGE, 2))).toBe(true);
+  });
+
   it("reads each large value from IndexedDB once per call", async () => {
     const db = await open();
     await mixed(db);

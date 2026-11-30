@@ -5,7 +5,7 @@ import { heldReads, Miss, type Fill } from "./cursor.js";
  * slots from 0, and its Bloom filter is `META_SLOT`. Two blocks in a row
  * hold more than 32 KiB, so 2^24 slots cover any u32-addressed run file.
  */
-type CacheKey = number;
+type CacheKey = number | string;
 const SLOTS = 0x1000000;
 const META_SLOT = SLOTS - 1;
 
@@ -109,7 +109,7 @@ export class PageCache {
   /** Drops a run's entries. Its loads still in flight land and are discarded. */
   dropRun(runId: number): void {
     const from = runId * SLOTS;
-    const inRun = (key: CacheKey) => key >= from && key < from + SLOTS;
+    const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + SLOTS;
     for (const key of this.loading.keys()) if (inRun(key)) this.loading.delete(key);
     for (const [key, e] of this.entries) if (inRun(key)) this.remove(key, e);
   }
