@@ -396,6 +396,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         watch.pendingBytes = Math.max(watch.pendingBytes, waiting);
         maybeIngest(watch);
         quiet(watch);
+        // A tab that only reads starts no flush: the values an earlier host left unreferenced start their wait here.
+        freeAfter(options.valueGraceMs ?? VALUE_GRACE_MS);
       },
       (err: unknown) => {
         // The WAL database closed under the read.
@@ -760,16 +762,34 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /**
    * Free the large values no state refers to any more (`collectValues`),
    * after a sweep, which leaves the recorded manifest alone in `m/`. When
-   * some still wait, a compaction pass is asked for once the first has
-   * waited long enough: a pass that installs nothing ends in `sweepIdle`. A
-   * host that writes no run file frees none, as it truncates no WAL either.
+   * some still wait, `freeIdle` runs once the first has waited long enough.
+   * A host that writes no run file frees none, as it truncates no WAL either.
    */
   async function freeValues(fs: AsyncFs, wal: IdBWal): Promise<void> {
     if (!writes) return;
-    clearTimeout(valuesDue);
     const wait = await collectValues(wal, fs, doomed, (options.now ?? (() => performance.now()))(), options.valueGraceMs ?? VALUE_GRACE_MS);
-    // With no tab left there is no reader to wait for, and the next tab's first flush looks again.
-    if (wait !== undefined && watching) valuesDue = setTimeout(() => void compact().catch(() => undefined), wait);
+    if (wait !== undefined) freeAfter(wait);
+  }
+
+  /** With no tab left there is no reader to wait for, and the next tab to open looks again. */
+  function freeAfter(wait: number): void {
+    clearTimeout(valuesDue);
+    if (watching) valuesDue = setTimeout(freeIdle, wait);
+  }
+
+  /**
+   * `freeValues` with no flush or sweep before it. It needs no reconcile:
+   * `collectValues` frees nothing unless `m/` holds the recorded manifest
+   * alone. A tab that holds the reclaim lock to load a generation skips it,
+   * and it looks again after another grace.
+   */
+  function freeIdle(): void {
+    void (async () => {
+      const fs = await folder();
+      if (!fs) return;
+      const ran = await exclusive(() => withWal((wal) => unlessHeld(name, () => freeValues(fs, wal)), () => true));
+      if (!ran) freeAfter(options.valueGraceMs ?? VALUE_GRACE_MS);
+    })().catch(() => undefined);
   }
 
   /**

@@ -113,6 +113,32 @@ describe("freeing a large value nothing refers to", () => {
     await vi.waitFor(async () => expect(await valueKeys(name)).toEqual([[live, 0]]), WAIT);
   });
 
+  it("frees it once a tab that held the reclaim lock across the due time lets go, with no write to start a pass", async () => {
+    const name = freshName("large-gc");
+    const fs = new MemoryFs();
+    const db = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { valueGraceMs: 30 })) });
+    opened.push(db);
+    const loading = await holdShared(`opfs-lsm-reclaim/${name}`);
+    const { live } = await overwritten(db);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(await valueKeys(name)).toHaveLength(2);
+    loading();
+    await vi.waitFor(async () => expect(await valueKeys(name)).toEqual([[live, 0]]), WAIT);
+  });
+
+  it("frees what an earlier host left unreferenced, in a later session that only reads", async () => {
+    const name = freshName("large-gc");
+    const fs = new MemoryFs();
+    const first = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { valueGraceMs: GRACE })) });
+    const { live } = await overwritten(first);
+    await first.close();
+    expect(await valueKeys(name)).toHaveLength(2);
+    const reader = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { valueGraceMs: 30 })) });
+    opened.push(reader);
+    await vi.waitFor(async () => expect(await valueKeys(name)).toEqual([[live, 0]]), WAIT);
+    expect(await reader.get(utf("k"))).toBeDefined();
+  });
+
   it("frees the values of a database emptied by dangerousDestroy, once its handles read the empty state", async () => {
     const { name, clock, open } = setup();
     const db = await open();
