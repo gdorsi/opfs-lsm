@@ -10,19 +10,26 @@ import { decodeKey, encodeKey } from "./key.js";
  * and then its incrementals. A tab that compacts the document between two
  * reads removes the incrementals the first read's snapshots lack, so the
  * snapshot read also reads the incrementals, in the same view, and hands them
- * to the incremental read that follows it.
+ * to the incremental read that follows it. A write to the document drops the
+ * handoff, so a read after the write sees it.
  */
 export function kvStorage(db: Db): StorageAdapterInterface {
   const handoffs = new Map<string, Chunk[]>();
+  const wrote = (key: StorageKey) => {
+    if (key.length === 0) handoffs.clear();
+    else handoffs.delete(key[0]!);
+  };
   return {
     async load(key) {
       return db.get(encodeKey(key));
     },
     async save(key, data) {
       await db.put(encodeKey(key), data);
+      wrote(key);
     },
     async remove(key) {
       await db.delete(encodeKey(key));
+      wrote(key);
     },
     async loadRange(prefix) {
       const [documentId, type] = prefix;
@@ -45,6 +52,7 @@ export function kvStorage(db: Db): StorageAdapterInterface {
     },
     async removeRange(prefix) {
       await db.batch((tx) => tx.deleteRange(rangeOf(prefix)));
+      wrote(prefix);
     },
     close() {
       return db.close();
