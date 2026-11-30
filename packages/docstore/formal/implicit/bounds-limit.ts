@@ -1,23 +1,25 @@
 /**
  * IMP-BOUNDS: query bounds at kv's 8 KiB key limit (src/keys.ts, `rowBounds`
- * and `indexBounds`). A bound is a key, and kv refuses one past 8,192 bytes.
- * A unique entry, or the `eq` head of a sorted one, can be exactly 8,192
- * bytes, and no stored key continues it, so its end bound is the next key
- * that can exist (kv's `tupleBounds` successor for an index, `rowEnd` for the
- * rows) instead of the key with one more byte. What that must give:
+ * and `indexBounds`). kv stores keys of at most 8,192 bytes and takes range
+ * bounds of at most 8,193, so `key ++ FF` bounds every key that continues the
+ * longest key. A row key of exactly 8,192 bytes has no stored continuation,
+ * so its end bound is the next key that can exist (`rowEnd`). What that must
+ * give:
  *
  * - every query returns the documented filter and order (values by UTF-8
  *   bytes, then the id; descending with `reverse`) of the stored documents,
  *   where the sorted index reads a missing field as null, below every string;
- * - it throws kv's ConstraintError iff the key of the query value passes the
- *   limit ("a query value makes a key over kv's 8 KiB limit", README,
- *   Errors): for a `startsWith` that key has no terminator, so one byte less.
+ * - it throws kv's ConstraintError iff a bound it sends kv passes 8,193 bytes
+ *   ("a query value makes a range bound over kv's limit", README, Errors).
+ *   The bound is the key of the query value, one byte longer for eq, gt, lte
+ *   and startsWith, which end past every key that continues it. For an index
+ *   `startsWith` that key has no terminator, so one byte less.
  *
  * Exhaustive over a unique and a sorted index and the rows, every op of eq,
  * gt, gte, lt, lte and startsWith, forward and back. Index values: 15 whose
  * keys are 8,190 to 8,194 bytes (last characters of 1 to 3 bytes, and U+0000,
  * which encodes as 00 FF) and 4 short ones. Row ids: row keys of 8,190 to
- * 8,193 bytes, the longest stored id, and short ones. The documents are every
+ * 8,194 bytes, the longest stored id, and short ones. The documents are every
  * one of those values a put stores (keys at and below the limit), and three
  * long ids. Once from the memtable, once from a run file after an ingest.
  *
@@ -30,6 +32,9 @@ import { collection, defineSchema, openDocStore } from "../../src/index.js";
 import { compareBytes } from "../../src/keys.js";
 
 const MAX = 8 * 1024;
+const MAX_BOUND = MAX + 1;
+/** The ops whose bound is the key of the query value plus one byte. */
+const PAST = new Set(["eq", "gt", "lte", "startsWith"]);
 const utf8 = new TextEncoder();
 const bytes = (s: string) => utf8.encode(s);
 /** The tuple escape of a string: each 00 becomes 00 FF. */
@@ -49,7 +54,7 @@ const NEAR = [
 ];
 const SHORT = ["a", "m", "mm", "z"];
 const QUERY_VALUES = [...NEAR, ...SHORT];
-const ROW_QUERY = [m(MAX - 6), m(MAX - 5), m(MAX - 4), m(MAX - 3), m(MAX - 5) + "n", m(MAX - 6) + "é", m(1024), m(1023) + "n", ...SHORT];
+const ROW_QUERY = [m(MAX - 6), m(MAX - 5), m(MAX - 4), m(MAX - 3), m(MAX - 2), m(MAX - 5) + "n", m(MAX - 6) + "é", m(1024), m(1023) + "n", ...SHORT];
 const ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 type Doc = { id: string; u?: string; s?: string };
@@ -101,15 +106,16 @@ async function check(phase: string): Promise<void> {
       for (const op of ops) {
         for (const reverse of [false, true]) {
           const keyLen = target ? valueKey(qv) - (op === "startsWith" ? 1 : 0) : rowKeyLen(qv);
+          const boundLen = keyLen + (PAST.has(op) ? 1 : 0);
           const q = { ...(target ? { index: target } : {}), ...(op === "eq" ? { eq: [qv] } : { [op]: qv }), ...(reverse ? { reverse } : {}) };
           const got = await c.queryIds(q as never).then(
             (p) => p.ids,
             (e: unknown) => (e instanceof ConstraintError ? "ConstraintError" : String(e)),
           );
           queries++;
-          if (keyLen > MAX) {
+          if (boundLen > MAX_BOUND) {
             refused++;
-            if (got !== "ConstraintError") fail(`${phase}: a ${keyLen}-byte query key throws ConstraintError`, { q, got });
+            if (got !== "ConstraintError") fail(`${phase}: a ${boundLen}-byte bound throws ConstraintError`, { q, got });
             continue;
           }
           // The sorted index reads a missing field as null, which sorts before every string.
@@ -133,4 +139,4 @@ await check("memtable");
 await ingest(kv);
 await check("run file");
 await kv.close();
-console.log(`IMP-BOUNDS VERIFIED: ${queries} queries (${refused} refused with ConstraintError) over ${docs.length} documents with keys up to ${MAX} bytes, memtable and run file`);
+console.log(`IMP-BOUNDS VERIFIED: ${queries} queries (${refused} refused with ConstraintError, iff a bound passes ${MAX_BOUND} bytes) over ${docs.length} documents with keys up to ${MAX} bytes, memtable and run file`);

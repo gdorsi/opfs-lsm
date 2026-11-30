@@ -1094,7 +1094,7 @@ try {
 | `"cursor"` | `after` is not a cursor, belongs to another range, or predates a redefinition of its index. | Query again without `after`. |
 | `"document"` | A value that is not a JSON object, a bad or repeated id, a changed id, a `modifyMany` result of the wrong length, or a value an index cannot hold. | Fix the document. Nothing was stored. |
 | `"invalid"` | A validator rejected a document: `issues` lists why, and `ids` names it if it has a string id. Or a validator returned a Promise. | Fix the document, or use a synchronous validator. Nothing was stored. |
-| `ConstraintError` | A write passes kv's batch limit, or a query value makes a key over kv's 8 KiB limit. | Split the write, or shorten the query value. |
+| `ConstraintError` | A write passes kv's batch limit, or a query value makes a range bound over kv's 8 KiB + 1 limit. | Split the write, or shorten the query value. |
 | `ClosedError` | The kv handle closed. A `watch` gets it in `error`, and `changes` as its last event. | Open the store again. |
 
 ## Limits
