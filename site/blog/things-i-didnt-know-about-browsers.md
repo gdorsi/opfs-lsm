@@ -38,17 +38,17 @@ Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 1
 
 A sync access handle is a blocking `read` call inside the worker, and it comes back in 5 µs.
 
-A whole read through `postMessage` takes 15 to 20 µs ([research note](../../docs/research/worker-read-only-handles.md)), still 8 times faster than the async call.
+A whole read through `postMessage` takes [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call.
 
 Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
 
-The spec doesn't explain it either. All it asks from [`arrayBuffer()`](https://w3c.github.io/FileAPI/#blob-get-stream) is to read the bytes on another thread and to check that the file didn't change in the meantime, which is more or less what my read through `postMessage` does in 15 to 20 µs.
+The spec doesn't explain it either. All it asks from `arrayBuffer()` is to read the bytes on another thread and to check that the file didn't change in the meantime, which is more or less what my read through `postMessage` does in 15 to 20 µs.
 
 `file.slice().arrayBuffer()` reads through a `Blob`, and every read is a round trip to the browser process.
 
-I went through the Chromium source to see why. Every [`slice()`](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/third_party/blink/renderer/core/fileapi/blob.cc#234) registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser [looks the file up, stats it twice, opens it, seeks, reads the bytes](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/storage/browser/file_system/local_file_stream_reader.cc#116) and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
+I [went through the Chromium source](../../docs/research/async-read-overhead.md) to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
 
-We could optimize the sync handle even further using a SharedArrayBuffer to pass messages (cost goes down to 7 µs, see the [SharedArrayBuffer research note](../../docs/research/sab-sync-read.md)) but browser vendors have made SharedArrayBuffer quite hard to adopt for libraries (the page must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated), which takes both the COOP and the COEP headers).
+We could optimize the sync handle even further using a SharedArrayBuffer to pass messages (cost [goes down to 7 µs](../../docs/research/sab-sync-read.md)) but browser vendors have made SharedArrayBuffer quite hard to adopt for libraries (the page must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated), which takes both the COOP and the COEP headers).
 
 I'm still on async API, because the switch isn't quite simple.
 
@@ -64,7 +64,7 @@ It can't work. In Chrome the `quota` it returns is just the current `usage` plus
 
 Safari isn't much better. On Safari 26 `usage` hadn't dropped two seconds after I deleted a 64 MiB file.
 
-So I've switched to use a reserve file, that keeps a slot of 24 MiB booked so when QuotaExceeded comes I know I have at least 24 MiB more to use before actually exhausting the space. This is [the PR that moved away from the estimate](https://github.com/gdorsi/opfs-lsm/pull/347), and this is [how the reserve works](../../docs/reserve.md).
+So I've switched to use a [reserve file](../../docs/research/storage-estimate.md), that keeps a slot of 24 MiB booked so when QuotaExceeded comes I know I have at least 24 MiB more to use before actually exhausting the space.
 
 I don't know why the API is still there, they should just mark it deprecated.
 
@@ -98,7 +98,7 @@ The size was still too big for the amount of stuff I was doing with Rust, so I t
 
 The sizes, gzipped. Rust, 13.3 kB (`opt-level = "z"`, fat LTO, `panic = "abort"` and `wasm-opt -Oz`, with the hot crate at `opt-level = 3`). Zig 0.17 in `ReleaseFast`, 12.8 kB. AssemblyScript 0.28 only 6.5 kB (less than the half of Rust!!!).
 
-Both Zig and AssemblyScript did use less memory compared to Rust and were a little faster at encoding files, while scans and merges stayed about the same. Part of it is probably the smaller abstraction on the memory allocation and so the fewer controls around it (like bounds checks), and part is that I made better implementation choices in the ports. The numbers are in the [AssemblyScript PR](https://github.com/gdorsi/opfs-lsm/pull/400) and in the [Zig PR](https://github.com/gdorsi/opfs-lsm/pull/397).
+Both Zig and AssemblyScript did [use less memory compared to Rust](../../docs/research/wasm-engine-language.md) and were a little faster at encoding files, while scans and merges stayed about the same. Part of it is probably the smaller abstraction on the memory allocation and so the fewer controls around it (like bounds checks), and part is that I made better implementation choices in the ports.
 
 The logic is so simple and bounded that I can take the complexity hit, and pay it with a bigger amount of tests around the WASM modules.
 
@@ -124,13 +124,11 @@ Keys and values don't get copied around. They stay in the bytes of their block u
 
 ### Where JavaScript is slow
 
-Allocation is the big one. The garbage collector was in the top three of every write profile, 57 ms out of 259 ms in one of them. Chrome gives every typed array over 64 bytes its own buffer, so copying a 70 to 200 byte key that way costs about 270 ns. Copying it into a shared pool costs about 75 ns.
+Allocation is the big one. The garbage collector was in the top three of [every write profile](../../docs/research/hot-path-profile-pass.md), 57 ms out of 259 ms in one of them. Chrome gives every typed array over 64 bytes its own buffer, so copying a 70 to 200 byte key that way costs about 270 ns. Copying it into a shared pool costs about 75 ns.
 
 Then there are objects that sit apart in memory. A probe of the binary search reads a row object and then its key, and those two reads cost more than the compare itself.
 
-Then cold code. One query took 3.8 ms on its first call, then 930 µs, 570 µs and 420 µs, and about 240 µs by the 30th. My benchmarks take calls 2 to 4 as the warm number, so a gain in fully optimized code doesn't even show up there.
-
-The profiles are in [A profile pass over the kv and docstore hot paths](../../docs/research/hot-path-profile-pass.md) and [A third profile pass](../../docs/research/third-profile-pass.md).
+Then cold code. One query took [3.8 ms on its first call](../../docs/research/third-profile-pass.md), then 930 µs, 570 µs and 420 µs, and about 240 µs by the 30th. My benchmarks take calls 2 to 4 as the warm number, so a gain in fully optimized code doesn't even show up there.
 
 ## The semi-final design
 
