@@ -141,13 +141,15 @@ const YIELD_BYTES = 1 * MiB;
  *   8 MiB at the default) and below what they need together (16.3 MiB). It
  *   fires after an overlap, not after every flush.
  *
+ * B is first rounded down to a multiple of 128 bytes, so F is a whole number
+ * of bytes and the merge share grows with B: no figure falls as B grows.
  * A figure below the minimum counts as the minimum.
  * Past 64 MiB only the recycle threshold grows: the sweep that chose the
  * cap on S measured no higher.
  */
 export function hostBudget(compactionMemoryBytes: number): HostBudget {
-  const b = Math.max(MIN_COMPACTION_MEMORY_BYTES, compactionMemoryBytes);
-  const flushRunBytes = Math.floor((Math.min(TARGET_RUN_BYTES, b / 16) * 7) / 8);
+  const b = Math.max(MIN_COMPACTION_MEMORY_BYTES, Math.floor(compactionMemoryBytes / 128) * 128);
+  const flushRunBytes = (Math.min(TARGET_RUN_BYTES, b / 16) * 7) / 8;
   const merge = b - MODULE_BYTES - FLUSH_COST * flushRunBytes;
   const maxSources = Math.min(MAX_SOURCES, Math.floor(merge / (2 * MIN_CHUNK_BYTES + SOURCE_BYTES)));
   const window = (merge / maxSources - SOURCE_BYTES) / 2;

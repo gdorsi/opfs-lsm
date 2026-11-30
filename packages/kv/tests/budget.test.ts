@@ -116,5 +116,7 @@ describe("hostBudget", () => {
       }
       last = budget;
     }
+    // Where an unrounded budget lost a merge source to one more byte.
+    expect(hostBudget(8497061)).toEqual(hostBudget(8497060));
   });
 });

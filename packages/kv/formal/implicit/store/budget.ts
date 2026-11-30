@@ -20,9 +20,10 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-/** budget.z3.py's formula for a whole-byte budget b >= 8 MiB, in integers. */
-function model(b: number) {
-  const F = Math.floor((7 * Math.min(b, 64 * MiB)) / 128);
+/** budget.z3.py's formula for a whole-byte budget >= 8 MiB, in integers. */
+function model(budget: number) {
+  const b = budget - (budget % 128);
+  const F = (7 * Math.min(b, 64 * MiB)) / 128;
   const merge = b - MiB - 10 * F;
   const S = Math.min(49, Math.floor(merge / (2 * 64 * KiB + 16 * KiB)));
   const q = Math.floor((merge - 16 * KiB * S) / (2 * S * 32 * KiB));

@@ -443,9 +443,9 @@ and reads its last source, the output level, a window ahead. A corrupt input or 
 ### Memory budget
 
 `openDb({ compactionMemoryBytes })`, 32 MiB by default and at least 8 MiB, is the memory the
-host may spend on flushing and compacting one database. It covers the wasm heap and the run
-data in flight. The host uses the smallest value any of its tabs passed, until its last tab closes
-the database. The other figures follow from it:
+host may spend on flushing and compacting one database, its wasm heap and run data in flight.
+The host uses the smallest value any of its tabs passed, until its last tab closes the database.
+The other figures follow from it, rounded down to a multiple of 128 bytes, so more never lowers one:
 
 | Budget | `flushRunBytes` | `maxSources` | `l0StopRuns` | Read window | Recycle at |
 |---|---:|---:|---:|---:|---:|

@@ -5,7 +5,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/../../.." || exit 1
 status=0
-for f in levels-plan memtable-chunks scan-merge scan-judge view-scan seq-codec budget page-key page-cache pump-read backpressure level-routing; do
+for f in levels-plan memtable-chunks scan-merge scan-judge view-scan seq-codec budget budget-monotone page-key page-cache pump-read backpressure level-routing; do
   echo "== $f.ts"
   npx tsx "formal/implicit/store/$f.ts" || { echo "FAILED $f.ts"; status=1; }
 done
