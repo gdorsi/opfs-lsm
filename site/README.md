@@ -16,6 +16,11 @@ The posts are Markdown files in [`blog/`](blog), served under `/blog/`. To add o
 
 A post links to a file of the repository by its relative path, as every page does. The build turns the link into the site's page, or into the file on GitHub.
 
+A post links only where going deeper helps the reader:
+
+- Put the link on the words of the sentence, such as the number or the claim. Never announce it, as in "this PR" or "see this research note".
+- For evidence, link a [research note](../docs/research/README.md), never a pull request. When only a pull request holds a learning, write the research note first.
+
 ## Telemetry
 
 The site and the demo send OpenTelemetry from the visitor's browser to [Everr](https://app.everr.dev). Each runs its own `WebSDK` from `@everr/otel-web`, under its own service name.

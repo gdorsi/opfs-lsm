@@ -31,6 +31,7 @@ A note's `Status:` line starts with one of four words:
 | [block-scan-bounds.md](block-scan-bounds.md) | shipped, 2026-11-27 | A reverse scan walked a whole block forward before its first row, and a scan compared every entry of its last block with its end. Reading a block back four records at a time and one search for the end took warm card lists 15% down in a Node loop, and in Chrome the deep window 1.12× and the recent issues 1.15× faster. Cold reads and writes did not move. |
 | [cold-get-filter-budget.md](cold-get-filter-budget.md) | rejected, 2026-11-28 | A cold get that waits for the Bloom filter once guessed blocks pass the filter's bytes read 9 to 19% fewer bytes on the doc-heavy goals, and was slower in Chrome: `deepWindow` cold 11.3 to 12.7 ms, and three cold goals' phases 1.05 to 1.09×. The extra round cost more than the bytes. |
 | [page-cache-size.md](page-cache-size.md) | rejected, 2026-11-23 | A 64 MiB cache made random reads at size `large` 2 to 83 times slower, for 15 to 26% less memory at peak. `cacheBytes` stays 256 MiB. |
+| [async-read-overhead.md](async-read-overhead.md) | reference, 2026-11-30 | A `file.slice().arrayBuffer()` on an OPFS file took 194 to 198 µs in Chrome, against 1.5 to 2 µs for a sync handle's `read()`. The specs ask for a thread hop and a change check, about 20 µs. Half of the rest is a `Blob` that lives in the browser process, and half is a file that Chromium opens again for every read. |
 | [worker-read-only-handles.md](worker-read-only-handles.md) | rejected, 2026-11-15 | A dedicated WebWorker with read-only sync access handles, asked by `postMessage`, cut a page read from 160 µs to 20 µs. Only Chromium has those handles, and an open of a database with data got 2.4 to 4.8 ms slower. |
 | [sab-sync-read.md](sab-sync-read.md) | open, 2026-11-25 | The same handles read through a SharedArrayBuffer took a page read from 195 µs to 6.5 µs, with no wait. Cold tracker goals got up to 2× faster and warm reads did not move. Chromium only, on a cross-origin isolated page. An opt-in implementation is in PR 454, not merged. |
 
@@ -40,6 +41,12 @@ A note's `Status:` line starts with one of four words:
 |---|---|---|
 | [bounded-compaction-memory.md](bounded-compaction-memory.md) | shipped, 2026-11-20 | A streaming merge under one budget, `compactionMemoryBytes`. At 32 MiB the SharedWorker's live set held at 0.81 times the budget and writes stayed as fast. Holds the prior art from other LSM engines (R1 to R10) and what is not built. Its wasm figures predate the AssemblyScript engine. |
 | [compaction-file-waits.md](compaction-file-waits.md) | shipped, 2026-11-25 | A compaction step waited on its files for 41 s of 60 s, one call at a time. One write in flight and one window read ahead took the replay at 200,000 issues from 15.1k to 18.3k ops/s. Always on, it slowed writes at 20,000 issues, so only a step a flush waits for overlaps. |
+
+## kv wasm engine
+
+| Note | Status | Learning |
+|---|---|---|
+| [wasm-engine-language.md](wasm-engine-language.md) | shipped, 2026-11-23 | The engine was ported from Rust to Zig and to AssemblyScript with the same bytes out. AssemblyScript was 6.5 kB gzipped against 13.3 kB for Rust and 12.8 kB for Zig, used less memory, and ran as fast within the noise. The speed gains came from implementation choices, not from the language. |
 
 ## kv correctness
 
@@ -53,6 +60,7 @@ A note's `Status:` line starts with one of four words:
 | Note | Status | Learning |
 |---|---|---|
 | [opfs-worker-probes.md](opfs-worker-probes.md) | reference, 2026-11-09 | In Chrome, a busy worker's Web Lock was freed 2 to 2.7 s after `terminate()`, and a SharedWorker's read of a file being written failed. Safari kept a page in bfcache while it held a lock and a handle. |
+| [storage-estimate.md](storage-estimate.md) | shipped, 2026-11-19 | `navigator.storage.estimate()` cannot say when storage runs out. Chrome reports a quota of the usage plus 10 GiB, and Safari's usage lagged a delete by more than 2 s. kv keeps a reserve file and treats the refused write as the signal. |
 | [android-device-run.md](android-device-run.md) | reference, 2026-11-13 | In Chromium 160 on a Pixel 4a, kv passed every proof and lost no acked write. WebView 154 has no SharedWorker. A background tab or a locked phone runs on two small cores. |
 
 ## docstore

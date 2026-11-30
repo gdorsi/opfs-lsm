@@ -1,11 +1,11 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vitepress";
 import { checkSite, githubSlug, headingsOf, linkRule, outlineOf, unregistered } from "./links.ts";
 import { docRules } from "./markdown.ts";
-import { base, github, ignoredByWatcher, isBlog, nav, pageOf, rewrites, sidebar, srcExclude } from "./pages.ts";
+import { base, github, ignoredByWatcher, isBlog, moved, nav, pageOf, rewrites, sidebar, srcExclude } from "./pages.ts";
 
 const vitepressRequire = createRequire(import.meta.resolve("vitepress"));
 
@@ -33,6 +33,12 @@ const serveDemo: Plugin = {
     });
   },
 };
+
+/** The page left at an old address. It keeps the visitor's query and fragment, and names the new address as canonical. */
+const movedPage = (to: string) =>
+  `<!doctype html><meta charset="utf-8"><title>This page has moved</title><link rel="canonical" href="${to}">` +
+  `<script>location.replace(${JSON.stringify(to)} + location.search + location.hash)</script>` +
+  `<meta http-equiv="refresh" content="0; url=${to}"><p>This page has moved to <a href="${to}">${to}</a>.</p>\n`;
 
 export default ({ command }: { command: string }) => {
   checkSite();
@@ -94,6 +100,11 @@ export default ({ command }: { command: string }) => {
     },
     buildEnd(site) {
       unregistered(site.pages);
+      // The host serves files only, so a page that moved leaves a page behind that sends the visitor on.
+      for (const { route, to } of moved) {
+        mkdirSync(join(site.outDir, route), { recursive: true });
+        writeFileSync(join(site.outDir, route, "index.html"), movedPage(to));
+      }
     },
     themeConfig: {
       nav,

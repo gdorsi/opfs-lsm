@@ -8,7 +8,8 @@ const repository = JSON.parse(readFileSync(`${repoRoot}package.json`, "utf8")).r
 export const github = repository.replace(/^git\+/, "").replace(/\.git$/, "");
 export const base = "/";
 
-type Page = { label: string; source: string; route: string; sidebarSections?: boolean };
+/** `movedFrom` lists the routes the page had before. The build leaves a page at each that sends its visitors on. */
+type Page = { label: string; source: string; route: string; sidebarSections?: boolean; movedFrom?: string[] };
 type Section = { title: string; nav?: string; pages: Page[] };
 
 export const home: Page = { label: "Home", source: "site/index.md", route: "" };
@@ -57,9 +58,10 @@ const sections: Section[] = [
 const blog: Page[] = [
   { label: "Blog", source: "site/blog/index.md", route: "blog" },
   {
-    label: "The things I didn't know about browsers before working on OPFS-LSM",
-    source: "site/blog/things-i-didnt-know-about-browsers.md",
-    route: "blog/things-i-didnt-know-about-browsers",
+    label: "The pain and anguish of using OPFS",
+    source: "site/blog/pain-and-anguish-of-using-opfs.md",
+    route: "blog/pain-and-anguish-of-using-opfs",
+    movedFrom: ["blog/things-i-didnt-know-about-browsers"],
   },
 ];
 
@@ -67,6 +69,9 @@ export const pages = [...sections.flatMap((s) => s.pages), ...blog];
 export const everyPage = [home, ...pages];
 
 export const url = (p: Page) => (p.route ? `/${p.route}/` : "/");
+
+/** Every old route, with the address of the page that now answers for it. */
+export const moved = everyPage.flatMap((p) => (p.movedFrom ?? []).map((route) => ({ route, to: url(p) })));
 
 const bySource = new Map(everyPage.map((p) => [p.source, p]));
 const byUrl = new Map(everyPage.map((p) => [url(p), p]));

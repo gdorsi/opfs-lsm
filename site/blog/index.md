@@ -7,8 +7,8 @@ aside: false
 
 Notes from building opfs-lsm.
 
-## [The things I didn't know about browsers before working on OPFS-LSM](things-i-didnt-know-about-browsers.md)
+## [The pain and anguish of using OPFS](pain-and-anguish-of-using-opfs.md)
 
 30 November 2026 · Guido D'Orsi
 
-What surprised me while building a key-value store on OPFS and IndexedDB: an async file API that is 30 times slower than the sync one, a storage quota that tells nothing, locks that outlive their page, and how little WASM a database needs.
+What surprised me while building a key-value store on OPFS and IndexedDB: an async file API that is 30 times slower than the sync one, a storage quota that tells nothing, locks that outlive their page, and a Chrome that can throw away data after a crash.
