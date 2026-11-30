@@ -16,10 +16,14 @@ A bit of context first.
 
 An LSM storage engine never changes a file in place. Every write goes to a log (the WAL) and to a sorted table in memory. When the table gets big it's saved as a sorted file that never changes, and in the background the files get merged into bigger ones, which is called compaction.
 
+<Illustration name="lsm" />
+
 OPFS is a private file system that the browser gives to every origin, and it comes with two APIs:
 
-- the async one works everywhere, tabs included. You read with `getFile()`, which gives a `File` you can slice, and you write with `createWritable()`, which writes to a copy that replaces the file when you close it
+- the async one works everywhere, tabs included. You read with `file.slice()`, and you write with `createWritable()`, which writes to a copy that replaces the file when you close it
 - the sync one works only inside a WebWorker. `createSyncAccessHandle()` gives a handle with plain `read()` and `write()` calls, and it locks the file for everyone else while it's open
+
+<Illustration name="opfs" />
 
 My initial design was:
 
