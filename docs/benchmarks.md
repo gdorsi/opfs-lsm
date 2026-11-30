@@ -218,13 +218,13 @@ The todo column opens first, so it also starts the label list every screen share
 
 ## Bundle size
 
-Importing `@opfs-lsm/kv` adds **20.5 kB** of JavaScript to your main bundle (gzip, 59.0 kB raw). The SharedWorker and the wasm engine are not in it. Both load lazily, on the first `openDb`, and only when a page opens a database:
+Importing `@opfs-lsm/kv` adds **20.3 kB** of JavaScript to your main bundle (gzip, 58.7 kB raw). The SharedWorker and the wasm engine are not in it. Both load lazily, on the first `openDb`, and only when a page opens a database:
 
 | | gzip | raw | loaded |
 | --- | ---: | ---: | --- |
-| Main-thread JS | 20.5 kB | 59.0 kB | at import |
-| SharedWorker chunk | 14.5 kB | 42.4 kB | on the first `openDb` |
+| Main-thread JS | 20.3 kB | 58.7 kB | at import |
+| SharedWorker chunk | 14.5 kB | 42.5 kB | on the first `openDb` |
 | wasm engine | 6.7 kB | 16.4 kB | on the first `openDb`, one file for the tab and the SharedWorker |
-| **Total after open** | **41.7 kB** | **117.9 kB** | |
+| **Total after open** | **41.5 kB** | **117.6 kB** | |
 
-For comparison, Dexie is 31.3 kB gzip and `y-indexeddb` adds 1.1 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 21.2 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 20.5 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).
+For comparison, Dexie is 31.3 kB gzip and `y-indexeddb` adds 1.1 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 21.2 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 20.4 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).

@@ -26,6 +26,10 @@ The apps under `examples/` show how to build a web app on our packages, and test
 
 A change that makes stored data read differently, such as a kv or docstore format or the LinearLite demo's schema, raises `DATA_VERSION` in `examples/linearlite-docstore/src/main.tsx` and in `examples/linearlite-tanstackdb/src/app/open.ts`. Each demo then opens a fresh database for returning visitors and frees the old one. `pnpm check:data-version` fails until both are raised for a change of a kv or docstore format constant; `node scripts/check-data-version.mjs --write` then records the new formats in `examples/data-version.json`.
 
+## Bundle size
+
+A number that page code names is a member of its module's `const enum K`, not a top-level `const`: `tsc` writes the literal at each use. Vite's client build does not inline a top-level `const` (see [bench/README.md](bench/README.md#bundle-size)).
+
 ## Benchmarks
 
 `bench/` measures the packages, never the example apps. A new access pattern becomes a goal on a dataset, with one workload owning each pattern (see [bench/README.md](bench/README.md), "Goal workloads"). The results tables of [docs/benchmarks.md](docs/benchmarks.md) are generated from the runs committed under [docs/results/](docs/results/): add a row to `bench/docs-tables.ts` and run `node bench/cli.ts docs` (see bench/README.md, "Publishing a run").
