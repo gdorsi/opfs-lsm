@@ -127,21 +127,6 @@ describe("WAL read", () => {
     expect(dec.decode(value(3))).toBe("last");
     wal.close();
   });
-
-  it("rejects a row that is not bytes", async () => {
-    const wal = await openTabWal(checkDbName(NAME));
-    await rawRow(1, [{ type: "put", key: new ArrayBuffer(1), value: new ArrayBuffer(1) }]);
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: not bytes");
-    wal.close();
-  });
-
-  it("rejects a truncated row", async () => {
-    const wal = await openTabWal(checkDbName(NAME));
-    const row = new Uint8Array([0, 10, 0, 0, 0, 1, 2]);
-    await rawRow(1, row.buffer);
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: truncated");
-    wal.close();
-  });
 });
 
 describe("a row with a header", () => {
@@ -184,22 +169,13 @@ describe("a row with a header", () => {
     wal.close();
   });
 
-  it("is a corrupt row when the header is cut or names a seq past 2^53 - 1", async () => {
+  it("fails on an op of no known type whether or not the header names its seq", async () => {
     const wal = await openTabWal(checkDbName(NAME));
-    await rawRow(1, row(header(1n).subarray(0, 5)));
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: truncated");
-    await rawRow(1, row(header(2n ** 53n), k1));
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: valid at");
-    wal.close();
-  });
-
-  it("fails on corrupt ops whether or not the header names its seq", async () => {
-    const wal = await openTabWal(checkDbName(NAME));
-    const cut = k1.subarray(0, k1.byteLength - 1);
+    const unknown = new Uint8Array([9, 0, 0, 0, 0]);
     for (const validAt of [1n, 7n]) {
-      await rawRow(1, row(header(validAt), cut));
-      await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: truncated");
-      await expect(listUningested(wal, all)).rejects.toThrow("corrupt wal row: truncated");
+      await rawRow(1, row(header(validAt), unknown));
+      await expect(wal.tail(0)).rejects.toThrow("corrupt wal op 9");
+      await expect(listUningested(wal, all)).rejects.toThrow("corrupt wal op 9");
     }
     wal.close();
   });

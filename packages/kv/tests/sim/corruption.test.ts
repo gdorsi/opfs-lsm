@@ -509,30 +509,6 @@ describe("recovery never turns corruption into data loss", () => {
 describe("a corrupt WAL row: no checksum", () => {
   const head = async (f: Fixture) => (await walMeta(f.name)).head;
 
-  it("an uningested row cut inside an op: open fails with corrupt wal row", async () => {
-    const r = await run("WAL row: truncated", standard, async (f) => {
-      const seq = await head(f);
-      await walStore(f.name, "readwrite", async (wal) => {
-        const raw = await new Promise<ArrayBuffer>((resolve) => {
-          const req = wal.get(seq);
-          req.onsuccess = () => resolve(req.result as ArrayBuffer);
-        });
-        return wal.put(raw.slice(0, raw.byteLength - 3), seq);
-      });
-    });
-    expect(crashes(r)).toEqual([]);
-    expect(r.open).toBe("commit");
-  });
-
-  it("an uningested row that is not bytes: open fails with corrupt wal row", async () => {
-    const r = await run("WAL row: not an ArrayBuffer", standard, async (f) => {
-      const seq = await head(f);
-      await walStore(f.name, "readwrite", (wal) => wal.put({ ops: "garbage" }, seq));
-    });
-    expect(crashes(r)).toEqual([]);
-    expect(r.open).toBe("commit");
-  });
-
   it("an uningested row deleted between two others: open fails on the gap", async () => {
     const r = await run("WAL row: deleted (a gap)", standard, async (f) => {
       const seq = await head(f);

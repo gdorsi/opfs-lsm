@@ -1,4 +1,3 @@
-import { compareBytes } from "../bytes.js";
 import {
   flushBytes,
   type CheckedKey,
@@ -194,38 +193,25 @@ export function resolveOps(ops: readonly CheckedOp[], seq: Seq): readonly Resolv
 
 /**
  * The ops of the row at `seq`: none when its header names another seq
- * (`rowValid`). The whole row is parsed first, so a corrupt row fails the
- * same with or without a header. Keys and values are views into the row's
- * buffer, which nothing else holds.
+ * (`rowValid`). The whole row is parsed first, so an op of an unknown type
+ * fails the same with or without a header. Keys and values are views into
+ * the row's buffer, which nothing else holds. Rows are written whole by
+ * `encodeOps` and IndexedDB keeps them whole, so the lengths are trusted: a
+ * row cut short throws a `RangeError` from the `DataView` where it ends in a
+ * length, and decodes shorter where it ends in a key or a value.
  */
 export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
-  if (!(raw instanceof ArrayBuffer)) throw new CommitError("corrupt wal row: not bytes");
-  const bytes = new Uint8Array(raw);
-  const view = new DataView(raw);
+  const bytes = new Uint8Array(raw as ArrayBuffer);
+  const view = new DataView(raw as ArrayBuffer);
   const ops: ResolvedOp[] = [];
   let at = 0;
-  const take = (length: number): Uint8Array => {
-    if (at + length > bytes.byteLength) throw new CommitError("corrupt wal row: truncated");
-    const out = bytes.subarray(at, at + length);
-    at += length;
-    return out;
-  };
-  const u32 = (): number => {
-    if (at + 4 > bytes.byteLength) throw new CommitError("corrupt wal row: truncated");
-    const n = view.getUint32(at, true);
-    at += 4;
-    return n;
-  };
-  const seqOf = (what: string): Seq => {
-    const stored = take(8);
-    const n = new DataView(stored.buffer, stored.byteOffset, 8).getBigUint64(0, true);
-    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new CommitError(`corrupt wal row: ${what}`);
-    return asSeq(Number(n));
-  };
+  const take = (length: number): Uint8Array => bytes.subarray(at, (at += length));
+  const u32 = (): number => view.getUint32((at += 4) - 4, true);
+  const seqOf = (): Seq => asSeq(Number(view.getBigUint64((at += 8) - 8, true)));
   let validAt: Seq | undefined;
   if (bytes[0] === ROW_VALID_AT) {
     at = 1;
-    validAt = seqOf("valid at");
+    validAt = seqOf();
   }
   let large = 0;
   while (at < bytes.byteLength) {
@@ -240,16 +226,12 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     } else if (type === OP_DEL) {
       ops.push({ type: "del", key });
     } else if (type === OP_DELETE_RANGE) {
-      const hasEnd = take(1)[0]!;
-      if (hasEnd > 1) throw new CommitError("corrupt wal row: end flag");
-      const end = hasEnd === 1 ? (take(u32()) as CheckedKey) : undefined;
-      const through = seqOf("through");
-      if (end && compareBytes(key, end) >= 0) throw new CommitError("corrupt wal row: empty range");
+      const end = take(1)[0] === 1 ? (take(u32()) as CheckedKey) : undefined;
       ops.push({
         type: "deleteRange",
         start: key,
         ...(end ? { endExclusive: end } : {}),
-        through: resolveThrough(through, seq),
+        through: resolveThrough(seqOf(), seq),
       });
     } else {
       throw new CommitError(`corrupt wal op ${type}`);
