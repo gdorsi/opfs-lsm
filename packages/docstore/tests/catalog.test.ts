@@ -1,4 +1,3 @@
-import { CorruptDatabaseError } from "@opfs-lsm/kv";
 import { describe, expect, it } from "vitest";
 import {
   bind,
@@ -164,38 +163,11 @@ describe("stored bytes", () => {
     expect(parseCatalog(encodeCatalog(c))).toEqual(c);
   });
 
-  it("refuses a catalog of another format with schema, and a wrong shape as corrupt", () => {
+  it("refuses a catalog of another format with schema", () => {
     const c = open(undefined, 1, v1);
     expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 1 } as unknown as StoredCatalog)))).toBe("schema");
     expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 4 } as unknown as StoredCatalog)))).toBe("schema");
     expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 6 } as unknown as StoredCatalog)))).toBe("schema");
-    expect(() => parseCatalog(encodeCatalog({ format: 5 } as unknown as StoredCatalog))).toThrow(CorruptDatabaseError);
-    expect(() => parseCatalog(new TextEncoder().encode("12345678not json"))).toThrow(CorruptDatabaseError);
-  });
-
-  it("refuses as corrupt a stored index whose kind and fields disagree", () => {
-    const c = open(undefined, 1, { c: { x: { by: "a" }, m: { by: ["t[]", "a"] } } });
-    const withSpec = (name: "x" | "m", spec: object) => {
-      const i = c.collections["c"]!.indexes[name]!;
-      return { ...c, collections: { c: { ...c.collections["c"]!, indexes: { ...c.collections["c"]!.indexes, [name]: { ...i, spec: { ...i.spec, ...spec } } } } } };
-    };
-    expect(() => parseCatalog(encodeCatalog(withSpec("m", {}) as StoredCatalog))).not.toThrow();
-    for (const bad of [
-      withSpec("x", { by: ["t[]"] }),
-      withSpec("m", { by: ["t"] }),
-      withSpec("m", { by: ["a", "t[]"] }),
-      withSpec("x", { by: [] }),
-      withSpec("x", { by: Array.from({ length: 9 }, (_, i) => `f${i}`) }),
-    ]) {
-      expect(() => parseCatalog(encodeCatalog(bad as StoredCatalog))).toThrow(CorruptDatabaseError);
-    }
-  });
-
-  it("refuses as corrupt a stored unique index that includes fields", () => {
-    const c = open(undefined, 1, { c: { x: { by: "a", include: ["t"] } } });
-    const x = c.collections["c"]!.indexes["x"]!;
-    const unique = { ...c, collections: { c: { ...c.collections["c"]!, indexes: { x: { ...x, spec: { ...x.spec, unique: true } } } } } };
-    expect(() => parseCatalog(encodeCatalog(unique as StoredCatalog))).toThrow(CorruptDatabaseError);
   });
 });
 

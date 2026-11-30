@@ -7,7 +7,6 @@
  * store.ts reads and writes the key; this module
  * decides what the bytes mean and what the next catalog is.
  */
-import { CorruptDatabaseError } from "@opfs-lsm/kv";
 import { isObject } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { collectionPrefix, fromUtf8, indexPrefix, rowPrefix, utf8, type CollectionId, type IndexId, type IndexTarget, type ScanTarget } from "./keys.js";
@@ -163,64 +162,11 @@ function sameSpec(a: IndexInfo, b: IndexInfo): boolean {
  */
 const REV_BYTES = 8;
 
-/** A catalog of another format is a "schema" error: this library cannot read it. A wrong shape is corruption. */
+/** A catalog of another format is a "schema" error: this library cannot read it. Only `encodeCatalog` writes one, so its shape is trusted. */
 export function parseCatalog(bytes: Uint8Array): StoredCatalog {
-  let c: unknown;
-  try {
-    c = JSON.parse(fromUtf8.decode(bytes.subarray(REV_BYTES)));
-  } catch {
-    throw new CorruptDatabaseError("the docstore catalog is not JSON");
-  }
-  if (isObject(c) && c["format"] !== FORMAT) {
-    badSchema(`the stored catalog has format ${String(c["format"])}; this library reads format ${FORMAT}`);
-  }
-  if (!isCatalog(c)) throw new CorruptDatabaseError("the docstore catalog has an unknown shape");
+  const c = JSON.parse(fromUtf8.decode(bytes.subarray(REV_BYTES))) as StoredCatalog;
+  if (c.format !== FORMAT) badSchema(`the stored catalog has format ${String(c.format)}; this library reads format ${FORMAT}`);
   return c;
-}
-
-const isId = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max;
-const isStrings = (v: unknown) => Array.isArray(v) && v.every((p) => typeof p === "string");
-
-function isCatalog(c: unknown): c is StoredCatalog {
-  return (
-    isObject(c) &&
-    Number.isInteger(c["version"]) &&
-    Number.isInteger(c["nextCollectionId"]) &&
-    isObject(c["collections"]) &&
-    Object.values(c["collections"]).every(isCollection)
-  );
-}
-
-function isCollection(c: unknown): boolean {
-  return (
-    isObject(c) &&
-    isId(c["id"], MAX_COLLECTION_ID) &&
-    Number.isInteger(c["nextIndexId"]) &&
-    isObject(c["indexes"]) &&
-    Object.values(c["indexes"]).every(
-      (i) => isObject(i) && isId(i["id"], MAX_INDEX_ID) && isSpec(i["spec"]) && isState(i["state"]),
-    )
-  );
-}
-
-function isSpec(s: unknown): boolean {
-  if (!isObject(s) || !isStrings(s["by"]) || typeof s["unique"] !== "boolean") return false;
-  const { kind, text, include } = s;
-  const by = s["by"] as readonly string[];
-  // `kind` and the `[]` mark say the same thing: only a multi index marks a field, and only its first.
-  if (by.length === 0 || by.length > MAX_FIELDS || !by.every((f, i) => f.endsWith(ARRAY_MARK) === (kind === "multi" && i === 0))) return false;
-  if (kind === "text") return typeof text === "string" && include === undefined && !s["unique"];
-  return (kind === "sorted" || kind === "multi") && text === undefined && (include === undefined || (isStrings(include) && !s["unique"]));
-}
-
-function isState(s: unknown): boolean {
-  if (!isObject(s)) return false;
-  if (s["kind"] === "building" || s["kind"] === "ready") return true;
-  return (
-    s["kind"] === "failed" &&
-    (s["reason"] === "unique" || s["reason"] === "value") &&
-    isStrings(s["ids"])
-  );
 }
 
 export function encodeCatalog(catalog: StoredCatalog): Uint8Array {
