@@ -4,6 +4,7 @@ import {
   allMissed,
   compareEntries,
   filterCursor,
+  lowerBoundKeys,
   Miss,
   untilHit,
   type LayerCursor,
@@ -151,27 +152,17 @@ const NOTHING: LayerCursor = { peek: () => undefined, next() {} };
 export class RunLevel {
   /** Runs with no keys have no range to route by, so they are dropped. */
   private readonly runs: Ranged[];
+  /** Each run's largest key, as `lowerBoundKeys` searches them. */
+  private readonly largest: { readonly key: Uint8Array }[];
 
   constructor(readers: readonly SstReader[]) {
     this.runs = readers.filter((reader): reader is Ranged => reader.range !== undefined);
-  }
-
-  /** The first run whose `side` key is at or after `key`. */
-  private seek(side: "smallest" | "largest", key: Uint8Array): number {
-    const { runs } = this;
-    let lo = 0;
-    let hi = runs.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (compareBytes(runs[mid]!.range[side], key) < 0) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
+    this.largest = this.runs.map((run) => ({ key: run.range.largest }));
   }
 
   /** `hash` is `bloomHash(key)`. */
   get(key: Uint8Array, hash?: number): Maybe<RecordWalker | undefined> {
-    const r = this.seek("largest", key);
+    const r = lowerBoundKeys(this.largest, key);
     if (r >= this.runs.length || compareBytes(this.runs[r]!.range.smallest, key) > 0) return undefined;
     return this.runs[r]!.get(key, hash);
   }
@@ -202,7 +193,8 @@ export class RunLevel {
     const start = bounds?.start;
     const end = bounds?.endExclusive;
     const step = reverse ? -1 : 1;
-    let r = reverse ? (end ? this.seek("smallest", end) : runs.length) - 1 : start ? this.seek("largest", start) : 0;
+    // Backward from the first run that reaches `end`: when it starts at or past `end`, its cursor is empty.
+    let r = reverse ? Math.min(end ? lowerBoundKeys(this.largest, end) : runs.length, runs.length - 1) : start ? lowerBoundKeys(this.largest, start) : 0;
     const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NOTHING : cursorOf(run));
     const open = reverse
       ? () => (r >= 0 && !(start && compareBytes(runs[r]!.range.largest, start) < 0) ? cursorAt(runs[r]!) : undefined)

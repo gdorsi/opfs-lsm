@@ -72,11 +72,11 @@ export class SstReader {
    * The record for `key`, where it is in its block, as `findInBlock` gives
    * it. Misses once on a cold run, on that block. The Bloom filter is asked
    * only when it is resident, and a Miss says when it was not. `hash` is
-   * `bloomHash(key)`, which a read of several runs computes once.
+   * `bloomHash(key)`, which a read of several runs computes once. `key` is
+   * inside the run's range: a level asks only the run whose range holds it.
    */
   get(key: Uint8Array, hash = bloomHash(key)): Maybe<RecordWalker | undefined> {
-    const { range, index } = this;
-    if (!range || compareBytes(key, range.largest) > 0) return undefined;
+    const { index } = this;
     const bloom = this.bloom();
     if (bloom && !bloomMightContain(bloom, hash)) return undefined;
     const b = findBlock(index, key);
