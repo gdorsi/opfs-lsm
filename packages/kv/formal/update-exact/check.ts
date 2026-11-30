@@ -488,7 +488,7 @@ function sourceSync(): string[] {
   );
   need("db.ts", /private readonly updating = serial\(\);[\s\S]*?return this\.updating\(\(\) => this\.updateOnce\(ks, body\)\);/, "the updates of one handle run one at a time");
   need("db.ts", /=== "gap" && ops\.length && !this\.closed\) await this\.sync\(\);/, "a row that lands with no ops waits for no catch-up");
-  need("idb/wal.ts", /const nextHead = follows \? head : asSeq\(Math\.max\(past, nextSeq\(head\)\)\);/, "an adopt that drops the records moves the head by at least one");
+  need("idb/wal.ts", /const nextHead = follows \? head : \(Math\.max\(past, nextSeq\(head\)\) as Seq\);/, "an adopt that drops the records moves the head by at least one");
   // Large values (design.md, "Large values"). The model's rows carry no bytes, so these hold what it takes for granted:
   // an op of a large put names its value by the row's seq and its place in the row, the same for every reader, and
   // the value is written in the transaction that writes the row.

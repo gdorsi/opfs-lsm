@@ -1,6 +1,6 @@
 import { compareBytes, copyIn } from "./bytes.js";
 import { ConstraintError } from "./errors.js";
-import { asSeq, type Seq } from "./seq.js";
+import type { Seq } from "./seq.js";
 
 /** A value longer than this is stored apart from its record (design.md, "Large values"). */
 const LARGE_VALUE_BYTES = 1024 * 1024;
@@ -165,7 +165,7 @@ function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): Checke
   if (op.through !== undefined && !(Number.isSafeInteger(op.through) && op.through >= 0)) {
     throw new ConstraintError(`deleteRange through must be a safe integer >= 0: got ${op.through}`);
   }
-  return { type: "deleteRange", start, ...(end ? { endExclusive: end } : {}), through: asSeq(op.through ?? Number.MAX_SAFE_INTEGER) };
+  return { type: "deleteRange", start, ...(end ? { endExclusive: end } : {}), through: (op.through ?? Number.MAX_SAFE_INTEGER) as Seq };
 }
 
 /**

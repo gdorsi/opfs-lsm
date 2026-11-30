@@ -1,6 +1,6 @@
 import { compareBytes } from "../bytes.js";
 import { CorruptDatabaseError } from "../errors.js";
-import { asSeq } from "../seq.js";
+import type { Seq } from "../seq.js";
 import { bloomHash, bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
@@ -58,7 +58,7 @@ export class SstReader {
     private readonly file: RunFile,
     private readonly cache: PageCache,
     private readonly run: RunEnd,
-    readonly marksThrough = asSeq(Number.POSITIVE_INFINITY),
+    readonly marksThrough = Number.POSITIVE_INFINITY as Seq,
     private readonly largeOf?: LargeOf,
   ) {
     this.runId = cache.nextRunId();

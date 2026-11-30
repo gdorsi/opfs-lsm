@@ -1,6 +1,6 @@
 import { compareBytes } from "../bytes.js";
 import { CorruptDatabaseError } from "../errors.js";
-import { asSeq, SEQ_ZERO, type Seq } from "../seq.js";
+import { SEQ_ZERO, type Seq } from "../seq.js";
 import type { BlockEntry, ScanBounds } from "./cursor.js";
 import type { KeyRange } from "./sst.js";
 
@@ -156,7 +156,7 @@ export function decodeMarks(
   const u64 = (): Seq => {
     const n = view.getBigUint64(take(8), true);
     if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new CorruptDatabaseError("marks seq out of range");
-    return asSeq(Number(n));
+    return Number(n) as Seq;
   };
   const marks: Mark[] = [];
   for (let n = view.getUint32(take(4), true); n > 0; n--) {

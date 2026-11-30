@@ -1,6 +1,6 @@
 import type { ReadFs } from "../opfs/async-fs.js";
 import { CorruptDatabaseError } from "../errors.js";
-import { asGeneration, asSeq, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
+import { GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
 import { decodeMarks, encodeMarks, NO_MARKS, type Marks } from "./marks.js";
 import type { RunEnd } from "./sst.js";
@@ -147,8 +147,8 @@ function decode<R>(
   if (view.getUint32(4, true) !== GEN_VERSION) {
     throw new CorruptDatabaseError("bad generation version");
   }
-  const generation = asGeneration(Number(view.getBigUint64(8, true)));
-  const through = asSeq(Number(view.getBigUint64(16, true)));
+  const generation = Number(view.getBigUint64(8, true)) as Generation;
+  const through = Number(view.getBigUint64(16, true)) as Seq;
   let indexAt = view.getUint32(HEAD_BYTES_AT, true);
   if (indexAt < 40 || indexAt > buf.byteLength) throw new CorruptDatabaseError("generation truncated");
   const crcOff = indexAt - 4;
@@ -181,7 +181,7 @@ function decode<R>(
     if (!level) throw new CorruptDatabaseError("generation run path names no level");
     const bytes = view.getUint32(take(4), true);
     const range = buf[take(1)] === 1 ? { smallest: span(), largest: span() } : undefined;
-    const marksThrough = asSeq(Number(view.getBigUint64(take(8), true)));
+    const marksThrough = Number(view.getBigUint64(take(8), true)) as Seq;
     if (marksThrough > through) throw new CorruptDatabaseError("generation run past through");
     const head = { path, level: Number(level), bytes, marksThrough };
     runs.push(
@@ -235,7 +235,7 @@ export async function manifestNumbers(fs: ReadFs): Promise<Generation[]> {
   const gens: Generation[] = [];
   for (const name of await fs.list("m")) {
     const n = Number(name.replace(/\.mft$/, ""));
-    if (Number.isSafeInteger(n)) gens.push(asGeneration(n));
+    if (Number.isSafeInteger(n)) gens.push(n as Generation);
   }
   return gens.sort((a, b) => b - a);
 }

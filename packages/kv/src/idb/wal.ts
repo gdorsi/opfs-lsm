@@ -10,8 +10,6 @@ import {
 } from "../check.js";
 import { ClosedError, CommitError, CorruptDatabaseError, isQuota, StorageFullError, unavailable } from "../errors.js";
 import {
-  asGeneration,
-  asSeq,
   GENERATION_NONE,
   nextSeq,
   prevSeq,
@@ -92,17 +90,17 @@ function num(raw: unknown): number {
 
 /** A `meta` seq, 0 when unset. */
 function metaSeq(meta: IDBObjectStore, key: string): Promise<Seq> {
-  return reqToPromise(meta.get(key)).then((raw) => asSeq(num(raw)));
+  return reqToPromise(meta.get(key)).then((raw) => num(raw) as Seq);
 }
 
 /** A `meta` generation number, 0 when unset. */
 function metaGeneration(meta: IDBObjectStore, key: string): Promise<Generation> {
-  return reqToPromise(meta.get(key)).then((raw) => asGeneration(num(raw)));
+  return reqToPromise(meta.get(key)).then((raw) => num(raw) as Generation);
 }
 
 /** A `meta` generation number, undefined when unset. */
 function metaGenerationOpt(meta: IDBObjectStore, key: string): Promise<Generation | undefined> {
-  return reqToPromise(meta.get(key)).then((raw) => (typeof raw === "number" ? asGeneration(raw) : undefined));
+  return reqToPromise(meta.get(key)).then((raw) => (typeof raw === "number" ? (raw as Generation) : undefined));
 }
 
 const EMPTY_RECORD = new ArrayBuffer(0);
@@ -215,7 +213,7 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     const stored = take(8);
     const n = new DataView(stored.buffer, stored.byteOffset, 8).getBigUint64(0, true);
     if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new CommitError(`corrupt wal row: ${what}`);
-    return asSeq(Number(n));
+    return Number(n) as Seq;
   };
   let validAt: Seq | undefined;
   if (bytes[0] === ROW_VALID_AT) {
@@ -338,7 +336,7 @@ async function headOf(tx: IDBTransaction, after: Seq): Promise<Seq> {
   if ((await reqToPromise(wal.getKey(nextSeq(after)))) === undefined) return after;
   // Up to the largest number, which is below the array key of every large value.
   const last = await reqToPromise(wal.openKeyCursor(IDBKeyRange.bound(after, Infinity, true), "prev"));
-  return asSeq(Math.max(num(last?.key), after));
+  return Math.max(num(last?.key), after) as Seq;
 }
 
 async function readMeta(tx: IDBTransaction): Promise<WalMeta> {
@@ -385,7 +383,7 @@ async function readRecords(
     const hi = Math.min(head, lo + TAIL_CHUNK - 1);
     chunks.push(
       readRange(wal, lo, hi).then((values) =>
-        values.map((value, i) => ({ seq: asSeq(lo + i), ops: decodeOps(value, asSeq(lo + i)) })),
+        values.map((value, i) => ({ seq: (lo + i) as Seq, ops: decodeOps(value, (lo + i) as Seq) })),
       ),
     );
   }
@@ -421,7 +419,7 @@ async function readRecordsUpTo(
     const hi = Math.min(head, lo + span - 1);
     const values = await readRange(wal, lo, hi);
     for (const [i, value] of values.entries()) {
-      const at = asSeq(lo + i);
+      const at = (lo + i) as Seq;
       const ops = decodeOps(value, at);
       const size = flushBytes(ops);
       if (records.length > 0 && bytes + size > maxBytes) return { records, bytes };
@@ -448,7 +446,7 @@ async function readTail(tx: IDBTransaction, since: Seq, held?: Generation, start
   // As with `txDone`: a failed record read rejects first, with the same failure.
   copy?.catch(() => undefined);
   started?.(generation, ingestedThrough, copy);
-  const after = asSeq(Math.max(since, ingestedThrough));
+  const after = Math.max(since, ingestedThrough) as Seq;
   const head = await headOf(tx, after);
   const records = await readRecords(tx.objectStore(WAL_STORE), after, head);
   return { head, generation, ingestedThrough, records, manifest: await copy };
@@ -781,7 +779,7 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
       () => {
         if (appendWatcher) for (const { entry } of group.adds) appendWatcher(wal, entry.record.byteLength);
         finish(group);
-        for (const { entry, add } of group.adds) entry.resolve(asSeq(add.result as number));
+        for (const { entry, add } of group.adds) entry.resolve(add.result as Seq);
       },
       (err: unknown) => {
         if (!isQuota(err)) {
@@ -874,12 +872,12 @@ export async function adopt(wal: IdBWal, pairing: {
     head > through
       ? await reqToPromise(records.getAll(IDBKeyRange.bound(nextSeq(through), head)))
       : [];
-  const past = asSeq(Math.max(head, through, floor));
+  const past = Math.max(head, through, floor) as Seq;
   const follows = past === head && (through >= ingested || above.length === head - through);
   // Dropping the records changes what the database reads, so the head moves
   // too: a tab at the old head then reads the tail as one it is behind, and
   // a row valid at the old `head + 1` (`rowValid`) never takes that seq.
-  const nextHead = follows ? head : asSeq(Math.max(past, nextSeq(head)));
+  const nextHead = follows ? head : (Math.max(past, nextSeq(head)) as Seq);
   let nextIngested: Seq = through;
   if (follows) {
     records.delete(IDBKeyRange.upperBound(Math.min(ingested, through)));
@@ -941,7 +939,7 @@ export async function emptyWal(
     await done;
     return undefined;
   }
-  const head = appended ? asSeq(Math.max(emptied.head, nextSeq(now.head))) : emptied.head;
+  const head = appended ? (Math.max(emptied.head, nextSeq(now.head)) as Seq) : emptied.head;
   const meta = tx.objectStore(META_STORE);
   const records = tx.objectStore(WAL_STORE);
   records.delete(IDBKeyRange.upperBound(now.head));

@@ -1,12 +1,12 @@
 import { compareFrom, containsAll, copyOut } from "../bytes.js";
-import { asSeq, type Seq } from "../seq.js";
+import type { Seq } from "../seq.js";
 import type { LoadLarge, MemRow } from "./memtable.js";
 
 /** The u64 seq at `block[o]`, read as two u32 halves, which is exact below 2^53 and allocates no BigInt. */
 export function seqIn(block: Uint8Array, o: number): Seq {
   const low = (block[o]! | (block[o + 1]! << 8) | (block[o + 2]! << 16)) + block[o + 3]! * 2 ** 24;
   const high = (block[o + 4]! | (block[o + 5]! << 8) | (block[o + 6]! << 16)) + block[o + 7]! * 2 ** 24;
-  return asSeq(low + high * 2 ** 32);
+  return (low + high * 2 ** 32) as Seq;
 }
 
 /** The prefix of a record whose block shares none. */

@@ -1,5 +1,5 @@
 import type { DbName } from "../check.js";
-import { asGeneration, asSeq, type Generation, type Seq } from "../seq.js";
+import type { Generation, Seq } from "../seq.js";
 import { openDatabase, reqToPromise, txDone } from "./wal.js";
 
 /** One IndexedDB database per origin. It outlives the databases `destroyDb` removed. */
@@ -26,7 +26,7 @@ function floorOf(raw: unknown): DestroyedFloor | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const { head, top } = raw as { head?: unknown; top?: unknown };
   if (typeof head !== "number" || typeof top !== "number") return undefined;
-  return { head: asSeq(head), top: asGeneration(top) };
+  return { head: head as Seq, top: top as Generation };
 }
 
 function createRegistry(db: IDBDatabase): void {

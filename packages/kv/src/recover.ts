@@ -3,7 +3,7 @@ import { forgetDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destr
 import type { IdBWal, WalMeta } from "./idb/wal.js";
 import { adopt, emptyWal, hasValues, recordNew } from "./idb/wal.js";
 import type { ReadFs } from "./opfs/async-fs.js";
-import { asGeneration, asSeq, GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
+import { GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
 import {
   GENERATION_ZERO,
   isIntact,
@@ -174,7 +174,7 @@ export async function floorOfFiles(fs: ReadFs, known: DestroyedFloor | undefined
 /** `floor`, raised to `known`'s figures. */
 function atLeast(known: DestroyedFloor | undefined, floor: DestroyedFloor): DestroyedFloor {
   if (!known) return floor;
-  return { head: asSeq(Math.max(floor.head, known.head)), top: asGeneration(Math.max(floor.top, known.top)) };
+  return { head: Math.max(floor.head, known.head) as Seq, top: Math.max(floor.top, known.top) as Generation };
 }
 
 /** What `meta` and `m/` held when a writer read them, and the number new manifests go past. */
@@ -192,7 +192,7 @@ async function untilAdopted<T>(
 ): Promise<T> {
   for (let attempt = 0; attempt < RECONCILE_TRIES; attempt++) {
     const [meta, numbers] = await Promise.all([wal.meta(), fs ? manifestNumbers(fs) : []]);
-    const top = asGeneration(Math.max(numbers[0] ?? GENERATION_NONE, meta.top, meta.generation ?? GENERATION_NONE));
+    const top = Math.max(numbers[0] ?? GENERATION_NONE, meta.top, meta.generation ?? GENERATION_NONE) as Generation;
     const out = await record({ meta, numbers, top });
     if (out !== undefined) return out;
   }
