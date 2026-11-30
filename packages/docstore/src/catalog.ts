@@ -73,9 +73,15 @@ function badSchema(message: string): never {
   throw new DocStoreError("schema", message);
 }
 
+/** The deepest dot path the types of `by` accept. */
+const MAX_SEGMENTS = 4;
+
 function checkField(field: unknown, where: string): string {
-  if (typeof field !== "string" || field.split(".").includes("") || field.includes(ARRAY_MARK)) {
-    badSchema(`${where}: ${JSON.stringify(field)} is not a field such as "a.b", and only the first field of by can end in ${ARRAY_MARK}`);
+  const segments = typeof field === "string" ? field.split(".") : [];
+  if (typeof field !== "string" || segments.includes("") || segments.length > MAX_SEGMENTS || field.includes(ARRAY_MARK)) {
+    badSchema(
+      `${where}: ${JSON.stringify(field)} is not a field such as "a.b" of up to ${MAX_SEGMENTS} segments, and only the first field of by can end in ${ARRAY_MARK}`,
+    );
   }
   return field;
 }

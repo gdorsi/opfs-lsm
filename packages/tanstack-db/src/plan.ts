@@ -61,7 +61,8 @@ export const MAX_RANGES = 64;
  */
 export function planLoad(options: LoadSubsetOptions, indexes: ReadonlyMap<string, IndexInfo>): Read[] {
   const { where, orderBy, cursor } = options;
-  const limit = options.limit === undefined ? undefined : options.limit + (cursor ? 0 : (options.offset ?? 0));
+  // `limit(Infinity)` is TanStack's way to show every row.
+  const limit = options.limit === undefined || options.limit === Infinity ? undefined : options.limit + (cursor ? 0 : (options.offset ?? 0));
   if (!cursor) return [{ where, plan: planRead(where, orderBy?.[0], limit, indexes) }];
   const from = where ? and(where, cursor.whereFrom) : cursor.whereFrom;
   const current = where ? and(where, cursor.whereCurrent) : cursor.whereCurrent;

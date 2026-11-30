@@ -1,4 +1,4 @@
-import { checkKey } from "./check.js";
+import { assertBuffer, checkKey } from "./check.js";
 import { ClosedError, ConstraintError } from "./errors.js";
 import type { Range } from "./db.js";
 import type { MemRows } from "./store/memtable.js";
@@ -67,6 +67,8 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], at: Marks, r
   const bounds = boundsOf(range);
   const rows = mem.range(bounds);
   const patterns = range?.valueContains;
+  // Iterating a lone Uint8Array in place of the array yields numbers, which this refuses too.
+  if (patterns) for (const p of patterns) assertBuffer(p, "valueContains");
   const reverse = range?.reverse ?? false;
   const step =
     patterns && patterns.length > 0

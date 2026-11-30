@@ -74,7 +74,8 @@ export class KvPersistence {
     this.doc.off("destroy", this.docDestroyed);
     // An update that went pending while attached fired no update event.
     const { pendingStructs, pendingDs } = this.doc.store;
-    if (pendingStructs || pendingDs) this.write(Y.encodeStateAsUpdate(this.doc));
+    // Against its own state vector the update holds only what is pending, which stays small on a doc too big to write whole.
+    if (pendingStructs || pendingDs) this.write(Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.doc)));
     await this.flush();
   }
 
