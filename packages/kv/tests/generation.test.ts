@@ -8,7 +8,7 @@ import { PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { decodeIndex } from "../src/store/sst.js";
 import { loadLatestGeneration } from "./latest-generation.js";
-import { encodeRunRef, encodeSstRef, indexBlob, refsOf, sstBlockIndex, sstKeyRange, sstRunEnd } from "./oracle/sst-ref.js";
+import { encodeRunRef, encodeSstRef, indexBlob, entryRefs, sstBlockIndex, sstKeyRange, sstRunEnd } from "./oracle/sst-ref.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import { bytesFile, NO_BLOCKS, NO_REFS, runGet } from "./runs.js";
 import { indexWorkload } from "./sst-workloads.js";
@@ -76,7 +76,7 @@ describe("manifest", () => {
           range: { smallest: new Uint8Array(0), largest: new Uint8Array(300).fill(7) },
           marksThrough: 5,
           index: indexBlob(edges),
-          refs: refsOf([
+          refs: entryRefs([
             { kind: "put", key: utf("k"), value: Uint8Array.of(1, 0, 0, 0), seq: 2 ** 40, large: true },
             { kind: "put", key: utf("l"), value: Uint8Array.of(62, 0, 0, 0), seq: 5, large: true },
           ]),

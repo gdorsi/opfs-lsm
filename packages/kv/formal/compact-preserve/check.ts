@@ -368,7 +368,7 @@ function listsReferencesInSource(): boolean {
     /end\.refs\.swap\(this\.refs\);/.test(writer) &&
     /out\.push\(<u8>load<u32>\(r, 20\)\);/.test(writer) &&
     // The oracle encodes the entries it gathered for the output run, and lists the large ones among them.
-    /refs: refsOf\(sorted\)/.test(read("../../tests/oracle/sst-ref.ts"))
+    /refs: entryRefs\(sorted\)/.test(read("../../tests/oracle/sst-ref.ts"))
   );
 }
 if (!listsReferencesInSource()) {

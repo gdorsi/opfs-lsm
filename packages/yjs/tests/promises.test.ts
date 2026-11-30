@@ -117,11 +117,19 @@ test("every key the persistence stores starts with the byte y", async (t) => {
   assert.deepEqual(new Set(keys), new Set([0x79]));
 });
 
-test("an update over 8 MiB rejects flush with ConstraintError", async (t) => {
+test("an update of 9 MiB is stored and reloads, and one over kv's 64 MiB of a value rejects flush with ConstraintError", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  const { doc, p } = await reopen(db, "big");
-  doc.getText("t").insert(0, "x".repeat(9 << 20));
+  const first = await reopen(db, "large");
+  first.doc.getText("t").insert(0, "x".repeat(9 << 20));
+  await first.p.flush();
+  await first.p.destroy();
+  const again = await reopen(db, "large");
+  assert.equal(again.doc.getText("t").length, 9 << 20);
+  await again.p.destroy();
+
+  const { doc, p } = await reopen(db, "too-large");
+  doc.getText("t").insert(0, "x".repeat((64 << 20) + 1));
   await assert.rejects(p.flush(), ConstraintError);
   await assert.rejects(p.destroy(), ConstraintError);
 });

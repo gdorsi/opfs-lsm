@@ -219,11 +219,14 @@ test("a serialized query or a prefix with a lone surrogate rejects and writes no
     assert.equal(await db.count(), 0);
   }));
 
-test("a query whose serialized entry is over the kv batch limit rejects with ConstraintError", () =>
+test("a query whose serialized entry is 9 MiB persists and restores, and one over kv's 64 MiB of a value rejects with ConstraintError", () =>
   withDb(async (db) => {
-    const persister = createQueryPersister(db);
-    await assert.rejects(persist(persister, [[["big"], "x".repeat(9 * 1024 * 1024)]]), ConstraintError);
-    assert.equal(await db.count(), 0);
+    const persister = createQueryPersister(db, { refetchOnRestore: false });
+    const data = "x".repeat(9 * 1024 * 1024);
+    await persist(persister, [[["large"], data]]);
+    assert.equal((await restored(persister)).getQueryData(["large"]), data);
+    await assert.rejects(persist(persister, [[["too large"], "x".repeat(64 * 1024 * 1024 + 1)]]), ConstraintError);
+    assert.equal(await db.count(), 1);
   }));
 
 // kv's key limit is 8 KiB, and the persister's namespace takes one byte of it.

@@ -3,7 +3,7 @@ import { ConstraintError } from "./errors.js";
 import { asSeq, type Seq } from "./seq.js";
 
 /** A value longer than this is stored apart from its record (design.md, "Large values"). */
-export const LARGE_VALUE_BYTES = 1024 * 1024;
+const LARGE_VALUE_BYTES = 1024 * 1024;
 
 const LIMITS = {
   keyBytes: 8 * 1024,

@@ -264,13 +264,13 @@ export function encodeRunRef(
       bytes: out.byteLength,
       ...(first && last && { range: { smallest: first.key.slice(), largest: last.key.slice() } }),
       index: indexBlob(blockIndexOf(index)),
-      refs: refsOf(sorted),
+      refs: entryRefs(sorted),
     },
   };
 }
 
 /** The references of the large puts of `entries`, in their order, as `RunEnd.refs` holds them: u64 seq, u32 `at`. */
-export function refsOf(entries: readonly SstEntry[]): Uint8Array {
+export function entryRefs(entries: readonly SstEntry[]): Uint8Array {
   const large = entries.filter((e) => e.kind === "put" && e.large);
   const out = new Uint8Array(12 * large.length);
   const view = new DataView(out.buffer);
@@ -430,7 +430,7 @@ export function sstKeyRange(buf: Uint8Array): KeyRange | undefined {
 export function sstRunEnd(buf: Uint8Array): RunEnd {
   const range = sstKeyRange(buf);
   const meta = parseFooter(buf);
-  const refs = refsOf(readBlocks(buf, meta.view, meta.dataLen).flatMap((block) => block.entries));
+  const refs = entryRefs(readBlocks(buf, meta.view, meta.dataLen).flatMap((block) => block.entries));
   return { bytes: buf.byteLength, ...(range && { range }), index: indexBlob(sstBlockIndex(buf)), refs };
 }
 

@@ -67,11 +67,14 @@ test("two tabs saving changes to one document both survive a reload", async () =
   }
 });
 
-test("a chunk over 8 MiB rejects ConstraintError", async () => {
+test("a chunk of 9 MiB saves and loads, and one over kv's 64 MiB of a value rejects ConstraintError", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   const storage = kvStorage(db);
   try {
-    await assert.rejects(storage.save(["big"], new Uint8Array((8 << 20) + 1)), ConstraintError);
+    const chunk = new Uint8Array(9 << 20).fill(7);
+    await storage.save(["large"], chunk);
+    assert.deepEqual((await storage.load(["large"]))?.byteLength, chunk.byteLength);
+    await assert.rejects(storage.save(["big"], new Uint8Array((64 << 20) + 1)), ConstraintError);
     assert.equal(await storage.load(["big"]), undefined);
   } finally {
     await storage.close?.();

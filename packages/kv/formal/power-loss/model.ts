@@ -39,7 +39,7 @@
 export type Write = { readonly seq: number; readonly id: number };
 
 /** Write ids from here up are large puts of one key. Ids below it are writes of keys of their own. */
-export const LARGE = 1_000_000;
+const LARGE = 1_000_000;
 export const isLarge = (id: number): boolean => id >= LARGE;
 
 /** What a read of the writes `ids` shows: all of them but the large puts a newer large put shadows. */

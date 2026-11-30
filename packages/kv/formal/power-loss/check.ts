@@ -424,7 +424,7 @@ function sourceSync(): string[] {
   need("recover.ts", /if \(!pick\) return \{ generation: meta\.generation!, top, kept: true \};[\s\S]*?kept: false \} : undefined;/, "reconcile reports kept only when it wrote nothing");
   need("db.ts", /head\.manifest = loadGeneration\(fs, newest\)/, "the manifest an open reads ahead of IndexedDB is the manifest file");
   need("db.ts", /const early = head\?\.generation === generation \? head\.manifest : undefined;/, "a load takes the manifest read ahead only for its own generation");
-  need("db.ts", /const manifest = early \?\? loadGeneration\(this\.fs, generation\);\s*const paths = runsOfCopy\(copy, generation\) \?\?[\s\S]*?const meta = failed \? undefined : await manifest;\s*if \(failed \|\| gone \|\| !meta \|\|[^\n]*\n\s*this\.dropRuns\(held\);\s*pin\.unpin\(\);\s*if \(failed\) throw failed\.reason;\s*return !gone && !!meta;/, "a load from the manifest copy fails without the manifest file");
+  need("db.ts", /const manifest = early \?\? loadGeneration\(this\.fs, generation\);\s*const paths = runsOfCopy\(copy, generation\) \?\?[\s\S]*?const meta = failed \? undefined : await manifest;\s*if \(failed \|\| gone \|\| !meta \|\|[^\n]*\n\s*this\.dropRuns\(held\);\s*unpin\(\);\s*if \(failed\) throw failed\.reason;\s*return !gone && !!meta;/, "a load from the manifest copy fails without the manifest file");
   need("db.ts", /catchUpToWal = coalesced\(async \(\) => \{\s*await this\.retrying<"done">\(\(\) =>\s*this\.closed \? Promise\.resolve\("done"\) : this\.wal\.tail\([\s\S]*private async retrying[\s\S]*?holdingFiles\(this\.name, async \(\) => \{\s*for \([^)]*\) \{\s*const step = await attempt\(\);/, "sync retries under the reclaim lock and repairs when the recorded generation does not load");
   need("db.ts", /if \(step === "gone"\) \{\s*if \(\+\+gone >= GENERATION_RETRIES\)[^\n]*\n\s*await this\.repair\(\);/, "a load that finds files gone under the lock repairs");
   need("host/engine-host.ts", /ingestChunk\([^;]*trusted[^;]*;\s*[^\n]*\n\s*await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\)/, "a flush removes old manifests after recording, unless a tab holds the reclaim lock");
@@ -533,7 +533,7 @@ function main(): void {
   }
   console.log(`\nPASS PowerPrefix — ${states} crash states of ${traces} distinct lists of durable ops (${CRASHES} power losses deep) in ${Math.round(performance.now() - started)} ms`);
   console.log(`PASS RemoveClean — destroyDb from each of the ${states} crash states left no WAL database and no file`);
-  console.log(`PASS WalLost — losing only the WAL database after each of the ${states} recoveries changed no read`);
+  console.log(`PASS WalLost — losing only the WAL database after each of the ${states} recoveries changed no read, or with a large value stored, left a log prefix`);
 
   const corrupt = exploreCorrupt({}, MAX_CMDS);
   if (corrupt) {

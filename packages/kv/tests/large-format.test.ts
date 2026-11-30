@@ -6,7 +6,7 @@ import type { SstEntry } from "../src/store/sst.js";
 import { loadWasm, type FlatEngine } from "../fuzz/wasm.js";
 import { blocksOf } from "../fuzz/targets.js";
 import { openMergeTs } from "./oracle/merge-ts.js";
-import { decodeSst, encodeRunRef, refsOf } from "./oracle/sst-ref.js";
+import { decodeSst, encodeRunRef, entryRefs } from "./oracle/sst-ref.js";
 import { mergeRuns } from "./runs.js";
 
 const utf = (s: string) => new TextEncoder().encode(s);
@@ -32,13 +32,13 @@ describe("a large put in a run", () => {
     expect(run.body).toEqual(encodeRunRef(entries).body);
     expect(decodeSst(run.body).filter((e) => e.kind === "put" && e.large).map((e) => new TextDecoder().decode(e.key))).toEqual(["b", "c"]);
     expect(pairs(run.end.refs)).toEqual([[2 ** 40, 0], [7, 2]]);
-    expect(run.end.refs).toEqual(refsOf(decodeSst(run.body)));
+    expect(run.end.refs).toEqual(entryRefs(decodeSst(run.body)));
   });
 
   it("is not listed when a later write of its key in the same flush replaced it", async () => {
     const run = await encodeRun([large("k", 0, 3), put("k", "small", 4), put("j", "small", 5), large("j", 1, 6)]);
     expect(pairs(run.end.refs)).toEqual([[6, 1]]);
-    expect(run.end.refs).toEqual(refsOf(decodeSst(run.body)));
+    expect(run.end.refs).toEqual(entryRefs(decodeSst(run.body)));
   });
 
   it("lists nothing for a run with no large put", async () => {
@@ -101,7 +101,7 @@ describe.each([
     const bodies = [[(await encodeRun(entries)).body]];
     const { runs } = await mergeRuns(bodies, { targetBytes: 2048, ...(open && { open }) });
     expect(runs.length).toBeGreaterThan(3);
-    for (const run of runs) expect(run.end.refs).toEqual(refsOf(decodeSst(run.body)));
+    for (const run of runs) expect(run.end.refs).toEqual(entryRefs(decodeSst(run.body)));
     expect(runs.flatMap((run) => pairs(run.end.refs))).toEqual(entries.filter((e) => e.kind === "put" && e.large).map((e) => [e.seq, e.value![0]]));
   });
 });
