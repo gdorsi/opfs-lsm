@@ -54,13 +54,17 @@ Integers are little-endian. Varints are unsigned LEB128, at most 5 bytes.
 ## Record
 
 ```layout
-| u8 tag          1 = put, 2 = delete                                        |
+| u8 tag          1 = put, 2 = delete, 3 = large put                         |
 | u64 seq         the WAL seq that wrote the key                             |
 | varint suffix length                                                       |
 | suffix          the key after the block prefix                             |
 | varint value length                                 (puts only)            |
 | value                                               (puts only)            |
 ```
+
+A large put is a put whose value is stored apart ([large-values.md](large-values.md)). Its record
+holds a 4-byte value, the `u32 at` of the reference `[seq, at]`. The run's manifest entry lists
+every reference the run holds ([manifest-format.md](manifest-format.md)).
 
 ## Footer (24 bytes)
 
@@ -79,7 +83,7 @@ the footer.
 
 `crc32` is the IEEE CRC-32 of every byte before the field.
 
-`version` must be 3. Any other version is rejected.
+`version` must be 4. Any other version is rejected.
 
 `magic` must be `OLST` (0x4f4c5354).
 

@@ -89,17 +89,19 @@ await db.get(key);                    // => undefined
 
 await db.put(new Uint8Array(9 * 1024), value);
 // throws ConstraintError. Keys are at most 8 KiB.
-await db.put(key, new Uint8Array(9 << 20));
-// throws ConstraintError. A batch, value included, is at most 8
-// MiB.
+await db.put(key, new Uint8Array(65 << 20));
+// throws ConstraintError. A value is at most 64 MiB. One over
+// 1 MiB is stored apart from its record and read from IndexedDB
+// on each get.
 ```
 
 ## Batches
 
 ```ts
 // `build` runs synchronously. Every op lands in one WAL record,
-// with one ack. The 8 MiB limit counts key bytes, value bytes,
-// and 256 bytes per op. Each op copies its bytes when it is
+// with one ack. The 8 MiB limit counts key bytes, the bytes of
+// values up to 1 MiB, and 256 bytes per op. Larger values hold
+// 64 MiB together at most. Each op copies its bytes when it is
 // called, so a buffer can be reused for the next op. A `tx`
 // used after `build` returns throws `ConstraintError`.
 const seq = await db.batch((tx) => {
@@ -294,8 +296,11 @@ const stop = db.changes((event) => {
   switch (event.kind) {
     case "append":
       // one per WAL record, from any tab, once each, in seq order
-      // op.type is "put", "del" or "deleteRange". ops is empty for
-      // an update that ran again: the record its first run wrote
+      // op.type is "put", "putLarge", "del" or "deleteRange". A
+      // "putLarge" is a put of a value over 1 MiB: it has the key
+      // and no value, so get the key when the bytes matter. ops is
+      // empty for an update that ran again: the record its first
+      // run wrote
       for (const op of event.ops) console.log(op.type);
       break;
     case "gap":
