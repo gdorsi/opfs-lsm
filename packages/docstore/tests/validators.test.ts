@@ -54,7 +54,7 @@ afterEach(async () => {
 async function store(name = freshName()) {
   const kv = await openKv(name);
   open.push(kv);
-  return { kv, store: await openDocStore(kv, schema) };
+  return { kv, store: await openDocStore({ db: kv, ...schema }) };
 }
 
 async function rejection(p: Promise<unknown>): Promise<DocStoreError> {
@@ -148,7 +148,7 @@ describe("a collection with a validator", () => {
     expect(await slow.get("x")).toBeUndefined();
 
     const unchecked = defineSchema({ version: 1, collections: { slow: collection<{ id: string }>() } });
-    await (await openDocStore(kv, unchecked)).collection("slow").put({ id: "x" });
+    await (await openDocStore({ db: kv, ...unchecked })).collection("slow").put({ id: "x" });
     expect(await codeOf(slow.modify("x", (d) => d))).toBe("invalid");
     expect(await codeOf(slow.modifyMany(["x"], () => [{ id: "x" }]))).toBe("invalid");
   });
@@ -165,7 +165,7 @@ describe("a collection with a validator", () => {
     const record = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", record);
     try {
-      expect(await codeOf((await openDocStore(kv, failing)).collection("docs").put({ id: "x" }))).toBe("invalid");
+      expect(await codeOf((await openDocStore({ db: kv, ...failing })).collection("docs").put({ id: "x" }))).toBe("invalid");
       await new Promise((resolve) => setTimeout(resolve, 20));
     } finally {
       process.off("unhandledRejection", record);
@@ -210,7 +210,7 @@ describe("a collection with a validator", () => {
       version: 1,
       collections: { ...schema.collections, tasks: collection(Stricter).index("byCreated", "createdAt") },
     });
-    const tasks = (await openDocStore(kv, stricter)).collection("tasks");
+    const tasks = (await openDocStore({ db: kv, ...stricter })).collection("tasks");
     expect((await tasks.get("t1"))?.title).toBe("a");
     expect(await codeOf(tasks.put({ id: "t2", title: "ab", createdAt: 2 }))).toBe("invalid");
   });
@@ -219,14 +219,14 @@ describe("a collection with a validator", () => {
 describe("a collection with no validator", () => {
   it("stores any JSON object with an id, as before", async () => {
     const { kv } = await store();
-    const plain = (await openDocStore(kv, untyped)).collection("tasks");
+    const plain = (await openDocStore({ db: kv, ...untyped })).collection("tasks");
     await plain.put({ id: "t1", title: "" });
     expect(await plain.get("t1")).toEqual({ id: "t1", title: "" });
   });
 
   it("guards only its own handle: another handle's writes reach the same rows unchecked", async () => {
     const { kv, store: s } = await store();
-    await (await openDocStore(kv, untyped)).collection("tasks").put({ id: "t1", title: "" });
+    await (await openDocStore({ db: kv, ...untyped })).collection("tasks").put({ id: "t1", title: "" });
     expect(await s.collection("tasks").get("t1")).toEqual({ id: "t1", title: "" });
   });
 });
@@ -243,7 +243,7 @@ describe("a schema that mixes validated and type-only collections", () => {
   it("validates the collection with a validator and not the other", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
-    const s = await openDocStore(kv, mixed);
+    const s = await openDocStore({ db: kv, ...mixed });
     expect(await codeOf(s.collection("tasks").put({ id: "t1", title: "", createdAt: 1 }))).toBe("invalid");
     await s.collection("notes").put({ id: "n1", title: "", createdAt: 1 });
     expect(await s.collection("notes").get("n1")).toEqual({ id: "n1", title: "", createdAt: 1 });
@@ -253,7 +253,7 @@ describe("a schema that mixes validated and type-only collections", () => {
   it("stores the output of the validator only in its own collection", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
-    const s = await openDocStore(kv, mixed);
+    const s = await openDocStore({ db: kv, ...mixed });
     await s.collection("tasks").put({ id: "t1", title: "a", createdAt: 1 });
     await s.collection("notes").put({ id: "t1", title: "a", createdAt: 1 });
     expect(await s.collection("tasks").get("t1")).toEqual({ id: "t1", title: "a", done: false, createdAt: 1 });

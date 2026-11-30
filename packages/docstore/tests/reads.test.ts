@@ -16,7 +16,7 @@ afterEach(async () => {
 async function docs(): Promise<{ kv: Db; c: Docs }> {
   const kv = await openKv(freshName());
   open.push(kv);
-  return { kv, c: (await openDocStore(kv, schema)).collection("docs") };
+  return { kv, c: (await openDocStore({ db: kv, ...schema })).collection("docs") };
 }
 
 describe("get and getMany", () => {
@@ -81,7 +81,7 @@ describe("query matches a brute-force filter and sort", () => {
           async (dataset, queries) => {
             const kv = await openKv(freshName());
             try {
-              const c = (await openDocStore(kv, schema)).collection("docs");
+              const c = (await openDocStore({ db: kv, ...schema })).collection("docs");
               await c.putMany(dataset);
               const all = dataset.map(stored);
               for (const [{ index, q }, pageSize] of queries) {
@@ -116,7 +116,7 @@ describe("a list in eq on a multi index", () => {
         fc.asyncProperty(docArb, queryArb, fc.integer({ min: 1, max: 4 }), async (dataset, { bound, ...q }, pageSize) => {
           const kv = await openKv(freshName());
           try {
-            const c = (await openDocStore(kv, schema)).collection("docs");
+            const c = (await openDocStore({ db: kv, ...schema })).collection("docs");
             await c.putMany(dataset);
             await checkQuery(c, dataset.map(stored), "tags", { ...q, ...bound }, pageSize);
           } finally {
@@ -181,7 +181,7 @@ describe("an index with include", () => {
   async function store() {
     const kv = await openKv(freshName());
     open.push(kv);
-    const s = await openDocStore(kv, including);
+    const s = await openDocStore({ db: kv, ...including });
     await s.collection("issues").putMany(issues);
     await s.collection("plain").putMany(issues);
     return { issues: s.collection("issues"), plain: s.collection("plain") };
@@ -244,7 +244,7 @@ describe("an index with include", () => {
   it("throws CorruptDatabaseError for an entry whose value is not a JSON object, and only when that entry is on the page", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
-    const c = (await openDocStore(kv, including)).collection("issues");
+    const c = (await openDocStore({ db: kv, ...including })).collection("issues");
     await c.putMany(issues.slice(0, 2));
     const keys: Uint8Array[] = [];
     for await (const e of kv.range(prefixBound(await storedPrefix(kv, "issues", "list")))) keys.push(e.key);
@@ -270,7 +270,7 @@ describe("an index with include", () => {
   it("decodes the fields of a merged page only for the entries it returns", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
-    const c = (await openDocStore(kv, including)).collection("issues");
+    const c = (await openDocStore({ db: kv, ...including })).collection("issues");
     await c.putMany(issues);
     const keys: Uint8Array[] = [];
     for await (const e of kv.range(prefixBound(await storedPrefix(kv, "issues", "list")))) keys.push(e.key);
@@ -405,13 +405,11 @@ describe("text search", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const notes = (
-      await openDocStore(
-        kv,
-        defineSchema({
-          version: 1,
-          collections: { notes: collection<Note>().text("search", ["owner", "updatedAt"], "body") },
-        }),
-      )
+      await openDocStore({
+        db: kv,
+        version: 1,
+        collections: { notes: collection<Note>().text("search", ["owner", "updatedAt"], "body") },
+      })
     ).collection("notes");
     await notes.putMany([
       { id: "1", owner: "ann", updatedAt: 2, body: "quarterly report" },
@@ -637,7 +635,7 @@ describe("a list in eq", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const one = defineSchema({ version: 1, collections: { docs: collection<Doc>().index("one", "a") } });
-    const d = (await openDocStore(kv, one)).collection("docs");
+    const d = (await openDocStore({ db: kv, ...one })).collection("docs");
     // The index prefix, the string's tag and terminator, and the id take 7 bytes of the key.
     await d.putMany([
       { id: "1", a: "s".repeat(8185) },
@@ -751,7 +749,7 @@ describe("a unique value whose key is exactly kv's 8 KiB limit", () => {
   it("is found and counted by eq, lte and gt, as any other stored value", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
-    const c = (await openDocStore(kv, defineSchema({ version: 1, collections: { docs: withUniqueTags } }))).collection("docs");
+    const c = (await openDocStore({ db: kv, version: 1, collections: { docs: withUniqueTags } })).collection("docs");
     // A unique key is 4 prefix bytes, the string's tag, the string and its 00 terminator: no id follows.
     const atLimit = "x".repeat(8 * 1024 - 6);
     await c.putMany([

@@ -38,7 +38,7 @@ const COMMENTS: Comment[] = [
 
 async function setup() {
   const kv = await openHarnessDb({ name: `t${randomUUID().replaceAll("-", "").slice(0, 16)}`, forceMemory: true });
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   await store.collection("issues").putMany(ISSUES);
   await store.collection("comments").putMany(COMMENTS);
   const issues = createCollection(docstoreCollectionOptions({ collection: store.collection("issues"), syncMode: "on-demand" }));

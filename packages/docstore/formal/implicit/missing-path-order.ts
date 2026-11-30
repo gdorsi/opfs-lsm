@@ -17,7 +17,7 @@
  */
 import "fake-indexeddb/auto";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
-import { collection, defineSchema, openDocStore } from "../../src/index.js";
+import { collection, openDocStore } from "../../src/index.js";
 
 type Doc = { id: string; a?: unknown; b?: unknown; t?: unknown };
 let n = 0;
@@ -27,7 +27,7 @@ const outcome = (p: Promise<unknown>) => p.then(() => "stored", (e: { code?: str
 const cases: { name: string; got: string; want: string }[] = [];
 const open = async (decl: (c: ReturnType<typeof collection<any>>) => unknown) => {
   const kv = await fresh();
-  return { kv, c: (await openDocStore(kv, defineSchema({ version: 1, collections: { d: decl(collection<any>()) as never } }))).collection("d") };
+  return { kv, c: (await openDocStore({ db: kv, version: 1, collections: { d: decl(collection<any>()) as never } })).collection("d") };
 };
 
 for (const by of [["a", "b"], ["b", "a"]]) {
@@ -48,9 +48,9 @@ for (const by of [["a", "b"], ["b", "a"]]) {
 
 for (const [kind, want] of [["unique", "[]"], ["index", "index-failed"]] as const) {
   const kv = await fresh();
-  const v1 = await openDocStore(kv, defineSchema({ version: 1, collections: { d: collection<any>() } }));
+  const v1 = await openDocStore({ db: kv, version: 1, collections: { d: collection<any>() } });
   await v1.collection("d").put({ id: "x", a: {} } as Doc);
-  const v2 = await openDocStore(kv, defineSchema({ version: 2, collections: { d: collection<any>()[kind]("ix", ["a", "b"]) } }));
+  const v2 = await openDocStore({ db: kv, version: 2, collections: { d: collection<any>()[kind]("ix", ["a", "b"]) } });
   const read = await v2.collection("d").queryIds({ index: "ix" } as never).then((p) => JSON.stringify(p.ids), (e: { code?: string }) => e.code ?? String(e));
   cases.push({ name: `backfill of ${kind} by [a, b] over a stored {a: {}} (b is missing), then query it`, got: read, want });
   await kv.close();

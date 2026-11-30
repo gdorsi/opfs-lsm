@@ -33,7 +33,7 @@ const steps = (n: number) => Array.from({ length: n }, (_, k) => k);
 async function loaded(): Promise<string> {
   const name = freshName();
   const kv = await openKv(name);
-  const c = (await openDocStore(kv, v1)).collection("rows");
+  const c = (await openDocStore({ db: kv, ...v1 })).collection("rows");
   for (let i = 0; i < ROWS; i += 400) await c.putMany(rows.slice(i, i + 400));
   await kv.close();
   return name;
@@ -56,7 +56,7 @@ async function finished<S extends Schema>(schema: S, before: (kv: Db) => Promise
   const kv = await openKv(await loaded());
   try {
     await before(kv);
-    await (await openDocStore(kv, schema)).whenIdle();
+    await (await openDocStore({ db: kv, ...schema })).whenIdle();
     return await docstoreKeys(kv);
   } finally {
     await kv.close();
@@ -70,10 +70,10 @@ describe("a backfill stopped between chunks", () => {
 
     it.each(steps(BACKFILL_SCANS))("after %i scans leaves it building, and the next open ends where an uninterrupted one does", async (k) => {
       reference ??= finished(schema);
-      const kv = await stopAt(await loaded(), "range", k, (db) => openDocStore(db, schema));
+      const kv = await stopAt(await loaded(), "range", k, (db) => openDocStore({ db, ...schema }));
       try {
         expect((await storedCatalog(kv)).collections["rows"]!.indexes["added"]!.state).toEqual({ kind: "building" });
-        await openDocStore(kv, schema);
+        await openDocStore({ db: kv, ...schema });
         expect((await storedCatalog(kv)).collections["rows"]!.indexes["added"]!.state).toEqual({ kind: "ready" });
         expect(await docstoreKeys(kv)).toEqual(await reference);
       } finally {
@@ -87,13 +87,13 @@ describe("a backfill stopped, then resumed by a handle on the version before", (
   it("fails over a duplicate, and deletes the entries it wrote in the write that marks it failed", async () => {
     const name = await loaded();
     const writer = await openKv(name);
-    await (await openDocStore(writer, v1)).collection("rows").put({ ...rows[1]!, id: "dup" });
+    await (await openDocStore({ db: writer, ...v1 })).collection("rows").put({ ...rows[1]!, id: "dup" });
     await writer.close();
-    const kv = await stopAt(name, "range", 0, (db) => openDocStore(db, v2.unique));
+    const kv = await stopAt(name, "range", 0, (db) => openDocStore({ db, ...v2.unique }));
     try {
       const prefix = await storedPrefix(kv, "rows", "added");
       expect((await storedCatalog(kv)).collections["rows"]!.indexes["added"]!.state).toEqual({ kind: "building" });
-      await (await openDocStore(kv, v1)).whenIdle();
+      await (await openDocStore({ db: kv, ...v1 })).whenIdle();
       const catalog = await storedCatalog(kv);
       expect(catalog.collections["rows"]!.indexes["added"]!.state).toEqual({ kind: "failed", reason: "unique", ids: [rows[1]!.id, "dup"] });
       expect(await keysUnder(kv, prefix)).toBe(0);

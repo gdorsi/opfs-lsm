@@ -135,7 +135,7 @@ async function main() {
   // The wasm module is fetched and compiled before the clock starts, so network time stays out of the open time.
   await ensureEngine();
   const from = performance.now();
-  const store = await openStore(NAME);
+  const store = await openStore({ name: NAME });
   const app = createApp(store, { from, ms: performance.now() - from });
   setOpened(app);
 

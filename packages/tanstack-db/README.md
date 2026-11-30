@@ -19,7 +19,7 @@ const schema = defineSchema({
 	collections: { todos: collection<Todo>() },
 });
 const kv = await openDb({ name: "app" });
-const store = await openDocStore(kv, schema);
+const store = await openDocStore({ db: kv, ...schema });
 const options = docstoreCollectionOptions({
 	collection: store.collection("todos"),
 });
@@ -41,7 +41,7 @@ const tracker = defineSchema({
 	},
 });
 const trackerKv = await openDb({ name: "tracker" });
-const trackerStore = await openDocStore(trackerKv, tracker);
+const trackerStore = await openDocStore({ db: trackerKv, ...tracker });
 const issuesOptions = docstoreCollectionOptions({
 	collection: trackerStore.collection("issues"),
 	syncMode: "on-demand",

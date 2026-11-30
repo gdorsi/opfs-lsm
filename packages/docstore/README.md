@@ -24,7 +24,7 @@ const schema = defineSchema({
 	},
 });
 const kv = await openDb({ name: "app" });
-const store = await openDocStore(kv, schema);
+const store = await openDocStore({ db: kv, ...schema });
 const todos = store.collection("todos");
 await todos.put({
 	id: "t1",
@@ -73,7 +73,7 @@ You open and close `kv` yourself, and other layers can keep using it.
 
 ```ts
 const kv = await openDb({ name: "app" });
-const store = await openDocStore(kv, schema);
+const store = await openDocStore({ db: kv, ...schema });
 // the first open stores the schema, with every index ready
 const todos = store.collection("todos");
 const users = store.collection("users");
@@ -182,7 +182,7 @@ const schema = defineSchema({
 		tasks: collection(Task).index("byCreated", "createdAt"),
 	},
 });
-const tasks = (await openDocStore(kv, schema)).collection("tasks");
+const tasks = (await openDocStore({ db: kv, ...schema })).collection("tasks");
 ```
 
 `put`, `putMany`, and every document that `modify` or `modifyMany` returns go through the validator. The store keeps the validator's output, and reads the `id` from it: a validator that rewrites the id stores a `put` under the new one.
@@ -987,7 +987,7 @@ const v2 = defineSchema({
 		users: schema.collections.users,
 	},
 });
-await openDocStore(kv, v2);
+await openDocStore({ db: kv, ...v2 });
 // resolves once byCreated is ready or failed
 await todos.put(todo);
 // a v1 handle keeps byCreated up to date too
@@ -1004,16 +1004,16 @@ const v3 = defineSchema({
 	// a name not stored is ignored. Declared again later, it starts
 	// empty
 });
-await openDocStore(kv, v3);
+await openDocStore({ db: kv, ...v3 });
 await users.get("u1");
 // throws DocStoreError "schema" on a v1 or v2 handle
 // a name cannot be both declared and dropped
 ```
 
 ```ts
-await openDocStore(kv, schema);
+await openDocStore({ db: kv, ...schema });
 // a lower version uses the stored catalog unchanged
-await openDocStore(kv, { ...v3, collections: { todos: collection<Todo>() } });
+await openDocStore({ db: kv, ...v3, collections: { todos: collection<Todo>() } });
 // throws DocStoreError "schema"
 // the same version must declare the stored indexes, and drop
 // nothing still stored
@@ -1033,7 +1033,7 @@ const v4 = defineSchema({
 		todos: v3.collections.todos.unique("byTitle", "title"),
 	},
 });
-const todos4 = (await openDocStore(kv, v4)).collection("todos");
+const todos4 = (await openDocStore({ db: kv, ...v4 })).collection("todos");
 await todos4.query({ index: "byTitle" });
 // throws DocStoreError "index-failed"
 // err.ids names the documents. Fix them, then bump the version to
@@ -1048,7 +1048,7 @@ Documents and index entries count against the origin's storage quota. Answer kv'
 
 ```ts
 const kv = await openDb({ name: "app" });
-const store = await openDocStore(kv, schema);
+const store = await openDocStore({ db: kv, ...schema });
 // a cache your app can fetch again
 const users = store.collection("users");
 

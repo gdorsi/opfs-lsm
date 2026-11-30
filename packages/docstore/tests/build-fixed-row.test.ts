@@ -27,14 +27,14 @@ async function kvOn(name: string): Promise<Db> {
 describe("a build whose unindexable row is fixed before it commits", () => {
   it("rescans, and the sorted index is ready", async () => {
     const name = freshName();
-    const old = (await openDocStore(await kvOn(name), v1)).collection("todos");
+    const old = (await openDocStore({ db: await kvOn(name), ...v1 })).collection("todos");
     await old.putMany([
       { id: "x", label: { o: 1 } },
       { id: "y", label: "fine" },
     ]);
     // The second kv update is the build's commit or its failure.
     const held = gate(await kvOn(name), "update", 1);
-    const opening = openDocStore(held.db, sorted);
+    const opening = openDocStore({ db: held.db, ...sorted });
     await held.arrived(2);
     await old.put({ id: "x", label: "fixed" });
     held.release();

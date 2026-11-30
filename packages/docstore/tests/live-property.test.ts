@@ -34,7 +34,7 @@ it("a watcher ends on the result of a fresh read after every write, is never cal
         const kvs = [await openKv(name), await openKv(name)];
         try {
           const schema = defineSchema({ version: 1, collections: { rows: rowsDef } });
-          const [rows, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore(kv, schema)).collection("rows")));
+          const [rows, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore({ db: kv, ...schema })).collection("rows")));
           const model = new Map(initial.map((row) => [row.id, row]));
           await rows!.putMany(initial);
 

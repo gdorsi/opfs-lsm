@@ -109,7 +109,7 @@ for (let s = 0; s < options ** IDS.length; s++) {
   }
   const kv = await openHarnessDb({ name: `implicit-states-${process.pid}-${s}`, forceMemory: true, maxWalBytes: 1 << 30 });
   try {
-    const c = (await openDocStore(kv, schemaAt(1, ALL))).collection("d") as any;
+    const c = (await openDocStore({ db: kv, ...schemaAt(1, ALL) })).collection("d") as any;
     const clash = ALL.some((n) => INDEXES[n]!.unique && uniqueClash(docs, INDEXES[n]!));
     try {
       await c.putMany(docs);

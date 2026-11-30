@@ -59,7 +59,7 @@ function dbName(): string {
 async function open(name: string): Promise<{ kv: Db; store: Store }> {
   const kv = await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 });
   opened.push(kv);
-  return { kv, store: await openDocStore(kv, schema) };
+  return { kv, store: await openDocStore({ db: kv, ...schema }) };
 }
 
 async function openWithoutBus(name: string) {

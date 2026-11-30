@@ -1,5 +1,5 @@
 import { openDocStore, type DocStore } from "@opfs-lsm/docstore";
-import { openDb, type Db } from "@opfs-lsm/kv";
+import type { Db } from "@opfs-lsm/kv";
 import { schema, type Detail, type Issue } from "./model.ts";
 import type { SeedMessage, SeedRequest } from "./seed-worker.ts";
 import { generateDetail } from "./seed.ts";
@@ -11,12 +11,10 @@ type Issues = ReturnType<typeof issuesOf>;
 
 export type Store = { readonly db: Db; readonly issues: Issues; readonly details: ReturnType<typeof detailsOf> };
 
-export const openStore = async (name: string): Promise<Store> => storeOn(await openDb({ name }));
-
-/** The app's collections in the kv database `db`. */
-export async function storeOn(db: Db): Promise<Store> {
-  const docs = await openDocStore(db, schema);
-  return { db, issues: issuesOf(docs), details: detailsOf(docs) };
+/** The app's collections, in the database `name`, or in a kv database `db` the caller opened. */
+export async function openStore(from: { readonly name: string } | { readonly db: Db }): Promise<Store> {
+  const docs = await openDocStore({ ...from, ...schema });
+  return { db: docs.db, issues: issuesOf(docs), details: detailsOf(docs) };
 }
 
 /** One write: the issue with `patch` over it and a new `modified`. An issue deleted meanwhile stays deleted. */

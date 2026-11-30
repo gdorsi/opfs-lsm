@@ -28,7 +28,7 @@ async function openIssues(name = freshName()) {
   const kv = await openKv(name);
   open.push(kv);
   const views = holdViews(kv);
-  return { kv, views, issues: (await openDocStore(views.db, schema)).collection("issues") };
+  return { kv, views, issues: (await openDocStore({ db: views.db, ...schema })).collection("issues") };
 }
 
 const issue = (n: number, over: Partial<Issue> = {}): Issue => ({ id: `i${n}`, title: `Issue ${n}`, status: 1, modified: n, ...over });

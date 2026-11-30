@@ -19,7 +19,7 @@ import { planLoad } from "../../src/plan.ts";
 
 const schema = defineSchema({ version: 1, collections: { docs: collection<{ id: string }>() } });
 const kv = await openHarnessDb({ name: `implicitid${process.pid}`, forceMemory: true });
-const coll = (await openDocStore(kv, schema)).collection("docs");
+const coll = (await openDocStore({ db: kv, ...schema })).collection("docs");
 
 function planned(id: string): boolean {
   const options = { where: new IR.Func("in", [new IR.PropRef(["id"]), new IR.Value([id])]) } as LoadSubsetOptions;

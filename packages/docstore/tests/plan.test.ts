@@ -4,7 +4,7 @@
  */
 import type { Db } from "@opfs-lsm/kv";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { collection, defineSchema, openDocStore, type Collection, type Query } from "../src/index.js";
+import { collection, openDocStore, type Collection, type Query } from "../src/index.js";
 import { freshName, openKv } from "./harness.js";
 
 type Issue = {
@@ -39,7 +39,7 @@ let issues: Collection<Issue, (typeof issuesDef)["indexes"]>;
 let tasks: Collection<Issue, (typeof tasksDef)["indexes"]>;
 beforeAll(async () => {
   kv = await openKv(freshName());
-  const docs = await openDocStore(kv, defineSchema({ version: 1, collections: { issues: issuesDef, tasks: tasksDef } }));
+  const docs = await openDocStore({ db: kv, version: 1, collections: { issues: issuesDef, tasks: tasksDef } });
   issues = docs.collection("issues");
   tasks = docs.collection("tasks");
 });

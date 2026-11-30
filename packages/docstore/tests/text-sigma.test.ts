@@ -19,7 +19,7 @@ async function books() {
   const kv = await openKv(freshName());
   open.push(kv);
   const schema = defineSchema({ version: 1, collections: { books: collection<Book>().text("search", "at", "title") } });
-  const c = (await openDocStore(kv, schema)).collection("books");
+  const c = (await openDocStore({ db: kv, ...schema })).collection("books");
   await c.putMany([
     { id: "odyssey", title: "Οδυσσεύς", at: 1 },
     { id: "caps", title: "ΟΔΥΣ", at: 2 },

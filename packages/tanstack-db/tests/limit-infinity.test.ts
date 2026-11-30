@@ -13,7 +13,7 @@ const schema = defineSchema({ version: 1, collections: { docs: collection<Doc>()
 test("an on-demand window with limit Infinity shows every row, as TanStack does", async () => {
   const kv = await openHarnessDb({ name: `db${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
   try {
-    const docs = (await openDocStore(kv, schema)).collection("docs");
+    const docs = (await openDocStore({ db: kv, ...schema })).collection("docs");
     const rows: Doc[] = [
       { id: "a", n: 3 },
       { id: "b", n: 1 },

@@ -70,7 +70,7 @@ async function run(initial: readonly { slug: string | null | undefined; ut: stri
   const stores: DocStore<Schema>[] = [];
   try {
     const oldKv = await kvOn();
-    const old = await openDocStore(oldKv, v1);
+    const old = await openDocStore({ db: oldKv, ...v1 });
     stores.push(old as never);
     const model = new Map<string, Doc>();
     const docs: Doc[] = [];
@@ -88,7 +88,7 @@ async function run(initial: readonly { slug: string | null | undefined; ut: stri
     for (const d of docs) model.set(d.id, stored(d));
 
     const held = gate(await kvOn(), "range", 0);
-    const opening = openDocStore(held.db, v2);
+    const opening = openDocStore({ db: held.db, ...v2 });
     let opened = false;
     void opening.then(
       () => (opened = true),

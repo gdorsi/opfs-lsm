@@ -28,8 +28,8 @@ describe("a reader and the catalog", () => {
   it("counts a collection another handle cleared as empty, and sees what it writes next", async () => {
     const name = freshName();
     const readerKv = await kvOn(name);
-    const reader = (await openDocStore(readerKv, v1)).collection("todos");
-    const writer = (await openDocStore(await kvOn(name), v1)).collection("todos");
+    const reader = (await openDocStore({ db: readerKv, ...v1 })).collection("todos");
+    const writer = (await openDocStore({ db: await kvOn(name), ...v1 })).collection("todos");
     await writer.putMany([{ id: "a", title: "x" }, { id: "b", title: "y" }]);
     await readerKv.sync();
     expect(await reader.count({ index: "byTitle" })).toBe(2);
@@ -45,10 +45,10 @@ describe("a reader and the catalog", () => {
   it("queries an index another handle's newer schema added", async () => {
     const name = freshName();
     const readerKv = await kvOn(name);
-    const reader = (await openDocStore(readerKv, v1)).collection("todos");
+    const reader = (await openDocStore({ db: readerKv, ...v1 })).collection("todos");
     await reader.putMany([{ id: "a", title: "x", done: true }, { id: "b", title: "y", done: false }]);
 
-    await openDocStore(await kvOn(name), v2);
+    await openDocStore({ db: await kvOn(name), ...v2 });
     await readerKv.sync();
     expect(await reader.count({ index: "byTitle" })).toBe(2);
     expect(await reader.put({ id: "c", title: "z", done: true })).toBeUndefined();
@@ -57,7 +57,7 @@ describe("a reader and the catalog", () => {
 
   it("reads what another handle cleared and wrote between this store's read of the catalog and its subscription", async () => {
     const name = freshName();
-    const writer = (await openDocStore(await kvOn(name), v1)).collection("todos");
+    const writer = (await openDocStore({ db: await kvOn(name), ...v1 })).collection("todos");
     await writer.put({ id: "a", title: "x" });
     const kv = await kvOn(name);
     let raced = false;
@@ -72,7 +72,7 @@ describe("a reader and the catalog", () => {
         return value;
       },
     });
-    const reader = (await openDocStore(racing, v1)).collection("todos");
+    const reader = (await openDocStore({ db: racing, ...v1 })).collection("todos");
     expect(raced).toBe(true);
     expect(await reader.get("a")).toEqual({ id: "a", title: "y" });
     expect((await reader.query({ index: "byTitle" })).docs).toEqual([{ id: "a", title: "y" }]);
@@ -86,8 +86,8 @@ describe("a reader and the catalog", () => {
   ])("reads a store as empty once another layer %s", async (_, remove) => {
     const kv = await kvOn(freshName());
     // Another collection takes id 1, so the rows are not where a store with no catalog looks.
-    await openDocStore(kv, other);
-    const store = await openDocStore(kv, defineSchema({ version: 2, collections: v1.collections, drop: ["notes"] }));
+    await openDocStore({ db: kv, ...other });
+    const store = await openDocStore({ db: kv, version: 2, collections: v1.collections, drop: ["notes"] });
     const todos = store.collection("todos");
     const catalogSeq = await kv.view((snap) => snap.seq);
     await todos.put({ id: "a", title: "y" });
@@ -101,7 +101,7 @@ describe("a reader and the catalog", () => {
 
   it("throws schema from every read once another layer stored a catalog of another format", async () => {
     const kv = await kvOn(freshName());
-    const todos = (await openDocStore(kv, v1)).collection("todos");
+    const todos = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await todos.put({ id: "a", title: "x" });
     expect(await todos.get("a")).toEqual({ id: "a", title: "x" });
 
@@ -120,7 +120,7 @@ describe("a reader and the catalog", () => {
         return snap.getMany(...args);
       }) as ViewSnapshot["getMany"],
     }));
-    const store = await openDocStore(counted, v1);
+    const store = await openDocStore({ db: counted, ...v1 });
     const todos = store.collection("todos");
     await todos.put({ id: "a", title: "x" });
     expect(await todos.get("a")).toEqual({ id: "a", title: "x" });
@@ -140,7 +140,7 @@ describe("a store held across dangerousDestroy", () => {
   it("reads empty and keeps writing after another handle's destroy, before any store writes a catalog", async () => {
     const name = freshName();
     const heldKv = await kvOn(name);
-    const held = (await openDocStore(heldKv, v1)).collection("todos");
+    const held = (await openDocStore({ db: heldKv, ...v1 })).collection("todos");
     await held.putMany([{ id: "a", title: "x" }, { id: "b", title: "y" }]);
 
     await (await kvOn(name)).dangerousDestroy();
@@ -155,7 +155,7 @@ describe("a store held across dangerousDestroy", () => {
 
   it("keeps writing after its own handle's destroy", async () => {
     const kv = await kvOn(freshName());
-    const held = (await openDocStore(kv, v1)).collection("todos");
+    const held = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await held.put({ id: "a", title: "x" });
 
     await kv.dangerousDestroy();
@@ -166,21 +166,21 @@ describe("a store held across dangerousDestroy", () => {
 
   it("refuses a collection the reopened database does not have", async () => {
     const kv = await kvOn(freshName());
-    const held = (await openDocStore(kv, v1)).collection("todos");
+    const held = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await held.put({ id: "a", title: "x" });
 
     await kv.dangerousDestroy();
-    await openDocStore(kv, other);
+    await openDocStore({ db: kv, ...other });
     expect(await codeOf(held.count({ index: "byTitle" }))).toBe("schema");
   });
 
   it("does not read the new database's index through the held store's definition", async () => {
     const kv = await kvOn(freshName());
-    const held = (await openDocStore(kv, v1)).collection("todos");
+    const held = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await held.putMany([{ id: "a", title: "x", done: true }]);
 
     await kv.dangerousDestroy();
-    const fresh = (await openDocStore(kv, byDone)).collection("todos");
+    const fresh = (await openDocStore({ db: kv, ...byDone })).collection("todos");
     await fresh.putMany([{ id: "b", title: "y", done: true }, { id: "c", title: "z", done: false }]);
     expect(await codeOf(held.count({ index: "byTitle" }))).toBe("schema");
     expect(await fresh.count({ index: "byDone" })).toBe(2);
@@ -190,15 +190,15 @@ describe("a store held across dangerousDestroy", () => {
 describe("destroyDb of one of two names", () => {
   it("closes the stores on that name, and leaves the stores on the other reading and writing", async () => {
     const [nameA, nameB] = [freshName(), freshName()];
-    const a = (await openDocStore(await kvOn(nameA), v1)).collection("todos");
+    const a = (await openDocStore({ db: await kvOn(nameA), ...v1 })).collection("todos");
     const onA: unknown[] = [];
     a.changes((event) => onA.push(event));
-    const bStore = await openDocStore(await kvOn(nameB), v1);
+    const bStore = await openDocStore({ db: await kvOn(nameB), ...v1 });
     const b = bStore.collection("todos");
     const onB: { kind: string }[] = [];
     b.changes((event) => onB.push(event));
     const readerKv = await kvOn(nameB);
-    const bReader = (await openDocStore(readerKv, v1)).collection("todos");
+    const bReader = (await openDocStore({ db: readerKv, ...v1 })).collection("todos");
     await a.putMany([{ id: "a", title: "x" }, { id: "b", title: "y" }]);
     await b.putMany([{ id: "a", title: "p" }, { id: "c", title: "q" }]);
 
@@ -214,7 +214,7 @@ describe("destroyDb of one of two names", () => {
     await readerKv.sync();
     expect(await bReader.count({ index: "byTitle" })).toBe(3);
 
-    const reopened = (await openDocStore(await kvOn(nameA), v1)).collection("todos");
+    const reopened = (await openDocStore({ db: await kvOn(nameA), ...v1 })).collection("todos");
     expect(await reopened.count({ index: "byTitle" })).toBe(0);
     await reopened.put({ id: "e", title: "s" });
     expect((await reopened.query({ index: "byTitle" })).docs.map((d) => d.id)).toEqual(["e"]);
@@ -225,12 +225,12 @@ describe("destroyDb of one of two names", () => {
 describe("opening a schema the stored catalog already satisfies", () => {
   it("leaves the stored catalog as it is, for the same version and a lower one", async () => {
     const kv = await kvOn(freshName());
-    await openDocStore(kv, v2);
+    await openDocStore({ db: kv, ...v2 });
     const before = await kv.get(CATALOG_KEY);
 
     const { db, updates } = recording(kv);
-    await openDocStore(db, v2);
-    await openDocStore(db, v1);
+    await openDocStore({ db, ...v2 });
+    await openDocStore({ db, ...v1 });
     expect(await kv.get(CATALOG_KEY)).toEqual(before);
     expect(updates).toEqual([]);
   });
@@ -239,17 +239,17 @@ describe("opening a schema the stored catalog already satisfies", () => {
     const name = freshName();
     const kv = await openKvWithoutBus(name);
     open.push(kv);
-    await openDocStore(kv, v1);
-    await openDocStore(await kvOn(name), v2);
-    const todos = (await openDocStore(kv, byDone)).collection("todos");
+    await openDocStore({ db: kv, ...v1 });
+    await openDocStore({ db: await kvOn(name), ...v2 });
+    const todos = (await openDocStore({ db: kv, ...byDone })).collection("todos");
     expect(await todos.count({ index: "byDone" })).toBe(0);
   });
 
   it("writes the catalog when the declared version is higher", async () => {
     const kv = await kvOn(freshName());
-    await openDocStore(kv, v1);
+    await openDocStore({ db: kv, ...v1 });
     const before = await kv.get(CATALOG_KEY);
-    await openDocStore(kv, v2);
+    await openDocStore({ db: kv, ...v2 });
     expect(await kv.get(CATALOG_KEY)).not.toEqual(before);
   });
 });

@@ -37,7 +37,7 @@ afterEach(async () => {
 async function tasks() {
   const kv = await openKv(freshName());
   open.push(kv);
-  return (await openDocStore(kv, schema)).collection("tasks");
+  return (await openDocStore({ db: kv, ...schema })).collection("tasks");
 }
 
 describe("an index on a dot path", () => {
@@ -107,7 +107,7 @@ describe("an index on a dot path", () => {
     const schema = defineSchema({ version: 1, collections: { holders: collection<Holder>().index("len", "m.length") } });
     const kv = await openKv(freshName());
     open.push(kv);
-    const c = (await openDocStore(kv, schema)).collection("holders");
+    const c = (await openDocStore({ db: kv, ...schema })).collection("holders");
     await c.putMany([
       { id: "arr", m: ["x", "y"] },
       { id: "obj", m: { length: 2 } },

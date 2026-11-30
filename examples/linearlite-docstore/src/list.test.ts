@@ -6,7 +6,7 @@ import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { anyIssue, issueOf, PAGE, pageOf, totalOf } from "./list.ts";
 import { DEFAULT_FILTER, SORTS, type Filter, type Issue } from "./model.ts";
 import { generate } from "./seed.ts";
-import { createIssue, detailOf, editIssue, storeOn, type Store } from "./store.ts";
+import { createIssue, detailOf, editIssue, openStore, type Store } from "./store.ts";
 
 /** Two handles on one database, as two tabs have. */
 let dbs: Db[] = [];
@@ -15,7 +15,7 @@ let there: Store;
 before(async () => {
   const name = `linearlite-docstore-${process.pid}`;
   dbs = [await openHarnessDb({ name, forceMemory: true }), await openHarnessDb({ name, forceMemory: true })];
-  [here, there] = (await Promise.all(dbs.map(storeOn))) as [Store, Store];
+  [here, there] = (await Promise.all(dbs.map((db) => openStore({ db })))) as [Store, Store];
   const issues = [...generate(400, 3)];
   issues[0] = { ...issues[0]!, title: "Fix the CSV-export of tabs" };
   issues[1] = { ...issues[1]!, title: "Exporting tables is slow" };
@@ -144,7 +144,7 @@ describe("the writes", () => {
   });
 
   it("find an issue in a database that holds one, and none in an empty one", async () => {
-    const empty = await storeOn(await openHarnessDb({ name: `linearlite-docstore-empty-${process.pid}`, forceMemory: true }));
+    const empty = await openStore({ db: await openHarnessDb({ name: `linearlite-docstore-empty-${process.pid}`, forceMemory: true }) });
     assert.equal(await anyIssue(empty.issues).first(), undefined);
     await empty.db.close();
     assert.notEqual(await anyIssue(here.issues).first(), undefined);

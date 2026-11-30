@@ -26,7 +26,7 @@ const DOCS: Doc[] = [
 
 test("an on-demand query bounded by a string past U+D800 finds every row TanStack's order matches", async () => {
   const kv = await openHarnessDb({ name: `tsdb${randomUUID().replaceAll("-", "").slice(0, 20)}`, forceMemory: true });
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   await store.collection("docs").putMany(DOCS);
   const c = createCollection(docstoreCollectionOptions({ collection: store.collection("docs"), syncMode: "on-demand" }));
   const below = createLiveQueryCollection((q) => q.from({ d: c }).where(({ d }) => and(eq(d.g, 0), lt(d.s, "Ａ"))));
@@ -48,7 +48,7 @@ test("an on-demand query bounded by a string past U+D800 finds every row TanStac
 
 test("an on-demand window ordered lexically by strings past U+D800 shows TanStack's first rows", async () => {
   const kv = await openHarnessDb({ name: `tsdb${randomUUID().replaceAll("-", "").slice(0, 20)}`, forceMemory: true });
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   await store.collection("docs").putMany(DOCS);
   const c = createCollection(docstoreCollectionOptions({ collection: store.collection("docs"), syncMode: "on-demand" }));
   const first = createLiveQueryCollection((q) =>

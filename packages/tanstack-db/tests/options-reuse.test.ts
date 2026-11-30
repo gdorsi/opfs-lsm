@@ -15,7 +15,7 @@ for (const syncMode of ["eager", "on-demand"] as const) {
   test(`two ${syncMode} collections created from one options object each store their own writes`, async () => {
     const kv = await openHarnessDb({ name: `tsdb${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
     try {
-      const todos = (await openDocStore(kv, schema)).collection("todos");
+      const todos = (await openDocStore({ db: kv, ...schema })).collection("todos");
       const options = docstoreCollectionOptions({ collection: todos, syncMode });
       const first = createCollection(options);
       const second = createCollection(options);

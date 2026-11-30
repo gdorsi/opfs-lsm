@@ -1,6 +1,6 @@
 export { collection, defineSchema } from "./schema.js";
 export type { CollectionDecl, Cursor, EntryPage, Field, IdPage, IndexEntry, IndexInfo, IndexQuery, IndexesOf, JsonDoc, Page, Scalar, Schema } from "./schema.js";
-export { openDocStore, type DocStore } from "./store.js";
+export { openDocStore, type DocStore, type DocStoreOptions } from "./store.js";
 export type { Collection } from "./collection.js";
 export type { Cond, Query, Where } from "./query.js";
 export type { Plan } from "./plan.js";

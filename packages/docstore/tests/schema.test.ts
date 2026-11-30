@@ -54,7 +54,7 @@ async function kvOn(name: string): Promise<Db> {
 }
 
 async function openOn<S extends Schema>(kv: Db, schema: S): Promise<DocStore<S>> {
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   stores.push(store);
   return store;
 }
@@ -81,14 +81,14 @@ describe("opening a schema", () => {
     await store.collection("todos").putMany(rows(10));
     const before = await docstoreKeys(kv);
     const other = defineSchema({ version: 1, collections: { todos: byCreated.index("byTitle", "slug") } });
-    expect(await codeOf(openDocStore(kv, other))).toBe("schema");
+    expect(await codeOf(openDocStore({ db: kv, ...other }))).toBe("schema");
     expect(await docstoreKeys(kv)).toEqual(before);
   });
 
   it("refuses a stored catalog of another format", async () => {
     const kv = await kvOn(freshName());
     await kv.put(CATALOG_KEY, encodeCatalog({ format: 1 } as unknown as StoredCatalog));
-    expect(await codeOf(openDocStore(kv, v1))).toBe("schema");
+    expect(await codeOf(openDocStore({ db: kv, ...v1 }))).toBe("schema");
   });
 
   it("builds a new index over 3,000 rows before open resolves", async () => {

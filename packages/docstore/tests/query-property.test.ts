@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { expect, it } from "vitest";
-import { defineSchema, openDocStore } from "../src/index.js";
+import { openDocStore } from "../src/index.js";
 import { freshName, openKv } from "./harness.js";
 import { build, expected, rowsArb, rowsDef, runs, specArb } from "./query-model.js";
 
@@ -11,7 +11,7 @@ it("docs and count return what a filter and a sort over every document return", 
     fc.asyncProperty(rowsArb(24), fc.array(specArb, { minLength: 1, maxLength: 12 }), async (docs, specs) => {
       const kv = await openKv(freshName());
       try {
-        const rows = (await openDocStore(kv, defineSchema({ version: 1, collections: { rows: rowsDef } }))).collection("rows");
+        const rows = (await openDocStore({ db: kv, version: 1, collections: { rows: rowsDef } })).collection("rows");
         await rows.putMany(docs);
         for (const spec of specs) {
           const query = build(rows, spec);

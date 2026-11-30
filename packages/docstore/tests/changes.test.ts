@@ -16,7 +16,7 @@ afterEach(async () => {
 async function handle(name = freshName(), connect = openKv) {
   const kv = await connect(name);
   open.push(kv);
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   return { kv, store, c: store.collection("docs") };
 }
 
@@ -117,7 +117,7 @@ describe("changes", () => {
     });
     const kv = await openKv(freshName());
     open.push(kv);
-    const store = await openDocStore(kv, two);
+    const store = await openDocStore({ db: kv, ...two });
     const docs = store.collection("docs");
     const events: CollectionChange<Doc>[] = [];
     docs.changes((e) => events.push(e));
@@ -217,12 +217,12 @@ describe("changes", () => {
     const kvA = await openKv(name);
     const kvB = await openKv(name);
     open.push(kvA, kvB);
-    const rows = (await openDocStore(kvA, v1)).collection("rows");
+    const rows = (await openDocStore({ db: kvA, ...v1 })).collection("rows");
     await rows.putMany(Array.from({ length: 700 }, (_, i) => ({ id: `r${i}`, a: i, b: i })));
     const events: CollectionChange<Row>[] = [];
     rows.changes((e) => events.push(e));
 
-    const next = await openDocStore(kvB, v2);
+    const next = await openDocStore({ db: kvB, ...v2 });
     await next.whenIdle();
     await kvA.sync();
     await rows.put({ id: "last", a: 1 });
@@ -239,19 +239,19 @@ describe("changes", () => {
     const kvA = await openKv(name);
     const kvB = await openKv(name);
     open.push(kvA, kvB);
-    const notes = (await openDocStore(kvA, withNotes(1))).collection("notes");
+    const notes = (await openDocStore({ db: kvA, ...withNotes(1) })).collection("notes");
     await notes.put({ id: "n1", body: "x" });
     const events: CollectionChange<Note>[] = [];
     notes.changes((e) => events.push(e));
 
-    const dropped = await openDocStore(kvB, withoutNotes);
+    const dropped = await openDocStore({ db: kvB, ...withoutNotes });
     await dropped.whenIdle();
     await kvA.sync();
     await settled(() => expect(events.map((e) => e.kind)).toEqual(["gap"]));
     await dropped.collection("docs").put({ id: "unrelated" });
     await kvA.sync();
 
-    const again = (await openDocStore(kvB, withNotes(3))).collection("notes");
+    const again = (await openDocStore({ db: kvB, ...withNotes(3) })).collection("notes");
     await again.put({ id: "n2", body: "y" });
     await kvA.sync();
     await settled(() => expect(events.map((e) => e.kind)).toEqual(["gap", "gap", "append"]));
@@ -314,7 +314,7 @@ describe("changes", () => {
     const flaky = wrap(kv, {
       view: (body) => (failing ? Promise.reject(new Error("read failed")) : kv.view(body)),
     } as Partial<Db>);
-    const c = (await openDocStore(flaky, schema)).collection("docs");
+    const c = (await openDocStore({ db: flaky, ...schema })).collection("docs");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     failing = true;
@@ -488,7 +488,7 @@ describe("before", () => {
     const kvA = await openKv(name);
     const kvB = await openKv(name);
     open.push(kvA, kvB);
-    const rows = (await openDocStore(kvA, v1)).collection("rows");
+    const rows = (await openDocStore({ db: kvA, ...v1 })).collection("rows");
     const thrown: unknown[] = [];
     rows.changes((e) => {
       if (e.kind !== "append") return;
@@ -498,7 +498,7 @@ describe("before", () => {
         thrown.push(err);
       }
     });
-    const next = await openDocStore(kvB, v2);
+    const next = await openDocStore({ db: kvB, ...v2 });
     await next.whenIdle();
     await next.collection("rows").put({ id: "r", a: 1, b: 2 });
     await kvA.sync();

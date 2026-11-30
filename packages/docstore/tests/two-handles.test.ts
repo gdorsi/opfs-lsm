@@ -55,7 +55,7 @@ describe("two handles on one database", () => {
           const kvA = await openKv(name);
           const kvB = await openKv(name);
           try {
-            const a = (await openDocStore(kvA, v1)).collection("rows");
+            const a = (await openDocStore({ db: kvA, ...v1 })).collection("rows");
             const model = new Map<string, Row>();
             const apply = async (ops: readonly Op[]) => {
               for (const op of ops) {
@@ -81,7 +81,7 @@ describe("two handles on one database", () => {
             for (const r of rows) model.set(r.id, stored(r));
 
             const held = gate(kvB, "range", 0);
-            const opening = openDocStore(held.db, v2);
+            const opening = openDocStore({ db: held.db, ...v2 });
             for (const [step, ops] of batches.entries()) {
               await Promise.race([held.arrived(step + 1), opening]);
               await apply(ops);

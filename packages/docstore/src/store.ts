@@ -1,4 +1,4 @@
-import { prefixBound, type BatchTx, type ChangeEvent, type Db, type Entry, type UpdateTx, type ViewSnapshot } from "@opfs-lsm/kv";
+import { openDb, prefixBound, type BatchTx, type ChangeEvent, type Db, type Entry, type OpenOptions, type UpdateTx, type ViewSnapshot } from "@opfs-lsm/kv";
 import { tupleBounds } from "@opfs-lsm/kv/tuple";
 import {
   bind,
@@ -24,41 +24,60 @@ import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type 
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
 export interface DocStore<S extends Schema> {
+  /** The kv database the store keeps its documents in, to share with other packages. Keys starting with 0x64 belong to this package. */
+  readonly db: Db;
   /** A typed handle. Operations on a collection the stored catalog lacks throw "schema". */
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>>;
   /** Resolves when this handle's background backfills have finished. */
   whenIdle(): Promise<void>;
+  /** Closes `db` when `openDocStore` opened it from a `name`. A `db` the app passed stays open: the app closes it. */
+  close(): Promise<void>;
 }
 
+/** Where the store's kv comes from: `name` and kv's other open options, or a `db` the app opened. */
+type KvSource =
+  | (OpenOptions & { readonly db?: undefined })
+  | ({ readonly db: Db } & { readonly [K in keyof OpenOptions]?: undefined });
+
+/** What `openDocStore` takes: a schema, and a `name` to open kv by or a `db`. */
+export type DocStoreOptions = Schema & KvSource;
+
 /**
- * Bring the stored catalog in line with `schema` and return the store. Open
- * waits for the indexes `schema` declares, so each is ready or failed once
- * it resolves. The caller owns `kv`: it opened it and closes it, and keeps
- * using it for `changes`, `ingest` and other layers. Keys starting with
- * 0x64 belong to this package.
+ * Open kv by `name`, or take the app's `db`, bring the stored catalog in
+ * line with the schema, and return the store. Open waits for the indexes
+ * the schema declares, so each is ready or failed once it resolves. When it
+ * opened kv and then fails, it closes kv before it rejects.
  */
-export async function openDocStore<S extends Schema>(kv: Db, schema: S): Promise<DocStore<S>> {
-  const declared = normalizeSchema(schema);
-  // A plain read first: the readwrite transaction runs only when the catalog has to change.
-  const read = await kv.get(CATALOG_KEY);
-  let known: { bytes: Uint8Array; catalog: StoredCatalog } | undefined;
+export async function openDocStore<S extends DocStoreOptions>(options: S): Promise<DocStore<S>> {
+  const { db, version: _version, collections, drop: _drop, ...open } = options;
+  if (!db === !open.name) throw new DocStoreError("schema", "openDocStore takes a name or a db");
+  const declared = normalizeSchema(options);
+  const kv = db ?? (await openDb(open as OpenOptions));
   try {
-    const readCatalog = read && parseCatalog(read);
-    if (readCatalog && !reconcile(readCatalog, declared)) known = { bytes: read!, catalog: readCatalog };
-  } catch {
-    // The read can lag another tab's catalog write: the transaction, at the head, throws for good.
+    // A plain read first: the readwrite transaction runs only when the catalog has to change.
+    const read = await kv.get(CATALOG_KEY);
+    let known: { bytes: Uint8Array; catalog: StoredCatalog } | undefined;
+    try {
+      const readCatalog = read && parseCatalog(read);
+      if (readCatalog && !reconcile(readCatalog, declared)) known = { bytes: read!, catalog: readCatalog };
+    } catch {
+      // The read can lag another tab's catalog write: the transaction, at the head, throws for good.
+    }
+    const { bytes, catalog } =
+      known ??
+      (await kv.update([CATALOG_KEY], ([stored], tx) => {
+        const current = stored && parseCatalog(stored);
+        const next = reconcile(current, declared);
+        if (!next) return { bytes: stored!, catalog: current! };
+        return { bytes: storeEdit(tx, next), catalog: next.catalog };
+      }));
+    const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared), collections);
+    await store.startBackfills();
+    return store;
+  } catch (err) {
+    if (!db) await kv.close();
+    throw err;
   }
-  const { bytes, catalog } =
-    known ??
-    (await kv.update([CATALOG_KEY], ([stored], tx) => {
-      const current = stored && parseCatalog(stored);
-      const next = reconcile(current, declared);
-      if (!next) return { bytes: stored!, catalog: current! };
-      return { bytes: storeEdit(tx, next), catalog: next.catalog };
-    }));
-  const store = new DocStoreImpl<S>(kv, declared, bind(bytes, catalog, declared), schema.collections);
-  await store.startBackfills();
-  return store;
 }
 
 export type WritePlan<R> = {
@@ -72,7 +91,7 @@ export type WritePlan<R> = {
 const RETRY: unique symbol = Symbol("retry");
 
 export interface StoreCore {
-  readonly kv: Db;
+  readonly db: Db;
   /** The collection in the catalog that `snap` holds. A promise only when the catalog has to be read. */
   collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection>;
   /** The collection in catalog `bytes`, which a record or a snapshot holds. */
@@ -131,14 +150,16 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   private moves = 0;
 
   constructor(
-    readonly kv: Db,
+    readonly db: Db,
+    /** `openDocStore` opened `db`, so `close` closes it. */
+    private readonly ownsDb: boolean,
     private readonly declared: DeclaredSchema,
     private bound: Bound,
     private readonly decls: Schema["collections"],
   ) {
-    // The store has no close. The listener lets it go once nothing else holds it, and kv drops the listener when it closes.
+    // The listener lets the store go once nothing else holds it, and kv drops the listener when it closes.
     const store = new WeakRef(this);
-    const off = kv.changes((event) => {
+    const off = db.changes((event) => {
       const live = store.deref();
       if (live) live.follow(event);
       else off();
@@ -191,6 +212,10 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     while (this.jobs.size > 0) await Promise.all(this.jobs);
   }
 
+  async close(): Promise<void> {
+    if (this.ownsDb) await this.db.close();
+  }
+
   collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection> {
     return snap.seq === this.syncedAt ? collectionOf(this.bound, name) : this.readCatalog(snap, name);
   }
@@ -220,13 +245,13 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       } catch (err) {
         // The planner reads this handle's state, which can lag another tab's write: its error holds once it has read every write acked before the call.
         if (synced) throw err;
-        await this.kv.sync();
+        await this.db.sync();
         // A catalog write that a flush folded reaches the feed as a gap, which does not say what it wrote.
-        this.adopt(await this.kv.get(CATALOG_KEY));
+        this.adopt(await this.db.get(CATALOG_KEY));
         synced = true;
         continue;
       }
-      const out = await this.kv.update([CATALOG_KEY, ...plan.keys], ([catalog, ...values], tx) => {
+      const out = await this.db.update([CATALOG_KEY, ...plan.keys], ([catalog, ...values], tx) => {
         if (!catalog) {
           storeEdit(tx, reconcile(undefined, this.declared)!);
           return RETRY;
@@ -257,7 +282,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
    * (the contract on kv's `ChangeEvent`), and `follow` binds it.
    */
   private async editCatalog(edit: (c: StoredCatalog) => Edit | undefined): Promise<void> {
-    await this.kv.update([CATALOG_KEY], ([stored], tx) => {
+    await this.db.update([CATALOG_KEY], ([stored], tx) => {
       const next = edit(this.adopt(stored).catalog);
       if (next) storeEdit(tx, next);
     });
@@ -320,7 +345,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       let ops = 0;
       let bytes = 0;
       const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };
-      for await (const row of this.kv.range(range)) {
+      for await (const row of this.db.range(range)) {
         const got = indexEntries(plan, row.key.subarray(rowPrefix.length), decodeDoc(row.value));
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
@@ -355,7 +380,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
           if (plan.target.unique) claims.push({ key: e.key, id: ids[i]! });
         }
       }
-      const out = await this.kv.update(
+      const out = await this.db.update(
         [CATALOG_KEY, ...rows.map((r) => r.key), ...claims.map((c) => c.key)],
         ([catalog, ...values], tx): Extract<IndexState, { kind: "failed" }> | typeof RETRY | undefined => {
           if (!sameCatalog(catalog, bound.bytes)) {

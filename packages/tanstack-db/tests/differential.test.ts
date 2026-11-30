@@ -242,7 +242,7 @@ async function check(docs: readonly Doc[], specs: readonly Spec[], writes: reado
   const name = `tsdb-diff-${process.pid}-${++dbs}`;
   const kvs: Db[] = [await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 })];
   kvs.push(await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 }));
-  const [mine, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore(kv, schema)).collection("docs")));
+  const [mine, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore({ db: kv, ...schema })).collection("docs")));
   await mine!.putMany(docs);
   const target = createCollection(counted(docstoreCollectionOptions({ collection: mine!, syncMode: "on-demand" })));
   if (localIndex) target.createIndex((d) => d.n, { indexType: BTreeIndex });

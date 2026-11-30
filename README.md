@@ -30,7 +30,7 @@ const schema = defineSchema({
 });
 
 const kv = await openDb({ name: "app" }); // every tab that opens "app" shares it
-const store = await openDocStore(kv, schema);
+const store = await openDocStore({ db: kv, ...schema });
 
 export const todos = store.collection("todos");
 ```

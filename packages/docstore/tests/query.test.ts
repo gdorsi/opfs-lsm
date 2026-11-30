@@ -37,7 +37,7 @@ const TODOS: Todo[] = [
 async function todos(docs: readonly Todo[] = TODOS) {
   const kv = await openKv(freshName());
   open.push(kv);
-  const c = (await openDocStore(kv, schema)).collection("todos");
+  const c = (await openDocStore({ db: kv, ...schema })).collection("todos");
   await c.putMany(docs);
   return c;
 }
@@ -268,7 +268,7 @@ const issueSchema = defineSchema({
 async function issues(n: number, teams: number) {
   const kv = await openKv(freshName());
   open.push(kv);
-  const c = (await openDocStore(kv, issueSchema)).collection("issues");
+  const c = (await openDocStore({ db: kv, ...issueSchema })).collection("issues");
   const docs = Array.from({ length: n }, (_, i): Issue => ({
     id: `i${String(i).padStart(4, "0")}`,
     status: (i * 7) % 5,
@@ -439,9 +439,9 @@ describe("a query on an index this handle cannot read", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const v1 = defineSchema({ version: 1, collections: { todos: collection<Todo>() } });
-    await (await openDocStore(kv, v1)).collection("todos").putMany([{ id: "a", owner: "x" }, { id: "b", owner: "x" }]);
+    await (await openDocStore({ db: kv, ...v1 })).collection("todos").putMany([{ id: "a", owner: "x" }, { id: "b", owner: "x" }]);
     const v2 = defineSchema({ version: 2, collections: { todos: collection<Todo>().unique("byOwner", "owner") } });
-    const c = (await openDocStore(kv, v2)).collection("todos");
+    const c = (await openDocStore({ db: kv, ...v2 })).collection("todos");
     await expect(c.where({ owner: "x" }).docs()).rejects.toMatchObject({ code: "index-failed" });
     expect(ids(await c.where({ owner: null }).docs())).toEqual([]);
   });

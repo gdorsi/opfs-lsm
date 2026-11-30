@@ -389,7 +389,7 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
   }
 
   view<R>(body: (snap: CollectionSnapshot<T, Ix>) => Promise<R>): Promise<R> {
-    return this.store.kv.view((snap) => {
+    return this.store.db.view((snap) => {
       const coll = this.store.collectionAt(snap, this.name);
       return coll instanceof Promise
         ? coll.then((c) => body(new SnapshotReader<T, Ix>(snap, c)))

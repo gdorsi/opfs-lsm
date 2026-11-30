@@ -157,7 +157,7 @@ pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv
 import { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db";
 
 const kv = await openDb({ name: "app" }); // [!code ++]
-const store = await openDocStore(kv, schema); // [!code ++]
+const store = await openDocStore({ db: kv, ...schema }); // [!code ++]
 const todos = createCollection(
   indexedDBCollectionOptions({ db, name: "todos", getKey }), // [!code --]
   docstoreCollectionOptions({ collection: store.collection("todos") }), // [!code ++]
