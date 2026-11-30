@@ -39,30 +39,34 @@ A query says which documents it wants and in which order. docstore picks the ind
 
 ```tsx [React]
 import type { JsonDoc, Query } from "@opfs-lsm/docstore";
-import { useMemo, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { todos } from "./db";
 
-// The result of `query`, undefined until the first read. Each component keeps its own
-function useWatch<T extends JsonDoc>(query: Query<T>): T[] | undefined {
-	const store = useMemo(() => {
-		let latest: T[] | undefined;
-		return {
-			subscribe: (onChange: () => void) =>
-				query.watch((rows) => {
-					latest = rows;
-					onChange();
-				}),
-			snapshot: () => latest,
-		};
-	}, [query]);
-	return useSyncExternalStore(store.subscribe, store.snapshot);
+// A query's result as a React external store, undefined until the first read
+class Watched<T extends JsonDoc> {
+	readonly #query: Query<T>;
+	#rows: T[] | undefined;
+
+	constructor(query: Query<T>) {
+		this.#query = query;
+	}
+
+	// Arrow functions, because React calls them without `this`
+	subscribe = (onChange: () => void) =>
+		this.#query.watch((rows) => {
+			this.#rows = rows;
+			onChange();
+		});
+	snapshot = () => this.#rows;
 }
 
 const open = todos.where({ done: false }).orderBy("created");
 
 export function OpenTodos() {
+	// One instance per component, so each keeps its own rows
+	const [watched] = useState(() => new Watched(open));
 	// Reads byDone, then again on each write that changes the result, from any tab
-	const rows = useWatch(open) ?? [];
+	const rows = useSyncExternalStore(watched.subscribe, watched.snapshot) ?? [];
 	return (
 		<ul>
 			{rows.map((todo) => (
