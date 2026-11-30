@@ -202,16 +202,23 @@ export type Unindexable = {
 
 export const NONE: Entry[] = [];
 
+/** An entry as the stored row has it. Its included fields stay JSON text, encoded only if a compare needs them: most are never compared. */
+export type StoredEntry = { readonly key: Uint8Array; readonly value: Uint8Array | string };
+
+type Side = "next" | "stored";
+
 /**
  * Every entry of `doc` in every maintained index; `id` is the id's UTF-8.
  * On the "next" side, the document about to be written, a value an index
  * cannot hold throws, so nothing is stored. On the "stored" side it gives no
  * entries: such a row predates a still-building index and never had any.
  */
-export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "next" | "stored"): Entry[] {
-  const out: Entry[] = [];
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "next"): Entry[];
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "stored"): StoredEntry[];
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: Side): StoredEntry[] {
+  const out: StoredEntry[] = [];
   for (const plan of coll.maintained) {
-    const entries = indexEntries(plan, id, doc);
+    const entries = indexEntries(plan, id, doc, side);
     if (Array.isArray(entries)) {
       for (const e of entries) out.push(e);
     } else if (side === "next") {
@@ -224,7 +231,9 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
   return out;
 }
 
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): Entry[] | Unindexable {
+export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): Entry[] | Unindexable;
+export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side): StoredEntry[] | Unindexable;
+export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side = "next"): StoredEntry[] | Unindexable {
   const { target, paths } = plan;
   const multi = target.kind === "multi";
   const values: Scalar[] = [];
@@ -248,7 +257,7 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): E
     }
   }
 
-  let value = id;
+  let value: Uint8Array | string = id;
   let tail: Uint8Array | undefined = id;
   if (plan.text) {
     const text = readPath(doc, plan.text);
@@ -256,14 +265,16 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): E
     if (text !== null && typeof text !== "string") return { path: plan.text.join("."), why: "text-not-string" };
     value = textValue(text ?? "");
   } else if (target.unique) tail = undefined;
-  else value = target.include ? fieldsValue(doc, target.include) : EMPTY;
+  else value = target.include ? fieldsValue(doc, target.include, side) : EMPTY;
 
-  if (value.length * (firsts?.length ?? 1) > MAX_FIELDS_BYTES && target.include) {
+  const n = firsts?.length ?? 1;
+  // A UTF-16 unit is at most 3 UTF-8 bytes, so only long text is encoded to be counted.
+  if (target.include && value.length * 3 * n > MAX_FIELDS_BYTES && bytesOf(value).length * n > MAX_FIELDS_BYTES) {
     return { path: target.include.join(","), why: "fields-too-large" };
   }
 
   const prefix = target.prefix;
-  const out: Entry[] = [];
+  const out: StoredEntry[] = [];
   for (const first of firsts ?? [values[0]!]) {
     values[0] = first;
     const key = encodeTuple(values, prefix, tail);
@@ -279,13 +290,18 @@ const EMPTY = new Uint8Array(0);
  * prototype several times faster than one without, so only a field named
  * "__proto__", which such an object cannot hold, takes the slow one.
  */
-function fieldsValue(doc: StoredDoc, include: readonly string[]): Uint8Array {
+function fieldsValue(doc: StoredDoc, include: readonly string[], side: Side): Uint8Array | string {
   let fields: Record<string, unknown> = {};
   for (const f of include) {
     if (f === "__proto__") fields = Object.assign(Object.create(null), fields);
     if (Object.hasOwn(doc, f)) fields[f] = doc[f];
   }
-  return utf8Pooled(JSON.stringify(fields));
+  const text = JSON.stringify(fields);
+  return side === "next" ? utf8Pooled(text) : text;
+}
+
+function bytesOf(value: Uint8Array | string): Uint8Array {
+  return typeof value === "string" ? utf8Pooled(value) : value;
 }
 
 const POOL_BYTES = 16 * 1024;
@@ -361,25 +377,25 @@ const SMALL_DIFF = 16;
 
 /** The entries of `after` to write, and the keys of `before` to remove, each in list order. The keys of one list must be distinct, as those of `entriesOf` are. */
 export function diffEntries(
-  before: readonly Entry[],
+  before: readonly StoredEntry[],
   after: readonly Entry[],
 ): { readonly remove: Uint8Array[]; readonly write: readonly Entry[] } {
   if (before.length === 0) return { remove: [], write: after };
   if (before.length <= SMALL_DIFF && after.length <= SMALL_DIFF) return diffSmall(before, after);
-  const old = new Map<string, Entry>();
+  const old = new Map<string, StoredEntry>();
   for (const e of before) old.set(keyString(e.key), e);
   const write: Entry[] = [];
   for (const e of after) {
     const k = keyString(e.key);
     const was = old.get(k);
-    if (was === undefined || !bytesEqual(was.value, e.value)) write.push(e);
+    if (was === undefined || !bytesEqual(bytesOf(was.value), e.value)) write.push(e);
     old.delete(k);
   }
   return { remove: Array.from(old.values(), (e) => e.key), write };
 }
 
 /** No string per key: both lists come from the same indexes, so the entry at the same position is the usual match, and a search runs only when it is not. */
-function diffSmall(before: readonly Entry[], after: readonly Entry[]) {
+function diffSmall(before: readonly StoredEntry[], after: readonly Entry[]) {
   let kept = 0;
   const write: Entry[] = [];
   for (let i = 0; i < after.length; i++) {
@@ -392,7 +408,7 @@ function diffSmall(before: readonly Entry[], after: readonly Entry[]) {
     if (j === before.length) write.push(e);
     else {
       kept |= 1 << j;
-      if (!bytesEqual(before[j]!.value, e.value)) write.push(e);
+      if (!bytesEqual(bytesOf(before[j]!.value), e.value)) write.push(e);
     }
   }
   const remove: Uint8Array[] = [];
