@@ -46,9 +46,9 @@ const PLANS: Record<keyof TrackerSpec, readonly string[]> = {
   search: [PROJECT, "SEARCH i USING INDEX issues_project_updated (projectId=?)"],
 };
 
-/** The SQLite build the contender runs in Chrome, in memory, with a log of the plan of each SELECT. */
+/** The SQLite build the contender's adapter ships to Chrome, in memory, with a log of the plan of each query. */
 async function openMemory() {
-  const wasmBinary = readFileSync(createRequire(import.meta.url).resolve("@journeyapps/wa-sqlite/dist/wa-sqlite.wasm"));
+  const wasmBinary = readFileSync(createRequire(import.meta.url).resolve("@tanstack/browser-db-sqlite-persistence/wa-sqlite.wasm"));
   const sqlite3 = SQLite.Factory(await SQLiteESMFactory({ wasmBinary }));
   const db = await sqlite3.open_v2(":memory:");
   const run = async <T>(text: string, params: readonly unknown[]) => {
@@ -60,12 +60,12 @@ async function openMemory() {
     }
     return rows;
   };
-  // One entry per SELECT, in call order: a goal may start two statements in one task.
+  // One entry per query, in call order: a goal may start two statements in one task.
   const plans: string[][] = [];
   return {
     plans,
     async execute<T>(text: string, params: readonly unknown[] = []) {
-      if (text.startsWith("SELECT")) {
+      if (/^(SELECT|WITH)\b/.test(text)) {
         const plan: string[] = [];
         plans.push(plan);
         plan.push(...(await run<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params)).map((r) => r.detail));

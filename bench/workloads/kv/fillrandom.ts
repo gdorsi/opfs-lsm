@@ -6,9 +6,14 @@ import { fillPhase, getIds, getMisses, kvParams, settlePhase, uniform, warmPhase
 const BURST = 10;
 
 /** N/100 single puts (at least 100) of distinct keys from the whole key range, built before the first call. */
-function singlePuts(ctx: PhaseContext<"kv">): [Uint8Array, Uint8Array][] {
+function singlePuts(ctx: PhaseContext<"kv">) {
   const ids = permutation(ctx.params.entries, ctx.rng).subarray(0, Math.max(100, ctx.params.entries / 100));
-  return Array.from(ids, (id) => [ctx.model.key(id), ctx.model.nextValue(id)]);
+  const puts = Array.from(ids, (id): [Uint8Array, Uint8Array] => [ctx.model.key(id), ctx.model.nextValue(id)]);
+  /** After the last timed call: the fill overwrites every key, so nothing later reads these writes. */
+  const check = async (store: { get(key: Uint8Array): Promise<Uint8Array | undefined> }) => {
+    for (const [i, id] of ids.entries()) ctx.model.verify(id, await store.get(puts[i]![0]));
+  };
+  return { puts, check };
 }
 
 /** Values a page of the scan over fresh tombstones reads. */
@@ -34,9 +39,10 @@ export default defineWorkload({
       timed: true,
       async run(ctx) {
         const { keyBytes, valueBytes } = ctx.params;
-        const puts = singlePuts(ctx);
+        const { puts, check } = singlePuts(ctx);
         const store = await ctx.store();
         for (const kv of puts) await ctx.time("put", keyBytes + valueBytes, () => store.putMany([kv]));
+        await check(store);
       },
     },
     {
@@ -45,13 +51,14 @@ export default defineWorkload({
       timed: true,
       async run(ctx) {
         const { keyBytes, valueBytes } = ctx.params;
-        const puts = singlePuts(ctx);
+        const { puts, check } = singlePuts(ctx);
         const bursts: [Uint8Array, Uint8Array][][] = [];
         for (let i = 0; i < puts.length; i += BURST) bursts.push(puts.slice(i, i + BURST));
         const store = await ctx.store();
         for (const burst of bursts) {
           await ctx.time("burst", burst.length * (keyBytes + valueBytes), () => Promise.all(burst.map((kv) => store.putMany([kv]))), burst.length);
         }
+        await check(store);
       },
     },
     fillPhase("fillrandom", "random"),
