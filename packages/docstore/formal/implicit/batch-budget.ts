@@ -1,19 +1,24 @@
 /**
  * IMP-BUDGET: the backfill's admission rule is kv's batch rule. src/store.ts
  * keeps its own copy of kv's limit (`KV_BATCH_BYTES`) and per-op cost
- * (`OP_BYTES`), and admits a row into a backfill step iff its entries cost at
- * most that. kv refuses a batch whose ops cost more than 8 MiB, counting
- * `ROW_OVERHEAD` per op (src/check.ts). If docstore admitted more than kv
- * takes, the step would throw ConstraintError on every retry, the index
- * would stay building for good, and `openDocStore` would reject. If it
- * admitted less, an index would fail over a document kv can hold.
+ * (`OP_BYTES`), and admits a document into a new index iff two batches fit:
+ * the backfill step that writes its entries, and the delete of its row and
+ * its entries in every maintained index (keys only). kv refuses a batch whose
+ * ops cost more than 8 MiB, counting `ROW_OVERHEAD` per op (src/check.ts). If
+ * docstore admitted more than kv takes, the step would throw ConstraintError
+ * on every retry, or the document could never be deleted. If it admitted
+ * less, an index would fail over a document kv can hold.
  *
  * Checked at the boundary, against the real code:
  * 1. kv: a batch of 1,000 puts costing exactly 8 MiB commits, one byte more
  *    throws ConstraintError.
- * 2. docstore: a stored document whose 1,000 entries in a new multi index cost
- *    exactly 8 MiB is backfilled and the index is ready with every entry; one
- *    byte more and the index fails with reason "value", and open resolves.
+ * 2. docstore, the delete binding: a stored document whose delete across a
+ *    new multi index of 1,000 entries costs exactly 8 MiB is backfilled and
+ *    the index is ready with every entry; one byte more and the index fails,
+ *    and open resolves. The entries cost less.
+ * 3. docstore, the entries binding: the same with an index that includes a
+ *    field, so the entries cost about 1 MB more than the delete: exactly
+ *    8 MiB of entries is ready, one byte more fails. The delete costs less.
  *
  *   ../kv/node_modules/.bin/tsx --conditions=opfs-lsm-source formal/implicit/batch-budget.ts
  */
@@ -63,23 +68,37 @@ for (const extra of [0, 1]) {
 const ID = "x";
 /** One entry of index 1 of collection 1: 64 00 01 01, 05, the tag, 00, the id. */
 const keyOf = (tag: string) => 4 + 1 + tag.length + 1 + ID.length;
-for (const extra of [0, 1]) {
-  const kv = await fresh();
-  const tags = strings(N, LIMIT + extra - N * keyOf("") - N * ROW_OVERHEAD);
-  const cost = tags.reduce((s, t) => s + ROW_OVERHEAD + keyOf(t), 0);
-  if (cost !== LIMIT + extra) fail(`setup: entries cost ${cost}, wanted ${LIMIT + extra}`);
-  await (await openDocStore({ db: kv, ...defineSchema({ version: 1, collections: { d: collection<any>() } }) })).collection("d").put({ id: ID, tags });
-  const v2 = await openDocStore({ db: kv, ...defineSchema({ version: 2, collections: { d: collection<any>().index("ix", "tags[]") } }) });
-  const got = await v2
-    .collection("d")
-    .count({ index: "ix" } as never)
-    .then((k) => `ready with ${k} entries`, (e: { code?: string; ids?: string[] }) => `${e.code ?? String(e)} ${JSON.stringify(e.ids)}`);
-  const want = extra === 0 ? `ready with ${N} entries` : `index-failed ["${ID}"]`;
-  if (got !== want) fail(`backfill of entries costing ${cost} bytes: got ${got}, want ${want}`);
-  await kv.close();
+/** The row of collection 1: 64 00 01 00, the id. */
+const ROW_KEY = 4 + ID.length;
+/** 1,000 entries of 1,000 bytes of included fields: under the 1 MiB a document's included fields may take in one index. */
+const p = "p".repeat(992);
+const FIELDS = JSON.stringify({ p }).length;
+
+for (const binding of ["delete", "entries"] as const) {
+  const include = binding === "entries";
+  const valueBytes = include ? FIELDS : 0;
+  for (const extra of [0, 1]) {
+    const kv = await fresh();
+    const fixed = N * (ROW_OVERHEAD + keyOf("") + valueBytes) + (include ? 0 : ROW_OVERHEAD + ROW_KEY);
+    const tags = strings(N, LIMIT + extra - fixed);
+    const entries = tags.reduce((s, t) => s + ROW_OVERHEAD + keyOf(t) + valueBytes, 0);
+    const del = ROW_OVERHEAD + ROW_KEY + tags.reduce((s, t) => s + ROW_OVERHEAD + keyOf(t), 0);
+    const [bound, other] = include ? [entries, del] : [del, entries];
+    if (bound !== LIMIT + extra || other > LIMIT) fail(`setup: ${binding} costs ${bound}, wanted ${LIMIT + extra}, the other ${other}`);
+    await (await openDocStore({ db: kv, ...defineSchema({ version: 1, collections: { d: collection<any>() } }) })).collection("d").put({ id: ID, tags, ...(include ? { p } : {}) });
+    const d2 = include ? collection<any>().index("ix", "tags[]", { include: ["p"] }) : collection<any>().index("ix", "tags[]");
+    const v2 = await openDocStore({ db: kv, ...defineSchema({ version: 2, collections: { d: d2 } }) });
+    const got = await v2
+      .collection("d")
+      .count({ index: "ix" } as never)
+      .then((k) => `ready with ${k} entries`, (e: { code?: string; ids?: string[] }) => `${e.code ?? String(e)} ${JSON.stringify(e.ids)}`);
+    const want = extra === 0 ? `ready with ${N} entries` : `index-failed ["${ID}"]`;
+    if (got !== want) fail(`backfill whose ${binding} costs ${bound} bytes (the other ${other}): got ${got}, want ${want}`);
+    await kv.close();
+  }
 }
 
 console.log(
   `IMP-BUDGET VERIFIED at the boundary: kv commits a batch of ${N} puts costing ${LIMIT} bytes and refuses ${LIMIT + 1}; ` +
-    `a backfill admits a document whose ${N} entries cost ${LIMIT} bytes (index ready) and fails the index at ${LIMIT + 1} (reason "value"), counting ${ROW_OVERHEAD} bytes per op`,
+    `a backfill admits a document whose delete, or whose ${N} entries, cost ${LIMIT} bytes (index ready) and fails the index at ${LIMIT + 1}, counting ${ROW_OVERHEAD} bytes per op`,
 );
