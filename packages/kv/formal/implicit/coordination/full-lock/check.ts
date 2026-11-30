@@ -7,7 +7,8 @@
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/full-lock/check.ts
  *
  * Actions: a handle adds a handler that resolves, one that waits on a gate,
- * or one that unsubscribes itself first; a handle calls its oldest
+ * one that unsubscribes itself first, or one that unsubscribes itself and
+ * subscribes again, as an effect without stable deps; a handle calls its oldest
  * unsubscribe; a handle closes; the host posts an offer, which every open
  * handle answers; the gate opens. Each action is followed by turns enough
  * for the locks to settle. `navigator.locks.request` is wrapped to see which
@@ -22,8 +23,8 @@
  * - DoneAfterAnswer: a handle that started an answer posts `full-done` once
  *   its handlers settle, or when it closes first, also after letting go of
  *   the lock mid-answer;
- * - CurrentHandlers: an answer calls no handler after its unsubscribe, and
- *   none after its handle closed;
+ * - CurrentHandlers: an answer calls no handler after its unsubscribe, none
+ *   subscribed after the answer began, and none after its handle closed;
  * - Handlerless: an offer made while no handle has a handler gets a
  *   `full-done` from every open handle;
  * - SilentAfterClose: a handle posts nothing after its `close`.
@@ -36,7 +37,7 @@ import type { DbName } from "../../../../src/check.js";
 const DEPTH = Number(process.env.FORMAL_FULL_DEPTH ?? 4);
 const HANDLES = 2;
 
-type Kind = "ok" | "gate" | "self-off";
+type Kind = "ok" | "gate" | "self-off" | "resub";
 type Action =
   | { readonly kind: "on"; readonly h: number; readonly handler: Kind }
   | { readonly kind: "off" | "close"; readonly h: number }
@@ -87,6 +88,8 @@ type Run = {
   holder: Grant | undefined;
   /** Per offer: the handles whose handlers ran. */
   readonly answered: Map<number, Set<number>>;
+  /** Per offer: the clock when it reached the handles. */
+  readonly offerAt: Map<number, number>;
   /** Per offer and handle: the grant the handle held when the offer reached it. */
   readonly answerGrant: Map<string, Grant | undefined>;
   /** Checks that wait for an answer to settle. */
@@ -120,6 +123,7 @@ function start(): Run {
     grants: [],
     holder: undefined,
     answered: new Map(),
+    offerAt: new Map(),
     checks: [],
     answerGrant: new Map(),
     gate: newGate(),
@@ -149,6 +153,7 @@ function apply(run: Run, a: Action): void {
   if (a.kind === "offer") {
     const offer = ++run.offers;
     const at = ++run.clock;
+    run.offerAt.set(offer, at);
     const handlerless = run.handles.every((x) => !x.open || x.handlers === 0) && run.holder === undefined;
     const open = run.handles.filter((x) => x.open).length;
     run.handles.forEach((handle, h) => {
@@ -191,6 +196,7 @@ function apply(run: Run, a: Action): void {
   }
   const h = a.h;
   const gate = run.gate.promise;
+  const since = ++run.clock;
   let off: (() => void) | undefined;
   let live = true;
   const unsubscribe = () => {
@@ -204,6 +210,10 @@ function apply(run: Run, a: Action): void {
   asking = h;
   try {
     off = handle.responder.on(async (full) => {
+      if (since > run.offerAt.get(full.bytes)!) {
+        run.problems.push(`CurrentHandlers: ${show(a)}, subscribed during the answer to offer ${full.bytes}, ran in that answer`);
+        return;
+      }
       const started = run.answerGrant.get(`${full.bytes}/${h}`);
       if (!live || (run.holder?.h !== h && started?.released)) {
         run.problems.push(`CurrentHandlers: ${show(a)} ran for offer ${full.bytes} ${live ? "after its handle let go of the lock" : "after its unsubscribe"}`);
@@ -215,7 +225,8 @@ function apply(run: Run, a: Action): void {
       if (set.size > 1) run.problems.push(`OneAnswerer: offer ${full.bytes} ran the handlers of handles ${[...set].join(", ")}`);
       const grant = run.holder;
       if (grant?.h !== h) run.problems.push(`OneAnswerer: handle ${h} answered offer ${full.bytes} while ${grant ? `handle ${grant.h}` : "no handle"} held the lock`);
-      if (a.handler === "self-off") unsubscribe();
+      if (a.handler === "self-off" || a.handler === "resub") unsubscribe();
+      if (a.handler === "resub") apply(run, a);
       if (a.handler === "gate") await gate;
     });
   } finally {
@@ -259,7 +270,7 @@ async function replay(path: readonly Action[]): Promise<string[]> {
 function actions(): Action[] {
   const out: Action[] = [{ kind: "offer" }, { kind: "open-gate" }];
   for (let h = 0; h < HANDLES; h++) {
-    for (const handler of ["ok", "gate", "self-off"] as const) out.push({ kind: "on", h, handler });
+    for (const handler of ["ok", "gate", "self-off", "resub"] as const) out.push({ kind: "on", h, handler });
     out.push({ kind: "off", h }, { kind: "close", h });
   }
   return out;

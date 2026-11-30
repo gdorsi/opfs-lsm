@@ -66,7 +66,8 @@ takes the lock or a host starts a session.
 **Answer.** A handle with an `onStorageFull` handler asks for the Web Lock `opfs-lsm-full/<name>`
 and keeps it while it has one. On the grant it posts `full-pull` with a random `id`, for an offer
 posted while another handle held the lock. Every host hears it, and only the first to move the state
-posts the offer. Only the holder answers: it calls its current handlers in turn, then posts
+posts the offer. Only the holder answers: it calls in turn the handlers it had when the offer came
+and still has, then posts
 `full-done`, whether they resolved or threw, and also after its handlers let go of the lock
 mid-answer. A holder that closes mid-answer calls no more handlers and posts `full-done` as it
 closes. One whose tab goes away posts nothing, and the next holder pulls the offer. A handle with no handler asks for the

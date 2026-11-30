@@ -62,8 +62,9 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
     async answer(full) {
       if (holding && !answering) {
         answering = true;
-        // The live set: a handler unsubscribed meanwhile is not called.
-        for (const handler of handlers) {
+        // A snapshot: a handler unsubscribed meanwhile is skipped, one subscribed meanwhile waits for the next offer.
+        for (const handler of [...handlers]) {
+          if (!handlers.has(handler)) continue;
           if (closed) return;
           try {
             await handler(full);
