@@ -173,4 +173,4 @@ And if you want to help, the part that needs it the most is testing outside Chro
 
 The code is on [GitHub](https://github.com/gdorsi/opfs-lsm), issues are open, and the docs are [on this site](../../README.md).
 
-The title is a nod to [The pain and anguish of using IndexedDB](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a), the gist by pesterhazy that did the same for IndexedDB.
+*Credits: the title is inspired by ["The pain and anguish of using IndexedDB"](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a) from pesterhazy.*
