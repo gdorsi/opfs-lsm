@@ -294,7 +294,7 @@ describe("generation recorded in IndexedDB", () => {
     const [file] = await inner.list("m");
     const recorded = decodeGeneration((await inner.read(`m/${file}`, 0, Number.POSITIVE_INFINITY))!);
     // A manifest no flush recorded, numbered past the recorded one, over a copy of the run. Recovery keeps the
-    // recorded one: this one reaches no further.
+    // recorded one: this one reaches no further. The tab cannot tell, so it asks the host before it reads.
     const run = recorded.runs[0]!;
     const copy = await inner.create("l0/copy.sst");
     await copy.write((await inner.read(run.path, 0, Number.POSITIVE_INFINITY))!);
@@ -308,10 +308,11 @@ describe("generation recorded in IndexedDB", () => {
     const db = await reopening;
     expect(text(await db.get(utf("k7")))).toBe("v7");
     expect(text(await db.get(utf("tail")))).toBe("t");
-    await vi.waitFor(() => expect(o.closed).toEqual(["l0/copy.sst"]));
-    expect(o.opened).toEqual(["l0/copy.sst", run.path]);
+    // The host finds nothing to record, and the open loads again what the repair left.
+    expect(o.opened).toEqual(["l0/copy.sst", run.path, run.path]);
+    await vi.waitFor(() => expect(o.closed).toContain("l0/copy.sst"));
     await db.close();
-    expect(o.closed).toEqual(["l0/copy.sst", run.path]);
+    expect([...o.closed].sort()).toEqual([...o.opened].sort());
   });
 
   it("a reopen opens the recorded run again when an unrecorded manifest listed the same path", async () => {
@@ -329,9 +330,9 @@ describe("generation recorded in IndexedDB", () => {
     release();
     const db = await reopening;
     expect(text(await db.get(utf("k7")))).toBe("v7");
-    expect(o.opened).toEqual([run.path, run.path]);
-    await vi.waitFor(() => expect(o.closed).toEqual([run.path]));
+    expect(o.opened).toEqual([run.path, run.path, run.path]);
     await db.close();
+    expect(o.closed).toEqual(o.opened);
   });
 
   it("a reopen whose early read met a manifest still being written reads it again", async () => {

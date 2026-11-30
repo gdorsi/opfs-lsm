@@ -120,13 +120,16 @@ export async function reconcile(
  * that follows opens its runs. True when that manifest stands and nothing was
  * written. A tab writes one case itself, generation 0 for a database with
  * nothing stored, so a first open waits for no host. Every other write is
- * the host's: `repair` has it run `reconcile` in its exclusive section.
+ * the host's: `repair` has it run `reconcile` in its exclusive section. So is
+ * the judgement of a manifest numbered past the recorded one, which a flush
+ * may be recording: the open waits for the host then, and after a crash that
+ * left one, until a later flush reclaims it.
  */
 export async function reconcileOpen(wal: IdBWal, fs: ReadFs, repair: () => Promise<void>): Promise<boolean> {
   const [meta, numbers] = await Promise.all([wal.meta(), manifestNumbers(fs)]);
   if (meta.generation !== undefined) {
-    // The host looks for the large values of the one it finds: the tab only asks.
-    if (!(await longerPrefix(fs, meta, numbers, (m) => isIntact(fs, m)))) return true;
+    // The host reads the manifest and checks its runs and large values: the tab only asks.
+    if (!((numbers[0] ?? GENERATION_NONE) > meta.generation)) return true;
   } else if (numbers.length === 0 && meta.head === SEQ_ZERO && !(await hasDestroyed(wal.dbName))) {
     if (await recordNew(wal, meta)) return false;
   }

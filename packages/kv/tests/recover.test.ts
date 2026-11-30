@@ -405,6 +405,23 @@ describe("reconcileOpen", () => {
     wal.close();
   });
 
+  it("asks the host for any newer manifest, and the host keeps the recorded one that nothing past it beats", async () => {
+    const wal = await walWith(1);
+    const fs = new MemoryFs();
+    await manifest(fs, 1, 1, ["l0/1-1.sst"]);
+    await advance(wal, { through: 1, generation: 1 });
+    // Numbered past the recorded one, reaching no further, and one that lists a run that is gone.
+    await manifest(fs, 2, 1, ["l0/1-1.sst"]);
+    await manifest(fs, 3, 4, ["l0/gone.sst"]);
+    await fs.remove("l0/gone.sst");
+    const before = await wal.meta();
+    const { asked, repair } = host(wal, fs);
+    expect(await reconcileOpen(wal, fs, repair)).toBe(false);
+    expect(asked.times).toBe(1);
+    expect(await wal.meta()).toEqual(before);
+    wal.close();
+  });
+
   it("asks the host when the WAL database is new and the folder holds a manifest", async () => {
     const wal = await walWith(0);
     const fs = new MemoryFs();
