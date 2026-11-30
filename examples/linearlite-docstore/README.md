@@ -47,20 +47,26 @@ export function pageOf(issues: Issues, filter: Filter, page: number) {
 
 The search keeps a title when every word of the query lies inside one of its words, whatever the case. "export tab" finds "Exporting tables is slow", and "csvexport" does not find "Fix the CSV-export of tabs", since a word ends at the hyphen.
 
-docstore picks the index each query reads. This table is `explain()` of each list: its `docs` for a page at any offset, and its `count` in the last column. Every page reads its index in the list's order, so the read stops at the page's last row. "Filtered" means the index holds issues the list does not, so docstore reads those documents too and keeps the ones that fit. Without it, the rows before the page are passed over as index entries, without their documents. "Entries" counts index entries and reads no document.
+docstore picks the index each query reads. This table is `explain()` of each list: its `docs` for a page at any offset, and its `count` for the total.
 
 | List | By modified | By created | By status | By priority | Total |
 |---|---|---|---|---|---|
 | No filter | `byModified` | `byCreated` | `byStatus` | `byPriority` | `byCreated`, entries |
-| One status | `byModified`, filtered | `byCreated`, filtered | `byStatus` | `byStatus` | `byStatus`, entries |
-| Several statuses | `byModified`, filtered | `byCreated`, filtered | `byStatus`, 2 ranges | `byPriority`, filtered | `byStatus`, entries |
-| One priority | `byModified`, filtered | `byCreated`, filtered | `byPriority` | `byPriority` | `byPriority`, entries |
-| Several priorities | `byModified`, filtered | `byCreated`, filtered | `byStatus`, filtered | `byPriority`, 2 ranges | `byPriority`, entries |
+| One status | `byStatus`, each priority | `byCreated`, filtered | `byStatus` | `byStatus` | `byStatus`, entries |
+| Several statuses | `byStatus`, each priority | `byCreated`, filtered | `byStatus`, 2 ranges | `byStatus`, each priority, 2 ranges | `byStatus`, entries |
+| One priority | `byPriority`, each status | `byCreated`, filtered | `byPriority` | `byPriority` | `byPriority`, entries |
+| Several priorities | `byPriority`, each status | `byCreated`, filtered | `byPriority`, each status, 2 ranges | `byPriority`, 2 ranges | `byPriority`, entries |
 | Status and priority | `byStatus` | `byCreated`, filtered | `byStatus`, 4 ranges | `byStatus`, 4 ranges | `byStatus`, entries |
 | Search | `byModified` | `byCreated`, filtered | `byStatus`, filtered | `byPriority`, filtered | `byModified`, entries |
 | Search and a filter | `byModified`, filtered | `byCreated`, filtered | `byStatus`, filtered | `byStatus`, filtered | `byStatus`, filtered |
 
-A filtered page reads from the start of the list each time, so a page deep in a filtered list costs more than the first one. A filtered search that finds few titles reads most issues to fill its first page.
+| In a cell | What the read does |
+|---|---|
+| An index alone | Reads the page in the list's order, and passes over the rows before it as index entries, without their documents. |
+| each priority, each status | The filter leaves that field of the index open. The read first finds the values it holds, one seek per value, then reads as above. |
+| 2 ranges, 4 ranges | Reads that many ranges of the index, one after the other. |
+| filtered | The index holds issues the list does not, so the read takes their documents too, from the start of the list, and keeps the ones that fit. When its first page finds few, it turns to the index of the filter or of the search, if that one holds fewer issues than the read has left. |
+| entries | Counts index entries and reads no document. |
 
 The view in `src/issues.tsx` draws only the pages scrolled to. Each page in view is a component that watches its own query, and shows placeholders until its rows are read. `live` in `src/live.ts` turns a watch into a Solid accessor with `from()`:
 

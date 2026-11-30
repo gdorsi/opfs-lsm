@@ -252,6 +252,119 @@ describe("the index a query reads", () => {
   });
 });
 
+type Issue = { id: string; status: number; priority?: number; modified: number; team: string; title: string };
+
+const issueSchema = defineSchema({
+  version: 1,
+  collections: {
+    issues: collection<Issue>()
+      .index("byStatus", ["status", "priority", "modified"])
+      .index("byTeam", ["team", "status"])
+      .text("byModified", "modified", "title"),
+  },
+});
+
+/** `n` issues over `teams` teams. Every seventh has no priority, and the titles of three hold "rare". */
+async function issues(n: number, teams: number) {
+  const kv = await openKv(freshName());
+  open.push(kv);
+  const c = (await openDocStore(kv, issueSchema)).collection("issues");
+  const docs = Array.from({ length: n }, (_, i): Issue => ({
+    id: `i${String(i).padStart(4, "0")}`,
+    status: (i * 7) % 5,
+    ...(i % 7 > 0 && { priority: (i * 3) % 4 }),
+    modified: (i * 37) % n,
+    team: `t${String(i % teams).padStart(2, "0")}`,
+    title: i % 150 === 149 ? "a rare title" : "a common title",
+  }));
+  await c.putMany(docs);
+  return { c, docs };
+}
+
+const by = (...fields: (keyof Issue)[]) => (a: Issue, b: Issue) => {
+  for (const f of [...fields, "id" as const]) if (a[f] !== b[f]) return (a[f] ?? -1) < (b[f] ?? -1) ? -1 : 1;
+  return 0;
+};
+
+describe("a query that leaves a field of its index open", () => {
+  it("reads one range per value the field has, a missing one included, merged in the order of the fields after it", async () => {
+    const { c, docs } = await issues(300, 3);
+    const q = c.where({ status: [1, 3] }).orderBy("modified");
+    const want = docs.filter((d) => d.status === 1 || d.status === 3).sort(by("modified"));
+    expect(q.limit(10).explain().docs).toMatchObject({ index: "byStatus", ordered: true, exact: true, each: ["priority"] });
+    expect(await q.limit(10).docs()).toEqual(want.slice(0, 10));
+    expect(await q.offset(57).limit(10).docs()).toEqual(want.slice(57, 67));
+    expect(await q.offset(115).limit(10).docs()).toEqual(want.slice(115, 125));
+    expect(await c.where({ status: [1, 3] }).orderBy("modified", "desc").offset(3).limit(4).docs()).toEqual(want.toReversed().slice(3, 7));
+  });
+
+  it("reads the ranges one after the other when the order starts with the open field", async () => {
+    const { c, docs } = await issues(300, 3);
+    const q = c.where({ status: [0, 4] }).orderBy("team").orderBy("status");
+    const want = docs.filter((d) => d.status === 0 || d.status === 4).sort(by("team", "status"));
+    expect(q.limit(10).explain().docs).toMatchObject({ index: "byTeam", ranges: 2, ordered: true, exact: true, each: ["team"] });
+    expect(await q.limit(10).docs()).toEqual(want.slice(0, 10));
+    expect(await q.offset(45).limit(10).docs()).toEqual(want.slice(45, 55));
+    expect(await q.offset(110).docs()).toEqual(want.slice(110));
+  });
+
+  it("counts through it, and reads nothing of a collection with no document", async () => {
+    const { c, docs } = await issues(300, 3);
+    const team = c.where({ status: 2 });
+    expect(team.explain().count).toMatchObject({ index: "byStatus", exact: true });
+    const q = c.where({ status: [0, 4] }).orderBy("team");
+    expect(await q.count()).toBe(docs.filter((d) => d.status === 0 || d.status === 4).length);
+    await c.clear();
+    expect(await q.limit(5).docs()).toEqual([]);
+    expect(await c.where({ status: [1, 3] }).orderBy("modified").limit(5).docs()).toEqual([]);
+  });
+
+  it("reads through another index when the field has more values than one query takes ranges", async () => {
+    for (const teams of [64, 65, 200]) {
+      const { c, docs } = await issues(400, teams);
+      const q = c.where({ status: 3 }).orderBy("team");
+      const want = docs.filter((d) => d.status === 3).sort(by("team"));
+      expect(q.limit(7).explain().docs).toMatchObject({ index: "byTeam", exact: true, each: ["team"], or: { index: "byTeam", exact: false, or: { index: "byStatus" } } });
+      expect(await q.limit(7).docs()).toEqual(want.slice(0, 7));
+      expect(await q.offset(20).limit(7).docs()).toEqual(want.slice(20, 27));
+    }
+  });
+
+  it("counts the lists of the other fields among the ranges of one query", async () => {
+    // Twelve teams and five statuses are 60 ranges, which one query merges. Thirteen teams are 65.
+    for (const teams of [12, 13]) {
+      const { c, docs } = await issues(300, teams);
+      const q = c.where({ status: [0, 1, 2, 3, 4] });
+      expect(q.limit(7).explain().docs).toMatchObject({ index: "byTeam", ordered: true, exact: true, each: ["team"] });
+      expect(await q.limit(7).docs()).toEqual(docs.toSorted(by()).slice(0, 7));
+      expect(await q.offset(150).limit(7).docs()).toEqual(docs.toSorted(by()).slice(150, 157));
+    }
+  });
+});
+
+describe("a read in order that filters", () => {
+  it("returns the window whether few documents pass, many, or none", async () => {
+    const { c, docs } = await issues(600, 3);
+    const order = (q: ReturnType<typeof c.where>) => q.orderBy("status").orderBy("priority").orderBy("modified");
+    const sorted = (keep: (d: Issue) => boolean) => docs.filter(keep).sort(by("status", "priority", "modified"));
+    const rare = order(c.where({ title: { match: "rare" } }));
+    expect(rare.limit(2).explain().docs).toMatchObject({ index: "byStatus", ordered: true, exact: false, or: { index: "byModified", exact: true } });
+    expect(await rare.limit(2).docs()).toEqual(sorted((d) => d.title.includes("rare")).slice(0, 2));
+    expect(await rare.offset(1).limit(5).docs()).toEqual(sorted((d) => d.title.includes("rare")).slice(1, 6));
+    const common = order(c.where({ title: { match: "common" } }));
+    expect(await common.limit(3).docs()).toEqual(sorted((d) => d.title.includes("common")).slice(0, 3));
+    expect(await common.offset(150).limit(40).docs()).toEqual(sorted((d) => d.title.includes("common")).slice(150, 190));
+    expect(await order(c.where({ title: { match: "absent" } })).limit(3).docs()).toEqual([]);
+    const team = order(c.where({ team: "t01", title: { match: "rare" } }));
+    expect(await team.limit(3).docs()).toEqual(sorted((d) => d.team === "t01" && d.title.includes("rare")).slice(0, 3));
+    // The index of the order narrows the read the most, and the words are the other way to the few that pass.
+    const status = order(c.where({ status: 2, title: { match: "rare" } }));
+    expect(status.limit(2).explain().docs).toMatchObject({ index: "byStatus", ordered: true, exact: false, or: { index: "byModified", exact: false } });
+    expect(await status.limit(2).docs()).toEqual(sorted((d) => d.status === 2 && d.title.includes("rare")).slice(0, 2));
+    expect(await order(c.where({ status: 2, title: { match: "common" } })).offset(30).limit(9).docs()).toEqual(sorted((d) => d.status === 2 && d.title.includes("common")).slice(30, 39));
+  });
+});
+
 describe("reads asked together on one handle", () => {
   it("answer the documents before the count, whichever was asked first", async () => {
     const c = await todos();

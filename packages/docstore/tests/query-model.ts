@@ -86,9 +86,9 @@ export function patched(row: Row, { m, ...fields }: Patch): Row {
   return { ...row, ...fields, ...(m !== undefined && { n: { m } }) };
 }
 
-/** Rows with distinct ids. */
+/** Rows with distinct ids: any number up to `max`, since a read takes a second page only past the few documents of its first. */
 export const rowsArb = (max: number): fc.Arbitrary<Row[]> =>
-  fc.uniqueArray(anyId, { maxLength: max }).chain((ids) => (ids.length === 0 ? fc.constant([]) : fc.tuple(...ids.map((id) => rowArb(fc.constant(id))))));
+  fc.uniqueArray(anyId, { maxLength: max, size: "max" }).chain((ids) => (ids.length === 0 ? fc.constant([]) : fc.tuple(...ids.map((id) => rowArb(fc.constant(id))))));
 
 type Field = "a" | "b" | "c" | "u" | "t" | "x" | "id" | "n.m" | "tags";
 const FIELDS: Field[] = ["a", "b", "c", "u", "t", "x", "id", "n.m", "tags"];
@@ -163,18 +163,19 @@ const anySpec: fc.Arbitrary<Spec> = fc.record({
   ...window,
 });
 
-/** A query cut to an index: its first fields pinned, a bound on the next, a search on a text index, and an order the index can yield. */
+/** A query cut to an index: its first fields pinned or left open, a bound on the next, a search on a text index, and an order the index can yield. */
 const indexedSpec: fc.Arbitrary<Spec> = fc
   .record({
     by: fc.constantFrom<readonly Field[]>(["a"], ["a", "b"], ["b", "c"], ["c", "b", "a"], ["n.m"], ["u"], ["u", "a"], ["c", "a"], ["tags", "b"], ["b", "a"]),
     pinned: fc.integer({ min: 0, max: 3 }),
+    open: fc.array(fc.constantFrom(false, false, true), { minLength: 3, maxLength: 3 }),
     desc: fc.boolean(),
     orderSeed: fc.array(fc.nat(), { minLength: 3, maxLength: 3 }),
     bounded: fc.boolean(),
     search: fc.option(pattern, { nil: undefined, freq: 4 }),
     extra: fc.array(condArb, { maxLength: 1 }),
   })
-  .chain(({ by, pinned, desc, orderSeed, bounded, search, extra }) => {
+  .chain(({ by, pinned, open, desc, orderSeed, bounded, search, extra }) => {
     const k = Math.min(pinned, by.length);
     const pins = fc.tuple(...by.slice(0, k).map((field) => fc.uniqueArray(value(field), { minLength: 1, maxLength: 3 }).map((values): Cond => ({ field, in: values }))));
     const bound = bounded && k < by.length ? rangeArb(by[k]!).map((range): Cond => ({ field: by[k]!, range })) : fc.constant(undefined);
@@ -182,7 +183,7 @@ const indexedSpec: fc.Arbitrary<Spec> = fc
       const shuffled = by.slice(0, k).map((field, i) => ({ field, at: orderSeed[i]! })).sort((x, y) => x.at - y.at).map((x) => x.field);
       const orderBy = [...shuffled.filter((_, i) => i % 2 === 0 || k === 1), ...by.slice(k)].map((field) => ({ field, desc }));
       const match: Cond[] = search === undefined ? [] : [{ field: "t", match: search }];
-      return { where: [...pins, ...(bound ? [bound] : []), ...match, ...extra], orderBy, ...rest };
+      return { where: [...pins.filter((_, i) => !open[i]), ...(bound ? [bound] : []), ...match, ...extra], orderBy, ...rest };
     });
   });
 
@@ -191,7 +192,38 @@ const offsetSpec: fc.Arbitrary<Spec> = fc
   .tuple(indexedSpec, fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 4 }))
   .map(([spec, offset, limit]) => ({ ...spec, offset, limit }));
 
-export const specArb: fc.Arbitrary<Spec> = fc.oneof(anySpec, indexedSpec, indexedSpec, offsetSpec);
+/**
+ * A small window of an order one index yields, under a list of values on a field that index lacks and no index
+ * joins to the order: a read in order that filters, page after page. A long list passes many documents, so the index
+ * of its field often holds more of them than the read has left, and the read goes on. `x` has no index to leave for.
+ */
+const filteredSpec: fc.Arbitrary<Spec> = fc
+  .record({
+    pair: fc.constantFrom<readonly [Field, Field]>(["a", "n.m"], ["a", "c"], ["a", "tags"], ["a", "x"], ["n.m", "a"], ["n.m", "b"], ["n.m", "c"], ["n.m", "x"], ["id", "c"]),
+    values: fc.uniqueArray(scalar, { minLength: 1, maxLength: 6 }),
+    desc: fc.boolean(),
+    offset: fc.constantFrom(undefined, 1),
+    limit: fc.constantFrom(1, 2),
+  })
+  .map(({ pair: [order, field], values, desc, ...rest }) => ({ where: [{ field, in: values }], orderBy: [{ field: order, desc }], ...rest }));
+
+/** Lists on the first and last field of byCBA and none on `b`, in id order or ordered by `b`: one range per combination of the three, which are more than one query takes when `b` has many values. */
+const wideSpec: fc.Arbitrary<Spec> = fc
+  .record({
+    c: fc.uniqueArray(small, { minLength: 3, maxLength: 4 }),
+    a: fc.uniqueArray(scalar, { minLength: 3, maxLength: 4 }),
+    orderBy: fc.constantFrom<Spec["orderBy"]>([], [{ field: "b", desc: false }], [{ field: "b", desc: true }]),
+    ...window,
+  })
+  .map(({ c, a, ...rest }) => ({ where: [{ field: "c", in: c }, { field: "a", in: a }], ...rest }));
+
+export const specArb: fc.Arbitrary<Spec> = fc.oneof(
+  { weight: 2, arbitrary: anySpec },
+  { weight: 4, arbitrary: indexedSpec },
+  { weight: 2, arbitrary: offsetSpec },
+  { weight: 1, arbitrary: filteredSpec },
+  { weight: 1, arbitrary: wideSpec },
+);
 
 const condition = (cond: Cond) => ("eq" in cond ? cond.eq : "in" in cond ? cond.in : "range" in cond ? cond.range : { match: cond.match });
 

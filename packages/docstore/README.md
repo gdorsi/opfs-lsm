@@ -408,6 +408,8 @@ todos.where({ done: false }).orderBy("createdAt").explain();
 | `ranges` | How many ranges of the index it reads, one after the other. |
 | `ordered` | The index yields the order, so a `limit` stops the read early. When false, every match is read, then sorted. |
 | `exact` | The index holds only matches. When false, docstore reads more documents and keeps those that fit. A `count` on an exact query counts index entries and reads no document. |
+| `each` | The index fields the `where` gives no value, before the fields it reads by. The read first finds the values they hold, one seek per value, and reads `ranges` ranges for each. |
+| `or` | The plan the read turns to. With `each`: when those fields hold more than 64 combinations of values. On a read that is `ordered` and not `exact`: when its first page finds few matches, and `or` holds fewer documents than the read has left. |
 
 ```ts
 todos.where({ tags: "home" }).explain().docs;
@@ -430,7 +432,7 @@ todos.where({ createdAt: [] }).explain().docs;
 // => { kind: "none" }
 ```
 
-An index serves a query whole when its `by` starts with the fields that the `where` gives a value or a list, and goes on with the field it bounds or the fields it orders by.
+An index serves a query whole when its `by` starts with the fields that the `where` gives a value or a list, and goes on with the field it bounds or the fields it orders by. It still does when the `where` skips one of those first fields, if that field holds few values.
 
 ```ts
 // issues: .index("byStatus", ["projectId", "status", "updatedAt"])
@@ -443,6 +445,12 @@ issues
 //      exact: true }
 // In SQL: WHERE projectId = ? AND status IN ('todo', 'started')
 // ORDER BY updatedAt DESC LIMIT 50
+issues.where({ projectId }).orderBy("updatedAt", "desc").limit(50).explain().docs;
+// => { kind: "index", index: "byStatus", ranges: 1, ordered: true,
+//      exact: true, each: ["status"],
+//      or: { kind: "index", index: "byStatus", ranges: 1,
+//        ordered: false, exact: true } }
+// one range per status the project holds, merged by updatedAt
 ```
 
 **Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query on an index whose backfill failed throws `"index-failed"`.

@@ -3,7 +3,7 @@
  */
 import { ClosedError } from "@opfs-lsm/kv";
 import type { CollectionChange, DocChange } from "./changes.js";
-import { entryInRanges, keyOnly, type ReadPlan } from "./plan.js";
+import { entryInRanges, keyOnly, type Ranges, type ReadPlan } from "./plan.js";
 import type { Source } from "./query.js";
 import { readCount, readDocs, type Compiled, type Reads } from "./run.js";
 import type { JsonDoc } from "./schema.js";
@@ -109,9 +109,9 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, count
 }
 
 /** Whether the document had an entry in the plan's ranges before the change. True when the change cannot tell. */
-function wasInRanges({ index, ranges }: Extract<ReadPlan, { kind: "ranges" }>, change: Change): boolean {
-  if (!keyOnly(index?.info)) return true;
-  return change.before(index!.name as never).some((entry) => entryInRanges(ranges, entry.values));
+function wasInRanges(plan: Ranges, change: Change): boolean {
+  if (!keyOnly(plan.index?.info)) return true;
+  return change.before(plan.index!.name as never).some((entry) => entryInRanges(plan, entry.values));
 }
 
 /** Whether two JSON values are equal, whatever the order of their keys. */

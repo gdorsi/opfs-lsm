@@ -15,7 +15,7 @@ it("docs and count return what a filter and a sort over every document return", 
         await rows.putMany(docs);
         for (const spec of specs) {
           const query = build(rows, spec);
-          const plan = query.explain().docs;
+          const { docs: plan, count } = query.explain();
           const want = expected(spec, docs);
           try {
             expect(await query.docs()).toEqual(want.docs);
@@ -25,7 +25,8 @@ it("docs and count return what a filter and a sort over every document return", 
             throw new Error(`${JSON.stringify(spec)} planned as ${JSON.stringify(plan)}`, { cause });
           }
           const kind = plan.kind === "index" ? `${plan.index}${plan.ordered ? " ordered" : ""}${plan.exact ? " exact" : ""}` : plan.kind;
-          plans.set(kind, (plans.get(kind) ?? 0) + 1);
+          const shapes = [kind, ..."each" in plan && plan.each ? ["an open field"] : [], ..."or" in plan && plan.or ? ["another plan to turn to"] : [], ..."each" in count && count.each ? ["a count with an open field"] : []];
+          for (const shape of shapes) plans.set(shape, (plans.get(shape) ?? 0) + 1);
           queries++;
         }
       } finally {
@@ -36,7 +37,7 @@ it("docs and count return what a filter and a sort over every document return", 
   );
   // Every kind of plan and every index must have run, or the property says nothing of it.
   expect([...new Set([...plans.keys()].map((kind) => kind.split(" ")[0]))].sort()).toEqual(
-    ["byA", "byAB", "byBC", "byCBA", "byNested", "byTag", "byU", "byUA", "covered", "ids", "none", "scan", "search"].sort(),
+    ["a", "an", "another", "byA", "byAB", "byBC", "byCBA", "byNested", "byTag", "byU", "byUA", "covered", "ids", "none", "scan", "search"].sort(),
   );
   console.log(`query property: ${queries} queries, ${JSON.stringify(Object.fromEntries([...plans].sort()))}`);
 }, 30 * 60_000);
