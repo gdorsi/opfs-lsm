@@ -140,7 +140,7 @@ run_capture() {
 
 cmd_drive() {
   local feature="${1:-}"
-  [[ -n "$feature" ]] || die "usage: verify-opfs-lsm drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|bench <selector…> [flags]|bench-smoke>"
+  [[ -n "$feature" ]] || die "usage: verify-opfs-lsm drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze|bench <selector…> [flags]|bench-smoke>"
   shift
   cmd_doctor >/dev/null
 
@@ -158,13 +158,16 @@ cmd_drive() {
       run_capture two-tab-dedicated env TWO_TAB_HOSTS=dedicated pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
       ;;
     two-tab-staged)
-      run_capture two-tab-staged env TWO_TAB_HOSTS=dedicated TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
+      run_capture two-tab-staged env TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
       ;;
     quota)
       run_capture quota env TWO_TAB_QUOTA=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
       ;;
     destroy)
       run_capture destroy env TWO_TAB_DESTROY=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
+      ;;
+    freeze)
+      run_capture freeze env TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
       ;;
     bench)
       (( $# > 0 )) || die "usage: verify-opfs-lsm drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]"
@@ -193,7 +196,7 @@ verify-opfs-lsm — real-Chrome proofs for @opfs-lsm
 
   verify-opfs-lsm doctor
   verify-opfs-lsm launch
-  verify-opfs-lsm drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy>
+  verify-opfs-lsm drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze>
   verify-opfs-lsm drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]
   verify-opfs-lsm drive bench-smoke
   verify-opfs-lsm cleanup

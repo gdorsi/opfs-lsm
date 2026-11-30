@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDb, StorageFullError, StorageUnavailableError } from "../src/index.js";
 import {
   openHarnessDb,
@@ -150,6 +150,20 @@ describe("openDb storage policy", () => {
     expect(workers).toEqual({ shared: 0, dedicated: 1, terminated: 0 });
 
     await db.close();
+    expect(workers).toEqual({ shared: 0, dedicated: 1, terminated: 1 });
+  });
+
+  it("starts a dedicated Worker where OPFS has no createWritable(), as in Safari before 26, though the page has SharedWorker", async () => {
+    installDocument();
+    installFolder();
+    const workers = countWorkers();
+    vi.stubGlobal("FileSystemFileHandle", class {});
+    try {
+      const db = await openDb({ name: NAME });
+      await db.close();
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(workers).toEqual({ shared: 0, dedicated: 1, terminated: 1 });
   });
 

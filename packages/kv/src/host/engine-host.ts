@@ -1,6 +1,6 @@
 import { checkDbName, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { openExistingWal, readReserve, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
+import { openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, recordEmpty, type Trusted } from "../recover.js";
@@ -24,7 +24,7 @@ import {
   type IngestClient,
   type WatchPolicy,
 } from "./protocol.js";
-import { compactLock, ingestLock, layersChannel, reserveLock, reserveTarget, shareLock, unlessHeld, watchLock, withLock } from "../locks.js";
+import { compactLock, heldElsewhere, ingestLock, layersChannel, reserveLock, shareLock, unlessHeld, watchLock, withLock } from "../locks.js";
 import { coalesced, serial } from "../turns.js";
 
 /**
@@ -455,8 +455,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     }
     watching = watch;
     // In the exclusive section, so of hosts that start at once, one finds the lock free and the others wait for its reset.
+    // It also saves this host's reserveBytes, which the other hosts count.
     exclusive(async () => {
-      if (watching === watch && (await shareLock(watchLock(name), watch.ended))) await moveReserve({ kind: "first-watch" });
+      if (watching !== watch) return;
+      if (await shareLock(watchLock(name), watch.ended)) await moveReserve({ kind: "first-watch" });
+      else await withWal(target, () => 0);
     }).catch(() => undefined);
     return watch;
   }
@@ -656,14 +659,22 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * Resolves once the file is gone, whoever removed it.
    */
   async function refused(): Promise<boolean> {
-    if (!(await target())) return false;
     const meta = await walMeta();
     return meta !== undefined && onReserve({ kind: "refused", head: meta.head });
   }
 
-  /** The largest `reserveBytes` of the hosts alive, this one's included. */
-  async function target(): Promise<number> {
-    return Math.max(watching?.reserveBytes ?? 0, await reserveTarget(name));
+  /**
+   * The largest `reserveBytes` of the hosts alive, this one's included. In
+   * the exclusive section: it saves this host's, and drops a size whose
+   * reserve lock no host holds any more.
+   */
+  async function target(wal: IdBWal): Promise<number> {
+    const own = watching?.reserveBytes ?? 0;
+    const saved = await readAsks(wal);
+    const asks = own ? [own] : [];
+    for (const bytes of saved) if (bytes !== own && (await heldElsewhere(reserveLock(name, bytes)))) asks.push(bytes);
+    if (asks.length !== saved.length || asks.some((bytes) => !saved.includes(bytes))) await saveAsks(wal, asks);
+    return Math.max(0, ...asks);
   }
 
   /**
@@ -731,7 +742,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     return withWal(
       async (wal) => {
         const saved = await readReserve(wal);
-        const need = await target();
+        const need = await target(wal);
+        // No host keeps a reserve, so a refused write has none to release.
+        if (event.kind === "refused" && !need) return false;
         let state = saved;
         let offer = false;
         for (let next: ReserveEvent | undefined = event.kind === "settle" ? { ...event, target: need } : event; next; ) {
@@ -919,20 +932,18 @@ function announce(dbName: DbName, message: BusMessage): void {
 
 /**
  * Serve the host `build` makes to every tab that connects to this
- * SharedWorker, or, in a dedicated Worker, to the page that started it. A
- * SharedWorker's host writes run files the way `fileWrites` finds. A
- * dedicated Worker's host writes none: each handle starts its own, and
- * several hosts do not share one reserve (docs/reserve.md, "Several
- * hosts"). The testing worker passes `everywhere` for the proofs that run
- * such hosts. Where `fileWrites` has to try, the ports are served at once
- * and each request waits for the host, so no connect event and no request
- * is lost.
+ * SharedWorker, or, in a dedicated Worker, to the page that started it. The
+ * host writes run files the way `fileWrites` finds. In a dedicated Worker
+ * each handle starts its own host, and the hosts of a database share its
+ * reserve (docs/reserve.md, "Several hosts"). Where `fileWrites` has to
+ * try, the ports are served at once and each request waits for the host,
+ * so no connect event and no request is lost.
  */
-export function serveWorker(build: (writes: FileWrites) => EngineHost, everywhere = false): void {
+export function serveWorker(build: (writes: FileWrites) => EngineHost): void {
   // Read off `globalThis`, so the main tsc build needs no webworker lib.
   const scope = globalThis as unknown as MessagePort & { onconnect?: ((ev: MessageEvent) => void) | null };
   const shared = "onconnect" in scope;
-  const host = Promise.resolve(shared || everywhere ? fileWrites() : undefined).then(build);
+  const host = fileWrites().then(build);
   if (!shared) {
     attachEngineHostPort(scope, host);
     return;

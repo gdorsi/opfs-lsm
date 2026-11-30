@@ -72,7 +72,7 @@ for (const s of sites) {
   if (/reclaimLock|lockName\(path\)/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:11", "locks.ts:53", "locks.ts:147", "locks.ts:149", "host/storage-full.ts:43", "host/storage-full.ts:76", "opfs/browser-fs.ts:80", "opfs/browser-fs.ts:183"]);
+const knownSites = new Set(["locks.ts:11", "locks.ts:53", "locks.ts:134", "locks.ts:146", "locks.ts:148", "host/storage-full.ts:43", "host/storage-full.ts:76", "opfs/browser-fs.ts:80", "opfs/browser-fs.ts:183"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "host/storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?webLocks\(\)\s*\?\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {
@@ -83,6 +83,10 @@ if (!/const askLock = \(\) => \{[\s\S]*?webLocks\(\)\s*\?\.request\(fullLock\(na
 const locksTs = fs.readFileSync(path.join(src, "locks.ts"), "utf8");
 if (!/\.request\(name, \{ ifAvailable: true \}, \(lock\) => \{[^}]*?locks\.request\(name, \{ mode: "shared" \}, \(\) => until\)\.catch\(\(\) => undefined\);\s*return lock !== null;/.test(locksTs)) {
   fail("source sync: `shareLock` no longer probes with ifAvailable and leaves its shared request unawaited");
+}
+// `heldElsewhere` only probes a reserve lock with `ifAvailable`, so it never waits.
+if (!/export function heldElsewhere[\s\S]*?locks\.request\(name, \{ ifAvailable: true \}, \(lock\) => lock === null\)/.test(locksTs)) {
+  fail("source sync: `heldElsewhere` no longer only probes with ifAvailable");
 }
 if (problems) process.exit(1);
 console.log(`NeverWaits holds at ${sites.length} request sites`);
@@ -130,7 +134,7 @@ const wrapped = {
     const kind = kindOf(name);
     const mode = options.mode ?? "exclusive";
     const waits = !options.ifAvailable;
-    const unawaited = /storage-full\.ts|locks\.ts:149$/.test(requestSite(stack));
+    const unawaited = /storage-full\.ts|locks\.ts:148$/.test(requestSite(stack));
     if (waits && !unawaited) {
       for (const h of mine) {
         if (h.name === name && h.mode === "shared" && mode === "shared") continue;
@@ -219,6 +223,19 @@ const workloads: Record<string, () => Promise<void>> = {
     await turns(50);
     if (answered === 0) throw new Error("no handler answered the offer");
     await a.close();
+    await b.close();
+    await destroyDb(name);
+  },
+  "a reserve size saved by a watch that ended, which the next watch probes": async () => {
+    const name = `lock-order-${++n}`;
+    const a = await open(name, "a", 4096);
+    await writes(a, 0, 10);
+    await ingest(a);
+    await a.close();
+    const b = await open(name, "b", 8192);
+    await writes(b, 10, 10);
+    await ingest(b);
+    await turns(20);
     await b.close();
     await destroyDb(name);
   },

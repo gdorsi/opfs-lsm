@@ -23,7 +23,7 @@ import {
   unavailable,
 } from "./errors.js";
 import { compactionMemoryOf, DEFAULT_MAX_WAL_BYTES, reserveOf } from "./host/budget.js";
-import { createPortIngestClient } from "./host/port-client.js";
+import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull, WatchPolicy } from "./host/protocol.js";
 import { storageFullResponder, type StorageFullResponder } from "./host/storage-full.js";
 import { removeDatabase } from "./destroy.js";
@@ -326,8 +326,8 @@ export const NEEDS_BROWSER = "openDb needs a Worker and navigator.storage.getDir
 
 /**
  * A client of the package SharedWorker for `name`, or of a dedicated Worker
- * running the same script where there is no SharedWorker. The handle that
- * takes it closes it.
+ * running the same script where the page has no SharedWorker or OPFS no
+ * `createWritable()`. The handle that takes it closes it.
  */
 function workerIngest(name: DbName): IngestClient {
   // The URL stays inline in the constructor: bundlers (Vite, webpack 5)
@@ -335,8 +335,8 @@ function workerIngest(name: DbName): IngestClient {
   // treated it as a plain asset and inlined the unbundled entry as a
   // data: URL whose relative imports could not resolve.
   return createPortIngestClient(
-    typeof SharedWorker === "undefined"
-      ? new Worker(new URL("./host/shared-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` })
+    dedicatedHost()
+      ? () => new Worker(new URL("./host/shared-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` })
       : new SharedWorker(new URL("./host/shared-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` }).port,
   );
 }

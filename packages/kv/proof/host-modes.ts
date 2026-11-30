@@ -3,26 +3,28 @@
  * before the page opens a database.
  *
  *   ?hosts=dedicated   no SharedWorker in the page, so each handle starts its
- *                      own dedicated Worker, and the testing worker's host
- *                      writes run files there
- *   &staged=1          that worker hides `createWritable()` and stages its
- *                      files, which Chrome allows in a dedicated Worker only
+ *                      own dedicated Worker, whose host writes run files
+ *   ?staged=1          no `createWritable()` in the page or its workers, as in
+ *                      Safari before 26: the page keeps SharedWorker, and
+ *                      `openDb` must start a dedicated Worker per handle, whose
+ *                      host stages its files through a sync access handle
  */
 const params = new URLSearchParams(location.search);
-export const DEDICATED = params.get("hosts") === "dedicated";
-export const STAGED = DEDICATED && params.has("staged");
+export const STAGED = params.has("staged");
+/** Each handle's host runs in a dedicated Worker. */
+export const DEDICATED = params.get("hosts") === "dedicated" || STAGED;
 
 /** The dedicated Workers this page started for its hosts. */
 const hosts: Worker[] = [];
 
+if (STAGED) Reflect.deleteProperty(FileSystemFileHandle.prototype, "createWritable");
+else if (DEDICATED) Reflect.deleteProperty(globalThis, "SharedWorker");
 if (DEDICATED) {
-  Reflect.deleteProperty(globalThis, "SharedWorker");
-  const flags = STAGED ? "#writes,staged" : "#writes";
   const Native = Worker;
   globalThis.Worker = class extends Native {
     constructor(url: string | URL, options?: WorkerOptions) {
       const metered = String(url).includes("metered-worker");
-      super(metered ? `${url}${flags}` : url, options);
+      super(metered && STAGED ? `${url}#staged` : url, options);
       if (metered) hosts.push(this);
     }
   };

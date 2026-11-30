@@ -4,6 +4,20 @@ import { afterEach, expect } from "vitest";
 import { importEngineWith, readEngineWith } from "../src/store/engine.js";
 import { checkedForBridge, takeCheckedReports } from "../checked/engine-under-test.ts";
 
+// Node has no OPFS. A test that stands in for a page with SharedWorker stands in for a browser with
+// `createWritable()`, where `openDb` keeps the SharedWorker. A test of the other case stubs this.
+if (!("FileSystemFileHandle" in globalThis)) {
+  Object.defineProperty(globalThis, "FileSystemFileHandle", {
+    configurable: true,
+    writable: true,
+    value: class FileSystemFileHandle {
+      createWritable(): never {
+        throw new Error("no OPFS in Node");
+      }
+    },
+  });
+}
+
 // The whole suite on the checked twin: a memory error fails the test it
 // happens in, even when the code under test caught what was thrown.
 if (process.env.KV_ENGINE === "checked") {

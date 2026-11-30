@@ -174,6 +174,25 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
     await settle(kept);
     expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
   });
+
+  it("drop the reserveBytes of a host that ended, and never list the locks, which evicts cached pages in Chrome", async () => {
+    const query = vi.spyOn(navigator.locks, "query");
+    const budget = new BudgetFs(fs, 1 << 30);
+    const none = await open(budget, { reserveBytes: 0 });
+    const kept = await open(budget, { reserveBytes: RESERVE });
+    await putRows(kept, 0, 8);
+    await settle(kept);
+    await putRows(none, 8, 16);
+    await settle(none);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
+
+    await kept.close();
+    opened.splice(opened.indexOf(kept), 1);
+    await putRows(none, 16, 24);
+    await settle(none);
+    expect(budget.sizeOf(RESERVE_PATH) ?? 0).toBe(0);
+    expect(query).not.toHaveBeenCalled();
+  });
 });
 
 describe.skipIf(NO_LOCKS)("two hosts sharing a reserve", () => {
