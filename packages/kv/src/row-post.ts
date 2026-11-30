@@ -22,11 +22,6 @@ export type RowPost = {
   readonly close: () => void;
 };
 
-/** A page nobody looks at. The browser slows its timers, and can stop them. */
-function pageHidden(): boolean {
-  return typeof document !== "undefined" && document.visibilityState === "hidden";
-}
-
 export function rowPost(bus: BroadcastChannel, writerId: WriterId, rowPostMs: number): RowPost {
   /** Landed and not yet posted, in seq order. */
   let rows: BusRow[] = [];
@@ -53,7 +48,8 @@ export function rowPost(bus: BroadcastChannel, writerId: WriterId, rowPostMs: nu
   return {
     add(row) {
       rows.push(row);
-      if (closed || pageHidden() || performance.now() - postedAt >= rowPostMs) post();
+      // Nobody looks at a hidden page: the browser slows its timers, and can stop them.
+      if (closed || (hasDocument && document.visibilityState === "hidden") || performance.now() - postedAt >= rowPostMs) post();
       else timer ??= setTimeout(post, rowPostMs);
     },
     close() {

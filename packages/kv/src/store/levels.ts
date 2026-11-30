@@ -120,7 +120,7 @@ export function planCompaction(
   const files = inLevel(best.level);
   const next = inLevel(best.level + 1);
   const cost = (r: RunMeta) =>
-    bytesOf(next.filter((n) => overlaps(n.range, r.range))) / Math.max(1, r.bytes);
+    bytesOf(next.filter((n) => overlaps(n.range, r.range))) / r.bytes;
   const pick = files.reduce((a, r) => (cost(r) < cost(a) ? r : a));
   return plan([[pick], next.filter((n) => overlaps(n.range, pick.range))], best.level + 1);
 }

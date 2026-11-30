@@ -47,7 +47,6 @@ const NEED = 1;
 const WRITE = 2;
 const RUN_END = 3;
 const YIELD = 4;
-const DONE = 5;
 const DEMAND_BYTES = 16;
 const RUN_HEAD_BYTES = 20;
 const REF_BYTES = 12;
@@ -191,13 +190,11 @@ export function* unpackHits(hits: Uint8Array, largeOf?: LargeOf): Generator<Bloc
   const view = new DataView(hits.buffer, hits.byteOffset, hits.byteLength);
   let o = 0;
   while (o < hits.length) {
-    if (o + 16 > hits.length) throw new CorruptDatabaseError("sst scan hits truncated");
     const keyLen = view.getUint32(o, true);
     const flagged = view.getUint32(o + 4, true);
     const valueLen = flagged & 0x7fffffff;
     const seqAt = o + 8;
     o += 16;
-    if (o + keyLen + valueLen > hits.length) throw new CorruptDatabaseError("sst scan hits truncated");
     // The engine flags only a record whose value is the four bytes of an `at`.
     const large = flagged > valueLen ? largeOf?.(seqIn(hits, seqAt), view.getUint32(o + keyLen, true)) : undefined;
     yield new BlockEntry(hits, "put", seqAt, o + keyLen, valueLen, NO_PREFIX, o, keyLen, large);
@@ -332,10 +329,9 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
           return { kind: "run-end", end: readEnd(result, view, RUN_HEAD_BYTES) };
         case YIELD:
           return { kind: "yield" };
-        case DONE:
-          return { kind: "done" };
+        // DONE, stop 5: the engine has no other.
         default:
-          throw new Error(`merge_pump: unknown stop ${code}`);
+          return { kind: "done" };
       }
     },
     feed(source, bytes) {

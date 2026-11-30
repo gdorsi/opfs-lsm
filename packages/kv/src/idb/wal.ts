@@ -286,7 +286,7 @@ function createWalStores(db: IDBDatabase): void {
 export function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new CommitError("idb request failed"));
+    req.onerror = () => reject(req.error);
   });
 }
 
@@ -323,7 +323,7 @@ async function headOf(tx: IDBTransaction, after: Seq): Promise<Seq> {
   if ((await reqToPromise(wal.getKey(nextSeq(after)))) === undefined) return after;
   // Up to the largest number, which is below the array key of every large value.
   const last = await reqToPromise(wal.openKeyCursor(IDBKeyRange.bound(after, Infinity, true), "prev"));
-  return asSeq(Math.max(num(last?.key), after));
+  return asSeq(last!.key as number);
 }
 
 async function readMeta(tx: IDBTransaction): Promise<WalMeta> {

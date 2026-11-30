@@ -298,7 +298,7 @@ describe("BrowserFs folder lookup and removal", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("finds a folder without creating one, and removes m/ before the folder", async () => {
-    expect(await findBrowserFs("absent")).toBeUndefined();
+    expect(await findBrowserFs(checkDbName("absent"))).toBeUndefined();
     expect([...root.children.keys()]).toEqual([]);
     const made = await openBrowserFs("present");
     for (const path of ["l0/1-2.sst", "m/0000000000000001.mft", "l1/c2.0.sst"]) {
@@ -306,11 +306,11 @@ describe("BrowserFs folder lookup and removal", () => {
       await w.write(utf("x"));
       await w.finish();
     }
-    expect(await findBrowserFs("absent")).toBeUndefined();
+    expect(await findBrowserFs(checkDbName("absent"))).toBeUndefined();
     const lsm = root.children.get("opfs-lsm") as FakeDir;
     expect([...lsm.children.keys()]).toEqual(["present"]);
 
-    expect([...(await (await findBrowserFs("present"))!.list(""))].sort()).toEqual(["l0", "l1", "m"]);
+    expect([...(await (await findBrowserFs(checkDbName("present")))!.list(""))].sort()).toEqual(["l0", "l1", "m"]);
     const found = (await findRemovableBrowserFs(checkDbName("present")))!;
     expect([...(await found.list(""))].sort()).toEqual(["l0", "l1", "m"]);
     root.origin.removals.length = 0;
@@ -319,6 +319,6 @@ describe("BrowserFs folder lookup and removal", () => {
     expect(root.origin.removals).toEqual(["m", "present"]);
     expect([...lsm.children.keys()]).toEqual([]);
     await found.removeFolder();
-    expect(await findBrowserFs("present")).toBeUndefined();
+    expect(await findBrowserFs(checkDbName("present"))).toBeUndefined();
   });
 });

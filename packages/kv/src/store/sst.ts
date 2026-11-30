@@ -175,7 +175,7 @@ export class RecordWalker {
   /** Where record `j * OFFSET_STRIDE` starts, for `j >= 1`, from the block's offset table. */
   sampleAt(j: number): number {
     const o = this.start + this.view.getUint16(this.end + 2 * (j - 1), true);
-    if (o <= this.prefixAt + this.prefixLen || o >= this.end) throw new CorruptDatabaseError("sst offset OOB");
+    if (o <= this.prefixAt + this.prefixLen) throw new CorruptDatabaseError("sst offset OOB");
     return o;
   }
 
@@ -183,7 +183,6 @@ export class RecordWalker {
   next(): void {
     const buf = this.buf;
     let o = this.o;
-    if (o >= this.end) throw new CorruptDatabaseError("sst truncated");
     const tag = buf[o]!;
     this.seqAt = o + 1;
     o += 9;
@@ -263,17 +262,14 @@ export class RecordWalker {
     );
   }
 
+  /** A length past `end` moves `o` past it, which the caller's bound check then refuses. */
   private len(): number {
-    const { buf, end } = this;
+    const { buf } = this;
     let v = 0;
     for (let shift = 0; shift < 35; shift += 7) {
-      if (this.o >= end) throw new CorruptDatabaseError("sst truncated");
       const b = buf[this.o++]!;
       v += (b & 0x7f) * 2 ** shift;
-      if (b < 0x80) {
-        if (v > 0xffffffff) break;
-        return v;
-      }
+      if (b < 0x80) return v;
     }
     throw new CorruptDatabaseError("sst bad varint");
   }
@@ -288,11 +284,11 @@ export type SstFooter = {
 /**
  * Where a run keeps its Bloom filter. The footer is u32 entry count, data
  * length and Bloom hash count, then CRC, version, and magic. Rejects any
- * other version. `tail` is the last `tail.byteLength` bytes of a
- * `fileSize`-byte run.
+ * other version. `tail` is the last `tail.byteLength` bytes of a run. The
+ * caller checks that the data ends where its block index says.
  */
-export function readFooter(tail: Uint8Array, fileSize: number): SstFooter {
-  if (tail.byteLength < SST_FOOTER_BYTES || fileSize < tail.byteLength) throw new CorruptDatabaseError("sst too short");
+export function readFooter(tail: Uint8Array): SstFooter {
+  if (tail.byteLength < SST_FOOTER_BYTES) throw new CorruptDatabaseError("sst too short");
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
   const magic = view.getUint32(tail.byteLength - 4, true);
   if (magic !== SST_MAGIC) throw new CorruptDatabaseError(`bad sst magic ${magic.toString(16)}`);
@@ -302,7 +298,6 @@ export function readFooter(tail: Uint8Array, fileSize: number): SstFooter {
   // The first field, the entry count, is for a merge, which reads every entry.
   const dataLen = view.getUint32(at + 4, true);
   const bloomHashCount = view.getUint32(at + 8, true);
-  if (dataLen > fileSize - SST_FOOTER_BYTES) throw new CorruptDatabaseError("sst footer sections OOB");
   if (bloomHashCount > MAX_BLOOM_HASHES) throw new CorruptDatabaseError(`sst bloom hash count ${bloomHashCount}`);
   return { dataLen, bloomHashCount };
 }

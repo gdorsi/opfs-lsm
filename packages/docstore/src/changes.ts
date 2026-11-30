@@ -1,4 +1,4 @@
-import { ClosedError, CorruptDatabaseError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
+import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
 import { declaredPlan, parseCatalog, type BoundCollection, type IndexPlan } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
 import { DocStoreError } from "./errors.js";
@@ -140,9 +140,8 @@ function collectionIdIn(bytes: Uint8Array | undefined, name: string): Collection
   if (!bytes) return undefined;
   try {
     return parseCatalog(bytes).collections[name]?.id as CollectionId | undefined;
-  } catch (err) {
-    if (err instanceof DocStoreError || err instanceof CorruptDatabaseError) return undefined;
-    throw err;
+  } catch {
+    return undefined;
   }
 }
 

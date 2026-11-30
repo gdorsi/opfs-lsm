@@ -95,10 +95,10 @@ function planRead(
   const ids = facts.pins.get("id");
   if (ids) return { kind: "ids", ids: ids.filter((id): id is string => typeof id === "string" && isId(id)) };
   const order = limit === undefined ? undefined : orderOf(clause);
-  if (order && limit !== undefined) {
+  if (order) {
     if (limit === 0) return { kind: "ranges", ranges: [] };
     const ordered = orderedRanges(facts, order, indexes);
-    if (ordered) return { kind: "ranges", ranges: ordered, first: { order, limit } };
+    if (ordered) return { kind: "ranges", ranges: ordered, first: { order, limit: limit! } };
   }
   return unorderedRanges(facts, indexes) ?? { kind: "scan" };
 }
@@ -344,7 +344,7 @@ const MAX_STRING_UNITS = 256;
 const utf8 = new TextEncoder();
 
 /** An id a document can have. docstore refuses any other, and none is stored. */
-const isId = (id: string): boolean => id !== "" && id.length <= 1024 && utf8.encode(id).length <= 1024;
+const isId = (id: string): boolean => id !== "" && id.length <= 1024 && (id.length <= 341 || utf8.encode(id).length <= 1024);
 
 /** An id pin becomes a lookup by id, so it takes a string of any length: `isId` drops what no document has. */
 const pinnable = (path: string, v: unknown): v is Scalar => (path === "id" && typeof v === "string" ? v.isWellFormed() : isScalar(v));

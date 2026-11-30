@@ -72,7 +72,7 @@ describe("decoder bugs the fuzzers found", () => {
   // always writes 7; `readFooter` now refuses more than 32.
   it("KT1: a corrupt bloom hash count does not make a get loop", async () => {
     const buf = encodeSstRef(entries);
-    const f = readFooter(buf, buf.byteLength);
+    const f = readFooter(buf);
     buf.fill(0xff, f.dataLen, buf.byteLength - SST_FOOTER_BYTES);
     footer(buf).setUint32(8, 5_000_000, true);
     const t0 = performance.now();

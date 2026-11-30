@@ -87,7 +87,7 @@ async function checkRun(input: SstEntry[], bounds: [number, number, boolean, boo
   seen.entries += model.length;
   seen.blocks += blocks;
   seen.maxBlocks = Math.max(seen.maxBlocks, blocks);
-  const footer = readFooter(body.subarray(size - SST_FOOTER_BYTES), size);
+  const footer = readFooter(body.subarray(size - SST_FOOTER_BYTES));
   if (index.blockStart[0] !== 0 || index.blockStart[blocks] !== footer.dataLen) return `S-LAYOUT: blocks span [${index.blockStart[0]}, ${index.blockStart[blocks]}), data length ${footer.dataLen}`;
   if (footer.bloomHashCount !== 7) return `S-LAYOUT: ${footer.bloomHashCount} hashes`;
   if (view.getUint32(size - SST_FOOTER_BYTES, true) !== model.length) return "S-LAYOUT: footer entry count";

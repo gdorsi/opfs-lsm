@@ -1,5 +1,5 @@
 import type { DbName } from "./check.js";
-import { CommitError, unavailable } from "./errors.js";
+import { unavailable } from "./errors.js";
 import { readDestroyed, recordDestroyed } from "./idb/destroyed.js";
 import { idbName, idbWal, openDatabase, type IdBWal } from "./idb/wal.js";
 import { compactLock, ingestLock, openLock, withLock } from "./locks.js";
@@ -83,7 +83,7 @@ function openUpgraded(name: string, version: number): Promise<IDBDatabase | unde
     req.onupgradeneeded = (ev) => {
       if (ev.oldVersion !== 0) return;
       deleted = true;
-      req.transaction?.abort();
+      req.transaction!.abort();
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -100,6 +100,6 @@ async function deleteWal(wal: IdBWal): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase(idbName(wal.dbName));
     req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new CommitError("deleting the WAL database failed"));
+    req.onerror = () => reject(req.error);
   });
 }

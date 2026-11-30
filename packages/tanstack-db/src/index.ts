@@ -348,7 +348,7 @@ class DemandRun {
     const replaced = this.phase.demands.get(options);
     if (replaced) replaced.state = { kind: "released" };
     this.phase.demands.set(options, demand);
-    return this.fetch([demand], false);
+    return this.fetch(this.phase, [demand], false);
   }
 
   unload(options: LoadSubsetOptions): void {
@@ -379,7 +379,7 @@ class DemandRun {
         // Rows that read fails to refresh could be stale, so the collection fails rather than keep them as ready.
         // A load in flight lacks the missed writes, so replaying its buffer could put back a row they changed.
         for (const load of this.phase.loads) load.buffer.length = 0;
-        void this.fetch([...this.phase.demands.values()], true).catch((err: unknown) => {
+        void this.fetch(this.phase, [...this.phase.demands.values()], true).catch((err: unknown) => {
           if (this.phase.kind === "stopped") return;
           this.fail(err);
         });
@@ -417,8 +417,8 @@ class DemandRun {
   private bound(live: Live): boolean {
     let bounded = false;
     for (const d of live.demands.values()) {
-      const first = d.reads[0];
-      if (d.state.kind !== "loaded" || d.state.boundary || first?.plan.kind !== "ranges" || !first.plan.first) continue;
+      const first = d.reads[0]!;
+      if (d.state.kind !== "loaded" || d.state.boundary || first.plan.kind !== "ranges" || !first.plan.first) continue;
       const held: JsonDoc[] = [];
       for (const row of live.synced.values()) if (first.match(row.doc)) held.push(row.doc);
       const boundary = boundaryOf(held, first.plan.first);
@@ -445,9 +445,7 @@ class DemandRun {
    * demand that a later fetch took over is left to it, and this fetch
    * resolves once that one does.
    */
-  private fetch(demands: readonly Demand[], resync: boolean): Promise<void> {
-    if (this.phase.kind === "stopped") return Promise.resolve();
-    const { loads, synced } = this.phase;
+  private fetch({ loads, synced }: Live, demands: readonly Demand[], resync: boolean): Promise<void> {
     const load: Load = { buffer: [], done: Promise.withResolvers() };
     loads.add(load);
     this.unsettled++;
@@ -567,5 +565,5 @@ async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonD
   const found = await Promise.all(demand.reads.map((r) => readOrScan(snap, r.plan, r.match)));
   const byId = new Map<string, JsonDoc>();
   for (const f of found) for (const doc of f.docs) byId.set(doc.id, doc);
-  return { docs: [...byId.values()], boundary: found[0]?.boundary };
+  return { docs: [...byId.values()], boundary: found[0]!.boundary };
 }

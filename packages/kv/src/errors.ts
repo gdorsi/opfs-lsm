@@ -102,5 +102,5 @@ const ERROR_OF_CODE: Record<ErrorCode, new (message: string) => OpfsLsmError> = 
  */
 export function errorOfCode(code: ErrorCode | undefined, message: string): Error {
   // No code: a plain Error with the host's message, on purpose.
-  return code !== undefined && Object.hasOwn(ERROR_OF_CODE, code) ? new ERROR_OF_CODE[code](message) : new Error(message);
+  return Object.hasOwn(ERROR_OF_CODE, code as ErrorCode) ? new ERROR_OF_CODE[code as ErrorCode](message) : new Error(message);
 }
