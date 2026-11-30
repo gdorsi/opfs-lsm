@@ -57,7 +57,7 @@ const sections: Section[] = [
 const blog: Page[] = [
   { label: "Blog", source: "site/blog/index.md", route: "blog" },
   {
-    label: "The things I didn't know about browsers before working on OPFS-LSM",
+    label: "The pain and anguish of using OPFS",
     source: "site/blog/things-i-didnt-know-about-browsers.md",
     route: "blog/things-i-didnt-know-about-browsers",
   },

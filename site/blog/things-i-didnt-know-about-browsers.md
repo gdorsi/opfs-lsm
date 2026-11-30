@@ -2,7 +2,7 @@
 description: What surprised me while building a key-value store on OPFS and IndexedDB, from a slow async file API to locks that outlive their page.
 ---
 
-# The things I didn't know about browsers before working on OPFS-LSM
+# The pain and anguish of using OPFS
 
 30 November 2026 · Guido D'Orsi
 
@@ -51,7 +51,7 @@ Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 1
 
 A sync access handle is a blocking `read` call inside the worker, and it comes back in 5 µs.
 
-A whole read through `postMessage` takes [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call.
+A whole read through `postMessage` takes [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call, and can be optimized even further by communicating through SharedArrayBuffer ([around 7 µs](../../docs/research/sab-sync-read.md) in my tests).
 
 Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
 
@@ -59,13 +59,9 @@ Promises are well known to be slow, so an async API must be slower than the sync
 
 I [went through the Chromium source](../../docs/research/async-read-overhead.md) to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
 
-We could optimize the sync handle even further using a SharedArrayBuffer to pass messages (cost [goes down to 7 µs](../../docs/research/sab-sync-read.md)) but browser vendors have made SharedArrayBuffer quite hard to adopt for libraries (the page must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated), which takes both the COOP and the COEP headers).
+For now I'm still on the async API. Moving to sync handles isn't simple, because each one takes [an exclusive lock](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle) on its file, but I'll probably do it in the future.
 
-I'm still on async API, because the switch isn't quite simple.
-
-Sync handles come with [an exclusive lock on the file](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle), but probably going to do it in the future.
-
-But, in the end, this makes me wonder, why the hell the Async API is so nerfed!?!?
+In the end this makes me wonder, why the hell is the async API so nerfed!?!?
 
 ## The storage quota API is useless
 
@@ -97,6 +93,26 @@ If a navigation triggers the back/forward cache, Safari might hold the Web Lock 
 
 The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
 
+## Chrome doesn't always survive its own crash
+
+This has been the hardest one to deal with!
+
+A database must come back after a crash or a power loss, right?
+
+So I have a test that kills Chrome in the middle of the writes, over and over, and checks what's left on disk.
+
+Well, it turns out that Chrome is the one that doesn't always come back well.
+
+Sometimes it [damages its own IndexedDB store](../../docs/research/corruption-hardening-test-suite.md), and at the next launch it just deletes every IndexedDB database of the origin, WAL included!
+
+I use IndexedDB with relaxed durability (the default setting), so losing the newest writes is expected. Losing every database is not!
+
+OPFS has its own version of it. After a kill Chrome can lose the files created by the next session, even when that session was closed normally. It's rare (I've seen it in 2 of 60 tries) but it's there.
+
+There is no API to prevent any of this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, with the newest writes lost but nothing missing in the middle.
+
+That works when the WAL gets wiped. When Chrome loses the files it doesn't, the database goes back to an older state and there isn't much I can do about it, which is a real bummer.
+
 ## The semi-final design
 
 After all these surprises, this is where opfs-lsm stands today:
@@ -114,3 +130,5 @@ If you have built storage on top of the browser and something here looks wrong t
 And if you want to help, the part that needs it the most is testing outside Chrome. Almost everything above was measured in Chrome, and Safari and Firefox only got a few probe runs.
 
 The code is on [GitHub](https://github.com/gdorsi/opfs-lsm), issues are open, and the docs are [on this site](../../README.md).
+
+The title is a nod to [The pain and anguish of using IndexedDB](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a), the gist by pesterhazy that did the same for IndexedDB.
