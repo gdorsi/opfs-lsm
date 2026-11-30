@@ -150,7 +150,7 @@ If a navigation triggers the back/forward cache, Safari might hold the Web Lock 
 
 The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
 
-## Chrome doesn't always survive its own crash
+## OPFS files aren't crash-safe on Chrome
 
 This has been the hardest one to deal with!
 
@@ -162,19 +162,9 @@ Well, it turns out that Chrome is the one that doesn't always come back well.
 
 After a crash, the OPFS files created by the next session can be gone one launch later, even when that session was closed normally. The page gets no error at any point, the files are just not there anymore.
 
-It's rare, but it's there. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
+It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
-And it's not only OPFS. Sometimes Chrome [damages its own IndexedDB store](../../docs/research/corruption-hardening-test-suite.md), and at the next launch it just deletes every IndexedDB database of the origin, WAL included!
-
-I use IndexedDB with relaxed durability (the default setting), so losing the newest writes is expected. Losing every database is not!
-
-Chrome is [moving IndexedDB from LevelDB to SQLite](https://chromestatus.com/release-notes/156#feature-5161589557821440), so I expect this one to go away once that rollout is complete.
-
-Sadly that won't help with the OPFS issue, because OPFS keeps its file names in a separate LevelDB database that isn't moving anywhere.
-
-There is no API to prevent any of this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, with the newest writes lost but nothing missing in the middle.
-
-That works when the WAL gets wiped. When Chrome loses the files it doesn't, the database goes back to an older state, which is a real bummer.
+There is no API to prevent this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
 
 ## The current design
 

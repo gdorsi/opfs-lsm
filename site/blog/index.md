@@ -11,4 +11,4 @@ Notes from building opfs-lsm.
 
 30 November 2026 · Guido D'Orsi
 
-What surprised me while building a key-value store on OPFS and IndexedDB: an async file API that is 30 times slower than the sync one, a storage quota that tells nothing, locks that outlive their page, and a Chrome that can throw away data after a crash.
+What surprised me while building a key-value store on OPFS and IndexedDB: an async file API that is 30 times slower than the sync one, a storage quota that tells nothing, locks that outlive their page, and OPFS files that aren't crash-safe on Chrome.
