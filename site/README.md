@@ -11,7 +11,7 @@ The mark is the sixteen bits of "ol", the initials of opfs-lsm, in ASCII: a 4 by
 The posts are Markdown files in [`blog/`](blog), served under `/blog/`. To add one:
 
 1. Write `blog/<slug>.md`, with a `description` in its frontmatter, the title as its only `#` heading, and the date and the author on the line under it.
-2. List it in `blog` in [`.vitepress/pages.ts`](.vitepress/pages.ts), newest first, with the route `blog/<slug>`.
+2. List it in `blog` in [`.vitepress/pages.ts`](.vitepress/pages.ts), newest first, with its title as the `label` and the route `blog/<slug>`.
 3. Add its title, date and a summary at the top of [`blog/index.md`](blog/index.md).
 
 A post links to a file of the repository by its relative path, as every page does. The build turns the link into the site's page, or into the file on GitHub.

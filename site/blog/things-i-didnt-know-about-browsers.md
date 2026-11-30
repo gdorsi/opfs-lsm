@@ -34,7 +34,7 @@ My guess was that talking to the worker would cost more than the read saved.
 
 Well, it turns out that I was very much wrong.
 
-Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 160 µs, the same slice with a sync access handle takes 5µs (Chrome 157 on M5 Max).
+Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 160 µs, the same slice with a sync access handle takes 5 µs (Chrome 157 on M5 Max).
 
 A sync access handle is a blocking `read` call inside the worker, and it comes back in 5 µs.
 
@@ -46,7 +46,7 @@ Promises are well known to be slow, so an async API must be slower than the sync
 
 I went through the Chromium source to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
 
-We could optimize the sync handle even further using a SharedArrayBuffer to pass messages (cost goes down to 7µs, see the [SharedArrayBuffer research note](../../docs/research/sab-sync-read.md)) but browser vendors have made SharedArrayBuffer quite hard to adopt for libraries (the page must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated), which takes both the COOP and the COEP headers).
+We could optimize the sync handle even further using a SharedArrayBuffer to pass messages (cost goes down to 7 µs, see the [SharedArrayBuffer research note](../../docs/research/sab-sync-read.md)) but browser vendors have made SharedArrayBuffer quite hard to adopt for libraries (the page must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated), which takes both the COOP and the COEP headers).
 
 I'm still on async API, because the switch isn't quite simple.
 
@@ -80,9 +80,9 @@ A browser should release a page's Web Locks when the user navigates away right?
 
 Well, not in Safari.
 
-If a navigation triggers the back/forward cache might hold the Web Lock and OPFS file handles FOREVER!
+If a navigation triggers the back/forward cache, Safari might hold the Web Lock and OPFS file handles for as long as the page stays cached!
 
-The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior
+The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
 
 ## AssemblyScript wasm is as fast as Rust and Zig, at half the size
 
@@ -96,7 +96,7 @@ The size was still too big for the amount of stuff I was doing with Rust, so I t
 
 The sizes, gzipped. Rust, 13.3 kB (`opt-level = "z"`, fat LTO, `panic = "abort"` and `wasm-opt -Oz`, with the hot crate at `opt-level = 3`). Zig 0.17 in `ReleaseFast`, 12.8 kB. AssemblyScript 0.28 only 6.5 kB (less than the half of Rust!!!).
 
-Both Zig and AssemblyScript were a little faster and did use less memory compared to Rust, probably because of the smaller abstraction on the memory allocation and so the fewer controls around it (like bounds checks). The numbers are in the [AssemblyScript PR](https://github.com/gdorsi/opfs-lsm/pull/400) and in the [Zig PR](https://github.com/gdorsi/opfs-lsm/pull/397).
+Both Zig and AssemblyScript did use less memory compared to Rust and were a little faster at encoding files, while scans and merges stayed about the same. Part of it is probably the smaller abstraction on the memory allocation and so the fewer controls around it (like bounds checks), and part is that I made better implementation choices in the ports. The numbers are in the [AssemblyScript PR](https://github.com/gdorsi/opfs-lsm/pull/400) and in the [Zig PR](https://github.com/gdorsi/opfs-lsm/pull/397).
 
 The logic is so simple and bounded that I can take the complexity hit, and pay it with a bigger amount of tests around the WASM modules.
 
