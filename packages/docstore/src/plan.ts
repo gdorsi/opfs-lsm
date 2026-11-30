@@ -61,9 +61,11 @@ export type Plan =
       readonly or?: Plan;
     };
 
-/** A query whose key passes 8 KiB is refused. A string this short stays under it on an index of 8 fields, and a longer one is left to the filter. */
-const MAX_STRING_UNITS = 256;
-export const queryable = (v: Scalar): boolean => typeof v !== "string" || v.length <= MAX_STRING_UNITS;
+const enum K {
+  /** A query whose key passes 8 KiB is refused. A string this short stays under it on an index of 8 fields, and a longer one is left to the filter. */
+  MAX_STRING_UNITS = 256,
+}
+export const queryable = (v: Scalar): boolean => typeof v !== "string" || v.length <= K.MAX_STRING_UNITS;
 
 /** The values of one type between two bounds. */
 type Band = { readonly type: RangeType; readonly lower?: Bound; readonly upper?: Bound; readonly from: readonly number[] };

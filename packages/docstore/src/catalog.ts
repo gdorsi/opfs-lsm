@@ -15,10 +15,21 @@ import type { IndexInfo, Schema } from "./schema.js";
 
 /** Bumped when stored bytes change meaning. */
 const FORMAT = 5;
-const MAX_COLLECTION_ID = 0xffff;
-const MAX_INDEX_ID = 0xff;
-const MAX_FIELDS = 8;
-const MAX_INCLUDE = 16;
+const enum K {
+  MAX_COLLECTION_ID = 0xffff,
+  MAX_INDEX_ID = 0xff,
+  MAX_FIELDS = 8,
+  MAX_INCLUDE = 16,
+  /** The deepest dot path the types of `by` accept. */
+  MAX_SEGMENTS = 4,
+  /**
+   * The stored bytes are a revision, then the JSON. Each encoding draws a new
+   * random revision, so two catalogs with the same revision are the same write,
+   * and a catalog written after `dangerousDestroy` never matches one a handle
+   * still holds.
+   */
+  REV_BYTES = 8,
+}
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Ends the first field of `by` when it holds an array. */
 const ARRAY_MARK = "[]";
@@ -72,14 +83,11 @@ function badSchema(message: string): never {
   throw new DocStoreError("schema", message);
 }
 
-/** The deepest dot path the types of `by` accept. */
-const MAX_SEGMENTS = 4;
-
 function checkField(field: unknown, where: string): string {
   const segments = typeof field === "string" ? field.split(".") : [];
-  if (typeof field !== "string" || segments.includes("") || segments.length > MAX_SEGMENTS || field.includes(ARRAY_MARK)) {
+  if (typeof field !== "string" || segments.includes("") || segments.length > K.MAX_SEGMENTS || field.includes(ARRAY_MARK)) {
     badSchema(
-      `${where}: ${JSON.stringify(field)} is not a field such as "a.b" of up to ${MAX_SEGMENTS} segments, and only the first field of by can end in ${ARRAY_MARK}`,
+      `${where}: ${JSON.stringify(field)} is not a field such as "a.b" of up to ${K.MAX_SEGMENTS} segments, and only the first field of by can end in ${ARRAY_MARK}`,
     );
   }
   return field;
@@ -89,12 +97,12 @@ function checkInclude(include: unknown, where: string): readonly string[] {
   if (
     !Array.isArray(include) ||
     include.length === 0 ||
-    include.length > MAX_INCLUDE ||
+    include.length > K.MAX_INCLUDE ||
     new Set(include).size !== include.length ||
     // A copy, so a hole is checked as undefined: `some` skips it.
     [...include].some((f) => typeof f !== "string" || f === "" || f.includes(".") || f.includes(ARRAY_MARK))
   ) {
-    badSchema(`${where}: include takes 1 to ${MAX_INCLUDE} different top-level fields`);
+    badSchema(`${where}: include takes 1 to ${K.MAX_INCLUDE} different top-level fields`);
   }
   return [...include];
 }
@@ -124,7 +132,7 @@ export function normalizeSchema(decl: Schema): DeclaredSchema {
       }
       if (d["by"] === undefined) badSchema(`${where}: by is required`);
       const by: unknown[] = Array.isArray(d["by"]) ? [...d["by"]] : [d["by"]];
-      if (by.length === 0 || by.length > MAX_FIELDS) badSchema(`${where}: by takes 1 to ${MAX_FIELDS} fields`);
+      if (by.length === 0 || by.length > K.MAX_FIELDS) badSchema(`${where}: by takes 1 to ${K.MAX_FIELDS} fields`);
       const first = by[0];
       const multi = typeof first === "string" && first.endsWith(ARRAY_MARK);
       const paths = by.map((f, i) => checkField(multi && i === 0 ? first.slice(0, -ARRAY_MARK.length) : f, where));
@@ -155,19 +163,11 @@ function sameSpec(a: IndexInfo, b: IndexInfo): boolean {
   return a.kind === b.kind && sameList(a.by, b.by) && a.unique === b.unique && a.text === b.text && sameList(a.include, b.include);
 }
 
-/**
- * The stored bytes are a revision, then the JSON. Each encoding draws a new
- * random revision, so two catalogs with the same revision are the same write,
- * and a catalog written after `dangerousDestroy` never matches one a handle
- * still holds.
- */
-const REV_BYTES = 8;
-
 /** A catalog of another format is a "schema" error: this library cannot read it. A wrong shape is corruption. */
 export function parseCatalog(bytes: Uint8Array): StoredCatalog {
   let c: unknown;
   try {
-    c = JSON.parse(fromUtf8.decode(bytes.subarray(REV_BYTES)));
+    c = JSON.parse(fromUtf8.decode(bytes.subarray(K.REV_BYTES)));
   } catch {
     throw new CorruptDatabaseError("the docstore catalog is not JSON");
   }
@@ -194,11 +194,11 @@ function isCatalog(c: unknown): c is StoredCatalog {
 function isCollection(c: unknown): boolean {
   return (
     isObject(c) &&
-    isId(c["id"], MAX_COLLECTION_ID) &&
+    isId(c["id"], K.MAX_COLLECTION_ID) &&
     Number.isInteger(c["nextIndexId"]) &&
     isObject(c["indexes"]) &&
     Object.values(c["indexes"]).every(
-      (i) => isObject(i) && isId(i["id"], MAX_INDEX_ID) && isSpec(i["spec"]) && isState(i["state"]),
+      (i) => isObject(i) && isId(i["id"], K.MAX_INDEX_ID) && isSpec(i["spec"]) && isState(i["state"]),
     )
   );
 }
@@ -208,7 +208,7 @@ function isSpec(s: unknown): boolean {
   const { kind, text, include } = s;
   const by = s["by"] as readonly string[];
   // `kind` and the `[]` mark say the same thing: only a multi index marks a field, and only its first.
-  if (by.length === 0 || by.length > MAX_FIELDS || !by.every((f, i) => f.endsWith(ARRAY_MARK) === (kind === "multi" && i === 0))) return false;
+  if (by.length === 0 || by.length > K.MAX_FIELDS || !by.every((f, i) => f.endsWith(ARRAY_MARK) === (kind === "multi" && i === 0))) return false;
   if (kind === "text") return typeof text === "string" && include === undefined && !s["unique"];
   return (kind === "sorted" || kind === "multi") && text === undefined && (include === undefined || (isStrings(include) && !s["unique"]));
 }
@@ -225,9 +225,9 @@ function isState(s: unknown): boolean {
 
 export function encodeCatalog(catalog: StoredCatalog): Uint8Array {
   const json = utf8.encode(JSON.stringify(catalog));
-  const out = new Uint8Array(REV_BYTES + json.length);
-  crypto.getRandomValues(out.subarray(0, REV_BYTES));
-  out.set(json, REV_BYTES);
+  const out = new Uint8Array(K.REV_BYTES + json.length);
+  crypto.getRandomValues(out.subarray(0, K.REV_BYTES));
+  out.set(json, K.REV_BYTES);
   return out;
 }
 
@@ -235,7 +235,7 @@ export function encodeCatalog(catalog: StoredCatalog): Uint8Array {
 export function sameCatalog(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
-  for (let i = 0; i < REV_BYTES; i++) if (a[i] !== b[i]) return false;
+  for (let i = 0; i < K.REV_BYTES; i++) if (a[i] !== b[i]) return false;
   return true;
 }
 
@@ -276,7 +276,7 @@ function upgrade(stored: StoredCatalog, declared: DeclaredSchema): Edit {
   for (const [name, specs] of declared.collections) {
     const old = collections[name];
     const id = old?.id ?? nextCollectionId++;
-    if (id > MAX_COLLECTION_ID) badSchema("no collection ids left");
+    if (id > K.MAX_COLLECTION_ID) badSchema("no collection ids left");
     let nextIndexId = old?.nextIndexId ?? 1;
     const indexes: Record<string, StoredIndex> = {};
     for (const [index, spec] of specs) {
@@ -285,7 +285,7 @@ function upgrade(stored: StoredCatalog, declared: DeclaredSchema): Edit {
         indexes[index] = was;
         continue;
       }
-      if (nextIndexId > MAX_INDEX_ID) badSchema(`"${name}" has no index ids left`);
+      if (nextIndexId > K.MAX_INDEX_ID) badSchema(`"${name}" has no index ids left`);
       indexes[index] = { id: nextIndexId++, spec, state: old ? { kind: "building" } : { kind: "ready" } };
     }
     for (const [index, was] of Object.entries(old?.indexes ?? {})) {

@@ -25,8 +25,10 @@ export type Reads = {
   count(q: QueryInput): Promise<number>;
 };
 
-/** The most documents one page of a filtered read holds. */
-const LAST_PAGE = 4096;
+const enum K {
+  /** The most documents one page of a filtered read holds. */
+  LAST_PAGE = 4096,
+}
 
 const present = (docs: readonly (JsonDoc | undefined)[], matches: Matcher) => docs.filter((d): d is JsonDoc => d !== undefined && matches(d));
 
@@ -70,7 +72,7 @@ export async function readDocs(snap: Reads, { spec, plan, matches, compare }: Co
     if (exact && ordered) return window(snap, ranges, offset, limit);
     // A read in order stops at the window's end, so it reads in pages. The first holds four windows: while the
     // documents are not in memory, a second page costs more than they do.
-    let size = ordered && end ? Math.min(4 * end, LAST_PAGE) : undefined;
+    let size = ordered && end ? Math.min(4 * end, K.LAST_PAGE) : undefined;
     let seen = 0;
     scan: for (const range of ranges) {
       let after: Cursor | undefined;
@@ -86,7 +88,7 @@ export async function readDocs(snap: Reads, { spec, plan, matches, compare }: Co
             ids = found.ids;
             break scan;
           }
-          size = Math.min(left, LAST_PAGE);
+          size = Math.min(left, K.LAST_PAGE);
         }
         const page = await snap.query({ ...range, limit: size, after });
         for (const doc of page.docs) if ((exact || matches(doc)) && docs.push(doc) === end && ordered) return docs.slice(offset);
@@ -111,7 +113,7 @@ export async function readCount(snap: Reads, plan: ReadPlan, matches: Matcher): 
     else {
       let after: Cursor | undefined;
       do {
-        const page = await snap.query({ ...range, limit: LAST_PAGE, after });
+        const page = await snap.query({ ...range, limit: K.LAST_PAGE, after });
         n += present(page.docs, matches).length;
         after = page.next;
       } while (after !== undefined);

@@ -103,13 +103,15 @@ export interface StoreCore {
   clear(name: string): Promise<void>;
 }
 
-const BACKFILL_ROWS = 500;
-const BACKFILL_OPS = 8_000;
-const BACKFILL_BYTES = 4 * 1024 * 1024;
-/** What kv's batch limit counts for an op besides its key and value. */
-const OP_BYTES = 256;
-/** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
-const KV_BATCH_BYTES = 8 * 1024 * 1024;
+const enum K {
+  BACKFILL_ROWS = 500,
+  BACKFILL_OPS = 8_000,
+  BACKFILL_BYTES = 4 * 1024 * 1024,
+  /** What kv's batch limit counts for an op besides its key and value. */
+  OP_BYTES = 256,
+  /** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
+  KV_BATCH_BYTES = 8 * 1024 * 1024,
+}
 
 function collectionOf(bound: Bound, name: string): BoundCollection {
   const coll = bound.collections.get(name);
@@ -350,25 +352,25 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const derived: (Entry[] | undefined)[] = [];
       let ops = 0;
       let bytes = 0;
-      const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };
+      const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: K.BACKFILL_ROWS };
       for await (const row of this.db.range(range)) {
         const got = indexEntries(plan, row.key.subarray(rowPrefix.length), decodeDoc(row.value));
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
-        if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
+        if (entries) for (const e of entries) size += K.OP_BYTES + e.key.length + e.value.length;
         // One kv batch cannot hold these entries, so no backfill step can write them.
-        if (size > KV_BATCH_BYTES) {
+        if (size > K.KV_BATCH_BYTES) {
           entries = undefined;
           size = 0;
         }
         // Stop before the row that passes the bound: with it, the step could pass kv's batch limit.
-        if (rows.length > 0 && bytes + size > BACKFILL_BYTES) break;
+        if (rows.length > 0 && bytes + size > K.BACKFILL_BYTES) break;
         rows.push(row);
         derived.push(entries);
         if (!entries) continue;
         ops += entries.length;
         bytes += size;
-        if (ops >= BACKFILL_OPS) break;
+        if (ops >= K.BACKFILL_OPS) break;
       }
       if (rows.length === 0) {
         await this.editCatalog((c) => settleIndex(c, collection, index, { kind: "ready" }));

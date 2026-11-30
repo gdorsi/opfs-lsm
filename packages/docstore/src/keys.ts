@@ -22,10 +22,16 @@ import type { Cursor, IndexInfo, QueryInput, Scalar } from "./schema.js";
 
 export const ROOT = 0x64;
 export const CATALOG_KEY: Uint8Array = Uint8Array.of(ROOT, 0x00, 0x00);
-const ROWS = 0x00;
 /** kv's key limit. */
 export const MAX_KEY_BYTES = 8 * 1024;
-const MAX_ID_BYTES = 1024;
+const enum K {
+  ROWS = 0x00,
+  MAX_ID_BYTES = 1024,
+  /** Up to this many UTF-16 units `rowKey` encodes into `scratch`. */
+  SCRATCH_UNITS = 1024,
+  /** Past this many UTF-16 units `encodeInto` beats the loop in `rowKey`. */
+  ASCII_LOOP_MAX = 64,
+}
 
 /** 1..65535, allocated from the catalog, never reused. */
 export type CollectionId = number & { readonly __brand: "CollectionId" };
@@ -41,7 +47,7 @@ export const fromUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 function idProblem(id: unknown): string | undefined {
   if (typeof id !== "string" || id === "") return "a document id must be a non-empty string";
   if (!id.isWellFormed()) return "a document id must not hold a lone surrogate";
-  if (id.length * 3 > MAX_ID_BYTES && utf8.encode(id).length > MAX_ID_BYTES) return `a document id must be at most ${MAX_ID_BYTES} UTF-8 bytes`;
+  if (id.length * 3 > K.MAX_ID_BYTES && utf8.encode(id).length > K.MAX_ID_BYTES) return `a document id must be at most ${K.MAX_ID_BYTES} UTF-8 bytes`;
   return undefined;
 }
 
@@ -58,7 +64,7 @@ export function collectionPrefix(collection: CollectionId): Uint8Array {
 }
 
 export function rowPrefix(collection: CollectionId): Uint8Array {
-  return Uint8Array.of(ROOT, collection >> 8, collection & 0xff, ROWS);
+  return Uint8Array.of(ROOT, collection >> 8, collection & 0xff, K.ROWS);
 }
 
 export function indexPrefix(collection: CollectionId, index: IndexId): Uint8Array {
@@ -70,12 +76,7 @@ export function indexIdOf(key: Uint8Array): number {
   return key[3]!;
 }
 
-/** Up to this many UTF-16 units `rowKey` encodes into `scratch`. */
-const SCRATCH_UNITS = 1024;
-const scratch = new Uint8Array(SCRATCH_UNITS * 3);
-
-/** Past this many UTF-16 units `encodeInto` beats the loop in `rowKey`. */
-const ASCII_LOOP_MAX = 64;
+const scratch = new Uint8Array(K.SCRATCH_UNITS * 3);
 
 /**
  * `prefix` then the UTF-8 of `s`. A short ASCII string, nearly every id and
@@ -87,14 +88,14 @@ const ASCII_LOOP_MAX = 64;
 export function rowKey(prefix: Uint8Array, s: string): Uint8Array {
   const n = s.length;
   const p = prefix.length;
-  if (n <= ASCII_LOOP_MAX) {
+  if (n <= K.ASCII_LOOP_MAX) {
     const out = new Uint8Array(p + n);
     out.set(prefix);
     let i = 0;
     for (let c; i < n && (c = s.charCodeAt(i)) < 0x80; i++) out[p + i] = c;
     if (i === n) return out;
   }
-  return n > SCRATCH_UNITS ? concat(prefix, utf8.encode(s)) : concat(prefix, scratch, 0, utf8.encodeInto(s, scratch).written);
+  return n > K.SCRATCH_UNITS ? concat(prefix, utf8.encode(s)) : concat(prefix, scratch, 0, utf8.encodeInto(s, scratch).written);
 }
 
 /** The same bytes as `utf8.encode`. */

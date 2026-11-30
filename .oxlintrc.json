@@ -22,6 +22,7 @@
     "site/stageshow/kit/**"
   ],
   "rules": {
+    "typescript/no-duplicate-enum-values": "off",
     "vitest/no-conditional-expect": "off",
     "vitest/no-standalone-expect": "off"
   },

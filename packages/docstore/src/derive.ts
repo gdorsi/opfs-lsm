@@ -22,8 +22,21 @@ export type EncodedDoc = {
   readonly doc: StoredDoc;
 };
 
-/** Up to about this many characters of JSON go to one JSON.parse and one TextEncoder or TextDecoder call. */
-const CHUNK = 64 * 1024;
+const enum K {
+  /** Up to about this many characters of JSON go to one JSON.parse and one TextEncoder or TextDecoder call. */
+  CHUNK = 64 * 1024,
+  MAX_ENTRIES_PER_INDEX = 1_000,
+  /**
+   * The included fields of one document in one index, counted once per entry.
+   * A write and a backfill step each put a document's entries in one kv batch,
+   * so without a bound one large field could pass kv's batch limit and leave an
+   * index building for good.
+   */
+  MAX_FIELDS_BYTES = 1024 * 1024,
+  POOL_BYTES = 16 * 1024,
+  /** Up to this many entries on each side `diffEntries` compares keys byte by byte, with no map. At most 32, the width of its bit mask. */
+  SMALL_DIFF = 16,
+}
 
 /**
  * The stored form of each value, `prepare(value)` when given. A chunk of
@@ -42,7 +55,7 @@ function encodeDocs(values: readonly unknown[], prepare?: (value: unknown) => un
     if (text?.charCodeAt(0) !== 0x7b) throw new DocStoreError("document", "a document must be a JSON object");
     texts.push(text);
     length += text.length + 1;
-    if (length < CHUNK) continue;
+    if (length < K.CHUNK) continue;
     encodeChunk(texts, out);
     texts = [];
     length = 0;
@@ -123,10 +136,10 @@ export class JsonBatch<V extends Record<string, unknown> = StoredDoc> {
   private pending = 0;
 
   readonly add = (bytes: Uint8Array): number => {
-    if (this.length + bytes.length + 2 > CHUNK) this.flush();
-    if (bytes.length + 2 > CHUNK) return this.out.push(decodeDoc(bytes) as unknown as V) - 1;
+    if (this.length + bytes.length + 2 > K.CHUNK) this.flush();
+    if (bytes.length + 2 > K.CHUNK) return this.out.push(decodeDoc(bytes) as unknown as V) - 1;
     if (!this.buf) {
-      this.buf = spare ?? new Uint8Array(CHUNK);
+      this.buf = spare ?? new Uint8Array(K.CHUNK);
       spare = undefined;
     }
     this.buf[this.length] = this.pending === 0 ? 0x5b : 0x2c;
@@ -184,15 +197,6 @@ function unindexable(v: unknown): Unindexable["why"] | undefined {
   if (typeof v === "string") return v.isWellFormed() ? undefined : "lone-surrogate";
   return "not-scalar";
 }
-
-const MAX_ENTRIES_PER_INDEX = 1_000;
-/**
- * The included fields of one document in one index, counted once per entry.
- * A write and a backfill step each put a document's entries in one kv batch,
- * so without a bound one large field could pass kv's batch limit and leave an
- * index building for good.
- */
-const MAX_FIELDS_BYTES = 1024 * 1024;
 
 /** Why one document cannot be in one index. A missing path is not here: an index reads it as null, or does not hold the document. */
 export type Unindexable = {
@@ -258,7 +262,7 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, si
       if (v.length === 0) return NONE;
       for (const e of v) why ??= unindexable(e);
       firsts = [...new Set(v as Scalar[])];
-      if (firsts.length > MAX_ENTRIES_PER_INDEX) why ??= "too-many-entries";
+      if (firsts.length > K.MAX_ENTRIES_PER_INDEX) why ??= "too-many-entries";
       values.push(null);
     } else {
       why = unindexable(v);
@@ -279,7 +283,7 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, si
 
   const n = firsts?.length ?? 1;
   // A UTF-16 unit is at most 3 UTF-8 bytes, so only long text is encoded to be counted.
-  if (target.include && value.length * 3 * n > MAX_FIELDS_BYTES && bytesOf(value).length * n > MAX_FIELDS_BYTES) {
+  if (target.include && value.length * 3 * n > K.MAX_FIELDS_BYTES && bytesOf(value).length * n > K.MAX_FIELDS_BYTES) {
     return { path: target.include.join(","), why: "fields-too-large" };
   }
 
@@ -313,7 +317,6 @@ function bytesOf(value: Uint8Array | string): Uint8Array {
   return typeof value === "string" ? utf8Pooled(value) : value;
 }
 
-const POOL_BYTES = 16 * 1024;
 let pool = new Uint8Array(0);
 let used = 0;
 
@@ -326,9 +329,9 @@ let used = 0;
 function utf8Pooled(text: string): Uint8Array {
   const n = text.length;
   // A UTF-16 unit is at most 3 UTF-8 bytes.
-  if (n * 3 > POOL_BYTES / 4) return utf8.encode(text);
+  if (n * 3 > K.POOL_BYTES / 4) return utf8.encode(text);
   if (used + n * 3 > pool.length) {
-    pool = new Uint8Array(POOL_BYTES);
+    pool = new Uint8Array(K.POOL_BYTES);
     used = 0;
   }
   const at = used;
@@ -382,16 +385,13 @@ export function uniqueConflict(
   return undefined;
 }
 
-/** Up to this many entries on each side `diffEntries` compares keys byte by byte, with no map. At most 32, the width of its bit mask. */
-const SMALL_DIFF = 16;
-
 /** The entries of `after` to write, and the keys of `before` to remove, each in list order. The keys of one list must be distinct, as those of `entriesOf` are. */
 export function diffEntries(
   before: readonly StoredEntry[],
   after: readonly Entry[],
 ): { readonly remove: Uint8Array[]; readonly write: readonly Entry[] } {
   if (before.length === 0) return { remove: [], write: after };
-  if (before.length <= SMALL_DIFF && after.length <= SMALL_DIFF) return diffSmall(before, after);
+  if (before.length <= K.SMALL_DIFF && after.length <= K.SMALL_DIFF) return diffSmall(before, after);
   const old = new Map<string, StoredEntry>();
   for (const e of before) old.set(keyString(e.key), e);
   const write: Entry[] = [];
