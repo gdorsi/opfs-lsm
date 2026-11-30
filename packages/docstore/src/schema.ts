@@ -311,8 +311,4 @@ export type QueryInput = {
   readonly lte?: Scalar | undefined;
   readonly startsWith?: string | undefined;
   readonly match?: string | undefined;
-  readonly limit?: number | undefined;
-  readonly after?: Cursor | undefined;
-  readonly offset?: number | undefined;
-  readonly reverse?: boolean | undefined;
-};
+} & PageOptions;

@@ -2,7 +2,7 @@ import { CorruptDatabaseError, type Entry } from "@opfs-lsm/kv";
 import { encodeTuple } from "@opfs-lsm/kv/tuple";
 import type { BoundCollection, IndexPlan, Path } from "./catalog.js";
 import { DocStoreError } from "./errors.js";
-import { MAX_KEY_BYTES, bytesEqual, fromUtf8, keyString, parseId, textValue, utf8, type DocId } from "./keys.js";
+import { EMPTY, MAX_KEY_BYTES, bytesEqual, fromUtf8, keyString, parseId, textValue, utf8, type DocId } from "./keys.js";
 import type { JsonDoc, Scalar } from "./schema.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
 
@@ -124,7 +124,7 @@ export class JsonBatch<V extends Record<string, unknown> = StoredDoc> {
 
   readonly add = (bytes: Uint8Array): number => {
     if (this.length + bytes.length + 2 > CHUNK) this.flush();
-    if (bytes.length + 2 > CHUNK) return this.out.push(this.object(JSON.parse(fromUtf8.decode(bytes)))) - 1;
+    if (bytes.length + 2 > CHUNK) return this.out.push(decodeDoc(bytes) as unknown as V) - 1;
     if (!this.buf) {
       this.buf = spare ?? new Uint8Array(CHUNK);
       spare = undefined;
@@ -146,7 +146,7 @@ export class JsonBatch<V extends Record<string, unknown> = StoredDoc> {
   private flush(): void {
     if (this.pending === 0) return;
     if (this.pending === 1) {
-      this.out.push(this.object(JSON.parse(fromUtf8.decode(this.buf!.subarray(1, this.length)))));
+      this.out.push(decodeDoc(this.buf!.subarray(1, this.length)) as unknown as V);
       this.length = 0;
       this.pending = 0;
       return;
@@ -197,7 +197,7 @@ const MAX_FIELDS_BYTES = 1024 * 1024;
 /** Why one document cannot be in one index. A missing path is not here: it means "not in this index". */
 export type Unindexable = {
   readonly path: string;
-  readonly why: "not-scalar" | "lone-surrogate" | "text-not-string" | "key-too-long" | "too-many-entries" | "fields-too-large" | "entries-too-large";
+  readonly why: "not-scalar" | "lone-surrogate" | "text-not-string" | "key-too-long" | "too-many-entries" | "fields-too-large";
 };
 
 export const NONE: Entry[] = [];
@@ -283,7 +283,6 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, si
   }
   return out;
 }
-const EMPTY = new Uint8Array(0);
 
 /**
  * The value of an entry of an index with `include`. `JSON.stringify` writes an object with a

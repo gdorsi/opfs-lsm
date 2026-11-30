@@ -97,9 +97,9 @@ export function rowKey(prefix: Uint8Array, s: string): Uint8Array {
 
 /** The same bytes as `utf8.encode`. */
 export function idBytes(s: string): Uint8Array {
-  return rowKey(NO_BYTES, s);
+  return rowKey(EMPTY, s);
 }
-const NO_BYTES = new Uint8Array(0);
+export const EMPTY = new Uint8Array(0);
 
 /** The id whose UTF-8 is `bytes` from `from` on. */
 export function idOf(bytes: Uint8Array, from = 0): string {
