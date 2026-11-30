@@ -1,6 +1,6 @@
 import { compareFrom, containsAll, copyOut } from "../bytes.js";
 import { asSeq, type Seq } from "../seq.js";
-import type { MemRow } from "./memtable.js";
+import type { LoadLarge, MemRow } from "./memtable.js";
 
 /** The u64 seq at `block[o]`, read as two u32 halves, which is exact below 2^53 and allocates no BigInt. */
 export function seqIn(block: Uint8Array, o: number): Seq {
@@ -37,6 +37,8 @@ export class BlockEntry {
     private readonly prefix: Uint8Array,
     private readonly suffixAt: number,
     private readonly suffixLength: number,
+    /** Set for a large put, whose value in `block` is the `at` of its reference. */
+    readonly large?: LoadLarge,
   ) {}
 
   /** The WAL seq that wrote the entry. Read when asked: a scan needs it only under a range delete. */
@@ -139,7 +141,7 @@ export function compareEntries(a: LayerEntry, b: LayerEntry, from: number): numb
   return compareFrom(a.key, b.key, from);
 }
 
-/** A put's value, to read where it is. */
+/** A put's value, to read where it is. Not for a large put: a scan that hands out values loads those first (`withValues`). */
 export function valueOf(e: LayerEntry): Uint8Array {
   return e.block ? e.block.subarray(e.valueAt, e.valueAt + e.valueLength) : e.value!;
 }
@@ -208,7 +210,7 @@ export function lowerBoundKeys(
 }
 
 /** A cache key and the value loaded for it. */
-export type Fill = readonly [key: number, value: unknown];
+export type Fill = readonly [key: number | string, value: unknown];
 
 /**
  * Bytes a sync read needs and does not have yet. The read has already
@@ -233,13 +235,13 @@ export function allMissed(misses: readonly Miss[]): Miss {
   return new Miss(Promise.all(misses.map((m) => m.ready)).then((fills) => fills.flat()));
 }
 
-/** The puts of `cursor` whose value holds every pattern. */
+/** The puts of `cursor` whose value holds every pattern, and every large put: its bytes are not here to judge. */
 export function filterCursor(cursor: LayerCursor, patterns: readonly Uint8Array[]): LayerCursor {
   return {
     peek() {
       for (;;) {
         const e = cursor.peek();
-        if (!e || e instanceof Miss || (e.kind === "put" && containsAll(valueOf(e), patterns))) return e;
+        if (!e || e instanceof Miss || (e.kind === "put" && (e.large || containsAll(valueOf(e), patterns)))) return e;
         cursor.next();
       }
     },
@@ -293,7 +295,7 @@ export class ReadSet {
 }
 
 /** Cache key to value. Run ids are unique across caches, so a key names one value. */
-type HeldReads = Map<number, unknown>;
+type HeldReads = Map<number | string, unknown>;
 
 // Set only for the span of one sync `attempt`, so a read never sees another operation's set.
 let reading: HeldReads | undefined;

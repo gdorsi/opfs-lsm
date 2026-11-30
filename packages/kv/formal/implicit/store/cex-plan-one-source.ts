@@ -21,6 +21,7 @@ const l0 = (i: number): RunMeta => ({
   bytes: 1,
   range: { smallest: Uint8Array.of(i), largest: Uint8Array.of(i) },
   index: new Uint8Array(0),
+  refs: new Uint8Array(0),
   marksThrough: asSeq(i),
 });
 const runs = [5, 4, 3, 2, 1].map(l0);

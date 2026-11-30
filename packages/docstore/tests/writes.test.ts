@@ -136,7 +136,8 @@ describe("putMany", () => {
     await c.put({ id: "owner", slug: "taken" });
     expect(await codeOf(c.putMany([{ id: "a" }, { id: "" }]))).toBe("document");
     expect(await codeOf(c.putMany([{ id: "a" }, { id: "b", slug: "taken" }]))).toBe("unique");
-    const body = "x".repeat(1024 * 1024);
+    // Nine documents just under the megabyte a record holds, so they count toward the 8 MiB of one batch.
+    const body = "x".repeat(1024 * 1024 - 64);
     const many = Array.from({ length: 9 }, (_, i) => ({ id: `big${i}`, body }));
     expect(await codeOf(c.putMany(many))).toBe("constraint");
     expect(await c.getMany(["a", "b", "big0"])).toEqual([undefined, undefined, undefined]);

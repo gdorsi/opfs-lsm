@@ -1,7 +1,7 @@
 import { CorruptDatabaseError } from "./errors.js";
 import { forgetDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
 import type { IdBWal, WalMeta } from "./idb/wal.js";
-import { adopt, emptyWal, recordNew } from "./idb/wal.js";
+import { adopt, emptyWal, hasValues, recordNew } from "./idb/wal.js";
 import type { ReadFs } from "./opfs/async-fs.js";
 import { asGeneration, asSeq, GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
 import {
@@ -9,6 +9,7 @@ import {
   isIntact,
   manifestNumbers,
   readManifest,
+  refsOf,
   type GenerationMeta,
 } from "./store/generation.js";
 
@@ -38,7 +39,13 @@ export type Trusted = Generation | undefined;
  * their own writes, with no order between them, so the recorded manifest
  * can be gone, or OPFS can hold seqs the WAL lost. Every intact manifest is
  * the fold of the log through its `through`, so recovery picks one and
- * pairs it with the WAL records above it:
+ * pairs it with the WAL records above it. A manifest is intact when every
+ * run it lists is on disk and, unless it is the recorded one, every large
+ * value its runs refer to is stored: IndexedDB can have lost the append
+ * that stored one, or kept the delete that freed one (design.md, "Large
+ * values"). The recorded manifest's values are not looked for: a flush puts
+ * them on disk before its run exists, and nothing frees a value it lists.
+ *
  *
  * 0. The WAL database records no generation, so it was just created, and
  *    `opfs-lsm-destroyed` has a row for the name: `destroyDb` removed a
@@ -98,7 +105,7 @@ export async function reconcile(
         return { generation: GENERATION_NONE, top: born.top, kept: false };
       }
     }
-    const pick = await choose(fs, meta, numbers, trusted);
+    const pick = await choose(wal, fs, meta, numbers, trusted);
     if (!pick) return { generation: meta.generation!, top, kept: true };
     // No seq any manifest on disk names is handed out again, so a manifest
     // that is not intact now never becomes intact with other writes.
@@ -118,7 +125,8 @@ export async function reconcile(
 export async function reconcileOpen(wal: IdBWal, fs: ReadFs, repair: () => Promise<void>): Promise<boolean> {
   const [meta, numbers] = await Promise.all([wal.meta(), manifestNumbers(fs)]);
   if (meta.generation !== undefined) {
-    if (!(await longerPrefix(fs, meta, numbers))) return true;
+    // The host looks for the large values of the one it finds: the tab only asks.
+    if (!(await longerPrefix(fs, meta, numbers, (m) => isIntact(fs, m)))) return true;
   } else if (numbers.length === 0 && meta.head === SEQ_ZERO && !(await readDestroyed(wal.dbName))) {
     if (await recordNew(wal, meta)) return false;
   }
@@ -202,25 +210,33 @@ async function highestThrough(fs: ReadFs | undefined, numbers: readonly Generati
   return floor;
 }
 
-/** Rule 1: the newest intact manifest past the recorded one whose `through` is past the WAL head. */
-async function longerPrefix(fs: ReadFs, meta: WalMeta, numbers: readonly Generation[]): Promise<GenerationMeta | undefined> {
+/** Rule 1: the newest manifest past the recorded one whose `through` is past the WAL head and that `intact` accepts. */
+async function longerPrefix(
+  fs: ReadFs,
+  meta: WalMeta,
+  numbers: readonly Generation[],
+  intact: (m: GenerationMeta) => Promise<boolean>,
+): Promise<GenerationMeta | undefined> {
   for (const n of numbers) {
     if (meta.generation !== undefined && n <= meta.generation) break;
     const m = await readManifest(fs, n);
-    if (typeof m === "object" && m.through > meta.head && (await isIntact(fs, m))) return m;
+    if (typeof m === "object" && m.through > meta.head && (await intact(m))) return m;
   }
   return undefined;
 }
 
 /** The manifest to record instead of the recorded one, or undefined to keep it. */
 async function choose(
+  wal: IdBWal,
   fs: ReadFs,
   meta: WalMeta,
   numbers: readonly Generation[],
   trusted: Trusted,
 ): Promise<GenerationMeta | undefined> {
   const recorded = meta.generation;
-  const longer = await longerPrefix(fs, meta, numbers);
+  /** Intact, for a manifest other than the recorded one. */
+  const intact = async (m: GenerationMeta) => (await isIntact(fs, m)) && (await hasValues(wal, refsOf(m.runs)));
+  const longer = await longerPrefix(fs, meta, numbers, intact);
   if (longer) return longer;
   if (recorded !== undefined) {
     if (trusted === recorded) return undefined;
@@ -230,7 +246,7 @@ async function choose(
       if (await isIntact(fs, m)) return undefined;
       for (const n of numbers) {
         const other = await readManifest(fs, n);
-        if (typeof other === "object" && other.through >= meta.ingestedThrough && (await isIntact(fs, other))) return other;
+        if (typeof other === "object" && other.through >= meta.ingestedThrough && (await intact(other))) return other;
       }
       throw new CorruptDatabaseError(`manifest ${recorded} lists a run that is gone`);
     }
@@ -239,7 +255,7 @@ async function choose(
     if (n <= meta.destroyedTop) break;
     const m = await readManifest(fs, n);
     if (m === "corrupt") throw new CorruptDatabaseError(`manifest ${n} does not decode`);
-    if (m !== "missing" && (await isIntact(fs, m))) return m;
+    if (m !== "missing" && (await intact(m))) return m;
   }
   return GENERATION_ZERO;
 }

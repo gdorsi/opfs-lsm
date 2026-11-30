@@ -1,5 +1,6 @@
 import { compareBytes } from "../../src/bytes.js";
 import { __resetMergeSlotForTests } from "../../src/host/merge-slot.js";
+import { VALUE_GRACE_MS } from "../../src/host/values.js";
 import { __restartEngineForTests } from "../../src/store/engine.js";
 import {
   openHarnessDb,
@@ -52,6 +53,8 @@ export class Traced {
   readonly mem = new MemoryFs();
   readonly fs = new FaultFs(this.mem, this.faults);
   host: EngineHost;
+  /** The host's clock for the wait before a large value is freed. Only a `free` step moves it. */
+  clock = 0;
   private unregister: () => void;
 
   /** `flushRunBytes` is the host's cap on op bytes per L0 run. */
@@ -59,7 +62,7 @@ export class Traced {
     readonly name: string,
     flushRunBytes?: number,
   ) {
-    this.host = new EngineHost(() => this.fs, flushRunBytes === undefined ? {} : { flushRunBytes });
+    this.host = new EngineHost(() => this.fs, { now: () => this.clock, ...(flushRunBytes === undefined ? {} : { flushRunBytes }) });
     this.unregister = traceWal(name, this.faults);
   }
 
@@ -118,18 +121,22 @@ export class Traced {
 
 function serialize(dump: { wal: [IDBValidKey, unknown][]; meta: [IDBValidKey, unknown][] } | undefined): unknown {
   if (!dump) return "no WAL database";
-  const bytes = (v: unknown) => (v instanceof ArrayBuffer ? [...new Uint8Array(v)] : v);
+  const bytes = (v: unknown) =>
+    v instanceof ArrayBuffer ? [...new Uint8Array(v)] : v instanceof Uint8Array ? Buffer.from(v).toString("base64") : v;
   return { wal: dump.wal.map(([k, v]) => [k, bytes(v)]), meta: dump.meta.map(([k, v]) => [k, bytes(v)]) };
 }
 
 /** A step of a fixed workload. Values are unique, so reads map back to seqs. */
 export type Step =
-  | { readonly put: string; readonly value: string }
+  /** With `large`, the value is one byte longer than a record holds, so it is stored beside the record. */
+  | { readonly put: string; readonly value: string; readonly large?: true }
   | { readonly del: string }
   | { readonly batch: readonly ({ readonly put: string; readonly value: string } | { readonly del: string })[] }
   /** A range delete of every row in [deleteRange, end) written before it. */
   | { readonly deleteRange: string; readonly end?: string }
   | { readonly ingest: true }
+  /** The wait before an unreferenced large value is freed goes by, then the host runs a pass. */
+  | { readonly free: true }
   | { readonly destroy: true }
   /** `destroyDb`, then open again. With `walLost`, the browser first threw the WAL database away. */
   | { readonly remove: true; readonly walLost?: true }
@@ -137,14 +144,22 @@ export type Step =
 
 const utf = (s: string) => new TextEncoder().encode(s);
 
+/** A large value that starts with `tag`, so two of them differ in their first bytes. */
+function largeOf(tag: string): Uint8Array {
+  const value = new Uint8Array(1024 * 1024 + 1);
+  value.set(utf(tag));
+  return value;
+}
+
 /** Run `steps` on one handle of `t`. Returns the log of every acked write. */
 export async function runSteps(t: Traced, steps: readonly Step[], log: Oracle): Promise<void> {
   let db = await t.open();
   try {
     for (const step of steps) {
       if ("put" in step) {
-        await db.put(utf(step.put), utf(step.value));
-        log.append([{ type: "put", key: utf(step.put), value: utf(step.value) }]);
+        const value = step.large ? largeOf(step.value) : utf(step.value);
+        await db.put(utf(step.put), value);
+        log.append([{ type: "put", key: utf(step.put), value }]);
       } else if ("del" in step) {
         await db.delete(utf(step.del));
         log.append([{ type: "del", key: utf(step.del) }]);
@@ -164,6 +179,10 @@ export async function runSteps(t: Traced, steps: readonly Step[], log: Oracle): 
         await db.batch((tx) => applyOps(tx, [op]));
         log.append([op]);
       } else if ("ingest" in step) {
+        await ingest(db);
+      } else if ("free" in step) {
+        t.clock += VALUE_GRACE_MS;
+        await db.sync();
         await ingest(db);
       } else if ("destroy" in step) {
         // Destroy takes one seq: a delete of every key written before it.
@@ -288,17 +307,26 @@ export function describeCut(ops: readonly DurableOp[], cut: Cut): string {
  */
 export function committedLog(ops: readonly DurableOp[]): Oracle {
   const rows = new Map<number, OracleOp[]>();
+  /** Each large value a commit added, by `<seq>.<at>`: the value of its put, whenever it is freed. */
+  const values = new Map<string, Uint8Array>();
+  for (const op of ops) {
+    if (op.store !== "idb") continue;
+    for (const m of op.muts) if (m.kind === "put" && Array.isArray(m.key)) values.set(m.key.join("."), m.value as Uint8Array);
+  }
   for (const op of ops) {
     if (op.store !== "idb") continue;
     for (const m of op.muts) {
-      if (m.store !== "wal") continue;
+      // Only the rows under a number are the log.
+      if (m.store !== "wal" || Array.isArray(m.key)) continue;
       if (m.kind === "delete") {
         if (typeof m.key === "number") rows.delete(m.key);
         continue;
       }
-      rows.set(m.key as number, decodeWalRow(m.value, m.key as number).map((o): OracleOp => {
+      const seq = m.key as number;
+      rows.set(seq, decodeWalRow(m.value, seq).map((o): OracleOp => {
         if ("start" in o) return { type: "deleteRange", ...o };
-        return o.value === undefined ? { type: "del", key: o.key } : { type: "put", key: o.key, value: o.value };
+        if (o.value === undefined) return { type: "del", key: o.key };
+        return { type: "put", key: o.key, value: o.at === undefined ? o.value : values.get(`${seq}.${o.at}`)! };
       }));
     }
   }
@@ -336,7 +364,7 @@ export function headAt(ops: readonly DurableOp[], count: number): number {
     for (const m of op.muts) {
       if (m.kind !== "put") continue;
       if (op.db === "destroyed") head = Math.max(head, (m.value as { head: number }).head);
-      else if (m.store === "wal") head = Math.max(head, m.key as number);
+      else if (m.store === "wal" && typeof m.key === "number") head = Math.max(head, m.key);
     }
   }
   return head;

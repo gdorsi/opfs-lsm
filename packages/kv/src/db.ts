@@ -27,19 +27,19 @@ import { createPortIngestClient } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull, WatchPolicy } from "./host/protocol.js";
 import { storageFullResponder, type StorageFullResponder } from "./host/storage-full.js";
 import { removeDatabase } from "./destroy.js";
-import { holdingFiles, layersChannel, openLock, withLock } from "./locks.js";
+import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
 import { TabWal, decodeOps, encodeOps, resolveOps, rowValid, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
 import { GENERATION_NONE, SEQ_ZERO, nextSeq, type Generation, type Seq } from "./seq.js";
-import { Memtable, type MemRow, type WalRecord } from "./store/memtable.js";
+import { Memtable, type LargeOf, type MemRow, type WalRecord } from "./store/memtable.js";
 import { Miss, ReadSet, type Entry, type Maybe } from "./store/cursor.js";
 import { coalesced, serial } from "./turns.js";
 import type { OpenFile, ReadFs, RemovableFolder } from "./opfs/async-fs.js";
 import { findRemovableBrowserFs, openBrowserReadFs, openParent } from "./opfs/browser-fs.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
-import { countOf, keysReader, pointGet, runLevels, type Decode, type RunLevel } from "./store/read.js";
+import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
 import { ensureEngine } from "./store/engine.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
@@ -384,7 +384,8 @@ export async function openOn(
   engine.catch(() => undefined);
   const caps = memtableCaps(options.memtableBytes);
   const connect = prepare();
-  // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing").
+  // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
+  // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
     return await withLock(openLock(name), () => openStores(name, options, caps, reserveBytes, engine, connect(name)), "shared");
   } catch (cause) {
@@ -460,11 +461,14 @@ async function openStores(
   }
 }
 
-/** The ops `build` chose. `read` answers the `tx.read` of an update. A batch has none. */
+/** A batch to append: its ops, and the bytes of its large puts (`CheckedBatch`). */
+type Batch = Pick<CheckedBatch, "ops" | "large">;
+
+/** The batch `build` chose. `read` answers the `tx.read` of an update. A batch has none. */
 function collectBatch(
   build: (tx: UpdateTx) => unknown,
   read?: UpdateTx["read"],
-): readonly CheckedOp[] {
+): Batch {
   const batch = new CheckedBatch();
   let open = true;
   // A build that catches a check error still rejects the whole batch.
@@ -500,7 +504,7 @@ function collectBatch(
     throw new ConstraintError("callback must not return a thenable");
   }
   if (failure) throw failure.error;
-  return batch.ops;
+  return batch;
 }
 
 /** An open run file and the number of `Layers` that list it. */
@@ -515,10 +519,19 @@ type Run = {
  * One generation's runs. `refs` counts its holders: the `installed` and
  * `loaded` slots, each open view, each live scan or count, and each get
  * that waits for a page. The last release lets go of its runs, so the host
- * may delete their files.
+ * may delete their files, and of its pin, so the host may free the large
+ * values only it reaches.
  */
 type Layers = {
   readonly generation: Generation;
+  /**
+   * The memtable's `ingestedThrough` this state was pinned at: with
+   * `generation` it names the state every holder of these layers reads.
+   * Undefined for the state a handle starts with, which the open lock covers.
+   */
+  readonly through?: Seq;
+  /** Lets go of the state's pin. */
+  readonly unpin?: () => void;
   readonly runs: readonly Run[];
   /** The readers as scan sources, newest first. */
   readonly levels: readonly RunLevel[];
@@ -576,9 +589,22 @@ const GENERATION_GONE =
  * installed generation never holds seqs past it, so every read sees the
  * state after one WAL prefix. Other tabs' writes arrive over BroadcastChannel.
  */
+let handles = 0;
+
 class DbImpl implements Db {
   private closed = false;
-  private readonly mem = new Memtable();
+  /**
+   * The loader of the large value under `[seq, at]`, for the memtable and
+   * every run. It goes through the page cache, which shares one load between
+   * the reads that ask for it together and hands it to their `ReadSet`s, but
+   * keeps no large value: each operation reads it from IndexedDB once. Its
+   * cache key is a string, which no page's key is, and names this handle:
+   * a read of another database started inside this one's attempt shares
+   * its `ReadSet`, and seqs repeat across databases.
+   */
+  private readonly largeOf: LargeOf = (seq, at) => () => this.cache.lookup(`${this.handle}.${seq}.${at}`, "probation", () => this.wal.large(seq, at));
+  private readonly handle = handles++;
+  private readonly mem = new Memtable(this.largeOf);
   private installed: Layers = {
     generation: GENERATION_NONE,
     runs: [],
@@ -725,14 +751,16 @@ class DbImpl implements Db {
   }
 
   /**
-   * Make `generation` the loaded one, opening its runs when needed. `ahead`
-   * says its tail holds seqs past the memtable, and `copy` is the manifest
-   * head that tail read. It names the runs, so they open while the manifest
-   * file is read. The file is read either way: it holds the block indexes,
-   * and a power loss can keep the copy and lose the file with its runs.
-   * False when its manifest or one of its runs is gone.
+   * Make the generation of `tail` the loaded one, opening its runs when
+   * needed, and pin the state the tail names, so the layers are pinned
+   * from before they can be installed. `ahead` says the tail holds seqs past the
+   * memtable, and `copy` is the manifest head that tail read. It names the
+   * runs, so they open while the manifest file is read. The file is read
+   * either way: it holds the block indexes, and a power loss can keep the
+   * copy and lose the file with its runs. False when its manifest or one of
+   * its runs is gone.
    */
-  private async load(generation: Generation, ahead: boolean, copy?: Uint8Array): Promise<boolean> {
+  private async load({ generation, ingestedThrough }: Pick<WalTail, "generation" | "ingestedThrough">, ahead: boolean, copy?: Uint8Array): Promise<boolean> {
     if (this.has(generation, ahead)) return true;
     // Only the first load of an open takes the head start. A retry reads the manifest again, which the host may
     // have been writing when the head start read it, and opens its files under the reclaim lock.
@@ -743,6 +771,7 @@ class DbImpl implements Db {
     const manifest = early ?? loadGeneration(this.fs, generation);
     const paths = runsOfCopy(copy, generation) ?? (await manifest)?.runs.map((r) => r.path);
     if (!paths) return false;
+    const unpin = holdPin(this.name, `${generation}.${ingestedThrough}`);
     const runs: (Run | undefined)[] = [];
     let next = 0;
     let gone = false;
@@ -762,12 +791,15 @@ class DbImpl implements Db {
     const meta = failed ? undefined : await manifest;
     if (failed || gone || !meta || this.closed || this.has(generation, ahead)) {
       this.dropRuns(held);
+      unpin();
       if (failed) throw failed.reason;
       return !gone && !!meta;
     }
     if (this.loaded) this.release(this.loaded);
     this.loaded = {
       generation,
+      through: ingestedThrough,
+      unpin,
       runs: held,
       levels: runLevels(meta.runs.map((r) => r.level), held.map((r) => r.reader)),
       marks: meta.marks,
@@ -793,7 +825,7 @@ class DbImpl implements Db {
       const meta = (await manifest.catch(() => undefined))?.runs[i];
       run = this.runs.get(path);
       if (run || !meta) file.close();
-      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, meta.marksThrough), layers: 0 }));
+      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, meta.marksThrough, this.largeOf), layers: 0 }));
       if (!run) return undefined;
     }
     run.layers += 1;
@@ -805,7 +837,24 @@ class DbImpl implements Db {
   }
 
   private release(layers: Layers): void {
-    if (--layers.refs === 0) this.dropRuns(layers.runs);
+    if (--layers.refs > 0) return;
+    this.dropRuns(layers.runs);
+    layers.unpin?.();
+  }
+
+  /**
+   * Pin the state the handle reads now, when the installed layers were
+   * pinned under another `ingestedThrough`: the first tail of an open, or a
+   * destroy or a repair that recorded the same generation past other seqs.
+   * The layers are replaced by a copy over the same runs, pinned before the
+   * old ones, which a view may still hold with their pin, are let go.
+   */
+  private repin(): void {
+    const old = this.installed;
+    const through = this.mem.ingestedThrough;
+    for (const run of old.runs) run.layers += 1;
+    this.installed = { ...old, through, unpin: holdPin(this.name, `${old.generation}.${through}`), refs: 1 };
+    this.release(old);
   }
 
   private dropRuns(runs: readonly Run[]): void {
@@ -824,10 +873,10 @@ class DbImpl implements Db {
 
   /**
    * Apply `tail` to the memtable. Synchronous, so it can run inside an
-   * IndexedDB transaction. Returns the generation to load when the tail
-   * needs one this tab does not have yet.
+   * IndexedDB transaction. Returns the tail when it needs a generation this
+   * tab does not have yet.
    */
-  private catchUp(tail: WalTail): Generation | undefined {
+  private catchUp(tail: WalTail): WalTail | undefined {
     const behind = tail.ingestedThrough > this.mem.appliedThrough;
     const layers = this.loaded?.generation === tail.generation ? this.loaded : undefined;
     // A tail read before the installed generation was recorded names a
@@ -846,7 +895,7 @@ class DbImpl implements Db {
         this.installed = layers;
         this.loaded = undefined;
       } else if (behind) {
-        return tail.generation;
+        return tail;
       }
     }
     if (this.loaded && (this.loaded.generation <= this.installed.generation || this.loaded === layers)) {
@@ -855,6 +904,7 @@ class DbImpl implements Db {
     }
     if (this.installed.generation === tail.generation) {
       this.advance(tail.ingestedThrough);
+      if (this.installed.through !== this.mem.ingestedThrough) this.repin();
     }
     for (const record of tail.records) {
       if (this.applyRecord(record) === "gap") {
@@ -911,7 +961,7 @@ class DbImpl implements Db {
     let loading: Promise<boolean> | undefined;
     const reading = this.wal
       .tail(SEQ_ZERO, GENERATION_NONE, (generation, ingestedThrough, manifest) => {
-        loading = Promise.resolve(manifest).then((copy) => this.load(generation, ingestedThrough > SEQ_ZERO, copy));
+        loading = Promise.resolve(manifest).then((copy) => this.load({ generation, ingestedThrough }, ingestedThrough > SEQ_ZERO, copy));
         loading.catch(() => undefined);
       })
       .finally(() => loading);
@@ -931,10 +981,10 @@ class DbImpl implements Db {
     let whole = true;
     if (tail.generation !== this.installed.generation && !this.old(tail)) {
       const ahead = tail.ingestedThrough > this.mem.appliedThrough;
-      whole = await this.load(tail.generation, ahead, tail.manifest);
+      whole = await this.load(tail, ahead, tail.manifest);
       if (this.closed) return "done";
     }
-    let missing: number | undefined;
+    let missing: WalTail | undefined;
     try {
       missing = this.catchUp(tail);
     } finally {
@@ -989,7 +1039,7 @@ class DbImpl implements Db {
    * appended seq, undefined when `plan` chose no ops, and `plan`'s result.
    */
   private async write<R>(
-    plan: () => Maybe<{ readonly ops: readonly CheckedOp[]; readonly result: R }>,
+    plan: () => Maybe<Batch & { readonly result: R }>,
     warm: () => Promise<unknown>,
   ): Promise<{ readonly seq: Seq | undefined; readonly result: R }> {
     // Only its turn: the handle is checked open again below.
@@ -998,7 +1048,7 @@ class DbImpl implements Db {
       for (;;) {
         await warm();
         this.ensureOpen();
-        let missing: Generation | undefined;
+        let missing: WalTail | undefined;
         let miss: Miss | undefined;
         const appended = await this.wal
           .appendAfter(this.mem.appliedThrough, (tail) => {
@@ -1090,22 +1140,22 @@ class DbImpl implements Db {
 
   async batch(build: (tx: BatchTx) => void): Promise<number> {
     this.ensureOpen();
-    const ops = collectBatch(build);
-    if (ops.length === 0) return this.mem.appliedThrough;
+    const batch = collectBatch(build);
+    if (batch.ops.length === 0) return this.mem.appliedThrough;
     // After a close that came while it waited its turn, the append rejects with ClosedError.
-    return this.pressure.admit(() => this.commit(ops));
+    return this.pressure.admit(() => this.commit(batch));
   }
 
   /**
-   * Append `ops` by group commit and land the row. With `validAt`, the row
+   * Append a batch by group commit and land the row. With `validAt`, the row
    * has its ops at that seq alone (`rowValid`): at any other it lands with
    * none, here as in every other reader.
    */
-  private async commit(ops: readonly CheckedOp[], validAt?: Seq): Promise<Seq> {
+  private async commit({ ops, large }: Batch, validAt?: Seq): Promise<Seq> {
     const record = encodeOps(ops, validAt);
     this.appending++;
     try {
-      const seq = await this.wal.append(record);
+      const seq = await this.wal.append(record, large);
       await this.landed(seq, rowValid(validAt, seq) ? ops : [], record);
       return seq;
     } finally {
@@ -1163,9 +1213,9 @@ class DbImpl implements Db {
       let result!: T;
       /** The load a `tx.read` waits for. This run of `body` does not count, whatever it did after. */
       let miss: Miss | undefined;
-      let ops: readonly CheckedOp[] | undefined;
+      let batch: Batch | undefined;
       try {
-        ops = collectBatch(
+        batch = collectBatch(
           (tx) => (result = body(values, tx)),
           (keys) => {
             if (!miss) {
@@ -1181,7 +1231,7 @@ class DbImpl implements Db {
       } catch (err) {
         if (!miss) throw err;
       }
-      return miss ? held.keep(miss) : { ops: ops!, result };
+      return miss ? held.keep(miss) : { ops: batch!.ops, large: batch!.large, result };
     };
     const warm = async () => {
       // The rows, levels and marks it reads are all taken now, so the values are the state at `at`.
@@ -1212,7 +1262,7 @@ class DbImpl implements Db {
         continue;
       }
       if (planned?.ops.length) {
-        if (rowValid(next, await this.commit(planned.ops, next))) return planned.result;
+        if (rowValid(next, await this.commit(planned, next))) return planned.result;
         this.beaten = true;
       }
       break;
@@ -1243,7 +1293,7 @@ class DbImpl implements Db {
       start: () => {
         this.ensureOpen();
         const layers = this.installed;
-        const step = scanStep(this.mem, layers.levels, this.point(), range);
+        const step = withValues(scanStep(this.mem, layers.levels, this.point(), range));
         this.retain(layers);
         return { step, release: () => this.release(layers) };
       },

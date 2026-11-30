@@ -6,7 +6,7 @@ import { valueOf, type LayerEntry } from "../src/store/cursor.js";
 import { encodeRun as encodeWasmRun, openMergeIn, packPatterns, scanBlockContainsIn, unpackHits, type MergeSpec } from "../src/store/engine.js";
 import { openMergeTs } from "../tests/oracle/merge-ts.js";
 import { blockBytes, blockEntries, type EncodedRun, type SstEntry } from "../src/store/sst.js";
-import { decodeSst, encodeSstRef } from "../tests/oracle/sst-ref.js";
+import { decodeBlock, decodeSst, encodeSstRef } from "../tests/oracle/sst-ref.js";
 import { mergeRuns } from "../tests/runs.js";
 import { applyMutations, entriesArb, mutationsArb } from "./mutate.js";
 import { blocksOf, bounded, RuleBroken, tally } from "./targets.js";
@@ -76,8 +76,8 @@ async function encodeRun(r: { entries: SstEntry[]; encoder: Encoder; blockTarget
   return r.encoder === "reference" ? encodeSstRef(r.entries, r.blockTarget) : encodeWasmRun(r.entries).then((run) => run.body);
 }
 
-const plain = (es: readonly { kind: string; key: Uint8Array; value?: Uint8Array; seq?: number }[]) =>
-  es.map((e) => ({ kind: e.kind, key: [...e.key], value: e.value ? [...e.value] : undefined, seq: e.seq ?? 0 }));
+const plain = (es: readonly { kind: string; key: Uint8Array; value?: Uint8Array; seq?: number; large?: true }[]) =>
+  es.map((e) => ({ kind: e.kind, key: [...e.key], value: e.value ? [...e.value] : undefined, seq: e.seq ?? 0, large: e.large ?? false }));
 
 /** Both block scans of one block: `scanBlockContains` and the TypeScript cursor a tab falls back to. */
 async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" | "differ" | "rejected"> {
@@ -89,7 +89,8 @@ async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" 
       const out: LayerEntry[] = [];
       for (let e = next(); e; e = next()) {
         if (out.length > block.byteLength) throw new RuleBroken("blockEntries did not end");
-        if (e.kind === "put" && contains(valueOf(e), pattern)) out.push(e);
+        // The engine cannot judge a large put, whose bytes are stored apart: it is a hit whatever the pattern.
+        if (e.kind === "put" && (isLarge(block, e) || contains(valueOf(e), pattern))) out.push(e);
       }
       return out;
     });
@@ -97,6 +98,11 @@ async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" 
     const show = (hs: LayerEntry[]) => hs.map((h) => [[...h.key], [...valueOf(h)], h.seq]);
     return JSON.stringify(show(w.value)) === JSON.stringify(show(t.value)) ? "same" : "differ";
   });
+}
+
+/** Whether the record of `e` in `block` has the tag of a large put: the byte before its seq. */
+function isLarge(block: Uint8Array, e: LayerEntry): boolean {
+  return decodeBlock(block).some((d) => d.kind === "put" && d.large === true && compareBytes(d.key, e.key) === 0);
 }
 
 function contains(hay: Uint8Array, needle: Uint8Array): boolean {

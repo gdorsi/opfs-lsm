@@ -6,7 +6,8 @@ type Folded = {
   /**
    * The chunk's puts and deletes in the order they were written, without
    * those its marks cover. The run encoder sorts them and keeps the last
-   * write of each key.
+   * write of each key. A large put is an entry whose value is its `at`: the
+   * run refers to the value, which stays where its append stored it.
    */
   readonly entries: SstEntry[];
   /** The chunk's range deletes, joined. */
@@ -35,9 +36,17 @@ export function foldRecords(records: readonly WalRecord[]): Folded {
       entries.push(
         op.type === "put"
           ? { kind: "put", key: op.key, value: op.value, seq: rec.seq }
-          : { kind: "del", key: op.key, seq: rec.seq },
+          : op.type === "del"
+            ? { kind: "del", key: op.key, seq: rec.seq }
+            : { kind: "put", key: op.key, value: u32(op.at), seq: rec.seq, large: true },
       );
     }
   }
   return { entries, marks };
+}
+
+function u32(n: number): Uint8Array {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, n, true);
+  return out;
 }

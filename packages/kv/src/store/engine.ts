@@ -3,8 +3,9 @@
  * The module is required: the engine writes and merges runs only through it,
  * so a context where it does not load cannot flush.
  */
-import { TAG_DEL, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
-import { BlockEntry, NO_PREFIX } from "./cursor.js";
+import { TAG_DEL, TAG_LARGE, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
+import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
+import type { LargeOf } from "./memtable.js";
 import { encodeMarks, type Marks } from "./marks.js";
 import { CorruptDatabaseError, unavailable } from "../errors.js";
 
@@ -48,7 +49,8 @@ const RUN_END = 3;
 const YIELD = 4;
 const DONE = 5;
 const DEMAND_BYTES = 16;
-const RUN_HEAD_BYTES = 16;
+const RUN_HEAD_BYTES = 20;
+const REF_BYTES = 12;
 
 export type EngineExports = {
   memory: WebAssembly.Memory;
@@ -181,18 +183,24 @@ export function packPatterns(patterns: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-/** The puts of `hits`, records of `u32 keyLen, u32 valueLen, u64 seq, key, value`. */
-export function* unpackHits(hits: Uint8Array): Generator<BlockEntry> {
+/**
+ * The puts of `hits`, records of `u32 keyLen, u32 valueLen, u64 seq, key, value`. Bit 31 of `valueLen` marks a large
+ * put, whose value is its u32 `at`: `largeOf` gives its loader.
+ */
+export function* unpackHits(hits: Uint8Array, largeOf?: LargeOf): Generator<BlockEntry> {
   const view = new DataView(hits.buffer, hits.byteOffset, hits.byteLength);
   let o = 0;
   while (o < hits.length) {
     if (o + 16 > hits.length) throw new CorruptDatabaseError("sst scan hits truncated");
     const keyLen = view.getUint32(o, true);
-    const valueLen = view.getUint32(o + 4, true);
+    const flagged = view.getUint32(o + 4, true);
+    const valueLen = flagged & 0x7fffffff;
     const seqAt = o + 8;
     o += 16;
     if (o + keyLen + valueLen > hits.length) throw new CorruptDatabaseError("sst scan hits truncated");
-    yield new BlockEntry(hits, "put", seqAt, o + keyLen, valueLen, NO_PREFIX, o, keyLen);
+    // The engine flags only a record whose value is the four bytes of an `at`.
+    const large = flagged > valueLen ? largeOf?.(seqIn(hits, seqAt), view.getUint32(o + keyLen, true)) : undefined;
+    yield new BlockEntry(hits, "put", seqAt, o + keyLen, valueLen, NO_PREFIX, o, keyLen, large);
     o += keyLen + valueLen;
   }
 }
@@ -224,7 +232,7 @@ export function encodeRunIn(engine: FlatEngine, entries: readonly SstEntry[]): E
       let o = 0;
       for (const e of entries) {
         const seq = e.seq;
-        view.setUint8(o, e.kind === "put" ? TAG_PUT : TAG_DEL);
+        view.setUint8(o, e.kind === "del" ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT);
         view.setUint32(o + 1, seq % TWO_32, true);
         view.setUint32(o + 5, Math.floor(seq / TWO_32), true);
         view.setUint32(o + 9, e.key.byteLength, true);
@@ -347,7 +355,7 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
 
 /**
  * A run record (packages/kv/engine/abi.md). The body is a view into `bytes`. The
- * keys and the index are copies, so the manifest does not keep `bytes` alive.
+ * keys, the references and the index are copies, so the manifest does not keep `bytes` alive.
  */
 function readRun(bytes: Uint8Array): EncodedRun {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -357,21 +365,18 @@ function readRun(bytes: Uint8Array): EncodedRun {
 
 /**
  * The `RunEnd` of the run head that `bytes` starts with, whose two keys start
- * at `keys` and whose index follows them to the end of `bytes`. Copies all
- * three.
+ * at `keys`, with the references after them and the index from there to the
+ * end of `bytes`. Copies all four.
  */
 function readEnd(bytes: Uint8Array, view: DataView, keys: number): RunEnd {
   const entries = view.getUint32(0, true);
   const size = view.getUint32(4, true);
   const firstLen = view.getUint32(8, true);
   const at = keys + firstLen + view.getUint32(12, true);
-  const index = bytes.slice(at);
-  if (entries === 0) return { bytes: size, index };
-  return {
-    bytes: size,
-    range: { smallest: bytes.slice(keys, keys + firstLen), largest: bytes.slice(keys + firstLen, at) },
-    index,
-  };
+  const indexAt = at + REF_BYTES * view.getUint32(16, true);
+  const end = { bytes: size, index: bytes.slice(indexAt), refs: bytes.slice(at, indexAt) };
+  if (entries === 0) return end;
+  return { ...end, range: { smallest: bytes.slice(keys, keys + firstLen), largest: bytes.slice(keys + firstLen, at) } };
 }
 
 /**

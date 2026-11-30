@@ -92,6 +92,7 @@ function makeRun(level: number, content: Content, marksThrough: number, cfg: Con
     bytes: ks.length * cfg.entryBytes,
     range: { smallest: keyOf(ks[0]!), largest: keyOf(ks[ks.length - 1]!) },
     index: new Uint8Array(0),
+    refs: new Uint8Array(0),
     marksThrough: asSeq(marksThrough),
   };
   contents.set(run, content);

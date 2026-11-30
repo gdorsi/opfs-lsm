@@ -33,11 +33,13 @@ encode_sst(ptr, len) -> i32
     Input: entry records (below) in the order they were written, in any
     key order. Result: one run record (below): the SST, which holds each
     key once as its last record, and what the encoder knows about it.
+    Returns -6 for a large put whose value is not 4 bytes.
 
 scan_block_contains(ptr, len, pat_ptr, pat_len) -> i32
     Input: one data block, the bytes the run's index names, and a
     pattern list. Both live in the input region; `pat_ptr` may point
-    anywhere inside it. Result: hit records in key order.
+    anywhere inside it. Result: hit records in key order. A large put is
+    a hit whatever the patterns: its bytes are not in the block.
 ```
 
 ### Merge session
@@ -68,8 +70,8 @@ merge_pump() -> i32
       1 NEED     result: demand records. Read each, `merge_feed` it, pump.
       2 WRITE    result: the next bytes of the open output run, in the
                  session's buffer. Copy them out before the next call.
-      3 RUN_END  result: run head (below) · first_key · last_key · index.
-                 Every byte of the run was in a WRITE.
+      3 RUN_END  result: run head (below) · first_key · last_key · refs
+                 · index. Every byte of the run was in a WRITE.
       4 YIELD    about `yield_bytes` of input were merged; result empty.
       5 DONE     result empty. Every run's CRC matched.
     or a negative error code. -15 (UNFED) means a demand was not fed yet
@@ -101,23 +103,31 @@ across block and run boundaries. A source whose keys go back fails with -13.
 Output runs are cut at key boundaries once their entries, sized as entry
 records (below), reach `target_bytes`.
 A winner whose seq is at or below the highest `through` among the marks
-that hold its key is dropped, delete or put.
+that hold its key is dropped, delete or put. A winner keeps its tag, so a
+large put stays one, and an output run's references are those of the large
+puts it holds.
 
 ## Wire formats
 
 All integers little-endian.
 
 ```text
-entry record     u8 tag (1 put, 2 del) · u64 seq · u32 key_len · key
-                 · for put only: u32 value_len · value
+entry record     u8 tag (1 put, 2 del, 3 large put) · u64 seq · u32 key_len
+                 · key · for a put only: u32 value_len · value. A large
+                 put's value is the u32 `at` of its reference
 pattern list     repeated: u32 len · bytes
-hit record       u32 key_len · u32 value_len · u64 seq · key · value
-run record       u32 entries · u32 size · u32 first_key_len · u32 last_key_len
-                 · sst (size bytes) · first_key · last_key · index
+hit record       u32 key_len · u32 value_len · u64 seq · key · value. Bit 31
+                 of value_len is set for a large put, whose value is its
+                 u32 `at`
+run record       run head · sst (size bytes) · first_key · last_key · refs
+                 · index
 source list      u32 count · repeated: u32 run_count · run_count × (u32 size
                  · u32 index_len · index)
 demand record    u32 source · u32 run · u32 offset · u32 len
 run head         u32 entries · u32 size · u32 first_key_len · u32 last_key_len
+                 · u32 ref_count
+refs             ref_count × (u64 seq · u32 at): the large puts of the run,
+                 in key order
 index            u32 blocks · blocks × (varint separator_len · varint
                  block_len) · the separators, back to back · u32 crc32 of
                  every byte of the index before it. It is the run's block
@@ -131,7 +141,9 @@ marks block      u32 count · per mark: u32 start_len · start · u8 has_end
 ```
 
 A run record and a RUN_END carry what the manifest records about a run, so
-the caller never reads the SST back for it. `entries` is 0 for an empty run,
+the caller never reads the SST back for it. A large put's value is stored
+apart, under the seq of its record and its `at` (docs/design.md, "Large
+values"), and the run's references name each one it holds. `entries` is 0 for an empty run,
 whose two keys are empty; it is what tells an empty run from one whose only
 key is the empty key. The keys and the index follow the SST because the
 encoder only knows them when the run is complete. The SST holds no index, so

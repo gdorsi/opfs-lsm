@@ -49,6 +49,8 @@ const env = process.env;
 const RUNS = Number(env.KV_CRASH_RUNS ?? 15);
 /** Power-loss pairs drawn per random history. */
 const PAIRS = Number(env.KV_CRASH_PAIRS ?? 40);
+/** Each state of the large-value history copies megabytes: a default run draws 150 of its pairs, a sweep checks every one. */
+const LARGE_PAIRS = env.KV_CRASH_PAIRS ? 5_000 : 150;
 const replay = env.KV_MODEL_SEED
   ? { seed: Number(env.KV_MODEL_SEED), ...(env.KV_MODEL_PATH ? { path: env.KV_MODEL_PATH } : {}) }
   : {};
@@ -140,6 +142,31 @@ const RANGE_DELETE: Step[] = [
   { deleteRange: "n/" }, put("n/0001", "y2"), ingest,
   reopen, put("c", "c1"), ingest,
 ];
+
+const large = (key: string, value: string): Step => ({ put: key, value, large: true });
+const free: Step = { free: true };
+
+/**
+ * Large values through eight flushes and two compactions. A value stays stored while a run lists
+ * it, so the host frees an overwritten or deleted one only after the merge that dropped its
+ * record. The last one is still in the WAL.
+ */
+const LARGE: Step[] = [
+  large("a", "A1"), put("b", "b1"), ingest,
+  large("a", "A2"), large("c", "C1"), ingest,
+  free,
+  del("c"), put("d", "d1"), ingest,
+  put("e", "e1"), ingest,
+  free,
+  large("d", "D1"), put("b", "b2"), ingest,
+  large("a", "A3"), ingest,
+  del("d"), ingest,
+  put("f", "f1"), ingest,
+  free,
+  large("g", "G1"),
+];
+/** What each pass that freed values deleted, as `[seq,at]`. */
+const FREED = ["[1,0] [4,0]", "[3,0] [8,0]"];
 
 const WORKLOADS: [string, Step[]][] = [
   ["ingest", INGEST],
@@ -256,6 +283,21 @@ async function randomHistory(cmds: Iterable<fc.AsyncCommand<Model, Sut, false>>,
   await checkAll(ops, log, allProcessCuts(ops), "process");
   await checkAll(ops, log, powerCuts(ops, PAIRS, mulberry32(seed)), "power");
 }
+
+describe("large values", () => {
+  it("process crash: every crash point reopens to the whole committed log", async () => {
+    const { ops, log } = await trace(LARGE);
+    expect(ops.map(describeOp).filter((d) => d.includes("free values")).map((d) => d.replace(/^.*free values /, ""))).toEqual(FREED);
+    await expect(checkAll(ops, log, allProcessCuts(ops), "process")).resolves.toBe(ops.length + 1);
+  }, 120_000);
+
+  // A pair that keeps the delete of a value and loses the manifest that stopped listing it opens on an older prefix.
+  it("power loss: a (IndexedDB prefix, OPFS prefix) pair reopens to a log prefix", async () => {
+    const { ops, log } = await trace(LARGE);
+    const cuts = powerCuts(ops, LARGE_PAIRS, mulberry32(1));
+    await expect(checkAll(ops, log, cuts, "power")).resolves.toBe(cuts.length);
+  }, 600_000);
+});
 
 describe("power loss: every (IndexedDB prefix, OPFS prefix) pair", () => {
   it.each(WORKLOADS)("%s: reopens to a log prefix, past every destroy whose remove it kept", async (_name, steps) => {

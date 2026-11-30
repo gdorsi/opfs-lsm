@@ -262,7 +262,8 @@ export function expectedRead(entries: readonly SstEntry[], probe: ReadProbe): Re
     }
     return false;
   };
-  const contains = sorted.filter((e) => e.kind === "put" && holds(e.value)).map(layer);
+  // A run's scan cannot judge a large put, whose bytes are stored apart: it is a candidate whatever the pattern.
+  const contains = sorted.filter((e) => e.kind === "put" && (e.large || holds(e.value))).map(layer);
   const gets = probe.keys.map((k) => sorted.find((e) => compareBytes(e.key, k) === 0));
   return {
     first: gets,
@@ -334,6 +335,8 @@ function rowBytes(ops: ReturnType<typeof decodeOps>): Uint8Array {
           return { put: op.key, value: op.value };
         case "del":
           return { del: op.key };
+        case "putLarge":
+          return { putLarge: op.key };
         case "deleteRange":
           return { deleteRange: op.start, ...(op.endExclusive ? { end: op.endExclusive } : {}), through: op.through };
       }
@@ -381,7 +384,9 @@ function checkOps(raw: unknown): void {
   if (!sameBytes(rowBytes(ops), new Uint8Array(raw as ArrayBuffer))) {
     throw new RuleBroken("decodeOps returned ops that do not encode back to the row");
   }
+  let large = 0;
   for (const op of decodeOps(raw, 5)) {
+    if (op.type === "putLarge" && op.at !== large++) throw new RuleBroken("a large put is not counted by its place among the row's large puts");
     if (op.type === "deleteRange" && op.through > 4) throw new RuleBroken("a range delete reaches its own record");
     if (op.type === "deleteRange" && op.endExclusive && compareBytes(op.start, op.endExclusive) >= 0) {
       throw new RuleBroken("a range delete whose start is not below its end decodes");
@@ -392,6 +397,8 @@ function checkOps(raw: unknown): void {
 export type RowOp =
   | { readonly put: Uint8Array; readonly value: Uint8Array }
   | { readonly del: Uint8Array }
+  /** A large put: its key alone. */
+  | { readonly putLarge: Uint8Array }
   | { readonly deleteRange: Uint8Array; readonly end?: Uint8Array; readonly through: number };
 
 /** A WAL row in the format of design.md, "WAL records", written by the harness. With `validAt`, it starts with the header. */
@@ -399,7 +406,7 @@ export function encodeWalRow(ops: readonly RowOp[], validAt?: number): Uint8Arra
   let size = validAt === undefined ? 0 : ROW_HEADER_BYTES;
   for (const op of ops) {
     if ("deleteRange" in op) size += 1 + 4 + op.deleteRange.byteLength + 1 + (op.end ? 4 + op.end.byteLength : 0) + 8;
-    else size += "put" in op ? 9 + op.put.byteLength + op.value.byteLength : 5 + op.del.byteLength;
+    else size += "put" in op ? 9 + op.put.byteLength + op.value.byteLength : 5 + ("del" in op ? op.del : op.putLarge).byteLength;
   }
   const out = new Uint8Array(size);
   const view = new DataView(out.buffer);
@@ -424,8 +431,8 @@ export function encodeWalRow(ops: readonly RowOp[], validAt?: number): Uint8Arra
       o += 8;
       continue;
     }
-    out[o++] = "put" in op ? 0 : 1;
-    bytes("put" in op ? op.put : op.del);
+    out[o++] = "put" in op ? 0 : "del" in op ? 1 : 2;
+    bytes("put" in op ? op.put : "del" in op ? op.del : op.putLarge);
     if ("put" in op) bytes(op.value);
   }
   return out;

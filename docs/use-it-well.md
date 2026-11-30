@@ -16,7 +16,7 @@ Each write waits for an IndexedDB commit before its promise resolves with the ac
 - In docstore, call `collection.putMany(docs)`.
 - In TanStack DB, pass an array to `collection.insert(rows)`.
 
-A batch is at most 8 MiB, so split a large import into several batches.
+A batch is at most 8 MiB, so split a large import into several batches. A value over 1 MiB does not count toward it: kv stores it apart, up to 64 MiB a value.
 
 ## Change a value in one step
 

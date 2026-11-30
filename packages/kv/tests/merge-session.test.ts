@@ -271,7 +271,7 @@ describe("what a CRC cannot catch, both sessions refuse", () => {
     const run = new Uint8Array(bloom + SST_FOOTER_BYTES);
     const f = footer(run);
     [0, 0, 7].forEach((v, i) => f.setUint32(4 * i, v, true));
-    f.setUint32(16, 3, true);
+    f.setUint32(16, 4, true);
     f.setUint32(20, 0x4f4c5354, true);
     fixSstCrc(run);
     return run;

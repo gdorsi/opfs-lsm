@@ -24,11 +24,21 @@
  * Every workload runs with reclaim and with a tab holding the reclaim lock.
  * Destroys are left out: DestroyHolds in formal/power-loss owns their rows.
  *
- * Broken variants (a flush that truncates the records it just folded, and
- * a recovery that never adopts a manifest past the head) must each fail.
- * The first passes PowerPrefix, RemoveClean, WalLost and CorruptRefuse.
+ * Large values: every workload runs again with each write a large put of one
+ * key, so a write a newer one shadows counts as read. One row then promises
+ * a log prefix and no more (ValueFreed): IndexedDB kept the commit that
+ * freed a value, and OPFS lost the manifest that had stopped referring to
+ * it. The product waits out a grace period before that commit, so the files
+ * such a state lacks are at least that old. The model has no time, so it
+ * states the row and leaves it out of both checks.
+ *
+ * Broken variants (a flush that truncates the records it just folded, a
+ * recovery that never adopts a manifest past the head, and a flush that
+ * commits nothing strict before a run that refers to a large value) must
+ * each fail. The first passes PowerPrefix, RemoveClean, WalLost and
+ * CorruptRefuse, and so does the last.
  */
-import { cloneDisk, count, type Cut, type Disk, eachKept, emptyDisk, type Op, possibleCut, Refused, replay, Stuck, Sys, type Variant } from "../power-loss/model.js";
+import { cloneDisk, count, type Cut, Dangling, type Disk, eachKept, emptyDisk, isLarge, type Op, possibleCut, Refused, replay, Stuck, Sys, type Variant, visible } from "../power-loss/model.js";
 
 const MAX_CMDS = Number(process.env.FORMAL_TABLE_CMDS ?? 6);
 
@@ -78,10 +88,16 @@ function* cuts(ops: readonly Op[]): Generator<Cut> {
   }
 }
 
-/** What the table lets a crash that keeps `cut` promise: the appends IndexedDB kept, and how many kept flush commits lost their files. */
-function kept(ops: readonly Op[], cut: Cut): { readonly appends: number[]; readonly lostFlushes: number } {
+/**
+ * What the table lets a crash that keeps `cut` promise: the appends IndexedDB
+ * kept, how many kept flush commits lost their files, and whether IndexedDB
+ * kept a commit that freed a value while OPFS lost the manifest recorded
+ * then (ValueFreed).
+ */
+function kept(ops: readonly Op[], cut: Cut): { readonly appends: number[]; readonly lostFlushes: number; readonly valueFreed: boolean } {
   const appends: number[] = [];
   let lostFlushes = 0;
+  let valueFreed = false;
   /** Whether OPFS kept the last manifest published so far: a flush publishes its run, then its manifest, then commits. */
   let manifestKept = true;
   eachKept(ops, cut, (op, isKept) => {
@@ -89,8 +105,14 @@ function kept(ops: readonly Op[], cut: Cut): { readonly appends: number[]; reado
     if (op.store !== "idb" || !isKept) return;
     if (op.label.startsWith("append")) for (const [, id] of op.put ?? []) appends.push(id);
     if (op.label.startsWith("advanceIngested") && !manifestKept) lostFlushes++;
+    if (op.free && !manifestKept) valueFreed = true;
   });
-  return { appends, lostFlushes };
+  return { appends, lostFlushes, valueFreed };
+}
+
+/** True when a read of `read` shows write `id`, or a large put that shadows it. */
+function shows(read: Set<number>, id: number): boolean {
+  return read.has(id) || (isLarge(id) && [...read].some((other) => isLarge(other) && other > id));
 }
 
 /** The writes of every manifest of `disk` that has all its runs. */
@@ -104,6 +126,8 @@ function intactManifests(disk: Disk): { readonly gen: number; readonly ids: numb
 }
 
 let states = 0;
+/** Crash states of the row ValueFreed, which promises a log prefix alone. */
+let freed = 0;
 
 /** The first crash state of `cmds` that breaks a row of the table, or undefined. */
 function checkWorkload(cmds: readonly Cmd[], Model: Model, v: Variant): string | undefined {
@@ -122,19 +146,23 @@ function checkWorkload(cmds: readonly Cmd[], Model: Model, v: Variant): string |
     try {
       read = new Model(cloneDisk(crashed), v, 1000).read();
     } catch (err) {
-      if (err instanceof Stuck || err instanceof Refused) return `${where()}: does not open (${err.message})`;
+      if (err instanceof Stuck || err instanceof Refused || err instanceof Dangling) return `${where()}: does not open (${err.message})`;
       throw err;
     }
     const list = [...read].sort((a, b) => a - b).join(",");
-    const { appends, lostFlushes } = kept(sys.ops, cut);
+    const { appends, lostFlushes, valueFreed } = kept(sys.ops, cut);
+    if (valueFreed) {
+      freed++;
+      continue;
+    }
     if (lostFlushes <= 1) {
-      const lost = appends.filter((id) => !read.has(id));
+      const lost = [...visible(appends)].filter((id) => !shows(read, id));
       if (lost.length > 0) {
         return `${where()}: FlushKept: IndexedDB kept the appends {${appends.join(",")}} and OPFS lost the files of ${lostFlushes} flush, and the open reads {${list}}`;
       }
     }
     for (const m of intactManifests(crashed)) {
-      const lost = m.ids.filter((id) => !read.has(id));
+      const lost = [...visible(m.ids)].filter((id) => !shows(read, id));
       if (lost.length > 0) {
         return `${where()}: ManifestKept: manifest ${m.gen} is on disk with its runs and holds {${m.ids.join(",")}}, and the open reads {${list}}`;
       }
@@ -151,12 +179,18 @@ function explore(Model: Model, v: Variant): string | undefined {
   return undefined;
 }
 
+/** `explore`, then again with every write a large put. */
+function exploreBoth(Model: Model, v: Variant): string | undefined {
+  return explore(Model, v) ?? explore(Model, { ...v, large: true });
+}
+
 console.log(`bound: workloads of up to ${MAX_CMDS} appends/updates/flushes/compactions, every (WAL database, OPFS) prefix pair, with and without reclaim`);
 console.log("property: FlushKept, ManifestKept (design.md, the power-loss table of \"Crash behavior\")");
 
 const broken: [string, Model, Variant][] = [
   ["a flush truncates the records it just folded", TruncatesFolded, {}],
   ["a newer manifest past the head is never adopted", Sys, { noNewerAdopt: true }],
+  ["a flush commits nothing strict before a run that refers to a large value", Sys, { noSyncBeforeRun: true, large: true }],
 ];
 for (const [name, Model, v] of broken) {
   const found = explore(Model, v);
@@ -169,12 +203,13 @@ for (const [name, Model, v] of broken) {
 }
 
 states = 0;
+freed = 0;
 const started = performance.now();
-const violation = explore(Sys, {});
+const violation = exploreBoth(Sys, {});
 if (violation) {
   console.error(`\nFAIL CrashTable after ${states} crash states`);
   console.error(violation);
   console.error("\nHarm: a power loss takes acked writes that both stores together still held.");
   process.exit(1);
 }
-console.log(`\nPASS CrashTable — ${states} crash states in ${Math.round(performance.now() - started)} ms: FlushKept, ManifestKept`);
+console.log(`\nPASS CrashTable — ${states} crash states in ${Math.round(performance.now() - started)} ms: FlushKept, ManifestKept, and ${freed} states of ValueFreed, which promises a log prefix alone`);

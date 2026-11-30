@@ -42,6 +42,7 @@ A host that writes no file still serves every tab. Each write lands in the Index
 - Each tab holds the whole database in its memtable.
 - The WAL grows with every write, overwrite and delete, and each `openDb` replays all of it.
 - A delete frees no space. `dangerousDestroy` and `destroyDb` do, with the run files a writing host left, and so does the first open in a browser whose host writes, which flushes the whole WAL.
+- No [large value](large-values.md) is freed, not even one that was overwritten or deleted. `destroyDb` frees them all.
 - It keeps no reserve, and releases none that a writing host in another context keeps. A write the browser refuses rejects with `StorageFullError` after one more try, and `onStorageFull` is never called.
 - In a dedicated Worker, each open handle starts its own host.
 

@@ -1,7 +1,5 @@
 # opfs-lsm design
 
---------------------------------------------------------------------------------------------------
-
 `@opfs-lsm/kv` is an embedded key-value store for the browser. Keys and values are byte arrays.
 It is a log-structured merge tree (LSM). Writes go to a write-ahead log (WAL) in IndexedDB.
 Sorted, immutable SST files in the Origin Private File System (OPFS) hold the data once it has
@@ -27,6 +25,7 @@ A database named `<name>` lives in two stores:
 ```tree
 IndexedDB  "opfs-lsm-wal/<name>"
   ├── wal    seq -> bytes              one record per acked batch
+             [seq, at] -> bytes        one large value of that record
   └── meta   "ingestedThrough" -> seq  no record at or below it is read
              "generation"      -> n    the manifest tabs read
              "manifest"        -> bytes  the head of the manifest last flushed or compacted
@@ -64,23 +63,22 @@ header, then the ops of the batch back to back:
 
 ```layout
 | u8 4, u64 seq   the header: the seq the row is valid at     (optional)     |
-| u8 type         0 = put, 1 = delete, 3 = range delete                      |
+| u8 type         0 = put, 1 = delete, 2 = large put, 3 = range delete       |
 | u32 key length                                                             |
 | key             the start key, for a range delete                          |
-| u32 value length                                    (puts only)            |
-| value                                               (puts only)            |
+| u32 value length                                    (type 0 only)          |
+| value                                               (type 0 only)          |
 | u8 has end                                          (range deletes only)   |
 | u32 end length, end                                 (if has end)           |
 | u64 through     as the writer asked                 (range deletes only)   |
 ```
 
-A writer that gives no `through` stores 2^53 − 1. The record's seq bounds it (see
-[Range deletes](#range-deletes)), so the stored value never needs the seq the record will get.
+A writer that gives no `through` stores 2^53 − 1. The record's seq bounds it (see [Range deletes](#range-deletes)), so the
+stored value never needs the seq the record will get. A large put stores its key alone ([Large values](#large-values)).
 
-A row with a header has its ops at the seq the header names, and none at any other: its bytes and
-its key decide, the same for every reader. A row that is not an `ArrayBuffer`, that ends inside an
-op, that holds a header after its first byte, or that holds a range delete whose start is not below
-its end, fails with `CommitError`, whatever its header names.
+A row with a header has its ops at the seq the header names, and none at any other: its bytes and its key decide, the same
+for every reader. A row that is not an `ArrayBuffer`, that ends inside an op, that holds a header after its first byte, or
+that holds a range delete whose start is not below its end, fails with `CommitError`, whatever its header names.
 
 ### Append
 
@@ -91,10 +89,9 @@ that arrive while it commits form the next group. A group is one `readwrite` tra
 1. `add` each record of the group, in call order, with no key: the store's key generator assigns its seq.
 2. Commit in a microtask, without waiting for the results of the adds.
 
-The records are the only writes. A group commits or aborts as a whole, and a failed group fails
-every write in it. A group the browser refuses for space is added once more (see [Reserve](#reserve)).
-IndexedDB serializes `readwrite` transactions that share a store, so two tabs cannot take the same
-seq. An aborted transaction reverts the key generator, so committed seqs stay gapless.
+The records, and the large values beside them, are the only writes. A group commits or aborts as a whole, and a failed group
+fails every write in it. A group the browser refuses for space is added once more (see [Reserve](#reserve)). IndexedDB serializes
+`readwrite` transactions that share a store, so two tabs cannot take the same seq. An aborted transaction reverts the key generator, so committed seqs stay gapless.
 
 Nothing stores the head, the seq of the last committed batch. It is the last key in `wal`, or
 `ingestedThrough` when no record is past it. Only recovery and destroy move the head past the last
@@ -210,9 +207,8 @@ A manifest, `m/<generation>.mft`, lists the runs of one generation. Its byte lay
 `through` is the seq the runs reach. The runs hold the fold of every seq up to it and no seq
 past it. An ingest sets it to the last seq it folded. A compaction keeps the value of its base.
 
-Its head also holds the marks of the range deletes up to `through` that its runs may still hold
-versions for, and each run's `marksThrough` (see [Range deletes](#range-deletes)). After the head
-comes each run's block index, the only one the run has, under a CRC of its own ([Merging](#merging)).
+Its head also holds the marks of the range deletes up to `through` that its runs may still hold versions for, and each run's `marksThrough`
+(see [Range deletes](#range-deletes)). After the head come each run's block index, under a CRC of its own ([Merging](#merging)), and its references to large values.
 
 A new manifest takes a number one past the highest in use: the newest file in `m/`, the
 recorded generation and `meta.topGeneration`. Numbers can skip.
@@ -222,7 +218,7 @@ recorded generation and `meta.topGeneration`. Numbers can skip.
 `get` reads the memtable, then the installed levels newest first, up to the first that holds the
 key; each L0 run is a level, and a deeper one asks the run whose range holds the key. It goes on
 past a run whose bloom filter is not cached, so a cold get reads its block of every level at once,
-and waits at one whose filter says it may hold the key. It touches neither IndexedDB nor the host. `getMany` reads many keys at once, and with `decode` copies no value.
+and waits at one whose filter says it may hold the key. It touches neither IndexedDB nor the host, except to load a [large value](#large-values). `getMany` reads many keys at once, and with `decode` copies no value.
 
 `range` merges one cursor per source: the memtable, each L0 run, and each deeper level as a
 whole. For each key the newest source wins, and tombstones are dropped. The waiting sources sit
@@ -276,6 +272,12 @@ A mark retires when every run that overlaps it has `marksThrough` at or past its
 left can hold a version it covers. Each flush and each compaction install retires the manifest's
 marks against its new runs, and a mark step (see [Planning](#planning)) rewrites the runs that
 hold a mark back, so its rows leave the disk.
+
+## Large values
+
+A value over 1 MiB is a row of `wal` under `[seq, at]`: the seq of its record and its place among the record's large puts. The record,
+the memtable, the runs and the broadcast hold that reference and no byte of the value, and each read loads it from IndexedDB. The row commits with its record. The host
+deletes it once no state a tab can read, and no manifest recovery could record, refers to it. The formats and the steps are in [large-values.md](large-values.md).
 
 ## Reserve
 
@@ -535,8 +537,8 @@ operation, and stops when either is gone.
 
 ## Change events
 
-`db.changes(listener)` reports each WAL record that a handle applies to its memtable, with its
-ops, whichever path brought it: its own commit, a broadcast or a catch-up read.
+`db.changes(listener)` reports each WAL record that a handle applies to its memtable, with its ops, whichever path brought
+it: its own commit, a broadcast or a catch-up read. The op of a large put, `putLarge`, has the key and no value.
 
 * Every applied seq is announced once, in seq order, after reads can see it.
 * An append can carry no ops: the row of an `update` that took another seq than its header names.
@@ -554,8 +556,8 @@ writes may be lost. The database must still open, and read the fold of one prefi
 
 ### The invariant
 
-A manifest is **intact** when every run it lists is on disk. The write order keeps two facts
-true at every prefix of each store:
+A manifest is **intact** when every run it lists is on disk and, unless it is the recorded one, every
+[large value](#large-values) its runs list is stored. The write order keeps two facts true at every prefix of each store:
 
 1. **Every intact manifest is a log prefix.** Its runs hold the fold of exactly the seqs
    `1..through`. A run is written before any manifest lists it, and a path that a manifest lists never gets other rows.
@@ -649,7 +651,8 @@ of OPFS, independently.
 | The commit of a flush | Not its run or manifest | Rule 3. The previous manifest is intact, and the WAL still holds the seqs that flush folded. Nothing is lost. If OPFS lost more than one flush, the WAL is dropped. |
 | Not the commit of a compaction | Its manifest and its removals | Rule 3. The new manifest is intact and has the same `through`. Nothing is lost. |
 | Some appends, not the flush after them | The manifest of that flush | Rule 1. `head` moves to its `through`. |
-| Nothing | Some manifests | Rule 1 records the newest intact one, and `head` moves past its seqs. |
+| Nothing | Some manifests | Rule 1 records the newest intact one, and `head` moves past its seqs. One that lists a large value is not intact: the values were in IndexedDB. |
+| The delete of a large value | Not the manifest that stopped listing it | Rule 3 skips each manifest that lists the value and records the newest intact one before it, or generation 0. The host deletes a value 60 s after its last reference went, so the files lost are older than that. |
 | A destroy's transaction | Any prefix of its removes and of later ops | No manifest from before the destroy is adopted. The database holds a prefix of the writes after it, or none. |
 | Not a destroy's transaction | None of its removes | The commit was not on disk, so no remove had started. As if the destroy had not run. |
 | The deletion of a `destroyDb` | Any prefix of its removes | Rule 0. No manifest from before it is adopted. |
@@ -659,7 +662,7 @@ of OPFS, independently.
 | Limit | Value |
 |---|---|
 | Key | 8 KiB |
-| Batch | 8 MiB, counted as the key bytes, the value bytes, a range delete's bounds, and 256 bytes for each op. A `put` is a batch of one op, so this is also the limit of a value. |
+| Batch | 8 MiB, counted as the key bytes, the bytes of values up to 1 MiB, a range delete's bounds, and 256 bytes for each op. A value over 1 MiB is a [large value](#large-values): it holds 64 MiB at most, and so do those of one batch together. |
 | Database name | `[A-Za-z0-9_-]{1,64}` |
 
 ## Where code runs
@@ -671,29 +674,26 @@ of OPFS, independently.
 | Fold the WAL into L0, encode SSTs | SharedWorker | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | SharedWorker | wasm session, pumped by TypeScript |
 
-A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required:
-`openDb` rejects with `StorageUnavailableError` when it does not load. A SharedWorker's host
-writes each file through `createWritable()`. Where OPFS has none, it writes `<name>.crswap`
-through a sync access handle, flushes it and renames it into place, provided a scratch file in
-`opfs-lsm/` written that way when the worker starts reads back. Without a SharedWorker, each
-handle runs the host in a dedicated Worker, which writes no file: several hosts keep a database
-consistent, and do not share one reserve ([reserve.md](reserve.md#several-hosts)). A host that
-writes no file answers a flush with the recorded generation and never compacts or keeps a reserve,
-so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)).
+A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required: `openDb` rejects with
+`StorageUnavailableError` when it does not load. A SharedWorker's host writes each file through `createWritable()`. Where OPFS has
+none, it writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, provided a scratch file in
+`opfs-lsm/` written that way when the worker starts reads back. Without a SharedWorker, each handle runs the host in a dedicated
+Worker, which writes no file: several hosts keep a database consistent, and do not share one reserve
+([reserve.md](reserve.md#several-hosts)). A host that writes no file answers a flush with the recorded generation and never compacts,
+keeps a reserve or frees a large value, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)).
 
 ## Assumptions about the platform
 
-1. IndexedDB serializes `readwrite` transactions that share a store, across tabs and workers, in
-   creation order. An aborted transaction reverts the key generator of the store. An `add` at an
-   explicit key moves the generator past that key, and deleting the record does not move it back.
+1. IndexedDB serializes `readwrite` transactions that share a store, across tabs and workers, in creation order. An aborted
+   transaction reverts the key generator of the store. An `add` at an explicit number moves the generator past it, and deleting
+   the record does not move it back. A key that is an array moves no generator, and sorts after every number.
 2. OPFS publishes a file whole: at `createWritable().close()`, or at the rename of a staged file flushed before it.
-3. Each store keeps the order of its own completed writes across a power loss, so a prefix of
-   them survives. Nothing orders IndexedDB against OPFS, or two IndexedDB databases, except that
-   an IndexedDB transaction at durability `"strict"` completes only once it is on disk. A
-   recursive OPFS removal is a series of removes in no promised order.
+3. Each store keeps the order of its own completed writes across a power loss, so a prefix of them survives. Nothing orders
+   IndexedDB against OPFS, or two IndexedDB databases, except that an IndexedDB transaction at durability `"strict"` completes
+   only once it is on disk. A recursive OPFS removal is a series of removes in no promised order.
 4. A SharedWorker with the same URL and name is shared by every tab of the origin.
-5. Web Locks are shared by the tabs and workers of an origin, and the browser releases the
-   locks of a context when it goes away.
+5. Web Locks are shared by the tabs and workers of an origin, and the browser releases the locks of a context when it goes
+   away. It takes the requests and releases of one context in order, and a query lists the locks held and the ones asked for.
 6. BroadcastChannel delivers the messages of one sender in order. Messages may arrive late or
    not at all.
 7. An IndexedDB open at a higher version sends `versionchange` to every other connection and

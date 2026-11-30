@@ -24,9 +24,10 @@ import {
  */
 
 const SST_MAGIC = 0x4f4c5354;
-const VERSION = 3;
+const VERSION = 4;
 const TAG_PUT = 1;
 const TAG_DEL = 2;
+const TAG_LARGE = 3;
 const OFFSET_STRIDE = 4;
 
 /** Target encoded size of one data block. */
@@ -188,9 +189,9 @@ function encodeBlock(block: readonly SstEntry[]): Uint8Array {
   return out;
 }
 
-/** u8 tag | u64 seq | varint suffixLen | suffix | (put) varint valLen | value */
+/** u8 tag | u64 seq | varint suffixLen | suffix | (puts) varint valLen | value */
 function writeRecord(out: Uint8Array, view: DataView, o: number, e: SstEntry, prefixLen: number): number {
-  out[o++] = e.kind === "put" ? TAG_PUT : TAG_DEL;
+  out[o++] = e.kind === "del" ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT;
   view.setBigUint64(o, BigInt(e.seq), true);
   o = writeVarint(out, o + 8, e.key.byteLength - prefixLen);
   out.set(e.key.subarray(prefixLen), o);
@@ -204,12 +205,12 @@ function writeRecord(out: Uint8Array, view: DataView, o: number, e: SstEntry, pr
 }
 
 /**
- * Encode SST version 3.
+ * Encode SST version 4.
  *   data blocks (see `encodeBlock`)
  *   bloom bits
  *   footer, 24 bytes:
  *     u32 entryCount | u32 dataLen | u32 bloomHashCount
- *     u32 crc32 of every byte before it | u32 version=3 | u32 magic
+ *     u32 crc32 of every byte before it | u32 version=4 | u32 magic
  * The run holds no index: `end.index` is the one its manifest entry records.
  */
 export function encodeRunRef(
@@ -263,8 +264,21 @@ export function encodeRunRef(
       bytes: out.byteLength,
       ...(first && last && { range: { smallest: first.key.slice(), largest: last.key.slice() } }),
       index: indexBlob(blockIndexOf(index)),
+      refs: entryRefs(sorted),
     },
   };
+}
+
+/** The references of the large puts of `entries`, in their order, as `RunEnd.refs` holds them: u64 seq, u32 `at`. */
+export function entryRefs(entries: readonly SstEntry[]): Uint8Array {
+  const large = entries.filter((e) => e.kind === "put" && e.large);
+  const out = new Uint8Array(12 * large.length);
+  const view = new DataView(out.buffer);
+  large.forEach((e, i) => {
+    view.setBigUint64(12 * i, BigInt(e.seq), true);
+    out.set((e as { value: Uint8Array }).value, 12 * i + 8);
+  });
+  return out;
 }
 
 /** `encodeRunRef`'s bytes. */
@@ -326,7 +340,7 @@ export function blockLength(buf: Uint8Array, view: DataView, start: number, limi
   for (let i = 0; i < count; i++) {
     const tag = buf[skip(9)];
     skip(varint());
-    if (tag === TAG_PUT) skip(varint());
+    if (tag === TAG_PUT || tag === TAG_LARGE) skip(varint());
     else if (tag !== TAG_DEL) throw new CorruptDatabaseError(`bad sst tag ${tag}`);
   }
   skip(offsetTableBytes(count));
@@ -354,7 +368,8 @@ function walkBlock(b: BlockBytes): SstEntry[] {
     w.next();
     const key = w.inPlace().key;
     const seq = w.seq();
-    out[i] = w.tag === TAG_PUT ? { kind: "put", key, value: w.valueInPlace().slice(), seq } : { kind: "del", key, seq };
+    const value = w.valueInPlace().slice();
+    out[i] = w.tag === TAG_DEL ? { kind: "del", key, seq } : w.tag === TAG_LARGE ? { kind: "put", key, value, seq, large: true } : { kind: "put", key, value, seq };
   }
   if (w.o !== w.end) throw new CorruptDatabaseError("sst block trailing");
   return out;
@@ -414,7 +429,9 @@ export function sstKeyRange(buf: Uint8Array): KeyRange | undefined {
  */
 export function sstRunEnd(buf: Uint8Array): RunEnd {
   const range = sstKeyRange(buf);
-  return { bytes: buf.byteLength, ...(range && { range }), index: indexBlob(sstBlockIndex(buf)) };
+  const meta = parseFooter(buf);
+  const refs = entryRefs(readBlocks(buf, meta.view, meta.dataLen).flatMap((block) => block.entries));
+  return { bytes: buf.byteLength, ...(range && { range }), index: indexBlob(sstBlockIndex(buf)), refs };
 }
 
 /** Point lookup in a decoded (sorted) SST. */

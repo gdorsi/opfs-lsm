@@ -152,10 +152,13 @@ export async function checkDatabase(fs: AsyncFs, name: string): Promise<Database
 
   // --- The state a reader should see: runs oldest first under the
   // manifest's marks, then the WAL with its range deletes.
-  const state = new Map<string, { key: Uint8Array; value: Uint8Array | undefined; seq: number }>();
+  // A large put holds the `at` of its value, which is read once the newest write of each key is known: a
+  // version that is shadowed or covered may refer to a value that was freed.
+  const state = new Map<string, { key: Uint8Array; value: Uint8Array | undefined; seq: number; at?: number }>();
   for (let i = decoded.length - 1; i >= 0; i--) {
     for (const e of decoded[i] ?? []) {
-      state.set(keyToString(e.key), { key: e.key, value: e.kind === "put" ? e.value : undefined, seq: e.seq });
+      const at = e.kind === "put" && e.large ? new DataView(e.value.buffer, e.value.byteOffset).getUint32(0, true) : undefined;
+      state.set(keyToString(e.key), { key: e.key, value: e.kind === "put" ? e.value : undefined, seq: e.seq, ...(at === undefined ? {} : { at }) });
     }
   }
   for (const [id, row] of state) {
@@ -164,7 +167,7 @@ export async function checkDatabase(fs: AsyncFs, name: string): Promise<Database
   for (const { seq, ops } of wal) {
     for (const op of ops) {
       if ("key" in op) {
-        state.set(keyToString(op.key), { key: op.key, value: op.value, seq });
+        state.set(keyToString(op.key), { key: op.key, value: op.value, seq, ...(op.at === undefined ? {} : { at: op.at }) });
         continue;
       }
       const through = Math.min(op.through, seq - 1);
@@ -175,7 +178,13 @@ export async function checkDatabase(fs: AsyncFs, name: string): Promise<Database
     }
   }
   const live_: OracleEntry[] = [];
-  for (const { key, value } of state.values()) if (value !== undefined) live_.push({ key, value });
+  const stored = [...state.values()].some((row) => row.at !== undefined) ? await walValues(name) : undefined;
+  for (const { key, value, seq, at } of state.values()) {
+    if (value === undefined) continue;
+    const large = at === undefined ? value : stored!.get(`${seq}.${at}`);
+    if (large) live_.push({ key, value: large });
+    else problems.push(`the large value [${seq}, ${at}] of a live key is not stored`);
+  }
   live_.sort((a, b) => compareBytes(a.key, b.key));
 
   return {
@@ -320,9 +329,12 @@ function checkOrder(
   });
 }
 
-/** A put (`value`) or a delete; or a range delete with the `through` its writer asked for. */
+/**
+ * A put (`value`) or a delete; or a range delete with the `through` its writer asked for. A large put has `at`, its
+ * place among the row's large puts, and an empty `value`: its bytes are the row `[seq, at]` of `wal`.
+ */
 export type WalOp =
-  | { key: Uint8Array; value: Uint8Array | undefined }
+  | { key: Uint8Array; value: Uint8Array | undefined; at?: number }
   | { start: Uint8Array; endExclusive?: Uint8Array; through: number };
 
 const hasHeader = (raw: unknown) => raw instanceof ArrayBuffer && new Uint8Array(raw)[0] === 4;
@@ -330,9 +342,9 @@ const hasHeader = (raw: unknown) => raw instanceof ArrayBuffer && new Uint8Array
 /**
  * The ops of the row at `seq`. design.md, "WAL records": an optional header,
  * u8 4 | u64 seq, then per op, u8 type | u32 keyLen | key | put: u32
- * valueLen | value; a range delete: u8 3 | u32 startLen | start | u8 has end
- * | end: u32 endLen | end | u64 through. A row whose header names another
- * seq has no ops.
+ * valueLen | value; a large put (type 2): nothing more; a range delete: u8 3
+ * | u32 startLen | start | u8 has end | end: u32 endLen | end | u64 through.
+ * A row whose header names another seq has no ops.
  */
 export function decodeWalRow(raw: unknown, seq: number): WalOp[] {
   if (!(raw instanceof ArrayBuffer)) throw new Error("not an ArrayBuffer");
@@ -358,11 +370,13 @@ export function decodeWalRow(raw: unknown, seq: number): WalOp[] {
     at += 4;
     return n;
   };
+  let large = 0;
   while (at < bytes.byteLength) {
     const type = bytes[at++];
     const key = take(u32());
     if (type === 0) ops.push({ key, value: take(u32()) });
     else if (type === 1) ops.push({ key, value: undefined });
+    else if (type === 2) ops.push({ key, value: new Uint8Array(0), at: large++ });
     else if (type === 3) {
       const end = take(1)[0] === 1 ? take(u32()) : undefined;
       const through = Number(new DataView(take(8).buffer).getBigUint64(0, true));
@@ -424,12 +438,16 @@ export async function walStore<T>(
   }
 }
 
+/** Every key of a record in `wal`. */
+const RECORDS = IDBKeyRange.upperBound(Number.POSITIVE_INFINITY);
+
 /** `head` is the last WAL key, or `ingestedThrough` when no record is past it (`src/idb/wal.ts`). */
 export function walMeta(name: string): Promise<Meta> {
   return walStore(name, "readonly", async (wal, meta) => {
     const [ingested, generation, last] = await Promise.all([
       ...["ingestedThrough", "generation"].map((k) => result(meta.get(k))),
-      result(wal.openKeyCursor(null, "prev")).then((cursor) => cursor?.key),
+      // The records are the rows under a number: a large value sits past them, under an array key.
+      result(wal.openKeyCursor(RECORDS, "prev")).then((cursor) => cursor?.key),
     ]);
     const num = (v: unknown) => (typeof v === "number" ? v : undefined);
     return {
@@ -442,8 +460,17 @@ export function walMeta(name: string): Promise<Meta> {
 
 export function walRows(name: string): Promise<{ seq: number; raw: unknown }[]> {
   return walStore(name, "readonly", async (wal) => {
-    const [keys, values] = await Promise.all([result(wal.getAllKeys()), result(wal.getAll())]);
+    const [keys, values] = await Promise.all([result(wal.getAllKeys(RECORDS)), result(wal.getAll(RECORDS))]);
     return keys.map((k, i) => ({ seq: Number(k), raw: values[i] }));
+  });
+}
+
+/** Every large value stored, by `<seq>.<at>`. */
+function walValues(name: string): Promise<Map<string, Uint8Array>> {
+  return walStore(name, "readonly", async (wal) => {
+    const all = IDBKeyRange.lowerBound([]);
+    const [keys, values] = await Promise.all([result(wal.getAllKeys(all)), result(wal.getAll(all))]);
+    return new Map(keys.map((k, i) => [(k as number[]).join("."), values[i] as Uint8Array]));
   });
 }
 

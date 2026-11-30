@@ -9,6 +9,7 @@ import {
   liveStep,
   matchingStep,
   keysReader,
+  withValues,
   type Decode,
   type RunLevel,
   type ScanStep,
@@ -56,6 +57,7 @@ function boundsOf(range?: Range): ScanBounds | undefined {
  * every live put, or with `valueContains` only the matching ones, past the
  * first `offset` and no more than `limit`. It is a sync step and not an
  * async iterator, so `range`, `count` and `rangeJoin` wait only on a miss.
+ * A scan that hands out values wraps it in `withValues`.
  */
 export function scanStep(mem: MemRows, levels: readonly RunLevel[], at: Marks, range: Range | undefined): ScanStep {
   const bounds = boundsOf(range);
@@ -272,7 +274,8 @@ export class ViewSnapshotImpl implements ViewSnapshot {
    * makes of that. Holds the readers until `after` settles.
    */
   private scan<R, O = R[]>(range: Range, each: (e: LayerEntry) => R, after?: (out: R[]) => Promise<O>): Promise<O> {
-    return this.withScan(range, async (step) => {
+    return this.withScan(range, async (bare) => {
+      const step = withValues(bare);
       const out: R[] = [];
       for (;;) {
         let e = step();
@@ -317,7 +320,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     return rangeScan({
       start: () => {
         this.ensureOpen();
-        const step = scanStep(this.rows, this.levels, this.at, range);
+        const step = withValues(scanStep(this.rows, this.levels, this.at, range));
         return { step, release: this.hold() };
       },
       check: () => this.ensureOpen(),

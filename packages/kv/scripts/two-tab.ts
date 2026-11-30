@@ -33,7 +33,7 @@ const MIME: Record<string, string> = {
 
 type ClientCmd =
   | { op: "put"; key: string; value: string; name?: string }
-  | { op: "get"; key: string; name?: string }
+  | { op: "get" | "size"; key: string; name?: string }
   | { op: "ingest"; name?: string }
   | { op: "rows"; name: string }
   | { op: "destroy"; name: string }
@@ -115,8 +115,8 @@ function parseClientCmd(value: unknown): ClientCmd | null {
   if (rec.op === "full" && typeof rec.key === "string" && typeof rec.value === "string") {
     return { op: "full", key: rec.key, value: rec.value };
   }
-  if (rec.op === "get" && typeof rec.key === "string") {
-    return { op: "get", key: rec.key, ...name };
+  if ((rec.op === "get" || rec.op === "size") && typeof rec.key === "string") {
+    return { op: rec.op, key: rec.key, ...name };
   }
   if (
     rec.op === "put" &&
@@ -703,6 +703,9 @@ async function runOnce(options: RunOptions): Promise<number> {
       exitCode = 1;
     } else if (!options.quota && !options.destroy && !parsed.log.includes("two-databases ok")) {
       console.error("missing the two-databases ok line");
+      exitCode = 1;
+    } else if (!options.quota && !options.destroy && !parsed.log.includes("large value ok")) {
+      console.error("missing the large value ok line");
       exitCode = 1;
     } else if (!options.local && !options.quota && !options.destroy && !parsed.log.includes("shipped-worker ok")) {
       console.error("missing the shipped-worker ok line");

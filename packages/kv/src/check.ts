@@ -2,9 +2,15 @@ import { compareBytes, copyIn } from "./bytes.js";
 import { ConstraintError } from "./errors.js";
 import { asSeq, type Seq } from "./seq.js";
 
+/** A value longer than this is stored apart from its record (design.md, "Large values"). */
+const LARGE_VALUE_BYTES = 1024 * 1024;
+
 const LIMITS = {
   keyBytes: 8 * 1024,
+  /** Keys, values up to `LARGE_VALUE_BYTES`, range bounds, and `ROW_OVERHEAD` per op. */
   batchBytes: 8 * 1024 * 1024,
+  /** The values over `LARGE_VALUE_BYTES` of one batch, together: the most one value holds. Fewer than 64 fit (`largeKey`). */
+  largeBytes: 64 * 1024 * 1024,
 } as const;
 
 /**
@@ -36,7 +42,9 @@ type DeleteRangeOp<Through extends Seq> = {
 
 type KeyOp =
   | { readonly type: "put"; readonly key: CheckedKey; readonly value: CheckedValue }
-  | { readonly type: "del"; readonly key: CheckedKey };
+  | { readonly type: "del"; readonly key: CheckedKey }
+  /** A put of a large value, the `at`-th of its record. The op holds no bytes: they are stored under the record's seq and `at`. */
+  | { readonly type: "putLarge"; readonly key: CheckedKey; readonly at: number };
 
 /**
  * An op as the caller asked it: a range delete's `through` is
@@ -110,15 +118,18 @@ export function checkValue(bytes: Uint8Array): CheckedValue {
   return copyIn(bytes) as CheckedValue;
 }
 
-/** Key and value bytes of an op: a range delete counts its bounds. A missing key counts 0, and its check throws. */
-function opBytes(op: BatchOp): number {
+/**
+ * Key and value bytes of an op: a range delete counts its bounds, and a
+ * large put its key. A missing key counts 0, and its check throws.
+ */
+function opBytes(op: BatchOp | CheckedOp): number {
   switch (op.type) {
     case "put":
       return (op.key?.byteLength ?? 0) + (op.value?.byteLength ?? 0);
-    case "del":
-      return op.key?.byteLength ?? 0;
     case "deleteRange":
       return (op.start?.byteLength ?? 0) + (op.endExclusive?.byteLength ?? 0);
+    default:
+      return op.key?.byteLength ?? 0;
   }
 }
 
@@ -130,10 +141,18 @@ function opBytes(op: BatchOp): number {
  */
 const FLUSH_MIN_OP_BYTES = 32;
 
-/** What a record's ops count toward the ingest trigger and a flush chunk: their key and value bytes, and at least `FLUSH_MIN_OP_BYTES` times the op count. */
+/**
+ * What a large put counts toward a flush besides its key. Its bytes never
+ * reach a run, but only a flush and the compactions after it let the bytes
+ * of the value it replaced be freed, so a database that writes nothing but
+ * large values must still flush.
+ */
+const FLUSH_LARGE_BYTES = LARGE_VALUE_BYTES / 8;
+
+/** What a record's ops count toward the ingest trigger and a flush chunk: their key and value bytes, `FLUSH_LARGE_BYTES` for a large put, and at least `FLUSH_MIN_OP_BYTES` times the op count. */
 export function flushBytes(ops: readonly CheckedOp[]): number {
   let bytes = 0;
-  for (const op of ops) bytes += opBytes(op);
+  for (const op of ops) bytes += opBytes(op) + (op.type === "putLarge" ? FLUSH_LARGE_BYTES : 0);
   return Math.max(bytes, ops.length * FLUSH_MIN_OP_BYTES);
 }
 
@@ -155,23 +174,35 @@ function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): Checke
  */
 export class CheckedBatch {
   readonly ops: CheckedOp[] = [];
+  /** The bytes of each `putLarge` of `ops`, by its `at`. They are written beside the record, never in it. */
+  readonly large: CheckedValue[] = [];
   private bytes = 0;
+  private largeBytes = 0;
 
   add(op: BatchOp): void {
     if (op.type === "put" && op.value == null) {
       throw new ConstraintError("put requires a value");
     }
+    const large = op.type === "put" && op.value.byteLength > LARGE_VALUE_BYTES ? op.value.byteLength : 0;
     // Counted before the copies below, so an oversized value is never copied.
-    this.bytes += ROW_OVERHEAD + opBytes(op);
-    if (this.bytes > LIMITS.batchBytes) {
+    this.bytes += ROW_OVERHEAD + opBytes(op) - large;
+    this.largeBytes += large;
+    const tooLarge = this.largeBytes > LIMITS.largeBytes;
+    if (tooLarge || this.bytes > LIMITS.batchBytes) {
       throw new ConstraintError(
-        `batch larger than ${LIMITS.batchBytes} bytes, counting ${ROW_OVERHEAD} bytes per op`,
+        tooLarge
+          ? `batch holds over ${LIMITS.largeBytes} bytes of large values`
+          : `batch larger than ${LIMITS.batchBytes} bytes, counting ${ROW_OVERHEAD} bytes per op`,
       );
     }
     switch (op.type) {
-      case "put":
-        this.ops.push({ type: "put", key: storedKey(op.key), value: checkValue(op.value) });
+      case "put": {
+        const key = storedKey(op.key);
+        // Over 1 KiB a copy has a buffer of its own, which is what IndexedDB stores for a large value.
+        const value = checkValue(op.value);
+        this.ops.push(large ? { type: "putLarge", key, at: this.large.push(value) - 1 } : { type: "put", key, value });
         break;
+      }
       case "del":
         this.ops.push({ type: "del", key: storedKey(op.key) });
         break;

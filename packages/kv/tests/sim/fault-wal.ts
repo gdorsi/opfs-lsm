@@ -150,6 +150,8 @@ function labelOf(muts: readonly IdbMutation[]): string {
   if (appended) return `append seq ${String(appended.key)}`;
   if (meta.has("ingestedThrough")) return `advanceIngested through ${String(meta.get("ingestedThrough"))} gen ${String(meta.get("generation"))}`;
   if (meta.has("generation")) return `raiseGeneration ${String(meta.get("generation"))}`;
+  const freed = muts.filter((m) => m.store === "wal" && m.kind === "delete" && Array.isArray(m.key));
+  if (freed.length > 0) return `free values ${freed.map((m) => `[${String(m.key)}]`).join(" ")}`;
   return `meta ${[...meta.keys()].join(",")}`;
 }
 

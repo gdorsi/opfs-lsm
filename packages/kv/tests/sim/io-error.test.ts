@@ -332,7 +332,7 @@ function committedHead(t: Traced): number {
     if (op.store !== "idb") continue;
     for (const m of op.muts) {
       if (m.kind !== "put") continue;
-      if (m.store === "wal") head = Math.max(head, m.key as number);
+      if (m.store === "wal" && typeof m.key === "number") head = Math.max(head, m.key);
       if (m.store === "meta" && m.key === "ingestedThrough") head = Math.max(head, m.value as number);
     }
   }

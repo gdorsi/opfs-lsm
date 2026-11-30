@@ -49,6 +49,7 @@ const sections: Section[] = [
       { label: "Engine design", source: "docs/design.md", route: "internals/design" },
       { label: "Manifest format", source: "docs/manifest-format.md", route: "internals/manifest-format" },
       { label: "SST file format", source: "docs/sst-format.md", route: "internals/sst-format" },
+      { label: "Large values", source: "docs/large-values.md", route: "internals/large-values" },
       { label: "Reserve", source: "docs/reserve.md", route: "internals/reserve" },
     ],
   },

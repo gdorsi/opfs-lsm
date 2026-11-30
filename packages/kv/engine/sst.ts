@@ -1,5 +1,5 @@
 /**
- * SST format, version 3 (docs/sst-format.md). Data blocks first, then the
+ * SST format, version 4 (docs/sst-format.md). Data blocks first, then the
  * bloom filter and a 24-byte footer. Each block stores its shared key prefix
  * once; records hold the suffix and use varint lengths. A run holds no index
  * of its blocks: its writer reports one, for the run's manifest entry.
@@ -11,10 +11,16 @@ import { Bytes, commonPrefix, compareBytes, equalBytes } from "./buf";
 import { crc32, crcUpdate } from "./crc32";
 
 const MAGIC: u32 = 0x4f4c5354; // OLST
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 export const FOOTER_BYTES: usize = 24;
 export const TAG_PUT: u8 = 1;
 export const TAG_DEL: u8 = 2;
+/** A put whose value is stored apart: the record's value is the u32 `at` of its reference. */
+export const TAG_LARGE: u8 = 3;
+/** Bytes of a run head (abi.md, "Wire formats"). */
+export const RUN_HEAD: usize = 20;
+/** Bytes of a reference: u64 seq, u32 at. */
+const REF: usize = 12;
 export const BLOCK_TARGET: usize = 32 << 10;
 /**
  * A block stores the offset of every `OFFSET_STRIDE`th record after the
@@ -95,6 +101,8 @@ export class RunEnd {
   blocks: usize = 0;
   lens: Bytes = new Bytes();
   seps: Bytes = new Bytes();
+  /** A reference per large put of the run, in key order. */
+  refs: Bytes = new Bytes();
 
   /** Write the run head (abi.md, "Wire formats") at `at`. */
   storeHead(at: usize): void {
@@ -102,12 +110,14 @@ export class RunEnd {
     store<u32>(at, <u32>this.size, 4);
     store<u32>(at, <u32>this.firstKey.len, 8);
     store<u32>(at, <u32>this.lastKey.len, 12);
+    store<u32>(at, <u32>(this.refs.len / REF), 16);
   }
 
-  /** Append what follows a run head: the two keys, then the index. */
+  /** Append what follows a run head: the two keys, the references, then the index. */
   appendRest(out: Bytes): void {
     out.append(this.firstKey.ptr, this.firstKey.len);
     out.append(this.lastKey.ptr, this.lastKey.len);
+    out.append(this.refs.ptr, this.refs.len);
     const at = out.len;
     out.pushU32(<u32>this.blocks);
     out.append(this.lens.ptr, this.lens.len);
@@ -120,14 +130,15 @@ export class RunEnd {
     this.lastKey.free();
     this.lens.free();
     this.seps.free();
+    this.refs.free();
     heap.free(changetype<usize>(this));
   }
 }
 
 /**
  * A record of the open block, in `Writer.recs`: u64 seq, then the bytes of
- * its key shared with the block's first key, the rest of its key, and its
- * value length. Its key is staged cut after the shared bytes, because the
+ * its key shared with the block's first key, the rest of its key, its
+ * value length, and its tag. Its key is staged cut after the shared bytes, because the
  * block's prefix is only known at its last key and can only shrink. A key
  * cut here is never longer than the suffix it will be written with, so
  * staged bytes never pass the block's encoded size however long the keys.
@@ -159,6 +170,8 @@ export class Writer {
   /** The index so far, as `RunEnd` reports it: per block a varint separator length and a varint byte length, and the separators. */
   lens: Bytes = new Bytes();
   seps: Bytes = new Bytes();
+  /** The references of the run so far, as `RunEnd` reports them. */
+  refs: Bytes = new Bytes();
   /** The CRC register over the bytes emitted so far, and their count. */
   crc: u32 = ~0;
   sent: usize = 0;
@@ -168,17 +181,18 @@ export class Writer {
   lastKey: Bytes = new Bytes();
 
   /**
-   * Add the next entry, a tombstone when `valueLen` is `NO_VALUE`. Keys must
-   * not decrease; an equal key is accepted and written after the one before
-   * it. Returns `OUT_OF_ORDER`, with the writer as it was, for a key below
-   * the last.
+   * Add the next entry, a tombstone when `valueLen` is `NO_VALUE`. `tag` is
+   * the record's: a `TAG_LARGE` entry's value is its u32 `at`, and joins the
+   * run's references. Keys must not decrease; an equal key is accepted and
+   * written after the one before it. Returns `OUT_OF_ORDER`, with the writer
+   * as it was, for a key below the last.
    *
    * A block holds at most `BLOCK_TARGET` encoded bytes, or one entry. Its
    * prefix shrinks as keys join it, so its size is recomputed from running
    * key and overhead sums at each entry; when the entry would overflow it,
    * the block is cut first and appended to `out`.
    */
-  push(key: usize, keyLen: usize, value: usize, valueLen: usize, seq: u64, out: Bytes): i32 {
+  push(key: usize, keyLen: usize, value: usize, valueLen: usize, seq: u64, tag: u8, out: Bytes): i32 {
     if (this.entries > 0 && compareBytes(key, keyLen, this.lastKey.ptr, this.lastKey.len) < 0) return OUT_OF_ORDER;
     const overhead = recordOverhead(keyLen, valueLen);
     let shared = keyLen;
@@ -207,9 +221,14 @@ export class Writer {
     store<usize>(r, shared, 8);
     store<usize>(r, keyLen - shared, 12);
     store<usize>(r, valueLen, 16);
+    store<u32>(r, tag, 20);
     recs.len += REC;
     this.staged.append(key + shared, keyLen - shared);
     if (valueLen != NO_VALUE) this.staged.append(value, valueLen);
+    if (tag == TAG_LARGE) {
+      this.refs.pushU64(seq);
+      this.refs.pushU32(load<u32>(value));
+    }
     this.keys += keyLen;
     this.overhead += overhead;
     this.hashes.pushU32(keyHash(key, keyLen));
@@ -232,7 +251,7 @@ export class Writer {
    * appended, `out` holds the run.
    *   data blocks | bloom bits | footer (24 bytes)
    * The footer is u32 entry count, data length and bloom hash count, then a
-   * u32 CRC of every byte before it, u32 version 3 and u32 magic.
+   * u32 CRC of every byte before it, u32 version 4 and u32 magic.
    */
   finish(out: Bytes, end: RunEnd): void {
     if (this.recs.len || this.blocks == 0) this.cut(out);
@@ -253,11 +272,13 @@ export class Writer {
     end.lastKey.swap(this.lastKey);
     end.lens.swap(this.lens);
     end.seps.swap(this.seps);
+    end.refs.swap(this.refs);
     this.firstKey.clear();
     this.lastKey.clear();
     this.hashes.clear();
     this.lens.clear();
     this.seps.clear();
+    this.refs.clear();
     this.crc = ~0;
     this.sent = 0;
     this.blocks = 0;
@@ -271,7 +292,7 @@ export class Writer {
    * The prefix is the longest one shared by every key in the block, which for
    * sorted keys is the first and last key's. `offsets[j]` is where record
    * `(j + 1) * OFFSET_STRIDE` starts, from the start of the block. A record is
-   *   u8 tag | u64 seq | varint suffixLen | suffix | (put) varint valLen | value
+   *   u8 tag | u64 seq | varint suffixLen | suffix | (puts) varint valLen | value
    */
   private cut(out: Bytes): void {
     const n = this.recs.len / REC;
@@ -290,7 +311,7 @@ export class Writer {
       const shared = load<usize>(r, 8);
       const rest = load<usize>(r, 12);
       const valueLen = load<usize>(r, 16);
-      out.push(valueLen == NO_VALUE ? TAG_DEL : TAG_PUT);
+      out.push(<u8>load<u32>(r, 20));
       out.pushU64(load<u64>(r));
       writeVarint(out, shared - p + rest);
       out.append(first + p, shared - p);
@@ -325,6 +346,7 @@ export class Writer {
     this.hashes.free();
     this.lens.free();
     this.seps.free();
+    this.refs.free();
     this.firstKey.free();
     this.lastKey.free();
     heap.free(changetype<usize>(this));
@@ -398,11 +420,12 @@ export function encodeSst(input: usize, len: usize, out: Bytes): i32 {
     o += 12;
     if (keyLen > len - o) return fail(order, TRUNCATED);
     o += keyLen;
-    if (tag == TAG_PUT) {
+    if (tag == TAG_PUT || tag == TAG_LARGE) {
       if (len - o < 4) return fail(order, TRUNCATED);
       const valueLen = <usize>load<u32>(input + o);
       o += 4;
       if (valueLen > len - o) return fail(order, TRUNCATED);
+      if (tag == TAG_LARGE && valueLen != 4) return fail(order, BAD_TAG);
       o += valueLen;
     } else if (tag != TAG_DEL) {
       return fail(order, BAD_TAG);
@@ -422,8 +445,9 @@ export function encodeSst(input: usize, len: usize, out: Bytes): i32 {
 
   // The run is written after room for its head, so it is never copied.
   out.clear();
-  out.reserve(16);
-  out.len = 16;
+  // The buffer doubles from its first size, so a power of two keeps its later sizes powers of two.
+  out.reserve(32);
+  out.len = RUN_HEAD;
   const writer = new Writer();
   for (let i: usize = 0; i < n; i++) {
     const e = load<u32>(v + (i << 2));
@@ -433,8 +457,8 @@ export function encodeSst(input: usize, len: usize, out: Bytes): i32 {
       const next = load<u32>(v + ((i + 1) << 2));
       if (equalBytes(keyAt(input, next), keyLenAt(input, next), key, keyLen)) continue;
     }
-    const put = load<u8>(input + e) == TAG_PUT;
-    writer.push(key, keyLen, key + keyLen + 4, put ? <usize>load<u32>(key + keyLen) : NO_VALUE, load<u64>(input + e, 1), out);
+    const tag = load<u8>(input + e);
+    writer.push(key, keyLen, key + keyLen + 4, tag == TAG_DEL ? NO_VALUE : <usize>load<u32>(key + keyLen), load<u64>(input + e, 1), tag, out);
   }
   const end = new RunEnd();
   writer.finish(out, end);
@@ -469,6 +493,7 @@ export class BlockWalk {
   prefixLen: usize = 0;
   // The record `next` read: offsets into the block, and `valueLen` is
   // `NO_VALUE` for a tombstone.
+  tag: u8 = 0;
   seq: u64 = 0;
   suffixAt: usize = 0;
   suffixLen: usize = 0;
@@ -518,12 +543,13 @@ export class BlockWalk {
     this.suffixAt = o;
     this.suffixLen = <usize>keyLen;
     o += <usize>keyLen;
-    if (tag == TAG_PUT) {
+    if (tag == TAG_PUT || tag == TAG_LARGE) {
       this.at = o;
       const valueLen = this.varint(block, end);
       if (valueLen < 0) return <i32>valueLen;
       o = this.at;
       if (<usize>valueLen > end - o) return TRUNCATED;
+      if (tag == TAG_LARGE && valueLen != 4) return BAD_BLOCK;
       this.valueAt = o;
       this.valueLen = <usize>valueLen;
       o += <usize>valueLen;
@@ -532,6 +558,7 @@ export class BlockWalk {
     } else {
       return BAD_TAG;
     }
+    this.tag = tag;
     this.o = o;
     this.left -= 1;
     return 1;
@@ -590,8 +617,9 @@ const walk = new BlockWalk();
 /**
  * The puts of one data block of a run whose value contains every pattern of
  * the checked pattern list `patterns[..patLen]`, as hit records in key
- * order. Records are read in place, so a block that misses allocates
- * nothing.
+ * order. A large put is a hit whatever the patterns, with bit 31 of its
+ * value length set: its bytes are not here to judge. Records are read in
+ * place, so a block that misses allocates nothing.
  */
 export function scanBlock(block: usize, len: usize, patterns: usize, patLen: usize, out: Bytes): i32 {
   let status = walk.start(block, len);
@@ -602,9 +630,10 @@ export function scanBlock(block: usize, len: usize, patterns: usize, patLen: usi
     const valueLen = walk.valueLen;
     if (valueLen == NO_VALUE) continue;
     const value = block + walk.valueAt;
-    if (!hasAll(value, valueLen, patterns, patLen)) continue;
+    const large = walk.tag == TAG_LARGE;
+    if (!large && !hasAll(value, valueLen, patterns, patLen)) continue;
     out.pushU32(<u32>(walk.prefixLen + walk.suffixLen));
-    out.pushU32(<u32>valueLen);
+    out.pushU32(large ? <u32>valueLen | 0x80000000 : <u32>valueLen);
     out.pushU64(walk.seq);
     out.append(block + walk.prefixAt, walk.prefixLen);
     out.append(block + walk.suffixAt, walk.suffixLen);

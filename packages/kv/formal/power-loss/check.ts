@@ -39,13 +39,22 @@
  * - WalLost: after recovery and the writes that follow it are flushed,
  *   the browser throwing away the WAL database alone changes no read. A
  *   row a crash left in the row store never empties a database born after
- *   it.
+ *   it. Large values are rows of that database, so with one stored the read
+ *   is only held to be a log prefix.
+ *
+ * Large values: every workload runs again, one command shorter, with each
+ * write a large put of one key (model.ts), and so do a few longer workloads
+ * picked for them (`LARGE_WORKLOADS`). A read that reaches a large put whose
+ * value is not stored is no prefix.
  * Broken variants (build on the newest manifest, no head raise, an adopt or
  * a destroy that moves the head and not the key generator, no fallback, no
  * newer-manifest adoption, destroy files before its commit, a destroy
  * commit at the default durability, six wrong removals or births, and a
  * sweep that removes the runs of a manifest numbered past the recorded
- * one, with HeadPast and by its reads alone) must
+ * one, with HeadPast and by its reads alone, a recovery that takes a
+ * manifest without looking for the values it lists, alone and after a flush
+ * that committed nothing strict before its run, and a sweep that frees a
+ * value the recorded manifest lists) must
  * each fail, so the model is strong enough to see the bugs the crash suite
  * found.
  *
@@ -59,7 +68,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cloneDisk, cloneOpfs, count, type Cut, DESTROYED, type Disk, eachKept, emptyDisk, Mixed, possibleCut, Refused, replay, Stuck, Sys, type Op, type Variant } from "./model.js";
+import { cloneDisk, cloneOpfs, count, type Cut, Dangling, DESTROYED, type Disk, eachKept, emptyDisk, isLarge, Mixed, possibleCut, Refused, replay, Stuck, Sys, visible, type Op, type Variant } from "./model.js";
 
 const MAX_CMDS = Number(process.env.FORMAL_POWER_CMDS ?? 6);
 /** Power losses in a row: the first, then one during or after each recovery. */
@@ -71,13 +80,29 @@ const AFTER: Cmd[] = ["append", "ingest", "update", "compact"];
 
 class Violation extends Error {}
 
-function* workloads(max: number): Generator<Cmd[]> {
+/**
+ * Longer than the bound, for large values. The first: a value two flushes
+ * and a compaction left unreferenced is freed, with the record that replaced
+ * it truncated, so a crash state that keeps the delete and only the first
+ * manifest has that manifest refer to a value that is gone.
+ */
+const LARGE_WORKLOADS: Cmd[][] = [
+  ["append", "ingest", "append", "ingest", "append", "ingest", "compact"],
+  ["append", "append", "ingestOne", "ingest", "compact", "append", "ingest", "sweep"],
+  ["append", "ingest", "append", "ingest", "compact", "destroy", "append", "ingest"],
+  ["append", "ingest", "append", "ingestFail", "ingest", "compactFail", "compact", "sweep"],
+];
+
+/** Every workload of up to `max` commands. With large values, one command shorter, then `LARGE_WORKLOADS`. */
+function* workloads(max: number, v: Variant = {}): Generator<Cmd[]> {
+  const depth = v.large ? max - 1 : max;
   const rec = function* (prefix: Cmd[]): Generator<Cmd[]> {
     if (prefix.length > 0) yield prefix;
-    if (prefix.length === max) return;
+    if (prefix.length === depth) return;
     for (const c of CMDS) yield* rec([...prefix, c]);
   };
   yield* rec([]);
+  if (v.large) yield* LARGE_WORKLOADS;
 }
 
 function run(sys: Sys, cmd: Cmd): void {
@@ -96,10 +121,10 @@ function run(sys: Sys, cmd: Cmd): void {
   else sys.compact();
 }
 
-/** The writes `log[0..k)` leaves: those since its last destroy. */
+/** The writes `log[0..k)` leaves: those since its last destroy, less the large puts a newer one shadows. */
 function stateAt(log: readonly number[], k: number): Set<number> {
   const prefix = log.slice(0, k);
-  return new Set(prefix.slice(prefix.lastIndexOf(DESTROYED) + 1));
+  return visible(prefix.slice(prefix.lastIndexOf(DESTROYED) + 1));
 }
 
 function same(a: Set<number>, b: Set<number>): boolean {
@@ -119,6 +144,7 @@ function read(sys: Sys, what: string): Set<number> {
     if (err instanceof Stuck) throw new Violation(`${what}: does not open (${err.message})`);
     if (err instanceof Refused) throw new Violation(`${what}: refused a state a power loss leaves (${err.message})`);
     if (err instanceof Mixed) throw new Violation(`${what}: read no log prefix: ${err.message}`);
+    if (err instanceof Dangling) throw new Violation(`${what}: read no log prefix: ${err.message}`);
     throw err;
   }
 }
@@ -190,13 +216,21 @@ function destroyedBefore(ops: readonly Op[], cut: Cut): number {
   return through;
 }
 
-/** WalLost: once `sys` flushed every write, an open with no WAL database reads what `sys` reads. */
-function walLost(sys: Sys, v: Variant, where: string): void {
+/**
+ * WalLost: once `sys` flushed every write, an open with no WAL database reads
+ * what `sys` reads. A large value is a row of that database: with one among
+ * the writes of `log`, the open is held to read a prefix of it.
+ */
+function walLost(sys: Sys, v: Variant, where: string, log: readonly number[]): void {
   const flushed = new Sys(cloneDisk({ idb: sys.idb, reg: sys.reg, opfs: sys.opfs }), v, 950);
   run(flushed, "ingest");
   const want = read(flushed, `${where}: flushed`);
   const lost = new Sys(cloneDisk({ idb: undefined, reg: flushed.reg, opfs: flushed.opfs }), v, 960);
   const got = read(lost, `${where}: open after the WAL database is lost`);
+  if (log.some(isLarge)) {
+    prefixOf(got, log, `${where}: open after the WAL database is lost`);
+    return;
+  }
   if (!same(got, want)) {
     throw new Violation(`${where}: with the WAL database lost, open read {${[...got].join(",")}}, not {${[...want].join(",")}}`);
   }
@@ -247,7 +281,7 @@ function recover(st: Disk, log: readonly number[], mustHold: number | undefined,
   if (prefixOf(read(sys, `${where}: after writes`), full, `${where}: after writes`) !== full.length) {
     throw new Violation(`${where}: writes after recovery did not read back`);
   }
-  walLost(sys, v, where);
+  walLost(sys, v, where, full);
   if (depth >= CRASHES) return;
   for (const cut of cuts(sys.ops)) {
     const proc = isProcessCut(sys.ops, cut) ? kept.length + committed(sys.ops, cut).length : undefined;
@@ -281,7 +315,7 @@ function checkWorkload(cmds: readonly Cmd[], v: Variant, depth: number, seen: Se
 
 function explore(v: Variant, maxCmds: number, depth: number): string | undefined {
   const seen = new Set<string>();
-  for (const cmds of workloads(maxCmds)) {
+  for (const cmds of workloads(maxCmds, v)) {
     try {
       checkWorkload(cmds, v, depth, seen);
     } catch (err) {
@@ -365,24 +399,24 @@ function sourceSync(): string[] {
   need("host/compact.ts", /reconcile\(wal, fs, trusted\)[\s\S]*loadRecorded\(fs, base\.generation\)[\s\S]*nextGeneration\(base\.top\)[\s\S]*through: meta\.through[\s\S]*raiseGeneration/, "install builds on the recorded generation");
   need("idb/wal.ts", /async function advanceIngested[\s\S]*delete\(IDBKeyRange\.upperBound\(existing\)\)/, "advanceIngested keeps the records it folds until the next ingest");
   need("idb/wal.ts", /Math\.max\(head, through, floor\)/, "adopt raises head past every seq a manifest names");
-  need("idb/wal.ts", /async function headOf\(tx: IDBTransaction, after: Seq\): Promise<Seq> \{\s*const wal = tx\.objectStore\(WAL_STORE\);\s*if \(\(await reqToPromise\(wal\.getKey\(nextSeq\(after\)\)\)\) === undefined\) return after;\s*const last = await reqToPromise\(wal\.openKeyCursor\(IDBKeyRange\.lowerBound\(after, true\), "prev"\)\);\s*return asSeq\(Math\.max\(num\(last\?\.key\), after\)\);/, "the head is the floor when no record is at floor + 1, else the last WAL key");
+  need("idb/wal.ts", /async function headOf\(tx: IDBTransaction, after: Seq\): Promise<Seq> \{\s*const wal = tx\.objectStore\(WAL_STORE\);\s*if \(\(await reqToPromise\(wal\.getKey\(nextSeq\(after\)\)\)\) === undefined\) return after;\s*(?:\/\/[^\n]*\n\s*)*const last = await reqToPromise\(wal\.openKeyCursor\(IDBKeyRange\.bound\(after, Infinity, true\), "prev"\)\);\s*return asSeq\(Math\.max\(num\(last\?\.key\), after\)\);/, "the head is the floor when no record is at floor + 1, else the last WAL key");
   need("idb/wal.ts", /headOf\(tx, ingestedThrough\)[\s\S]*async function readUningested[\s\S]*?headOf\(tx, through\)/, "recovery and ingest look for the head past ingestedThrough");
   need("idb/wal.ts", /export async function uningestedBytes[\s\S]*?\{\s*const \{ records, bytes, head \} = await readUningested\(wal, cap\);/, "the ingest trigger reads the uningested tail through readUningested");
   need("host/ingest.ts", /const \{ records, bytes, through: ingested \} = await readUningested\(wal, limits\.maxBytes, head\);/, "ingest reads the uningested tail through readUningested");
   need("idb/wal.ts", /nextIngested = nextHead;\s*records\.delete\(IDBKeyRange\.upperBound\(head\)\);/, "an adopt that drops the records sets ingestedThrough to the new head, which is what holds it");
   need("idb/wal.ts", /if \(nextHead > head\) passKeyGenerator\(records, nextHead\);/, "adopt moves the key generator with the head, so no append takes a seq at or below it");
   need("idb/wal.ts", /const nextHead = follows \? head : asSeq\(Math\.max\(past, nextSeq\(head\)\)\);/, "an adopt that drops the records moves the head by at least one, so no seq names the state before the drop and the state after");
-  need("idb/wal.ts", /group\.tx\.objectStore\(WAL_STORE\)\.add\(entry\.record\)/, "an append takes the seq the key generator hands out");
-  need("idb/wal.ts", /const seq = nextSeq\(tail\.head\);\s*const record = encodeOps\(decision\.ops\);\s*tx\.objectStore\(WAL_STORE\)\.add\(record, seq\);/, "update appends at the explicit key head + 1");
+  need("idb/wal.ts", /const records = group\.tx\.objectStore\(WAL_STORE\);\s*const add = records\.add\(entry\.record\);/, "an append takes the seq the key generator hands out");
+  need("idb/wal.ts", /const seq = nextSeq\(tail\.head\);\s*const record = encodeOps\(decision\.ops\);\s*const records = tx\.objectStore\(WAL_STORE\);\s*records\.add\(record, seq\);/, "update appends at the explicit key head + 1");
   need("idb/wal.ts", /if \(head > now\.head\) passKeyGenerator\(records, head\);\s*meta\.put\(head, META_INGESTED\);/, "destroy moves the key generator with the head, and ingestedThrough holds the head");
   need("idb/wal.ts", /meta\.put\(Math\.max\(knownTop, top, generation\), META_TOP\)/, "adopt keeps the highest manifest number seen");
   need("recover.ts", /Math\.max\(numbers\[0\] \?\? GENERATION_NONE, meta\.top, meta\.generation \?\? GENERATION_NONE\)/, "new manifests number past every number in use");
-  need("recover.ts", /m\.through > meta\.head && \(await isIntact\(fs, m\)\)/, "reconcile adopts an intact manifest past the head first");
-  need("recover.ts", /if \(m === "corrupt"\) throw new CorruptDatabaseError\(`manifest \$\{recorded\} does not decode`\);\s*if \(m !== "missing"\) \{\s*if \(await isIntact\(fs, m\)\) return undefined;[\s\S]*?other\.through >= meta\.ingestedThrough && \(await isIntact\(fs, other\)\)\) return other;\s*\}\s*throw new CorruptDatabaseError/, "a recorded manifest that is there but broken is replaced only by one that holds every ingested seq, else recovery throws");
+  need("recover.ts", /m\.through > meta\.head && \(await intact\(m\)\)/, "reconcile adopts an intact manifest past the head first");
+  need("recover.ts", /if \(m === "corrupt"\) throw new CorruptDatabaseError\(`manifest \$\{recorded\} does not decode`\);\s*if \(m !== "missing"\) \{\s*if \(await isIntact\(fs, m\)\) return undefined;[\s\S]*?other\.through >= meta\.ingestedThrough && \(await intact\(other\)\)\) return other;\s*\}\s*throw new CorruptDatabaseError/, "a recorded manifest that is there but broken is replaced only by one that holds every ingested seq, else recovery throws");
   need("host/engine-host.ts", /reconcile\(wal, fs, trusted\)[\s\S]*liveRuns\(fs, generation, destroyedTop\)/, "reclaim sweeps against the reconciled generation's runs");
   need("db.ts", /const recovering = reconcileOpen\(wal, tabFs, \(\) => ingest\.repair\(name\)\);[\s\S]*await db\.boot\(recovering, head\);/, "openDb reconciles during its first catch-up, and the host writes what it finds to repair");
-  need("recover.ts", /export async function reconcileOpen[\s\S]*?if \(meta\.generation !== undefined\) \{\s*if \(!\(await longerPrefix\(fs, meta, numbers\)\)\) return true;\s*\} else if \(numbers\.length === 0 && meta\.head === SEQ_ZERO && !\(await readDestroyed\(wal\.dbName\)\)\) \{\s*if \(await recordNew\(wal, meta\)\) return false;\s*\}\s*await repair\(\);\s*return false;/, "an open keeps the recorded manifest only when no intact manifest is past the head, records generation 0 itself only with no record, no manifest and no row, and has the host reconcile otherwise");
-  need("recover.ts", /async function choose\([\s\S]*?const longer = await longerPrefix\(fs, meta, numbers\);\s*if \(longer\) return longer;/, "the open's check and reconcile share rule 1");
+  need("recover.ts", /export async function reconcileOpen[\s\S]*?if \(meta\.generation !== undefined\) \{\s*(?:\/\/[^\n]*\n\s*)*if \(!\(await longerPrefix\(fs, meta, numbers, \(m\) => isIntact\(fs, m\)\)\)\) return true;\s*\} else if \(numbers\.length === 0 && meta\.head === SEQ_ZERO && !\(await readDestroyed\(wal\.dbName\)\)\) \{\s*if \(await recordNew\(wal, meta\)\) return false;\s*\}\s*await repair\(\);\s*return false;/, "an open keeps the recorded manifest only when no intact manifest is past the head, records generation 0 itself only with no record, no manifest and no row, and has the host reconcile otherwise");
+  need("recover.ts", /async function choose\([\s\S]*?const longer = await longerPrefix\(fs, meta, numbers, intact\);\s*if \(longer\) return longer;/, "the open's check and reconcile share rule 1");
   need("idb/wal.ts", /export async function recordNew[\s\S]*?const same = sameMeta\(await readMeta\(tx\), expect\);\s*if \(same\) \{[\s\S]*?meta\.put\(expect\.ingestedThrough, META_INGESTED\);\s*meta\.put\(GENERATION_NONE, META_GENERATION\);\s*meta\.put\(expect\.top, META_TOP\);/, "a new database's generation 0 is what adopt writes for the empty manifest, and only while meta reads what the open read");
   need("host/engine-host.ts", /async function repair\(\): Promise<void> \{\s*await exclusive\(\(\) =>\s*withStores\(\s*async \(\{ wal, fs \}\) => \{\s*trusted = \(await reconcile\(wal, fs, undefined\)\)\.generation;/, "the host repairs for a tab in its exclusive section, with no generation trusted");
   need("db.ts", /private async repair\(\): Promise<void> \{\s*await this\.ingestClient\.repair\(this\.name\);\s*this\.repaired = true;/, "a tab whose load finds files gone has the host reconcile");
@@ -390,12 +424,12 @@ function sourceSync(): string[] {
   need("recover.ts", /if \(!pick\) return \{ generation: meta\.generation!, top, kept: true \};[\s\S]*?kept: false \} : undefined;/, "reconcile reports kept only when it wrote nothing");
   need("db.ts", /head\.manifest = loadGeneration\(fs, newest\)/, "the manifest an open reads ahead of IndexedDB is the manifest file");
   need("db.ts", /const early = head\?\.generation === generation \? head\.manifest : undefined;/, "a load takes the manifest read ahead only for its own generation");
-  need("db.ts", /const manifest = early \?\? loadGeneration\(this\.fs, generation\);\s*const paths = runsOfCopy\(copy, generation\) \?\?[\s\S]*?const meta = failed \? undefined : await manifest;\s*if \(failed \|\| gone \|\| !meta \|\|[^\n]*\n\s*this\.dropRuns\(held\);\s*if \(failed\) throw failed\.reason;\s*return !gone && !!meta;/, "a load from the manifest copy fails without the manifest file");
+  need("db.ts", /const manifest = early \?\? loadGeneration\(this\.fs, generation\);\s*const paths = runsOfCopy\(copy, generation\) \?\?[\s\S]*?const meta = failed \? undefined : await manifest;\s*if \(failed \|\| gone \|\| !meta \|\|[^\n]*\n\s*this\.dropRuns\(held\);\s*unpin\(\);\s*if \(failed\) throw failed\.reason;\s*return !gone && !!meta;/, "a load from the manifest copy fails without the manifest file");
   need("db.ts", /catchUpToWal = coalesced\(async \(\) => \{\s*await this\.retrying<"done">\(\(\) =>\s*this\.closed \? Promise\.resolve\("done"\) : this\.wal\.tail\([\s\S]*private async retrying[\s\S]*?holdingFiles\(this\.name, async \(\) => \{\s*for \([^)]*\) \{\s*const step = await attempt\(\);/, "sync retries under the reclaim lock and repairs when the recorded generation does not load");
   need("db.ts", /if \(step === "gone"\) \{\s*if \(\+\+gone >= GENERATION_RETRIES\)[^\n]*\n\s*await this\.repair\(\);/, "a load that finds files gone under the lock repairs");
   need("host/engine-host.ts", /ingestChunk\([^;]*trusted[^;]*;\s*[^\n]*\n\s*await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\)/, "a flush removes old manifests after recording, unless a tab holds the reclaim lock");
   need("host/engine-host.ts", /await unlessHeld\(name, async \(\) => \{\s*const \{ generation \} = await reconcile\(wal, fs, trusted\);\s*trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);/, "reclaim sweeps after reconciling, unless a tab holds the reclaim lock");
-  need("host/engine-host.ts", /await unlessHeld\(name, async \(\) => \{\s*const meta = await wal\.meta\(\);\s*const generation = meta\.generation \?\? GENERATION_NONE;\s*if \(generation === trusted\) await sweep\(fs, generation, meta\.destroyedTop\);/, "the sweep of a pass that installed nothing runs only for the generation the host last checked, unless a tab holds the reclaim lock");
+  need("host/engine-host.ts", /await unlessHeld\(name, async \(\) => \{\s*const meta = await wal\.meta\(\);\s*const generation = meta\.generation \?\? GENERATION_NONE;\s*if \(generation !== trusted\) return;\s*await sweep\(fs, generation, meta\.destroyedTop\);/, "the sweep of a pass that installed nothing runs only for the generation the host last checked, unless a tab holds the reclaim lock");
   need("host/engine-host.ts", /trusted = await installStep\(fs, wal, merged, trusted\);\s*await reclaim\(fs, wal\);\s*return true;[\s\S]*?installed = true;[\s\S]*?if \(!installed && !destroying\) \{\s*await exclusive\(\(\) => withWal\(\(wal\) => sweepIdle\(fs, wal\)/, "an install whose commit fails removes no file, and a pass that installed nothing sweeps");
   need("host/engine-host.ts", /async function sweep\(fs: AsyncFs, generation: Generation, destroyedTop: Generation\): Promise<void> \{\s*const live = await liveRuns\(fs, generation, destroyedTop\);\s*await reclaimManifests\(fs, generation\);\s*await reclaimRuns\(fs, await listRuns\(fs\), live\);\s*\}/, "a sweep reads the live runs, then removes the older manifests, then the runs that are not live");
   need("host/reclaim.ts", /const runs = \(await loadRecorded\(fs, recorded\)\)\.runs;[\s\S]*?for \(const n of await manifestNumbers\(fs\)\) \{\s*if \(n <= recorded \|\| n <= destroyedTop\) break;\s*const m = await readManifest\(fs, n\);\s*if \(typeof m === "object"\) newer\.push\(\.\.\.m\.runs\);\s*\}\s*return \[\.\.\.runs, \.\.\.newer\]\.map\(/, "the live runs are those of the recorded manifest and of every manifest numbered past it and past destroyedTop");
@@ -403,13 +437,25 @@ function sourceSync(): string[] {
   need("host/compact.ts", /await raiseGeneration\(wal, generation, manifest\);\s*return generation;/, "install removes no file");
   need("recover.ts", /export async function recordEmpty[\s\S]*?const floor = atLeast\(known, \{ head: nextSeq\(await highestThrough\(fs, numbers, meta\.head\)\), top \}\);\s*const head = await emptyWal\(wal, \{ expect: meta, \.\.\.floor, pastAppends: true \}\);/, "destroy records generation 0 past every seq the WAL or a manifest names, and past a row already there");
   need("idb/wal.ts", /async function emptyWal\([\s\S]*?durability: "strict"[\s\S]*?const head = appended \? asSeq\(Math\.max\(emptied\.head, nextSeq\(now\.head\)\)\) : emptied\.head;[\s\S]*?meta\.put\(top, META_DESTROYED_TOP\)/, "the destroy commit is strict and records destroyedTop");
-  need("recover.ts", /for \(const n of numbers\) \{\s*if \(n <= meta\.destroyedTop\) break;\s*const m = await readManifest\(fs, n\);\s*if \(m === "corrupt"\)[^\n]*\n\s*if \(m !== "missing" && \(await isIntact\(fs, m\)\)\) return m;/, "rule 3 adopts no manifest from before a destroy, and skips one whose runs are gone");
+  need("recover.ts", /for \(const n of numbers\) \{\s*if \(n <= meta\.destroyedTop\) break;\s*const m = await readManifest\(fs, n\);\s*if \(m === "corrupt"\)[^\n]*\n\s*if \(m !== "missing" && \(await intact\(m\)\)\) return m;/, "rule 3 adopts no manifest from before a destroy, and skips one whose runs are gone");
   need("host/engine-host.ts", /await recordEmpty\(wal, fs, undefined\);[\s\S]*?await unlessHeld\(name, \(\) => reclaimManifests\(fs, asGeneration\(Number\.POSITIVE_INFINITY\)\)\);\s*await reclaim\(fs, wal\);/, "destroy commits, then removes the manifests and sweeps, each unless a tab holds the reclaim lock");
   need("destroy.ts", /withLock\(openLock\(name\),[\s\S]*?withLock\(compactLock\(name\),[\s\S]*?withLock\(ingestLock\(name\),[\s\S]*?const files = await findFiles\(\);\s*const wal = await openAlone\(name\);[\s\S]*?if \(!wal && !files\) return;\s*const known = await readDestroyed\(name\);\s*const floor = wal \? await recordEmpty\(wal, files, known\) : await floorOfFiles\(files!, known\);\s*if \(floor\) await recordDestroyed\(name, floor\);\s*await files\?\.removeFolder\(\);\s*if \(wal\) await deleteWal\(wal\);/, "destroyDb fences, commits empty, writes the row, removes the files, then deletes the WAL database");
   need("idb/destroyed.ts", /export async function recordDestroyed[\s\S]*?durability: "strict"[\s\S]*?Math\.max\(old\?\.head \?\? 0, floor\.head\), top: Math\.max\(old\?\.top \?\? 0, floor\.top\)/, "the row is written strict and never moves down");
   need("destroy.ts", /async function openAlone[\s\S]*?openDatabase\(idbName\(name\), \{ version: version \+ 1 \}\)/, "destroyDb opens the WAL database one version up, which closes every other connection");
   need("recover.ts", /if \(meta\.generation === undefined\) \{\s*const known = await readDestroyed\(wal\.dbName\);\s*if \(known\) \{\s*(\/\/[^\n]*\n\s*)*const outgrown = \(numbers\[0\] \?\? GENERATION_NONE\) > known\.top;\s*const born = outgrown \? known : atLeast\(known, \{ head: nextSeq\(await highestThrough\(fs, numbers, meta\.head\)\), top \}\);\s*if \(\(await emptyWal\(wal, \{ expect: meta, \.\.\.born \}\)\) === undefined\) return undefined;[^\n]*\n(\s*\/\/[^\n]*\n)*\s*await forgetDestroyed\(wal\.dbName, known\);\s*(\/\/[^\n]*\n\s*)*if \(outgrown\) return undefined;/, "rule 0: a WAL database with no generation and a row is born past the row, strict, before the row is forgotten; a manifest past the row's top births at the row and runs rules 1 to 3");
   need("recover.ts", /export async function floorOfFiles[\s\S]*?if \(numbers\.length === 0\) return undefined;\s*return atLeast\(known, \{ head: nextSeq\(await highestThrough\(fs, numbers, SEQ_ZERO\)\), top: numbers\[0\]! \}\);/, "with no WAL database, the row comes from the manifests on disk");
+  // Large values (design.md, "Large values").
+  need("idb/wal.ts", /records\.add\(record, seq\);\s*decision\.large\?\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);/, "an update's commit stores its large values with its record");
+  need("idb/wal.ts", /if \(entry\.large\.length\) add\.onsuccess = \(\) => entry\.large\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/, "an append's commit stores its large values with its record");
+  need("store/fold.ts", /: \{ kind: "put", key: op\.key, value: u32\(op\.at\), seq: rec\.seq, large: true \},/, "a flush folds a large put into an entry that refers to its value");
+  need("host/ingest.ts", /if \(folded\.entries\.some\(\(e\) => e\.kind === "put" && e\.large\)\) await syncAppends\(wal, last\);[\s\S]*?publishL0\(/, "a flush whose run refers to a large value first has the appends put on disk");
+  need("idb/wal.ts", /export async function syncAppends[\s\S]*?wal\.db\.transaction\(META_STORE, "readwrite", \{ durability: "strict" \}\);\s*tx\.objectStore\(META_STORE\)\.put\(through, META_VALUES_SYNCED\);/, "that commit is strict, and writes");
+  need("recover.ts", /const intact = async \(m: GenerationMeta\) => \(await isIntact\(fs, m\)\) && \(await hasValues\(wal, refsOf\(m\.runs\)\)\);/, "a manifest other than the recorded one is intact only with the values its runs refer to stored");
+  need("recover.ts", /if \(m !== "missing"\) \{\s*if \(await isIntact\(fs, m\)\) return undefined;/, "the recorded manifest is intact by its runs alone");
+  need("idb/wal.ts", /const found = await Promise\.all\(keys\.map\(\(key\) => reqToPromise\(store\.getKey\(key as unknown as IDBValidKey\)\)\)\);\s*return found\.every\(\(key\) => key !== undefined\);/, "a value is stored when its key is in the WAL database");
+  need("host/values.ts", /const alone = generation === GENERATION_NONE \? numbers\.length === 0 : numbers\.length === 1 && numbers\[0\] === generation;/, "values are freed only with the recorded manifest alone in m/");
+  need("host/values.ts", /const listed = new Set\(refsOf\(\(await loadRecorded\(fs, generation\)\)\.runs\)\.map\(valueId\)\);/, "the values the recorded manifest lists are never freed");
+  need("idb/wal.ts", /records\.delete\(IDBKeyRange\.upperBound\(Math\.min\(ingested, through\)\)\);[\s\S]*?records\.delete\(IDBKeyRange\.upperBound\(head\)\);/, "an adopt deletes records by seq, and leaves the large values to the sweeps");
   need("opfs/browser-fs.ts", /class RemovableBrowserFs extends BrowserReadFs[\s\S]*?async removeFolder\(\): Promise<void> \{\s*await ignoreNotFound\(\(await this\.root\)\.removeEntry\("m", \{ recursive: true \}\)\);\s*await ignoreNotFound\(this\.parent\.removeEntry\(this\.dbName, \{ recursive: true \}\)\);/, "the folder removal takes m/ first, then the folder");
   need("host/shared-worker.ts", /new EngineHost\(\(name\) => findBrowserFs\(name[,)]/, "the SharedWorker host finds the folder and never creates it");
   need("host/engine-host.ts", /const wal = await openExistingWal\(name\);/, "the host opens the WAL database only if it exists");
@@ -425,6 +471,7 @@ function sourceSync(): string[] {
 function main(): void {
   console.log(`bound: workloads of up to ${MAX_CMDS} appends/ingests/compactions/failed commits/sweeps/destroys/removals, every (WAL database, row, OPFS) prefix triple,`);
   console.log(`       then recovery + [${AFTER.join(", ")}] and every triple of the next crash, ${CRASHES} crashes deep`);
+  console.log(`       and again with every write a large put, up to ${MAX_CMDS - 1} commands and ${LARGE_WORKLOADS.length} longer workloads`);
   console.log("property: PowerPrefix, HeadPast, ProcessAll, RecoveryStable, DestroyHolds, RemoveClean, WalLost");
 
   const drift = sourceSync();
@@ -454,6 +501,9 @@ function main(): void {
     ["destroyDb deletes the WAL database before it writes the row", { dropFirst: true }],
     ["a sweep removes the runs of a manifest numbered past the recorded one", { sweepDropsNewerRuns: true }],
     ["a sweep removes the runs of a manifest numbered past the recorded one, by its reads alone", { sweepDropsNewerRuns: true, headUnchecked: true }],
+    ["recovery takes a manifest as intact without looking for the large values it lists", { noValueCheck: true, large: true }],
+    ["a flush commits nothing strict before a run that refers to a large value, and recovery does not look for the value", { noSyncBeforeRun: true, noValueCheck: true, large: true }],
+    ["a sweep frees a large value the recorded manifest lists", { freeListed: true, large: true }],
   ];
   for (const [name, v] of broken) {
     const found = explore(v, MAX_CMDS, 1) ?? explore({ ...v, held: true }, MAX_CMDS, 1);
@@ -474,7 +524,8 @@ function main(): void {
   states = 0;
   traces = 0;
   const started = performance.now();
-  const violation = explore({}, MAX_CMDS, 1) ?? explore({ held: true }, MAX_CMDS, 1);
+  const violation =
+    explore({}, MAX_CMDS, 1) ?? explore({ held: true }, MAX_CMDS, 1) ?? explore({ large: true }, MAX_CMDS, 1) ?? explore({ large: true, held: true }, MAX_CMDS, 1);
   if (violation) {
     console.error(`\nFAIL PowerPrefix after ${states} crash states`);
     console.error(violation);
@@ -482,7 +533,7 @@ function main(): void {
   }
   console.log(`\nPASS PowerPrefix — ${states} crash states of ${traces} distinct lists of durable ops (${CRASHES} power losses deep) in ${Math.round(performance.now() - started)} ms`);
   console.log(`PASS RemoveClean — destroyDb from each of the ${states} crash states left no WAL database and no file`);
-  console.log(`PASS WalLost — losing only the WAL database after each of the ${states} recoveries changed no read`);
+  console.log(`PASS WalLost — losing only the WAL database after each of the ${states} recoveries changed no read, or with a large value stored, left a log prefix`);
 
   const corrupt = exploreCorrupt({}, MAX_CMDS);
   if (corrupt) {

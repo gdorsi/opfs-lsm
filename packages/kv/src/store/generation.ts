@@ -7,8 +7,8 @@ import type { RunEnd } from "./sst.js";
 
 /** Magic ASCII "OLGN". */
 const GEN_MAGIC = 0x4f4c474e;
-/** Version 6: a head that names the runs, then each run's block index. */
-const GEN_VERSION = 6;
+/** Version 7: a head that names the runs, then each run's block index and references. */
+const GEN_VERSION = 7;
 
 /**
  * A run of the generation: what the encoder reported when it wrote the file
@@ -53,8 +53,10 @@ export function manifestPath(generation: Generation): string {
 
 /** Where a manifest's head says how many bytes it is. */
 const HEAD_BYTES_AT = 24;
+/** Bytes of one reference of `RunEnd.refs`. */
+const REF_BYTES = 12;
 
-/** The manifest file of `meta`: its head, then each run's block index, in run order. */
+/** The manifest file of `meta`: its head, then each run's block index and its references, in run order. */
 export function encodeGeneration(meta: GenerationMeta): Uint8Array {
   const enc = new TextEncoder();
   const paths = meta.runs.map((r) => enc.encode(r.path));
@@ -62,9 +64,9 @@ export function encodeGeneration(meta: GenerationMeta): Uint8Array {
   let head = 4 + 4 + 8 + 8 + 4 + marks.byteLength + 4 + 4;
   let indexes = 0;
   meta.runs.forEach((r, i) => {
-    head += 2 + paths[i]!.byteLength + 4 + 1 + 8 + 4;
+    head += 2 + paths[i]!.byteLength + 4 + 1 + 8 + 4 + 4;
     if (r.range) head += 8 + r.range.smallest.byteLength + r.range.largest.byteLength;
-    indexes += r.index.byteLength;
+    indexes += r.index.byteLength + r.refs.byteLength;
   });
   const out = new Uint8Array(head + indexes);
   const view = new DataView(out.buffer);
@@ -102,9 +104,12 @@ export function encodeGeneration(meta: GenerationMeta): Uint8Array {
     view.setBigUint64(o, BigInt(r.marksThrough), true);
     o += 8;
     view.setUint32(o, r.index.byteLength, true);
-    o += 4;
+    view.setUint32(o + 4, r.refs.byteLength / REF_BYTES, true);
+    o += 8;
     out.set(r.index, at);
     at += r.index.byteLength;
+    out.set(r.refs, at);
+    at += r.refs.byteLength;
   });
   view.setUint32(o, crc32(out.subarray(0, o)), true);
   return out;
@@ -119,16 +124,17 @@ export function manifestHead(file: Uint8Array): Uint8Array {
   return file.slice(0, new DataView(file.buffer, file.byteOffset).getUint32(HEAD_BYTES_AT, true));
 }
 
-/** A run as the manifest head names it: all of `RunMeta` but the block index. */
-type RunHead = Omit<RunMeta, "index">;
+/** A run as the manifest head names it: all of `RunMeta` but the block index and the references. */
+type RunHead = Omit<RunMeta, "index" | "refs">;
 
 /**
  * Decode a manifest file, or with `whole` false its head alone: its fields,
- * and `run` of each run's head and the span of the file that holds its index.
+ * and `run` of each run's head and where the file holds its index, which
+ * ends at `indexEnd`, and after it its references, which end at `refsEnd`.
  */
 function decode<R>(
   buf: Uint8Array,
-  run: (head: RunHead, indexAt: number, indexEnd: number) => R,
+  run: (head: RunHead, indexAt: number, indexEnd: number, refsEnd: number) => R,
   whole: boolean,
 ): Omit<GenerationMeta, "runs"> & { runs: R[] } {
   if (buf.byteLength < 40) {
@@ -178,7 +184,14 @@ function decode<R>(
     const marksThrough = asSeq(Number(view.getBigUint64(take(8), true)));
     if (marksThrough > through) throw new CorruptDatabaseError("generation run past through");
     const head = { path, level: Number(level), bytes, marksThrough };
-    runs.push(run(range ? { ...head, range } : head, indexAt, (indexAt += view.getUint32(take(4), true))));
+    runs.push(
+      run(
+        range ? { ...head, range } : head,
+        indexAt,
+        (indexAt += view.getUint32(take(4), true)),
+        (indexAt += REF_BYTES * view.getUint32(take(4), true)),
+      ),
+    );
   }
   if (o !== crcOff || (whole && indexAt !== buf.byteLength)) throw new CorruptDatabaseError("generation trailing");
   return { generation, runs, through, marks };
@@ -187,7 +200,7 @@ function decode<R>(
 /** The manifest a whole manifest file holds. A run's index is not read here: `decodeIndex` checks it. */
 export function decodeGeneration(buf: Uint8Array): GenerationMeta {
   // A copy: a reader keeps its run's index, and a view would keep this whole file with it.
-  return decode(buf, (run, at, to): RunMeta => ({ ...run, index: buf.slice(at, to) }), true);
+  return decode(buf, (run, at, to, end): RunMeta => ({ ...run, index: buf.slice(at, to), refs: buf.slice(to, end) }), true);
 }
 
 /** What a manifest head names: its generation, and its runs by path. */
@@ -262,7 +275,21 @@ export async function loadRecorded(fs: ReadFs, recorded: Generation): Promise<Ge
   return meta;
 }
 
-/** True when every run `meta` lists is on disk and not empty. */
+/** The key `[seq, at]` of every large value the runs refer to (`RunEnd.refs`). */
+export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): [seq: number, at: number][] {
+  const out: [number, number][] = [];
+  for (const { refs } of runs) {
+    const view = new DataView(refs.buffer, refs.byteOffset, refs.byteLength);
+    for (let o = 0; o < refs.byteLength; o += REF_BYTES) out.push([Number(view.getBigUint64(o, true)), view.getUint32(o + 8, true)]);
+  }
+  return out;
+}
+
+/**
+ * True when every run `meta` lists is on disk and not empty. A manifest
+ * other than the recorded one is intact only when the large values it lists
+ * are stored too, which the host checks (`reconcile`).
+ */
 export async function isIntact(fs: ReadFs, meta: GenerationMeta): Promise<boolean> {
   for (const run of meta.runs) {
     const head = await fs.read(run.path, 0, 1);

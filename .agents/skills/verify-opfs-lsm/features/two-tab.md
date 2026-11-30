@@ -30,13 +30,13 @@ Preconditions:
 - **Run SharedWorker two-tab.** Execute `.agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive two-tab`. Exit code `0`.
 - **Confirm two pages.** Stdout contains `tabs=2`.
 - **Confirm SharedWorker mode.** Stdout contains `mode=SharedWorker` and does not claim local EngineHost as the only mode.
-- **Confirm scenario.** Stdout contains `warm seed generation=`, `pinned generation=`, `fresh k=v`, `range has k`, `other tab saw after=yes`, `tab B reads only its own values in two-tab and two-tab-second`, `tab A reads only its own values in two-tab and two-tab-second`, `two-tab-second destroyed, two-tab reads its`, `destroyDb(two-tab-second) closed its handle in both tabs`, `opfs-lsm-wal/two-tab-second and opfs-lsm/two-tab-second/ gone`, `two-tab reads and writes in both tabs after destroyDb(two-tab-second)`, `two-databases ok`, `shipped-worker ok`, and `two-tab ok`. The harness opens the worker that keeps a meter, so the `shipped-worker ok` step opens one database through `openDb`: the SharedWorker an app loads flushes it, and `readStats` rejects there.
-- **Proof.** Keep `artifacts/two-tab/<run-id>/stdout.txt` and `exit_code.txt`. The log must include `two-databases ok`, `two-tab ok` and `tabs=2`.
+- **Confirm scenario.** Stdout contains `warm seed generation=`, `pinned generation=`, `fresh k=v`, `range has k`, `other tab saw after=yes`, `large value ok`, `tab B reads only its own values in two-tab and two-tab-second`, `tab A reads only its own values in two-tab and two-tab-second`, `two-tab-second destroyed, two-tab reads its`, `destroyDb(two-tab-second) closed its handle in both tabs`, `opfs-lsm-wal/two-tab-second and opfs-lsm/two-tab-second/ gone`, `two-tab reads and writes in both tabs after destroyDb(two-tab-second)`, `two-databases ok`, `shipped-worker ok`, and `two-tab ok`. The harness opens the worker that keeps a meter, so the `shipped-worker ok` step opens one database through `openDb`: the SharedWorker an app loads flushes it, and `readStats` rejects there.
+- **Proof.** Keep `artifacts/two-tab/<run-id>/stdout.txt` and `exit_code.txt`. The log must include `large value ok`, `two-databases ok`, `two-tab ok` and `tabs=2`.
 
 ## Gotchas
 
 - Missing `dist` fails before Chrome opens — run `launch` first.
 - Headless background throttling breaks tab B ingest; the harness already passes `--disable-background-timer-throttling` and related flags. Do not strip them.
 - `TWO_TAB_LOCAL=1` is a different feature (`two-tab-local`). It must not be reported as SharedWorker proof.
-- Success is the `two-databases ok` and `two-tab ok` lines, not merely Chrome exiting. The driver exits `1` when `two-databases ok` is missing from a default run (`quota` and `destroy` do not run that step).
+- Success is the `two-databases ok` and `two-tab ok` lines, not merely Chrome exiting. The driver exits `1` when `large value ok` or `two-databases ok` is missing from a default run (`quota` and `destroy` do not run those steps).
 - The second name is `<name>-second`. The run removes it with `destroyDb`, so it leaves no `opfs-lsm/two-tab-second/` behind.

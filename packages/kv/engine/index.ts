@@ -5,7 +5,7 @@
  */
 import { Bytes } from "./buf";
 import { MergeSession, NEED, RUN_END, WRITE } from "./merge";
-import { encodeSst, FOOTER_BYTES, scanBlock, TOO_SHORT, TRUNCATED } from "./sst";
+import { encodeSst, FOOTER_BYTES, RUN_HEAD, scanBlock, TOO_SHORT, TRUNCATED } from "./sst";
 
 const PATTERNS_TRUNCATED: i32 = -11;
 const SESSION_OPEN: i32 = -12;
@@ -112,8 +112,8 @@ export function merge_open(
 /**
  * Run the session to its next stop. The result holds the stop's bytes:
  * demand records for NEED, output bytes for WRITE (in the session's own
- * buffer), a run head, keys and index for RUN_END, nothing for YIELD and
- * DONE.
+ * buffer), a run head, keys, references and index for RUN_END, nothing for
+ * YIELD and DONE.
  */
 export function merge_pump(): i32 {
   show(0, 0);
@@ -126,8 +126,8 @@ export function merge_pump(): i32 {
     show(s.out.ptr, s.out.len);
   } else if (stop == RUN_END) {
     result.clear();
-    result.reserve(16);
-    result.len = 16;
+    result.reserve(RUN_HEAD);
+    result.len = RUN_HEAD;
     s.ended.storeHead(result.ptr);
     s.ended.appendRest(result);
     show(result.ptr, result.len);
