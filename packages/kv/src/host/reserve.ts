@@ -13,16 +13,18 @@ const FILL_CHUNK_BYTES = 1024 * 1024;
 
 /**
  * Whether the host asks the handlers again. `offered`: an offer is out, posted
- * when the WAL head was `head`. `after`: answered when the head was `seq`.
+ * when the WAL head was `head`, and posted again for the pull `pull`. `after`:
+ * answered when the head was `seq`.
  */
-type Ask = { readonly kind: "offered"; readonly head: Seq } | { readonly kind: "after"; readonly seq: Seq };
+type Ask = { readonly kind: "offered"; readonly head: Seq; readonly pull?: string } | { readonly kind: "after"; readonly seq: Seq };
 
 /**
- * What one host knows of a database's reserve. The file on disk is the truth
- * across hosts and restarts.
+ * The reserve's state, one per database, which every host reads and writes
+ * in the exclusive section (docs/reserve.md). The file's size on disk is the
+ * truth for `held`.
  */
 export type Reserve =
-  /** Not looked at since the host started, the last tab closed, or a tab opened. */
+  /** Not looked at in this session, which began when a host watched the database while no other host did. */
   | { readonly kind: "unknown" }
   /** The file holds `bytes`. 0: there is none. */
   | { readonly kind: "held"; readonly bytes: number }
@@ -34,14 +36,12 @@ export type ReserveEvent =
   | { readonly kind: "settle"; readonly ingestedThrough: Seq; readonly head: Seq; readonly target: number }
   /** The browser refused a write of the host or of a tab. Not sent while the target is 0. */
   | { readonly kind: "refused"; readonly head: Seq }
-  /** A handle took the lock that answers offers. */
-  | { readonly kind: "pull" }
+  /** A handle took the lock that answers offers. Every host hears the pull `id`, and offers once for it. */
+  | { readonly kind: "pull"; readonly id: string }
   /** The handlers settled, or no handle has one. */
   | { readonly kind: "done"; readonly head: Seq; readonly ingestedThrough: Seq }
-  /** A tab opened the database. */
-  | { readonly kind: "watch" }
-  /** The last tab closed the database. */
-  | { readonly kind: "last-unwatch" }
+  /** A host started to watch the database while no other host did: what an earlier session saved is not trusted. */
+  | { readonly kind: "first-watch" }
   /** The outcome of `inspect`: the file holds `bytes`, 0 when there is none. */
   | { readonly kind: "found"; readonly bytes: number; readonly head: Seq; readonly target: number }
   /** The outcomes of `fill`. */
@@ -78,7 +78,7 @@ function offered(head: Seq): Reserve {
  * A pair with no row changes nothing, which makes a duplicate event harmless.
  */
 export function step(state: Reserve, event: ReserveEvent): Moved {
-  if (event.kind === "last-unwatch") return { next: UNKNOWN, effect: NONE };
+  if (event.kind === "first-watch" && state.kind !== "unknown") return { next: UNKNOWN, effect: NONE };
   switch (state.kind) {
     case "unknown":
       switch (event.kind) {
@@ -102,6 +102,7 @@ export function step(state: Reserve, event: ReserveEvent): Moved {
           if (state.bytes < event.target) {
             return { next: state, effect: { kind: "fill", head: event.head, target: event.target } };
           }
+          if (event.target === 0 && state.bytes > 0) return { next: { kind: "held", bytes: 0 }, effect: { kind: "remove" } };
           break;
         case "filled":
           return { next: { kind: "held", bytes: event.bytes }, effect: NONE };
@@ -111,15 +112,14 @@ export function step(state: Reserve, event: ReserveEvent): Moved {
           break;
         case "refused":
           return { next: offered(event.head), effect: { kind: state.bytes > 0 ? "release" : "offer" } };
-        case "watch":
-          return { next: UNKNOWN, effect: NONE };
       }
       break;
     case "released":
       if (state.ask.kind === "offered") {
         switch (event.kind) {
           case "pull":
-            return { next: state, effect: { kind: "offer" } };
+            if (event.id === state.ask.pull) break;
+            return { next: { kind: "released", ask: { ...state.ask, pull: event.id } }, effect: { kind: "offer" } };
           case "done":
             return {
               next: { kind: "released", ask: { kind: "after", seq: event.head } },

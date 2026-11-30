@@ -44,7 +44,7 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
         // Granted before `unlock` could abort the request: `held` is settled, so the lock goes back.
         if (unlock !== mine) return held;
         holding = true;
-        post({ kind: "full-pull" });
+        post({ kind: "full-pull", id: crypto.randomUUID() });
         return held;
       })
       .catch(() => undefined);

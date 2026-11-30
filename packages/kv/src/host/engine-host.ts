@@ -1,6 +1,6 @@
 import { checkDbName, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { openExistingWal, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
+import { openExistingWal, readReserve, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, recordEmpty, type Trusted } from "../recover.js";
@@ -11,7 +11,7 @@ import { recycleEngine } from "../store/engine.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
 import { installStep, mergeNextStep } from "./compact.js";
 import { ingestChunk, type Chunk } from "./ingest.js";
-import { fillReserve, inspectReserve, removeReserve, step, type Reserve, type ReserveEffect, type ReserveEvent } from "./reserve.js";
+import { fillReserve, inspectReserve, removeReserve, step, type ReserveEffect, type ReserveEvent } from "./reserve.js";
 import { collectValues, VALUE_GRACE_MS, type Doomed } from "./values.js";
 import {
   HOST_CALLS,
@@ -24,7 +24,7 @@ import {
   type IngestClient,
   type WatchPolicy,
 } from "./protocol.js";
-import { compactLock, ingestLock, layersChannel, unlessHeld, withLock } from "../locks.js";
+import { compactLock, ingestLock, layersChannel, reserveLock, reserveTarget, shareLock, unlessHeld, watchLock, withLock } from "../locks.js";
 import { coalesced, serial } from "../turns.js";
 
 /**
@@ -91,8 +91,11 @@ type IngestWatch = {
   maxWalBytes: number;
   /** The smallest `compactionMemoryBytes` any watching tab asked for. */
   compactionMemoryBytes: number;
-  /** The largest `reserveBytes` any watching tab asked for. 0: no reserve, and no offer. */
+  /** The largest `reserveBytes` any watching tab asked for. 0: this host asks for no reserve. */
   reserveBytes: number;
+  /** Settles when the watch ends, which lets go of the watch lock and the reserve locks it holds. */
+  ended: Promise<void>;
+  end: () => void;
   /** Op bytes heard or measured and not yet folded into a run. */
   pendingBytes: number;
   /**
@@ -156,7 +159,7 @@ export class EngineHost implements HostCalls {
    * with no tab asking. Reads up to `maxWalBytes` of the waiting records in the
    * background and ingests when a reopened database is already over the limit.
    * The host holds `name` to the smallest `compactionMemoryBytes` any tab passed,
-   * and keeps the largest `reserveBytes`.
+   * and the reserve keeps the largest `reserveBytes` of any host's tabs.
    */
   watch(name: string, policy: WatchPolicy): void {
     this.db(name).watch(policy);
@@ -196,7 +199,8 @@ export class EngineHost implements HostCalls {
  * published, `trusted` names an older generation, which costs one check of
  * the recorded manifest, and `pendingBytes` counts records that host
  * folded, which costs one flush that finds nothing. The reserve's state is
- * not shared either (docs/reserve.md, "Several hosts").
+ * not in memory: every host reads it from the WAL database, and moves it
+ * in the exclusive section.
  *
  * It opens the WAL database and the folder for each operation, and only if
  * they exist, so an operation after `destroyDb` finds them gone and stops.
@@ -221,8 +225,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   let trusted: Trusted;
   /** Set while `destroy` waits for the locks, so a compaction pass stops at its next step. */
   let destroying = false;
-  /** What this host knows of the reserve file (docs/reserve.md). Only `step` moves it. */
-  let reserve: Reserve = { kind: "unknown" };
   /** The large values no recorded state referred to when this host last looked, and since when (`collectValues`). */
   const doomed: Doomed = new Map();
   /** Starts the pass that frees the first of them to have waited long enough, at `valuesDueAt` (`performance.now`). */
@@ -386,8 +388,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     watch.maxWalBytes = Math.min(watch.maxWalBytes, policy.maxWalBytes);
     watch.compactionMemoryBytes = Math.min(watch.compactionMemoryBytes, policy.compactionMemoryBytes);
     watch.reserveBytes = Math.max(watch.reserveBytes, policy.reserveBytes);
-    // `destroyDb` may have removed the file since this host last looked.
-    reserve = step(reserve, { kind: "watch" }).next;
+    if (policy.reserveBytes > 0) void shareLock(reserveLock(name, policy.reserveBytes), watch.ended);
     watch.triggerAt = watch.maxWalBytes;
     void withWal(
       (wal) => uningestedBytes(wal, watch.maxWalBytes),
@@ -416,15 +417,19 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     clearTimeout(watch.due);
     clearTimeout(valuesDue);
     valuesDue = undefined;
+    watch.end();
     watching = undefined;
-    reserve = step(reserve, { kind: "last-unwatch" }).next;
   }
 
   function startWatch(policy: WatchPolicy): IngestWatch {
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
     const watch: IngestWatch = {
       maxWalBytes: policy.maxWalBytes,
       compactionMemoryBytes: policy.compactionMemoryBytes,
       reserveBytes: policy.reserveBytes,
+      ended,
+      end,
       pendingBytes: 0,
       triggerAt: policy.maxWalBytes,
       state: "idle",
@@ -442,13 +447,17 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           maybeIngest(watch);
           quiet(watch);
         } else if (msg.kind === "full-pull") {
-          void onReserve({ kind: "pull" }).catch(() => undefined);
+          void onReserve({ kind: "pull", id: msg.id }).catch(() => undefined);
         } else if (msg.kind === "full-done") {
           void answered().catch(() => undefined);
         }
       };
     }
     watching = watch;
+    // In the exclusive section, so of hosts that start at once, one finds the lock free and the others wait for its reset.
+    exclusive(async () => {
+      if (watching === watch && (await shareLock(watchLock(name), watch.ended))) await moveReserve({ kind: "first-watch" });
+    }).catch(() => undefined);
     return watch;
   }
 
@@ -464,7 +473,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     watch.idle = setTimeout(() => {
       maybeIngest(watch, true);
       // No flush will end a pass on a quiet database, and the reserve is written at the end of one.
-      if (watch.state === "idle" && reserve.kind !== "held") compact().catch(() => undefined);
+      if (watch.state === "idle") settleQuiet(watch).catch(() => undefined);
     }, options.idleFlushMs ?? IDLE_FLUSH_MS);
     watch.due ??= setTimeout(() => {
       watch.due = undefined;
@@ -643,13 +652,18 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
 
   /**
    * The browser refused a write of this database, the host's or a tab's.
-   * True when the reserve was released for it. Resolves once the file is
-   * gone, whoever removed it.
+   * True when the reserve is released, by this call or by another host's.
+   * Resolves once the file is gone, whoever removed it.
    */
   async function refused(): Promise<boolean> {
-    if (!watching?.reserveBytes) return false;
+    if (!(await target())) return false;
     const meta = await walMeta();
     return meta !== undefined && onReserve({ kind: "refused", head: meta.head });
+  }
+
+  /** The largest `reserveBytes` of the hosts alive, this one's included. */
+  async function target(): Promise<number> {
+    return Math.max(watching?.reserveBytes ?? 0, await reserveTarget(name));
   }
 
   /**
@@ -667,40 +681,76 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     }
   }
 
+  /** A pass for the reserve of a quiet database, unless its settle would leave the reserve as it is. */
+  async function settleQuiet(watch: IngestWatch): Promise<void> {
+    const meta = await walMeta();
+    if (meta && !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: watch.reserveBytes }))) {
+      await compact();
+    }
+  }
+
   /** The handlers settled, so every write of theirs is at or below the head read now. */
   async function answered(): Promise<void> {
     const meta = await walMeta();
     if (meta) await onReserve({ kind: "done", head: meta.head, ingestedThrough: meta.ingestedThrough });
   }
 
-  /**
-   * Move the reserve by `event`, then by the outcome of each effect, in one
-   * exclusive section: the file has one writer at a time, across hosts, and
-   * a fill never overlaps a flush. True when it released the file. An event
-   * that changes nothing takes no lock, unless it is a refused write: a
-   * release in flight has the state ahead of the file.
-   */
-  function onReserve(event: ReserveEvent): Promise<boolean> {
-    const first = step(reserve, event);
-    if (event.kind !== "refused" && first.next === reserve && first.effect.kind === "none") return Promise.resolve(false);
-    return exclusive(async () => {
-      const fs = await folder();
-      if (!fs) return false;
-      let released = false;
-      for (let next: ReserveEvent | undefined = event; next; ) {
-        const moved = step(reserve, next);
-        reserve = moved.next;
-        released ||= moved.effect.kind === "release";
-        next = await act(fs, moved.effect);
-      }
-      return released;
-    });
+  /** True when `event` leaves the saved state as it is, with nothing to do. */
+  async function unmoved(event: ReserveEvent): Promise<boolean> {
+    const state = await withWal(readReserve, () => undefined);
+    if (!state) return true;
+    const moved = step(state, event);
+    return moved.next === state && moved.effect.kind === "none";
   }
 
-  /** Run `effect`, and return the event that says how it went. */
+  /**
+   * Move the saved reserve state by `event`, then by the outcome of each
+   * effect, in one exclusive section: the state and the file have one
+   * writer at a time, across hosts, and a fill never overlaps a flush. An
+   * event that leaves the saved state as it is takes no lock, unless it is a
+   * refused write. True when the reserve is released.
+   */
+  async function onReserve(event: ReserveEvent): Promise<boolean> {
+    if (event.kind !== "refused" && (await unmoved(event))) return false;
+    return exclusive(() => moveReserve(event));
+  }
+
+  /**
+   * `onReserve` in the exclusive section. A settle's target counts every
+   * host's `reserveBytes`. The state is saved after the file work, which
+   * frees the room a full database needs for the save, and the offer goes
+   * out after the save, so no crash posts an offer the state does not hold.
+   * A failed save leaves the state behind the file, as a crash would.
+   */
+  async function moveReserve(event: ReserveEvent): Promise<boolean> {
+    const fs = await folder();
+    if (!fs) return false;
+    return withWal(
+      async (wal) => {
+        const saved = await readReserve(wal);
+        const need = await target();
+        let state = saved;
+        let offer = false;
+        for (let next: ReserveEvent | undefined = event.kind === "settle" ? { ...event, target: need } : event; next; ) {
+          const moved = step(state, next);
+          state = moved.next;
+          offer ||= moved.effect.kind === "release" || moved.effect.kind === "offer";
+          next = await act(fs, moved.effect);
+        }
+        const message = offer ? await offerOf(fs, wal, need) : undefined;
+        if (state !== saved) await saveReserve(wal, state).catch((err: unknown) => failed("saving the reserve", err));
+        if (message) announce(name, message);
+        return state.kind === "released";
+      },
+      () => false,
+    );
+  }
+
+  /** Run `effect`, and return the event that says how it went. Posts nothing: `moveReserve` posts the offer. */
   async function act(fs: AsyncFs, effect: ReserveEffect): Promise<ReserveEvent | undefined> {
     switch (effect.kind) {
       case "none":
+      case "offer":
         return undefined;
       case "inspect":
         return { kind: "found", bytes: await inspectReserve(fs), head: effect.head, target: effect.target };
@@ -709,14 +759,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           ? { kind: "filled", bytes: effect.target }
           : { kind: "fill-refused", head: effect.head };
       case "remove":
-        await removeReserve(fs);
-        return undefined;
       case "release":
         await removeReserve(fs);
-        await postOffer(fs);
-        return undefined;
-      case "offer":
-        await postOffer(fs);
         return undefined;
       case "flush":
         ingest(false).catch((err: unknown) => {
@@ -726,19 +770,13 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     }
   }
 
-  /** Tell the tabs the browser refused a write. The handle that holds the full lock answers (`Db.onStorageFull`). */
-  async function postOffer(fs: AsyncFs): Promise<void> {
-    const watch = watching;
-    if (!watch?.bus) return;
-    const bytes = await withWal(
-      async (wal) => {
-        const recorded = await loadGeneration(fs, (await wal.meta()).generation ?? GENERATION_NONE);
-        return (recorded?.runs ?? []).reduce((n, run) => n + run.bytes, 0);
-      },
-      () => 0,
-    ).catch(() => 0);
-    const message: BusMessage = { kind: "full", full: { bytes, need: watch.reserveBytes } };
-    watch.bus.postMessage(message);
+  /** The offer that tells the tabs the browser refused a write. The handle that holds the full lock answers (`Db.onStorageFull`). */
+  async function offerOf(fs: AsyncFs, wal: IdBWal, need: number): Promise<BusMessage> {
+    const recorded = await wal
+      .meta()
+      .then((meta) => loadGeneration(fs, meta.generation ?? GENERATION_NONE))
+      .catch(() => undefined);
+    return { kind: "full", full: { bytes: (recorded?.runs ?? []).reduce((n, run) => n + run.bytes, 0), need } };
   }
 
   /**
@@ -866,9 +904,13 @@ async function sweep(fs: AsyncFs, generation: Generation, destroyedTop: Generati
 
 /** Tell the tabs to install the new generation and drop the merged runs. */
 function announceGeneration(dbName: DbName): void {
+  announce(dbName, { kind: "ingest" });
+}
+
+/** Post `message` on the layers channel, whether or not a tab of this host still watches. */
+function announce(dbName: DbName, message: BusMessage): void {
   if (typeof BroadcastChannel === "undefined") return;
   const bus = new BroadcastChannel(layersChannel(dbName));
-  const message: BusMessage = { kind: "ingest" };
   bus.postMessage(message);
   bus.close();
 }

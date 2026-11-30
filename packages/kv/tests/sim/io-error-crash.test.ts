@@ -290,11 +290,8 @@ describe("a failed durable op, then a crash", () => {
         // A second tab opens, and the host's idle pass sweeps against generation 1. Only a sweep lists the folder's root.
         a.faults.kinds = new Set<SiteKind>(["idb-write", "fs-read"]);
         const other = await a.open();
-        const deadline = Date.now() + 5_000;
-        while (!a.faults.sites.includes("list /")) {
-          if (Date.now() > deadline) throw new Error("the host's idle pass never swept");
-          await new Promise((resolve) => setTimeout(resolve, 5));
-        }
+        await a.host["db"](a.name).compact();
+        expect(a.faults.sites, "the host's idle pass swept").toContain("list /");
         await navigator.locks.request(compactLock(a.name), async () => undefined);
         await other.close();
         await db.close();

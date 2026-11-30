@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkDbName } from "../src/check.js";
 import type { Db } from "../src/index.js";
+import type { BusMessage } from "../src/host/protocol.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
+import { openExistingWal, saveReserve } from "../src/idb/wal.js";
+import { layersChannel } from "../src/locks.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
 import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
 import { BudgetFs } from "./sim/byte-budget.js";
@@ -136,10 +140,8 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
     expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
   });
 
-  // Each host keeps its own copy of the reserve's state, and each posts an offer for its own refused
-  // write (docs/reserve.md, "Several hosts"). The docs promise the handlers one call until a flush
-  // holds what they wrote.
-  it.fails("call onStorageFull again only once a flush holds what the handlers wrote", async () => {
+  // The browser refuses both hosts' writes, and the second host to handle its refusal finds the offer out.
+  it("call onStorageFull again only once a flush holds what the handlers wrote", async () => {
     const budget = new BudgetFs(fs, 1 << 30);
     const dbs = await refuseBoth(budget);
     const calls: { readonly flushed: Promise<{ ingestedThrough: number }>; readonly wrote: Promise<number> }[] = [];
@@ -159,8 +161,7 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
     }
   });
 
-  // A host knows the `reserveBytes` of its own tabs only (docs/reserve.md, "Several hosts").
-  it.fails("keep the largest reserveBytes any open handle passed", async () => {
+  it("keep the largest reserveBytes any open handle passed", async () => {
     const budget = new BudgetFs(fs, 1 << 30);
     const kept = await open(budget, { reserveBytes: RESERVE });
     await putRows(kept, 0, 8);
@@ -171,6 +172,60 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
     await putRows(none, 8, 16);
     await settle(none);
     await settle(kept);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
+  });
+});
+
+describe.skipIf(NO_LOCKS)("two hosts sharing a reserve", () => {
+  /** What a host killed after it saved an offer, and before it posted it, leaves: no file, and an offer no tab heard. */
+  async function offerNoTabHeard(budget: BudgetFs): Promise<void> {
+    const wal = (await openExistingWal(checkDbName(name)))!;
+    try {
+      await saveReserve(wal, { kind: "released", ask: { kind: "offered", head: (await wal.meta()).head } });
+    } finally {
+      wal.close();
+    }
+    await budget.remove(RESERVE_PATH);
+  }
+
+  async function heldOnBoth(budget: BudgetFs): Promise<[Db, Db]> {
+    const dbs: [Db, Db] = [await open(budget, { reserveBytes: RESERVE }), await open(budget, { reserveBytes: RESERVE })];
+    await putRows(dbs[0], 0, 8);
+    for (const db of dbs) await settle(db);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
+    return dbs;
+  }
+
+  it("offer once for a pull that every host hears, and write the reserve again", async () => {
+    const budget = new BudgetFs(fs, 1 << 30);
+    const [a, b] = await heldOnBoth(budget);
+    await offerNoTabHeard(budget);
+    const bus = new BroadcastChannel(layersChannel(name));
+    let offers = 0;
+    bus.onmessage = (ev: MessageEvent<BusMessage>) => void (ev.data.kind === "full" && offers++);
+    let calls = 0;
+    b.onStorageFull(async () => void calls++);
+    await vi.waitFor(async () => {
+      await ingest(a);
+      expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
+    });
+    bus.close();
+    expect({ offers, calls }).toEqual({ offers: 1, calls: 1 });
+  });
+
+  it("keep an offer out while another host watches, and write the reserve in the next session, whose hosts start at once", async () => {
+    const budget = new BudgetFs(fs, 1 << 30);
+    const [leaving, staying] = await heldOnBoth(budget);
+    await offerNoTabHeard(budget);
+    await leaving.close();
+    await putRows(staying, 8, 16);
+    await settle(staying);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(0);
+
+    await staying.close();
+    const next = await Promise.all([open(budget, { reserveBytes: RESERVE }), open(budget, { reserveBytes: RESERVE })]);
+    await putRows(next[0], 16, 24);
+    for (const db of next) await settle(db);
     expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
   });
 });

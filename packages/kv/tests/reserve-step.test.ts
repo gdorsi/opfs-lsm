@@ -19,7 +19,10 @@ const seq = asSeq;
 
 const UNKNOWN: Reserve = { kind: "unknown" };
 const held = (bytes: number): Reserve => ({ kind: "held", bytes });
-const offered = (head: number): Reserve => ({ kind: "released", ask: { kind: "offered", head: seq(head) } });
+const offered = (head: number, pull?: string): Reserve => ({
+  kind: "released",
+  ask: pull === undefined ? { kind: "offered", head: seq(head) } : { kind: "offered", head: seq(head), pull },
+});
 const after = (s: number): Reserve => ({ kind: "released", ask: { kind: "after", seq: seq(s) } });
 
 const settle = (ingested: number, target = T, head = ingested): ReserveEvent => ({
@@ -33,6 +36,8 @@ const refused: ReserveEvent = { kind: "refused", head: seq(9) };
 const fillRefused: ReserveEvent = { kind: "fill-refused", head: seq(9) };
 const filled: ReserveEvent = { kind: "filled", bytes: T };
 const done = (head: number, ingested = head): ReserveEvent => ({ kind: "done", head: seq(head), ingestedThrough: seq(ingested) });
+const pull = (id: string): ReserveEvent => ({ kind: "pull", id });
+const firstWatch: ReserveEvent = { kind: "first-watch" };
 
 const NONE: ReserveEffect = { kind: "none" };
 const fill = (head: number, target = T): ReserveEffect => ({ kind: "fill", head: seq(head), target });
@@ -52,21 +57,22 @@ const rows: readonly Row[] = [
   ["no file and none wanted, a settle", held(0), settle(5, 0), held(0), NONE],
   ["held under the target, a settle: rewrite larger", held(T / 2), settle(5), held(T / 2), fill(5)],
   ["held over the target, a settle", held(2 * T), settle(5), held(2 * T), NONE],
+  ["held, a settle and no reserve wanted by any host: remove the file", held(T), settle(5, 0), held(0), { kind: "remove" }],
   ["held, the fill landed", held(0), filled, held(T), NONE],
   ["held, a refused rewrite keeps the smaller file", held(T / 2), fillRefused, held(T / 2), NONE],
   ["no file, and it does not fit: offer", held(0), fillRefused, offered(9), { kind: "offer" }],
   ["held, a refused write: release", held(T), refused, offered(9), { kind: "release" }],
   ["no file, a refused write: offer, with nothing to release", held(0), refused, offered(9), { kind: "offer" }],
-  ["held, a tab opens: look again at the next settle", held(T), { kind: "watch" }, UNKNOWN, NONE],
 
   ["offered, a settle: no fill and no second offer", offered(4), settle(100), offered(4), NONE],
-  ["offered, a pull: post the offer again", offered(4), { kind: "pull" }, offered(4), { kind: "offer" }],
+  ["offered, a pull: post the offer again", offered(4), pull("a"), offered(4, "a"), { kind: "offer" }],
+  ["offered, another pull: post the offer again", offered(4, "a"), pull("b"), offered(4, "b"), { kind: "offer" }],
+  ["offered, the same pull heard by another host", offered(4, "a"), pull("a"), offered(4, "a"), NONE],
   ["offered, answered with writes: flush now", offered(4), done(6, 2), after(6), { kind: "flush" }],
   ["offered, answered with writes a flush already took: flush now, to settle", offered(4), done(6), after(6), { kind: "flush" }],
   ["offered, answered with no write over an unflushed tail: flush now", offered(4), done(4, 2), after(4), { kind: "flush" }],
   ["offered, answered with no write and nothing to flush: wait for the next settle", offered(4), done(4), after(4), NONE],
   ["offered, a refused write", offered(4), refused, offered(4), NONE],
-  ["offered, a tab opens", offered(4), { kind: "watch" }, offered(4), NONE],
 
   ["answered, a settle before the log is ingested through the answer", after(6), settle(5), after(6), NONE],
   ["answered, a settle with the log ingested through the answer: fill", after(6), settle(6, T, 8), after(6), fill(8)],
@@ -74,12 +80,12 @@ const rows: readonly Row[] = [
   ["answered, the fill does not fit: offer again", after(6), fillRefused, offered(9), { kind: "offer" }],
   ["answered, a refused write", after(6), refused, after(6), NONE],
   ["answered, a second done", after(6), done(8), after(6), NONE],
-  ["answered, a pull", after(6), { kind: "pull" }, after(6), NONE],
+  ["answered, a pull", after(6), pull("a"), after(6), NONE],
 
-  ["unknown, the last tab closes", UNKNOWN, { kind: "last-unwatch" }, UNKNOWN, NONE],
-  ["held, the last tab closes: the file stays", held(T), { kind: "last-unwatch" }, UNKNOWN, NONE],
-  ["offered, the last tab closes", offered(4), { kind: "last-unwatch" }, UNKNOWN, NONE],
-  ["answered, the last tab closes", after(6), { kind: "last-unwatch" }, UNKNOWN, NONE],
+  ["unknown, the first host of a session watches", UNKNOWN, firstWatch, UNKNOWN, NONE],
+  ["held, the first host of a session watches: the file stays", held(T), firstWatch, UNKNOWN, NONE],
+  ["offered, the first host of a session watches", offered(4, "a"), firstWatch, UNKNOWN, NONE],
+  ["answered, the first host of a session watches", after(6), firstWatch, UNKNOWN, NONE],
   ["unknown, a fill that outlived its watch", UNKNOWN, filled, UNKNOWN, NONE],
   ["unknown, a refused fill that outlived its watch", UNKNOWN, fillRefused, UNKNOWN, NONE],
 ];
@@ -91,9 +97,12 @@ describe("the reserve's transition table", () => {
 
   it("returns the same state object when nothing changes, so the host can skip the lock", () => {
     const pairs: readonly (readonly [Reserve, ReserveEvent])[] = [
-      [UNKNOWN, { kind: "pull" }],
+      [UNKNOWN, pull("a")],
+      [UNKNOWN, firstWatch],
       [held(T), settle(5)],
       [offered(4), settle(5)],
+      [offered(4), refused],
+      [offered(4, "a"), pull("a")],
       [after(6), refused],
     ];
     for (const [state, event] of pairs) expect(step(state, event).next).toBe(state);
