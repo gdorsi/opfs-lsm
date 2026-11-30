@@ -9,7 +9,7 @@
  *   TWO_TAB_DESTROY=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_HOSTS=dedicated pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
- *   TWO_TAB_HOSTS=dedicated TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
+ *   TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -61,7 +61,7 @@ type RunOptions = {
   freeze: boolean;
   /** No SharedWorker in the pages: each handle's host is a dedicated Worker that writes (proof/host-modes.ts). */
   dedicated: boolean;
-  /** Those hosts stage their files, as where OPFS has no `createWritable()`. */
+  /** No `createWritable()` in the pages or their workers: each handle's host is a dedicated Worker that stages its files. */
   staged: boolean;
 };
 
@@ -70,7 +70,7 @@ function hostMode(options: RunOptions): { query: Record<string, string>; label: 
   if (options.local) return { query: {}, label: "mode=local EngineHost" };
   if (!options.dedicated) return { query: {}, label: "mode=SharedWorker" };
   return options.staged
-    ? { query: { hosts: "dedicated", staged: "1" }, label: "mode=dedicated Worker staged" }
+    ? { query: { staged: "1" }, label: "mode=dedicated Worker staged" }
     : { query: { hosts: "dedicated" }, label: "mode=dedicated Worker" };
 }
 
@@ -627,7 +627,7 @@ async function runOnce(options: RunOptions): Promise<number> {
       res.writeHead(200, {
         "content-type": contentType(filePath),
         // The profile is new on each run, so nothing stale is cached. "no-store" keeps a page out of the back/forward cache.
-        "cache-control": options.destroy ? "no-cache" : "no-store",
+        "cache-control": options.destroy || options.freeze ? "no-cache" : "no-store",
       });
       res.end(body);
     });
@@ -751,15 +751,11 @@ async function main(): Promise<number> {
     quota: flag("TWO_TAB_QUOTA"),
     destroy: flag("TWO_TAB_DESTROY"),
     freeze: flag("TWO_TAB_FREEZE"),
-    dedicated: process.env.TWO_TAB_HOSTS === "dedicated",
+    dedicated: process.env.TWO_TAB_HOSTS === "dedicated" || flag("TWO_TAB_STAGED"),
     staged: flag("TWO_TAB_STAGED"),
   };
-  if (options.staged && !options.dedicated) {
-    console.error("TWO_TAB_STAGED=1 needs TWO_TAB_HOSTS=dedicated: Chrome gives a sync access handle to a dedicated Worker only");
-    return 1;
-  }
   if (options.freeze && !options.dedicated) {
-    console.error("TWO_TAB_FREEZE=1 needs TWO_TAB_HOSTS=dedicated: it freezes a host that writes, and a SharedWorker outlives the tab");
+    console.error("TWO_TAB_FREEZE=1 needs TWO_TAB_HOSTS=dedicated or TWO_TAB_STAGED=1: it freezes a host that writes, and a SharedWorker outlives the tab");
     return 1;
   }
   for (let i = 0; i < repeat; i += 1) {

@@ -9,7 +9,8 @@
  *   pnpm --filter @opfs-lsm/kv kill-chrome --seed 7 --from 12 --iterations 1   # replay one iteration
  *   pnpm --filter @opfs-lsm/kv kill-chrome --probes-only
  *   pnpm --filter @opfs-lsm/kv kill-chrome --inspect <db> --profile <dir> --port <port> [--match <regex>]
- *   pnpm --filter @opfs-lsm/kv kill-chrome --hosts dedicated [--staged]   # each tab hosts in dedicated Workers that write
+ *   pnpm --filter @opfs-lsm/kv kill-chrome --hosts dedicated   # each tab hosts in dedicated Workers that write
+ *   pnpm --filter @opfs-lsm/kv kill-chrome --staged            # no createWritable(): the same, staging the files
  *
  * Each iteration opens 2 or 3 tabs on one database. Every tab runs a
  * seeded write workload with a small `maxWalBytes`, so the SharedWorker
@@ -43,8 +44,10 @@
  * starts a dedicated Worker, whose host writes run files (proof/host-modes.ts):
  * several hosts flush and compact one database.
  * `close-worker` then terminates one tab's hosts, and the `worker-locks`
- * probe terminates a dedicated Worker that holds the locks. `--staged` also
- * has those hosts stage their files, as where OPFS has no `createWritable()`.
+ * probe terminates a dedicated Worker that holds the locks. `--staged`
+ * instead hides `createWritable()` in the pages and their workers and keeps
+ * SharedWorker, as in Safari before 26: the pages must start dedicated
+ * Workers on their own, and their hosts stage their files.
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -91,7 +94,7 @@ type Options = {
 function usage(msg: string): never {
   console.error(msg);
   console.error(
-    "usage: kill-chrome [--seed N] [--iterations N] [--minutes M] [--from I] [--kinds a,b] [--rotate N] [--keep-going] [--no-probes] [--probes-only] [--verbose] [--artifacts DIR] [--hosts dedicated [--staged]]",
+    "usage: kill-chrome [--seed N] [--iterations N] [--minutes M] [--from I] [--kinds a,b] [--rotate N] [--keep-going] [--no-probes] [--probes-only] [--verbose] [--artifacts DIR] [--hosts dedicated | --staged]",
   );
   process.exit(2);
 }
@@ -158,7 +161,8 @@ function parseOptions(argv: string[]): Options {
   }
   if (!Number.isFinite(opts.minutes) && !bounded) opts.iterations = 20;
   if (Number.isNaN(opts.minutes) || opts.minutes <= 0) usage("--minutes needs a positive number");
-  if (opts.staged && !opts.dedicated) usage("--staged needs --hosts dedicated: Chrome gives a sync access handle to a dedicated Worker only");
+  // With no createWritable(), the pages start a dedicated Worker per handle themselves.
+  if (opts.staged) opts.dedicated = true;
   return opts;
 }
 
@@ -747,7 +751,7 @@ class Run {
   }
 
   url(): string {
-    const mode = this.opts.dedicated ? `?hosts=dedicated${this.opts.staged ? "&staged=1" : ""}` : "";
+    const mode = this.opts.staged ? "?staged=1" : this.opts.dedicated ? "?hosts=dedicated" : "";
     return `${this.origin}/proof/kill-chrome.html${mode}`;
   }
 
@@ -1156,6 +1160,8 @@ async function probes(run: Run): Promise<ProbeResult[]> {
     };
   });
 
+  // The pages of `--staged` have no createWritable(), the writer these two probes kill.
+  if (run.opts.staged) return out;
   const A = 0x41;
   const B = 0x42;
   const original = 64 * 1024;
@@ -1220,7 +1226,7 @@ function replay(opts: Options, iteration: number): string {
 
 /** The host mode of a run, as its flags. */
 function hostsOf(opts: Options): string {
-  return opts.dedicated ? ` --hosts dedicated${opts.staged ? " --staged" : ""}` : "";
+  return opts.staged ? " --staged" : opts.dedicated ? " --hosts dedicated" : "";
 }
 
 async function main(): Promise<number> {
@@ -1249,7 +1255,7 @@ async function main(): Promise<number> {
   const run = new Run(opts, origin, profile);
   const started = Date.now();
   const deadline = started + opts.minutes * 60_000;
-  console.log(`kill-chrome seed=${opts.seed} kinds=${opts.kinds.join(",")} hosts=${opts.dedicated ? `dedicated${opts.staged ? " staged" : ""}` : "shared"} profile=${profile} origin=${origin}`);
+  console.log(`kill-chrome seed=${opts.seed} kinds=${opts.kinds.join(",")} hosts=${opts.staged ? "dedicated staged" : opts.dedicated ? "dedicated" : "shared"} profile=${profile} origin=${origin}`);
 
   let failures = 0;
   const counts = new Map<string, { ok: number; fail: number }>();

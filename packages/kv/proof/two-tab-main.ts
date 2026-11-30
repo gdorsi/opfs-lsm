@@ -15,7 +15,7 @@
  *   ?scenario=freeze   another tab's dedicated Worker host frozen, idle and then holding the ingest lock
  *   ?role=holder&tag=t&db=name  a tab that holds `name` open for the destroy scenario, read through DevTools
  *   ?hosts=dedicated   each tab hosts its handles in dedicated Workers that write (host-modes.ts)
- *   &staged=1          those hosts stage their files, as where OPFS has no createWritable
+ *   ?staged=1          no createWritable, so each tab hosts its handles in dedicated Workers that stage their files
  */
 import { DEDICATED, STAGED, hostLabel } from "./host-modes.ts";
 
@@ -373,6 +373,11 @@ async function holder(): Promise<void> {
         return "started";
       },
       flushed: () => flushed,
+      /** A put and a flush, after the page came back from the back/forward cache. */
+      async writeAgain() {
+        await db.put(enc.encode("back"), enc.encode("b"));
+        return (await testing.ingest(db)).generation;
+      },
       /** A view that reads the first row, then waits, then reads the last one, which is on another page. */
       async startView() {
         let started!: () => void;
@@ -581,11 +586,13 @@ const FREEZE_ROWS = 500;
  * frozen with DevTools. First f is frozen while its host is idle: this tab
  * must flush without it. Then f is frozen while its host holds the ingest
  * lock: this tab's flush waits, its puts go on, and once f resumes both
- * flushes end and no row is lost.
+ * flushes end. Last, f enters the back/forward cache mid-flush: its host
+ * stops, this tab flushes, and f comes back to a new host. No row is lost.
  */
 async function freezeScenario(): Promise<void> {
   log(`mode=${modeLabel()}`);
   must(DEDICATED, "the freeze scenario needs dedicated Worker hosts");
+  const BACK = 4000;
   const testing = await import("../dist/testing.js");
   const name = `${DB_NAME}-freeze`;
   const db = await testing.openHarnessDb({ name, maxWalBytes });
@@ -638,10 +645,30 @@ async function freezeScenario(): Promise<void> {
   const gen = await devtools("eval", "f", { expr: "holder.flushed()" });
   must(typeof gen === "number", `tab f's flush ended with ${String(gen)}`);
 
-  const prefixes = ["a1/", "a2/", "f0/", "f1/", "f2/", "f3/", "r"];
+  // The same tab mid-flush enters the back/forward cache: its host stops, and starts again when the tab comes back.
+  // Chrome evicts a cached page whose lock another tab asks for or even lists with `locks.query()`, so this tab
+  // only takes the ingest lock, which the page never holds: a host still running in the cache would hold it.
+  must((await devtools("eval", "f", { expr: `holder.startFlush("g/", ${BACK})` })) === "started", "tab f did not start its flush");
+  const t0 = performance.now();
+  while (!(await held()) && performance.now() - t0 < 20_000) await pause(1);
+  await devtools("away", "f");
+  const free = await navigator.locks.request(lock, { ifAvailable: true }, (l) => l !== null);
+  must(free, "tab f's host still holds the ingest lock with the tab in the back/forward cache");
+  log("tab f in the back/forward cache mid-flush: this tab took the ingest lock at once");
+  await devtools("back", "f");
+  const seen = await devtools<{ restored: boolean; reloaded: boolean } | null>("eval", "f", { expr: "globalThis.holder ? holder.state() : null" });
+  const reasons = await devtools<string[]>("notRestored", "f");
+  must(seen?.restored && !seen.reloaded, `tab f did not come back from the back/forward cache: ${reasons.join(", ") || JSON.stringify(seen)}`);
+  must(typeof (await devtools("eval", "f", { expr: "holder.flushed()" })) === "number", "tab f's flush from before the cache did not end");
+  must(typeof (await devtools("eval", "f", { expr: "holder.writeAgain()" })) === "number", "tab f does not flush after it came back");
+  log("tab f back: its host started again, its flush from before the cache ended, and it flushes");
+  await putBulk(db, "a3/", FREEZE_ROWS);
+  await testing.ingest(db);
+
+  const prefixes = ["a1/", "a2/", "a3/", "f0/", "f1/", "f2/", "f3/", "g/", "r", "back"];
   const counts = await countPrefixes(db, prefixes);
   const got = Object.values(counts).reduce((a, b) => a + b, 0);
-  const want = 2 * FREEZE_ROWS + bulk + DESTROY_ROWS;
+  const want = 3 * FREEZE_ROWS + bulk + BACK + DESTROY_ROWS + 1;
   must(got === want, `this tab reads ${got} rows, wants ${want}: ${JSON.stringify(counts)}`);
   log(`no row lost: ${got} rows`);
   await db.close();
