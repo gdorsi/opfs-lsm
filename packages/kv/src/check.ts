@@ -95,10 +95,13 @@ export function assertBuffer(bytes: Uint8Array, label: string): void {
   }
 }
 
-function assertKey(bytes: Uint8Array): void {
+/** An exclusive end is never stored, so it may be one byte longer than a key: `key ++ FF` then ends every key that continues the longest key. */
+const END_BYTES = LIMITS.keyBytes + 1;
+
+function assertKey(bytes: Uint8Array, max = LIMITS.keyBytes): void {
   assertBuffer(bytes, "key");
-  if (bytes.byteLength > LIMITS.keyBytes) {
-    throw new ConstraintError(`key longer than ${LIMITS.keyBytes} bytes`);
+  if (bytes.byteLength > max) {
+    throw new ConstraintError(`key longer than ${max} bytes`);
   }
 }
 
@@ -107,9 +110,14 @@ export function checkKey(bytes: Uint8Array): CheckedKey {
   return new Uint8Array(bytes) as CheckedKey;
 }
 
+export function checkEnd(bytes: Uint8Array): CheckedKey {
+  assertKey(bytes, END_BYTES);
+  return new Uint8Array(bytes) as CheckedKey;
+}
+
 /** A checked copy of a key a write keeps, from the pool its values come from: a key over 64 bytes would otherwise get a buffer of its own. */
-function storedKey(bytes: Uint8Array): CheckedKey {
-  assertKey(bytes);
+function storedKey(bytes: Uint8Array, max?: number): CheckedKey {
+  assertKey(bytes, max);
   return copyIn(bytes) as CheckedKey;
 }
 
@@ -158,7 +166,7 @@ export function flushBytes(ops: readonly CheckedOp[]): number {
 
 function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): CheckedOp {
   const start = storedKey(op.start ?? new Uint8Array(0));
-  const end = op.endExclusive && storedKey(op.endExclusive);
+  const end = op.endExclusive && storedKey(op.endExclusive, END_BYTES);
   if (end && compareBytes(start, end) >= 0) {
     throw new ConstraintError("deleteRange needs start below endExclusive");
   }

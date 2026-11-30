@@ -1,4 +1,4 @@
-import { assertBuffer, checkKey } from "./check.js";
+import { assertBuffer, checkEnd, checkKey } from "./check.js";
 import { ClosedError, ConstraintError } from "./errors.js";
 import type { Range } from "./db.js";
 import type { MemRows } from "./store/memtable.js";
@@ -48,7 +48,7 @@ export interface ViewSnapshot {
 
 function boundsOf(range?: Range): ScanBounds | undefined {
   const start = range?.start ? checkKey(range.start) : undefined;
-  const endExclusive = range?.endExclusive ? checkKey(range.endExclusive) : undefined;
+  const endExclusive = range?.endExclusive ? checkEnd(range.endExclusive) : undefined;
   return start || endExclusive ? { start, endExclusive } : undefined;
 }
 

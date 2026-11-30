@@ -660,7 +660,7 @@ of OPFS, independently.
 
 | Limit | Value |
 |---|---|
-| Key | 8 KiB |
+| Key | 8 KiB. An exclusive end of a range may be one byte longer, so `key ++ FF` bounds every key that continues the longest key. |
 | Batch | 8 MiB, counted as the key bytes, the bytes of values up to 1 MiB, a range delete's bounds, and 256 bytes for each op. A value over 1 MiB is a [large value](#large-values): it holds 64 MiB at most, and so do those of one batch together. |
 | Database name | `[A-Za-z0-9_-]{1,64}` |
 

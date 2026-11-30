@@ -1,17 +1,16 @@
 /**
  * tupleBounds(prefix) of a stored 8 KiB key that is all FF ends one byte past
- * the key limit, so every read and deleteRange refuses the bounds of a key
- * the database holds. successor() has no answer for an all-FF prefix, so the
- * limit branch falls back to prefix ++ FF. The public path:
+ * the key limit, which an exclusive end may be, so reads and deleteRange take
+ * the bounds of every key the database holds. The public path:
  *
  *   import { encodeTuple, tupleBounds } from "@opfs-lsm/kv/tuple";
  *   const key = encodeTuple([], new Uint8Array(8192).fill(0xff));
  *   await db.put(key, value);
- *   await db.count(tupleBounds(key)); // ConstraintError: key longer than 8192 bytes
+ *   await db.count(tupleBounds(key)); // 1
  *
- * Exits 1 and prints COUNTEREXAMPLE while the bug exists, 0 once fixed.
+ * Exits 0 while it holds.
  *
- *   npx tsx formal/implicit/formats/cex-tuple-bounds-ff.ts
+ *   npx tsx formal/implicit/formats/tuple-bounds-ff.ts
  */
 import "fake-indexeddb/auto";
 import { encodeTuple, tupleBounds } from "../../../src/tuple.js";
