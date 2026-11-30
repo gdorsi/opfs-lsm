@@ -6,9 +6,9 @@ description: What surprised me while building a key-value store on OPFS and Inde
 
 30 November 2026 · Guido D'Orsi
 
-[opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps.
+[opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps, built on OPFS.
 
-It has been born out of my need of having a storage layer that's better than what's shipped in the browser and lighter than compiling a general purpose DB in WASM.
+I started it because I wanted something better than IndexedDB and lighter than shipping SQLite as WASM.
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
 
@@ -63,9 +63,26 @@ access.close();
 > [!NOTE]
 > The lock can be relaxed with the [`mode` option](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle#mode), for example `read-only` lets many readers open the same file, but for now only Chrome supports it.
 
+### Sync or Async?
+
+The first thing to decide is which of the two APIs to use.
+
+Everybody knows that the sync one is the fast one. It's what SQLite uses when it runs on OPFS.
+
+But it has two big limits:
+
+- it works only inside a dedicated WebWorker, so a tab has to send a message and wait for the answer on every read
+- the handle locks the file, so two tabs can't have the same file open and must coordinate
+
+The async one is slower, but it has none of these limits. Every tab can read the files directly, with no lock and no worker in the middle.
+
+Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end. That's bad for a database that updates its files in place, but an LSM engine never does that!
+
+So on paper the async API looked like the natural fit.
+
 ### The initial design
 
-My initial design was:
+This is the plan I started with:
 
 - use IndexedDB for the WAL, because this way I don't need to coordinate writes across tabs
 - use an LSM storage, with a SharedWorker for compaction, this way the performance limitations around OPFS createWritable can be worked around and I don't need to deal with the locks that are on OPFS sync handle
