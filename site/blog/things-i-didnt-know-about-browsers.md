@@ -56,7 +56,7 @@ But, in the end, this makes me wonder, why the hell the Async API is so nerfed!?
 
 ## The storage quota API is useless
 
-My plan was to read `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
+My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
 
 It can't work. In Chrome the `quota` it returns is just the current `usage` plus 10 GiB, whatever the real limit is. Chrome does it on purpose. The number used to give away incognito mode and helped fingerprinting, so they announced the fake value for version 133 ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). A check like "we are at 90% of the quota" never fires.
 
