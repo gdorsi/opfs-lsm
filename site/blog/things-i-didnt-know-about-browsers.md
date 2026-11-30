@@ -1,5 +1,5 @@
 ---
-description: What surprised me while building a key-value store on OPFS and IndexedDB, from a slow async file API to how little WASM a database needs.
+description: What surprised me while building a key-value store on OPFS and IndexedDB, from a slow async file API to locks that outlive their page.
 ---
 
 # The things I didn't know about browsers before working on OPFS-LSM
@@ -93,50 +93,6 @@ If a navigation triggers the back/forward cache, Safari might hold the Web Lock 
 
 The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
 
-## AssemblyScript wasm is as fast as Rust and Zig, at half the size
-
-kv has a small WebAssembly engine. It encodes files, scans blocks, and merges files during compaction.
-
-My first pick was of course Rust, which has always been my go-to language when targeting WASM.
-
-Still one of the main goals was to keep the library as small as possible, so I went for the no-std path using [talc](https://crates.io/crates/talc) as allocator.
-
-The size was still too big for the amount of stuff I was doing with Rust, so I tried Zig and AssemblyScript.
-
-The sizes, gzipped. Rust, 13.3 kB (`opt-level = "z"`, fat LTO, `panic = "abort"` and `wasm-opt -Oz`, with the hot crate at `opt-level = 3`). Zig 0.17 in `ReleaseFast`, 12.8 kB. AssemblyScript 0.28 only 6.5 kB (less than the half of Rust!!!).
-
-Both Zig and AssemblyScript did [use less memory compared to Rust](../../docs/research/wasm-engine-language.md) and were a little faster at encoding files, while scans and merges stayed about the same. Part of it is probably the smaller abstraction on the memory allocation and so the fewer controls around it (like bounds checks), and part is that I made better implementation choices in the ports.
-
-The logic is so simple and bounded that I can take the complexity hit, and pay it with a bigger amount of tests around the WASM modules.
-
-C could also have been a good candidate, but AssemblyScript is great also because it doesn't bring any complex build dependency. (still, will do a check in the future!)
-
-## You don't need wasm if you pick the right data structures
-
-My initial plan was JavaScript for most of the logic, and WASM for the parts where JavaScript suffers the most. It turns out those parts are way fewer than I thought!
-
-Today every `get`, `put` and scan runs in TypeScript, on the tab's main thread. WASM only does the bulk work in the background. It sorts and encodes the files on flush, merges them during compaction and checks their CRCs. On the read path it has a single job, which is filtering a scan inside a block.
-
-The language of the WASM part matters even less. When I had both the Rust and the Zig engines I ran them side by side in the same Chrome session, and none of the 27 benchmark phases showed a measurable difference. The benchmarks wait for IndexedDB and OPFS, not for the engine.
-
-### Where JavaScript is fast enough
-
-JavaScript is fast when the data sits in a few flat byte arrays and the code searches them in place.
-
-A `get` over pages that are already in memory takes about 1.3 µs.
-
-The memtable keeps its rows sorted, in chunks of up to 1,024. A write finds its place with a binary search that skips the bytes a key shares with both bounds, and one search takes about 0.4 µs.
-
-Keys and values don't get copied around. They stay in the bytes of their block until a scan hands the entry out, and a batch read from the WAL is a single `ArrayBuffer` that gets decoded into views, not copies.
-
-### Where JavaScript is slow
-
-Allocation is the big one. The garbage collector was in the top three of [every write profile](../../docs/research/hot-path-profile-pass.md), 57 ms out of 259 ms in one of them. Chrome gives every typed array over 64 bytes its own buffer, so copying a 70 to 200 byte key that way costs about 270 ns. Copying it into a shared pool costs about 75 ns.
-
-Then there are objects that sit apart in memory. A probe of the binary search reads a row object and then its key, and those two reads cost more than the compare itself.
-
-Then cold code. One query took [3.8 ms on its first call](../../docs/research/third-profile-pass.md), then 930 µs, 570 µs and 420 µs, and about 240 µs by the 30th. My benchmarks take calls 2 to 4 as the warm number, so a gain in fully optimized code doesn't even show up there.
-
 ## The semi-final design
 
 After all these surprises, this is where opfs-lsm stands today:
@@ -144,7 +100,7 @@ After all these surprises, this is where opfs-lsm stands today:
 - IndexedDB for the WAL. This one survived as it was.
 - An LSM storage on OPFS, with a SharedWorker doing flush and compaction. Where the page has no SharedWorker, each tab runs that work in a dedicated WebWorker of its own. Where OPFS has no `createWritable()`, that worker writes the files through a sync handle.
 - OPFS async for reads, straight from each tab. Slow, as seen above, so sync reads through a WebWorker are probably coming.
-- TypeScript for most of the logic, and AssemblyScript in place of Rust for the WASM part.
+- TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part.
 - No `navigator.storage.estimate()`. Moved to use a reserve file to catch QuotaExceeded errors before storage space is actually exhausted.
 
 I call it semi-final because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
