@@ -63,6 +63,8 @@ access.close();
 > [!NOTE]
 > The lock can be relaxed with the [`mode` option](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle#mode), for example `read-only` lets many readers open the same file, but for now only Chrome supports it.
 
+### The initial design
+
 My initial design was:
 
 - use IndexedDB for the WAL, because this way I don't need to coordinate writes across tabs
