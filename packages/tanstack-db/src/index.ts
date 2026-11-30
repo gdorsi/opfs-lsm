@@ -1,4 +1,4 @@
-import type { Collection, CollectionChange, DocChange, JsonDoc } from "@opfs-lsm/docstore";
+import { DocStoreError, type Collection, type CollectionChange, type DocChange, type JsonDoc } from "@opfs-lsm/docstore";
 import { ClosedError } from "@opfs-lsm/kv";
 import { withCollectionConfigFactory } from "@tanstack/db";
 import type {
@@ -547,9 +547,22 @@ class DemandRun {
   }
 }
 
+/**
+ * The planner sees declared indexes, not their state, so a ranges plan can
+ * name one whose backfill failed or still runs. A scan reaches the same rows.
+ */
+async function readOrScan(snap: Snapshot, plan: Plan, match: (doc: JsonDoc) => boolean): ReturnType<typeof read> {
+  try {
+    return await read(snap, plan, match);
+  } catch (err) {
+    if (plan.kind !== "ranges" || !(err instanceof DocStoreError) || (err.code !== "index-failed" && err.code !== "schema")) throw err;
+    return read(snap, { kind: "scan" }, match);
+  }
+}
+
 /** Every read of a demand from one snapshot. Only the first read can be limited, so it alone sets the boundary. */
 async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; boundary: Boundary | undefined }> {
-  const found = await Promise.all(demand.reads.map((r) => read(snap, r.plan, r.match)));
+  const found = await Promise.all(demand.reads.map((r) => readOrScan(snap, r.plan, r.match)));
   const byId = new Map<string, JsonDoc>();
   for (const f of found) for (const doc of f.docs) byId.set(doc.id, doc);
   return { docs: [...byId.values()], boundary: found[0]?.boundary };
