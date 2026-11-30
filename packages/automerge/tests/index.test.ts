@@ -321,6 +321,58 @@ test("a load's incremental read sees the state its snapshot read saw, while anot
   }
 });
 
+test("a save that resolves while the snapshot read runs reaches the incremental read after it", async () => {
+  const db = await openHarnessDb({ name: dbName(), forceMemory: true });
+  let scanning!: () => void;
+  const scanned = new Promise<void>((resolve) => (scanning = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const incremental = encodeKey(["doc", "incremental"]);
+  // The view is pinned when the snapshot read starts; its scan of the incrementals waits, as a slow read would.
+  const slowView = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target) as (...args: never[]) => unknown;
+      if (key !== "view") return typeof value === "function" ? value.bind(target) : value;
+      return (body: (snap: object) => unknown) =>
+        target.view((snap) =>
+          body(
+            new Proxy(snap, {
+              get(s, k) {
+                const v = Reflect.get(s, k, s) as (...args: never[]) => unknown;
+                if (k !== "range") return typeof v === "function" ? v.bind(s) : v;
+                return (range: { start?: Uint8Array }) =>
+                  range.start && bytesStartWith(range.start, incremental)
+                    ? (async function* () {
+                        scanning();
+                        await released;
+                        yield* v.call(s, range as never) as AsyncIterable<unknown>;
+                      })()
+                    : v.call(s, range as never);
+              },
+            }),
+          ),
+        );
+    },
+  });
+  const storage = kvStorage(slowView);
+  try {
+    await storage.save(["doc", "incremental", "i1"], Uint8Array.of(1));
+    const snapshots = storage.loadRange(["doc", "snapshot"]);
+    await scanned;
+    await storage.save(["doc", "incremental", "i2"], Uint8Array.of(2));
+    release();
+    await snapshots;
+    const keys = (await storage.loadRange(["doc", "incremental"])).map((c) => c.key);
+    assert.deepEqual(keys, [
+      ["doc", "incremental", "i1"],
+      ["doc", "incremental", "i2"],
+    ]);
+  } finally {
+    release();
+    await storage.close();
+  }
+});
+
 test("an incremental read in a later task than the snapshot read sees the writes between them", async () => {
   const storage = kvStorage(await openHarnessDb({ name: dbName(), forceMemory: true }));
   try {

@@ -11,13 +11,21 @@ import { decodeKey, encodeKey } from "./key.js";
  * reads removes the incrementals the first read's snapshots lack, so the
  * snapshot read also reads the incrementals, in the same view, and hands them
  * to the incremental read that follows it. A write to the document drops the
- * handoff, so a read after the write sees it.
+ * handoff, or the one a snapshot read in flight would make, since its view
+ * predates the write, so a read after the write sees it.
  */
 export function kvStorage(db: Db): StorageAdapterInterface {
   const handoffs = new Map<string, Chunk[]>();
+  /** Documents with a snapshot read in flight that no write has passed. */
+  const reading = new Set<string>();
   const wrote = (key: StorageKey) => {
-    if (key.length === 0) handoffs.clear();
-    else handoffs.delete(key[0]!);
+    if (key.length === 0) {
+      handoffs.clear();
+      reading.clear();
+    } else {
+      handoffs.delete(key[0]!);
+      reading.delete(key[0]!);
+    }
   };
   return {
     async load(key) {
@@ -40,9 +48,11 @@ export function kvStorage(db: Db): StorageAdapterInterface {
         return handed ?? read(db, prefix);
       }
       if (type !== "snapshot") return read(db, prefix);
+      reading.add(documentId);
       const [snapshots, incrementals] = await db.view((snap) =>
         Promise.all([read(snap, prefix), read(snap, [documentId, "incremental"])]),
       );
+      if (!reading.delete(documentId)) return snapshots;
       handoffs.set(documentId, incrementals);
       // automerge-repo reads the incrementals in the same task. A snapshot read no incremental read follows hands nothing on.
       setTimeout(() => {
