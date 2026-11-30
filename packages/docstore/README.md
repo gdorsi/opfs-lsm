@@ -1111,7 +1111,8 @@ await todos.put({ ...todo, tags });
 // throws DocStoreError "document", over 1,000 distinct elements
 // in an array field
 // an index added later fails over a stored document whose
-// entries in it pass 8 MiB, counting 256 bytes per entry
+// entries in it pass 8 MiB, counting 256 bytes per entry, or
+// whose delete across every index would
 const days = Array.from({ length: 33 }, (_, i) => i);
 await todos.queryIds({ index: "open", eq: [[false, true], days] });
 // throws DocStoreError "query", 2 x 33 combinations in eq,

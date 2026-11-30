@@ -18,7 +18,7 @@ import {
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
-import { decodeDoc, docEncoder, indexEntries, uniqueConflict, type Claim } from "./derive.js";
+import { decodeDoc, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
@@ -352,12 +352,19 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       let bytes = 0;
       const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };
       for await (const row of this.db.range(range)) {
-        const got = indexEntries(plan, row.key.subarray(rowPrefix.length), decodeDoc(row.value));
+        const id = row.key.subarray(rowPrefix.length);
+        const doc = decodeDoc(row.value);
+        const got = indexEntries(plan, id, doc);
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
-        if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
-        // One kv batch cannot hold these entries, so no backfill step can write them.
-        if (size > KV_BATCH_BYTES) {
+        // The delete of the document: its row, and its entries in every maintained index, this one's included.
+        let del = OP_BYTES + row.key.length;
+        if (entries) {
+          for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
+          for (const e of entriesOf(coll, id, doc, "stored")) del += OP_BYTES + e.key.length;
+        }
+        // One kv batch cannot hold these entries, or the delete with them, so no step may write them.
+        if (size > KV_BATCH_BYTES || del > KV_BATCH_BYTES) {
           entries = undefined;
           size = 0;
         }
