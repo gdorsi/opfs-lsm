@@ -22,8 +22,9 @@ export function createQueryPersister(
     ...options,
     storage: {
       async getItem(key) {
+        // No entry has a key kv rejects or UTF-8 cannot hold, so the query falls back to queryFn.
+        if (!key.isWellFormed()) return null;
         const encoded = encodeKey(key);
-        // kv rejects a longer key, so no entry has one, and the query falls back to queryFn.
         if (encoded.byteLength > MAX_KEY_BYTES) return null;
         const bytes = await db.get(encoded);
         return bytes === undefined ? null : decoder.decode(bytes);
@@ -34,7 +35,7 @@ export function createQueryPersister(
       },
 
       async removeItem(key) {
-        await db.delete(encodeKey(key));
+        if (key.isWellFormed()) await db.delete(encodeKey(key));
       },
 
       async entries() {
