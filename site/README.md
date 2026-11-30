@@ -6,6 +6,16 @@ The VitePress site published at https://opfs-lsm.guidodorsi.dev/. Its home page 
 
 The mark is the sixteen bits of "ol", the initials of opfs-lsm, in ASCII: a 4 by 4 matrix with a row per four bits. [`.vitepress/theme/Logo.vue`](.vitepress/theme/Logo.vue) draws it in the navbar and on the home page. The favicon and the iOS home screen icon are files in [`public/`](../public) at the repository root, because VitePress serves the `public` folder of its source directory, and the site's source directory is the repository.
 
+## Blog
+
+The posts are Markdown files in [`blog/`](blog), served under `/blog/`. To add one:
+
+1. Write `blog/<slug>.md`, with a `description` in its frontmatter, the title as its only `#` heading, and the date and the author on the line under it.
+2. List it in `blog` in [`.vitepress/pages.ts`](.vitepress/pages.ts), newest first, with the route `blog/<slug>`.
+3. Add its title, date and a summary at the top of [`blog/index.md`](blog/index.md).
+
+A post links to a file of the repository by its relative path, as every page does. The build turns the link into the site's page, or into the file on GitHub.
+
 ## Telemetry
 
 The site and the demo send OpenTelemetry from the visitor's browser to [Everr](https://app.everr.dev). Each runs its own `WebSDK` from `@everr/otel-web`, under its own service name.

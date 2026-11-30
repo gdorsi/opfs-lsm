@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vitepress";
 import { checkSite, githubSlug, headingsOf, linkRule, outlineOf, unregistered } from "./links.ts";
 import { docRules } from "./markdown.ts";
-import { base, github, ignoredByWatcher, nav, pageOf, rewrites, sidebar, srcExclude } from "./pages.ts";
+import { base, github, ignoredByWatcher, isBlog, nav, pageOf, rewrites, sidebar, srcExclude } from "./pages.ts";
 
 const vitepressRequire = createRequire(import.meta.resolve("vitepress"));
 
@@ -89,6 +89,8 @@ export default ({ command }: { command: string }) => {
     },
     transformPageData(page) {
       if (pageOf(page.filePath)?.route) page.frontmatter.outline ??= outlineOf(page.filePath);
+      // A blog page is not part of the docs: it shows no docs sidebar, no edit link, and no link to a next docs page.
+      if (isBlog(page.filePath)) page.frontmatter = { sidebar: false, editLink: false, prev: false, next: false, ...page.frontmatter };
     },
     buildEnd(site) {
       unregistered(site.pages);

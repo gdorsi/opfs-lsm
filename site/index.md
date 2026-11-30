@@ -13,6 +13,8 @@ intro:
       link: /#our-benchmarks
     - text: Docs
       link: /guide/
+    - text: Blog
+      link: /blog/
     - text: GitHub
       link: https://github.com/gdorsi/opfs-lsm
   notice:
