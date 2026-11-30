@@ -97,8 +97,12 @@ function Detail(props: { issue: Issue; onBack(): void; onDeleted(): void }) {
 
 function TitleField(props: { issue: Issue }) {
   let field!: HTMLInputElement;
-  // A change from elsewhere shows at once, unless the title is being edited.
-  const [draft, setDraft] = createSignal<string>((editing) => (editing !== undefined && document.activeElement === field ? editing : props.issue.title));
+  // A change from elsewhere shows at once, unless the title is being edited. The title is read on every run, so a
+  // change that lands while the field has focus keeps it tracked.
+  const [draft, setDraft] = createSignal<string>((editing) => {
+    const saved = props.issue.title;
+    return editing !== undefined && document.activeElement === field ? editing : saved;
+  });
   const commit = () => {
     const title = draft().trim();
     if (title === "") setDraft(props.issue.title);
@@ -138,8 +142,12 @@ function DescriptionField(props: { id: string; saved: string }) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let unsaved = false;
   let latest = "";
-  // The saved text shows at once, unless there are edits of this tab it has not saved yet.
-  const [draft, setDraft] = createSignal<string>((editing) => (editing !== undefined && (unsaved || document.activeElement === field) ? editing : props.saved));
+  // The saved text shows at once, unless there are edits of this tab it has not saved yet. It is read on every run, so
+  // a save that lands while the field has focus keeps it tracked.
+  const [draft, setDraft] = createSignal<string>((editing) => {
+    const saved = props.saved;
+    return editing !== undefined && (unsaved || document.activeElement === field) ? editing : saved;
+  });
   useAutosize(() => field, draft);
 
   const flush = () => {

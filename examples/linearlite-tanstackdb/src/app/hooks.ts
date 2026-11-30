@@ -106,7 +106,8 @@ export function useBoardColumn(status: StatusCode, filter: Accessor<IssueFilter>
   const [shown, setShown] = createSignal<{ readonly filter?: IssueFilter; readonly pages: number }>({ pages: 1 });
   const pages = () => (shown().filter === counted() ? shown().pages : 1);
   // A page more than the screen shows tells whether another page follows.
-  const loaded = useWindow(filter, () => ({ offset: 0, limit: pages() * COLUMN_PAGE + 1 }), status);
+  // The board's order is its own, so a sort change keeps the column's live query.
+  const loaded = useWindow(counted, () => ({ offset: 0, limit: pages() * COLUMN_PAGE + 1 }), status);
   const rows = createMemo(() => loaded().slice(0, pages() * COLUMN_PAGE));
   return {
     get rows(): readonly Issue[] {

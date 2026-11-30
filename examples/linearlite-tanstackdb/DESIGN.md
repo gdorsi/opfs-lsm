@@ -27,7 +27,7 @@ every row with `useLiveQuery` (`src/app/live.ts`, a Solid 2 version of `@tanstac
 ## Why nothing is eager
 
 An eager collection reads, decodes and indexes every row before the list can paint, and holds them all, so its
-open time and memory grow with the replica. On demand, a warm start reads one index page of the list's 100 rows and
+open time and memory grow with the replica. On demand, a warm start reads one index page of the list's first 50 rows and
 counts index entries for the total.
 
 ## Data
@@ -174,7 +174,7 @@ PushOp = { stream, id, fields: Record<string, unknown>, clocks: Clocks, create?:
   raised only when more than 100 threads are cached, so it does not come back for the few rows the screen reloads.
 - **Pull order on a first sync.** Pages come in version order. The seed stamps versions newest `modified` first,
   so the first page is the default view's top rows: the list's window fills from the first slice and then holds
-  its 100 rows, and every later row sorts past it and stays out of memory. A real server's history arrives in
+  its 50 rows, and every later row sorts past it and stays out of memory. A real server's history arrives in
   write order, oldest first; the window would then take a newer row on most slices, which costs a TanStack
   update each, not memory.
 - **Page size.** 2,000 rows per pull: a larger page catches up sooner, but its merge holds the main thread longer.
