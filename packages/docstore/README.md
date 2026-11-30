@@ -917,7 +917,7 @@ const stop = todos.changes((event) => {
 	// the last event
 	if (event.kind === "closed") console.log("kv closed:", event.reason); // "close" or "destroyed"
 });
-await todos.put(todo); // once the feed has read the catalog, the listener sees a write before it resolves
+await todos.put(todo); // the listener saw it before put resolved
 stop();
 ```
 
@@ -1094,7 +1094,7 @@ try {
 | `"cursor"` | `after` is not a cursor, belongs to another range, or predates a redefinition of its index. | Query again without `after`. |
 | `"document"` | A value that is not a JSON object, a bad or repeated id, a changed id, a `modifyMany` result of the wrong length, or a value an index cannot hold. | Fix the document. Nothing was stored. |
 | `"invalid"` | A validator rejected a document: `issues` lists why, and `ids` names it if it has a string id. Or a validator returned a Promise. | Fix the document, or use a synchronous validator. Nothing was stored. |
-| `ConstraintError` | A write passes kv's batch limit, or a query value makes a key over kv's 8 KiB limit. | Split the write, or shorten the query value. |
+| `ConstraintError` | A write passes kv's batch limit, or a query value makes a range bound over kv's 8 KiB + 1 limit. | Split the write, or shorten the query value. |
 | `ClosedError` | The kv handle closed. A `watch` gets it in `error`, and `changes` as its last event. | Open the store again. |
 
 ## Limits
@@ -1110,8 +1110,11 @@ const tags = Array.from({ length: 1001 }, (_, i) => `t${i}`);
 await todos.put({ ...todo, tags });
 // throws DocStoreError "document", over 1,000 distinct elements
 // in an array field
-// an index added later fails over a stored document whose
-// entries in it pass 8 MiB, counting 256 bytes per entry
+// a write throws DocStoreError "document" over a document whose
+// delete would pass 8 MiB, counting its row and its entries in
+// every index at 256 bytes plus the key each; an index added
+// later fails over one whose entries in it, or whose delete
+// with them, would
 const days = Array.from({ length: 33 }, (_, i) => i);
 await todos.queryIds({ index: "open", eq: [[false, true], days] });
 // throws DocStoreError "query", 2 x 33 combinations in eq,

@@ -5,7 +5,7 @@
  * L0 run, so the step reads all of L0 plus L1 instead of none.
  *
  * `hostBudget` never gives fewer than 18 sources (budget.z3.py, BU1), so no
- * public call reaches it; it is a precondition the planner does not state.
+ * public call reaches it; the planner states the precondition.
  * Exits 1 while the plan passes maxSources.
  *
  *   npx tsx formal/implicit/store/cex-plan-one-source.ts

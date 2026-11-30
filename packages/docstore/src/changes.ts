@@ -179,8 +179,21 @@ export function followCollection<T extends JsonDoc, Ix>(
   /** The last catalog read failed, so events may have been missed. */
   let stale = false;
 
+  /** Every record at or below this seq reached the listener, as an event or behind a gap. A new feed owes none before it. */
+  let shown = store.head;
+  /** Settles once the read in flight has landed and replayed what it held. */
+  let reading: Promise<void> | undefined;
+  /** A throw in `read` still surfaces, as an unhandled rejection: `reading` only says it settled. */
+  const track = (read: Promise<void>) => {
+    reading = new Promise((settled) => void read.finally(settled));
+  };
+  /** A write of this collection waits for `reading` while the record at `seq` is behind it. */
+  const behind = (of: string, seq: number) => (of === name && shown < seq ? reading : undefined);
+
   const emit = (change: CollectionChange<T, Ix>) => {
     if (!live) return;
+    // The listener reads again, so it holds every record kv announced so far.
+    if (change.kind === "gap") shown = store.head;
     try {
       listener(change);
     } catch (err) {
@@ -200,6 +213,7 @@ export function followCollection<T extends JsonDoc, Ix>(
   };
 
   const append = (seq: number, ops: readonly ChangeOp[]) => {
+    shown = seq;
     let changes: DocChange<T, Ix>[] = [];
     let run = newRun();
     /** Send the changes so far, then a gap. */
@@ -261,21 +275,24 @@ export function followCollection<T extends JsonDoc, Ix>(
    */
   const load = (seq: number, ops: readonly ChangeOp[], keys: readonly Uint8Array[]) => {
     held = [];
-    kv.view((snap) => (snap.seq === seq ? snap.getMany(keys) : undefined))
-      .catch(() => undefined)
-      .then((values) => {
-        const after = held!;
-        held = undefined;
-        if (!values || values.includes(undefined)) {
-          // A later record landed first, or the read failed: what the documents were at `seq` is not known.
-          emit({ kind: "gap" });
-          return resync(after);
-        }
-        let next = 0;
-        const isRow = (op: ChangeOp) => op.type === "putLarge" && keys.includes(op.key);
-        append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: (op as { key: Uint8Array }).key, value: values[next++]! } : op)));
-        for (const event of after) deliver(event);
-      });
+    track(
+      kv
+        .view((snap) => (snap.seq === seq ? snap.getMany(keys) : undefined))
+        .catch(() => undefined)
+        .then((values) => {
+          const after = held!;
+          held = undefined;
+          if (!values || values.includes(undefined)) {
+            // A later record landed first, or the read failed: what the documents were at `seq` is not known.
+            emit({ kind: "gap" });
+            return resync(after);
+          }
+          let next = 0;
+          const isRow = (op: ChangeOp) => op.type === "putLarge" && keys.includes(op.key);
+          append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: (op as { key: Uint8Array }).key, value: values[next++]! } : op)));
+          for (const event of after) deliver(event);
+        }),
+    );
   };
 
   const apply = (event: ChangeEvent) => {
@@ -293,6 +310,7 @@ export function followCollection<T extends JsonDoc, Ix>(
       case "closed":
         emit({ kind: "closed", reason: event.reason });
         live = false;
+        store.feeds.delete(behind);
         return;
     }
   };
@@ -305,27 +323,30 @@ export function followCollection<T extends JsonDoc, Ix>(
    */
   const resync = (first: ChangeEvent[] = []) => {
     held = first;
-    kv.view(async (snap) => ({ seq: snap.seq, catalog: await snap.get(CATALOG_KEY) }))
-      .then(
-        (base) => {
-          through = base.seq;
-          follow(collectionIdIn(base.catalog, name), base.catalog);
-          if (stale) emit({ kind: "gap" });
-          stale = false;
-          return held!;
-        },
-        (err: unknown) => {
-          follow(undefined, undefined);
-          if (err instanceof ClosedError) return held!;
-          console.error("docstore changes() could not read the catalog", err);
-          stale = true;
-          return held!.filter((event) => event.kind === "closed");
-        },
-      )
-      .then((replay) => {
-        held = undefined;
-        for (const event of replay) deliver(event);
-      });
+    track(
+      kv
+        .view(async (snap) => ({ seq: snap.seq, catalog: await snap.get(CATALOG_KEY) }))
+        .then(
+          (base) => {
+            shown = through = base.seq;
+            follow(collectionIdIn(base.catalog, name), base.catalog);
+            if (stale) emit({ kind: "gap" });
+            stale = false;
+            return held!;
+          },
+          (err: unknown) => {
+            follow(undefined, undefined);
+            if (err instanceof ClosedError) return held!;
+            console.error("docstore changes() could not read the catalog", err);
+            stale = true;
+            return held!.filter((event) => event.kind === "closed");
+          },
+        )
+        .then((replay) => {
+          held = undefined;
+          for (const event of replay) deliver(event);
+        }),
+    );
   };
 
   /** A replayed gap starts another resync, and the events after it wait for that one. */
@@ -337,9 +358,11 @@ export function followCollection<T extends JsonDoc, Ix>(
   };
 
   const off = kv.changes(deliver);
+  store.feeds.add(behind);
   resync();
   return () => {
     live = false;
+    store.feeds.delete(behind);
     off();
   };
 }

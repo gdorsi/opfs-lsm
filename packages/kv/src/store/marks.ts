@@ -130,6 +130,13 @@ export function encodeMarks(marks: Marks): Uint8Array {
   return out;
 }
 
+/** The u64 at `at`, refused as corrupt past 2^53 - 1 rather than rounded to a number that is not on disk. */
+export function u64At(view: DataView, at: number): number {
+  const n = view.getBigUint64(at, true);
+  if (n >> 53n) throw new CorruptDatabaseError("u64 out of range");
+  return Number(n);
+}
+
 /**
  * The marks block at `offset` of `bytes`, which ends at `limit`. Throws
  * `CorruptDatabaseError` on any rule of the layout, or a mark whose `at`
@@ -153,11 +160,7 @@ export function decodeMarks(
     const at = take(len);
     return bytes.slice(at, at + len);
   };
-  const u64 = (): Seq => {
-    const n = view.getBigUint64(take(8), true);
-    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new CorruptDatabaseError("marks seq out of range");
-    return asSeq(Number(n));
-  };
+  const u64 = (): Seq => asSeq(u64At(view, take(8)));
   const marks: Mark[] = [];
   for (let n = view.getUint32(take(4), true); n > 0; n--) {
     const start = key();

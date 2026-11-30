@@ -598,6 +598,9 @@ describe("watchCount", () => {
   it("counts the changes that land during a read once", async () => {
     const { issues, views } = await openIssues();
     await issues.putMany([issue(1), issue(2)]);
+    // The watches share one change feed, which reads the catalog first: a write waits for that read, so it is not held.
+    const other = watchCount(issues.where({ status: 2 }));
+    await until(() => other.values.length === 1);
     const reads = views.views();
     views.hold();
     const total = watchCount(issues.where({ status: 1 }));

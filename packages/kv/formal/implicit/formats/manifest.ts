@@ -5,7 +5,7 @@
  *           marks, and per run its path, level, bytes, range, marksThrough
  *           and index, for every m the writers can build (seqs and
  *           generations up to 2^53 - 1, sizes up to 2^32 - 1, empty keys and
- *           indexes, runs with and without a range)
+ *           indexes, L0 runs with and without a range)
  * G-HEAD    manifestHead(file) is the file up to its head, it decodes to the
  *           same generation and run paths as the file, and runsOfCopy names
  *           them only for that generation
@@ -62,6 +62,7 @@ const metaArb: fc.Arbitrary<GenerationMeta> = fc
         index: fc.uint8Array({ maxLength: 64 }),
         refs: fc.nat(3).chain((n) => fc.uint8Array({ minLength: 12 * n, maxLength: 12 * n })),
       })
+      .filter(({ level, range }) => level === 0 || range !== undefined)
       .map(({ level, name, size, range, marksThrough, index, refs }) => {
         const path = `l${level}/${name}.sst`;
         const ordered = range && (compareBytes(range[0], range[1]) <= 0 ? { smallest: range[0], largest: range[1] } : { smallest: range[1], largest: range[0] });

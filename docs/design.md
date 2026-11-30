@@ -443,9 +443,9 @@ and reads its last source, the output level, a window ahead. A corrupt input or 
 ### Memory budget
 
 `openDb({ compactionMemoryBytes })`, 32 MiB by default and at least 8 MiB, is the memory the
-host may spend on flushing and compacting one database. It covers the wasm heap and the run
-data in flight. The host uses the smallest value any of its tabs passed, until its last tab closes
-the database. The other figures follow from it:
+host may spend on flushing and compacting one database, its wasm heap and run data in flight.
+The host uses the smallest value any of its tabs passed, until its last tab closes the database.
+The other figures follow from it, rounded down to a multiple of 128 bytes, so more never lowers one:
 
 | Budget | `flushRunBytes` | `maxSources` | `l0StopRuns` | Read window | Recycle at |
 |---|---:|---:|---:|---:|---:|
@@ -660,7 +660,7 @@ of OPFS, independently.
 
 | Limit | Value |
 |---|---|
-| Key | 8 KiB |
+| Key | 8 KiB. A range bound may be one byte longer, so `key ++ FF` bounds every key that continues the longest key. |
 | Batch | 8 MiB, counted as the key bytes, the bytes of values up to 1 MiB, a range delete's bounds, and 256 bytes for each op. A value over 1 MiB is a [large value](#large-values): it holds 64 MiB at most, and so do those of one batch together. |
 | Database name | `[A-Za-z0-9_-]{1,64}` |
 

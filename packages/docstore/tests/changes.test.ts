@@ -1,5 +1,5 @@
 import { ingest } from "@opfs-lsm/kv/testing";
-import { ClosedError, type Db } from "@opfs-lsm/kv";
+import { ClosedError, type ChangeEvent, type Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionChange, type DocStoreError } from "../src/index.js";
 import { encodeCatalog } from "../src/catalog.js";
@@ -65,19 +65,51 @@ describe("changes", () => {
     expect(JSON.parse(JSON.stringify(changes[0]))).toEqual(want[0]);
   });
 
-  it("reports a write of its own handle before the write resolves, once the listener has started", async () => {
-    const { c } = await handle();
-    const { events } = listen(c);
-    await c.put({ id: "start", a: 0 });
-    await settled(() => expect(events).toHaveLength(1));
-    const counts: number[] = [];
-    await c.put({ id: "a", a: 1 });
-    counts.push(events.length);
-    await c.modifyMany(["a", "b"], () => [{ id: "a", a: 2 }, { id: "b", a: 3 }]);
-    counts.push(events.length);
-    await c.deleteMany(["a", "b"]);
-    counts.push(events.length);
-    expect(counts).toEqual([2, 3, 4]);
+  it("reports a write of its own handle before the write resolves, while it reads the catalog too", async () => {
+    const kv = await openKv(freshName());
+    open.push(kv);
+    const feeds = new Set<(event: ChangeEvent) => void>();
+    let hold: Promise<void> | undefined;
+    const tapped = wrap(kv, {
+      changes: (listener) => {
+        feeds.add(listener);
+        return kv.changes(listener);
+      },
+      view: (body) => {
+        const held = hold;
+        return kv.view(async (snap) => {
+          await held;
+          return body(snap);
+        });
+      },
+    });
+    const c = (await openDocStore({ db: tapped, ...schema })).collection("docs");
+    const events: CollectionChange<Doc>[] = [];
+    /** The events seen once `write` resolves, while the views `start` opens wait 20 ms. */
+    const seenAfter = async (start: () => void, write: () => Promise<unknown>) => {
+      const gate = Promise.withResolvers<void>();
+      hold = gate.promise;
+      start();
+      hold = undefined;
+      setTimeout(gate.resolve, 20);
+      await write();
+      return events.length;
+    };
+    const gap = async () => {
+      const seq = await kv.view((snap) => snap.seq);
+      return () => {
+        for (const listener of feeds) listener({ kind: "gap", through: seq + 1 } as ChangeEvent);
+      };
+    };
+
+    const counts = [
+      await seenAfter(() => c.changes((e) => events.push(e)), () => c.put({ id: "a", a: 1 })),
+      await seenAfter(() => undefined, () => c.modifyMany(["a", "b"], () => [{ id: "a", a: 2 }, { id: "b", a: 3 }])),
+      await seenAfter(await gap(), () => c.deleteMany(["a", "b"])),
+      await seenAfter(await gap(), () => c.clear()),
+    ];
+    expect(counts).toEqual([1, 2, 4, 6]);
+    expect(summary(events)).toEqual(["+a", "+a +b", "gap", "-a -b", "gap", "gap"]);
   });
 
   it("lets a listener that reads only ids and deleted skip the parse of a document it cannot parse", async () => {

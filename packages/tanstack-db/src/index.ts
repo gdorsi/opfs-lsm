@@ -377,6 +377,8 @@ class DemandRun {
       case "gap":
         // Writes may have been missed: read every demand again, and every row TanStack holds.
         // Rows that read fails to refresh could be stale, so the collection fails rather than keep them as ready.
+        // A load in flight lacks the missed writes, so replaying its buffer could put back a row they changed.
+        for (const load of this.phase.loads) load.buffer.length = 0;
         void this.fetch([...this.phase.demands.values()], true).catch((err: unknown) => {
           if (this.phase.kind === "stopped") return;
           this.fail(err);

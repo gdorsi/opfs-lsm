@@ -1,36 +1,83 @@
 import type { Chunk, StorageAdapterInterface, StorageKey } from "@automerge/automerge-repo";
-import { prefixBound, type Db, type KeyBounds } from "@opfs-lsm/kv";
+import { prefixBound, type Db, type KeyBounds, type ViewSnapshot } from "@opfs-lsm/kv";
 import { decodeKey, encodeKey } from "./key.js";
 
 /**
- * kv-backed automerge storage. No caches, no queues, no key shape
- * assumptions, no sync on the read path. The adapter owns `db`; `close` closes it.
+ * kv-backed automerge storage. No caches, no queues, no sync on the read
+ * path. The adapter owns `db`; `close` closes it.
+ *
+ * automerge-repo loads a document with two `loadRange` calls, its snapshots
+ * and then its incrementals. A tab that compacts the document between two
+ * reads removes the incrementals the first read's snapshots lack, so the
+ * snapshot read also reads the incrementals, in the same view, and hands them
+ * to the incremental read that follows it. A write to the document drops the
+ * handoff, or the one a snapshot read in flight would make, since its view
+ * predates the write, so a read after the write sees it.
  */
 export function kvStorage(db: Db): StorageAdapterInterface {
+  const handoffs = new Map<string, Chunk[]>();
+  /** Documents with a snapshot read in flight that no write has passed. */
+  const reading = new Map<string, object>();
+  const wrote = (key: StorageKey) => {
+    if (key.length === 0) {
+      handoffs.clear();
+      reading.clear();
+    } else {
+      handoffs.delete(key[0]!);
+      reading.delete(key[0]!);
+    }
+  };
   return {
     async load(key) {
       return db.get(encodeKey(key));
     },
     async save(key, data) {
       await db.put(encodeKey(key), data);
+      wrote(key);
     },
     async remove(key) {
       await db.delete(encodeKey(key));
+      wrote(key);
     },
     async loadRange(prefix) {
-      const chunks: Chunk[] = [];
-      for await (const entry of db.range(rangeOf(prefix))) {
-        chunks.push({ key: decodeKey(entry.key), data: entry.value });
+      const [documentId, type] = prefix;
+      if (prefix.length !== 2 || documentId === undefined) return read(db, prefix);
+      if (type === "incremental") {
+        const handed = handoffs.get(documentId);
+        handoffs.delete(documentId);
+        return handed ?? read(db, prefix);
       }
-      return chunks;
+      if (type !== "snapshot") return read(db, prefix);
+      const mine = {};
+      reading.set(documentId, mine);
+      const [snapshots, incrementals] = await db.view((snap) =>
+        Promise.all([read(snap, prefix), read(snap, [documentId, "incremental"])]),
+      );
+      if (reading.get(documentId) !== mine) return snapshots;
+      reading.delete(documentId);
+      handoffs.set(documentId, incrementals);
+      // automerge-repo reads the incrementals in the same task. A snapshot read no incremental read follows hands nothing on.
+      setTimeout(() => {
+        if (handoffs.get(documentId) === incrementals) handoffs.delete(documentId);
+      });
+      return snapshots;
     },
     async removeRange(prefix) {
       await db.batch((tx) => tx.deleteRange(rangeOf(prefix)));
+      wrote(prefix);
     },
     close() {
       return db.close();
     },
   };
+}
+
+async function read(source: Db | ViewSnapshot, prefix: StorageKey): Promise<Chunk[]> {
+  const chunks: Chunk[] = [];
+  for await (const entry of source.range(rangeOf(prefix))) {
+    chunks.push({ key: decodeKey(entry.key), data: entry.value });
+  }
+  return chunks;
 }
 
 /**

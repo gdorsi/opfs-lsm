@@ -58,21 +58,22 @@ describe("batch limits", () => {
     await db.close();
   });
 
-  it("stores a key of 8 KiB, and rejects one a byte longer in every call that takes a key", async () => {
+  it("stores a key of 8 KiB, and rejects one a byte longer in every call that takes a key, or two bytes longer as a range bound", async () => {
     const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
     const longest = new Uint8Array(8 * 1024).fill(0x6b);
     const over = new Uint8Array(8 * 1024 + 1).fill(0x6b);
+    const overBound = new Uint8Array(8 * 1024 + 2).fill(0x6b);
     await db.put(longest, enc.encode("v"));
     const calls: Record<string, () => Promise<unknown>> = {
       put: () => db.put(over, enc.encode("v")),
       delete: () => db.delete(over),
-      "deleteRange start": () => db.batch((tx) => tx.deleteRange({ start: over })),
-      "deleteRange endExclusive": () => db.batch((tx) => tx.deleteRange({ endExclusive: over })),
+      "deleteRange start": () => db.batch((tx) => tx.deleteRange({ start: overBound })),
+      "deleteRange endExclusive": () => db.batch((tx) => tx.deleteRange({ endExclusive: overBound })),
       update: () => db.update([over], () => undefined),
       get: () => db.get(over),
       getMany: () => db.getMany([longest, over]),
-      range: () => db.range({ start: over })[Symbol.asyncIterator]().next(),
-      count: () => db.count({ endExclusive: over }),
+      range: () => db.range({ start: overBound })[Symbol.asyncIterator]().next(),
+      count: () => db.count({ endExclusive: overBound }),
     };
     for (const [name, call] of Object.entries(calls)) {
       const failed = await call().then(
@@ -81,7 +82,7 @@ describe("batch limits", () => {
       );
       expect(`${name}: ${failed}`).toBe(`${name}: ConstraintError`);
     }
-    expect(await db.count()).toBe(1);
+    expect(await db.count({ endExclusive: over })).toBe(1);
     expect(await db.get(longest)).toEqual(enc.encode("v"));
     await db.close();
   });

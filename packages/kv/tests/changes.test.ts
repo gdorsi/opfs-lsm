@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeEvent, Db, Entry } from "../src/index.js";
 import { layersChannel } from "../src/locks.js";
-import { openHarnessDb, __resetMemoryFsForTests, ingest } from "../src/testing.js";
+import { MemoryFs, openHarnessDb, __resetMemoryFsForTests, ingest } from "../src/testing.js";
 
 const NAME = "changes-test";
 const enc = new TextEncoder();
@@ -405,5 +405,27 @@ describe("changes()", () => {
       { kind: "append", seq: after, ops: [{ type: "put", key: b("z"), value: b("2") }] },
     ]);
     expect(await collect(behind.range())).toEqual(await collect(writer.range()));
+  });
+
+  it("a repair that leaves the memtable where it was announces nothing twice", async () => {
+    const fs = new MemoryFs();
+    const openOn = (writerId: string) => openHarnessDb({ name: NAME, fs, writerId, maxWalBytes: 1 << 30 });
+    const g = globalThis as { BroadcastChannel?: unknown };
+    const real = g.BroadcastChannel;
+    g.BroadcastChannel = undefined;
+    const behind = await track(openOn("wa")).finally(() => (g.BroadcastChannel = real));
+    const writer = await track(openOn("wb"));
+    const events = record(behind);
+
+    const first = await behind.put(b("a"), b("1"));
+    await writer.sync();
+    const second = await writer.put(b("c"), b("2"));
+    await ingest(writer);
+    // The flush's manifest and run go missing, so the sync below repairs back to generation 0.
+    for (const path of fs.publishedPaths()) await fs.remove(path);
+    await behind.sync();
+
+    expect(events.map((e) => (e.kind === "append" ? e.seq : e.kind))).toEqual([first, second]);
+    expect(await behind.get(b("c"))).toEqual(b("2"));
   });
 });

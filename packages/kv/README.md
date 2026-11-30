@@ -90,7 +90,8 @@ await db.get(key);                    // => undefined
 // copies, so slice() it before you post, store, transfer or keep it.
 
 await db.put(new Uint8Array(9 * 1024), value);
-// throws ConstraintError. Keys are at most 8 KiB.
+// throws ConstraintError. Keys are at most 8 KiB, range bounds
+// 8 KiB + 1.
 await db.put(key, new Uint8Array(65 << 20));
 // throws ConstraintError. A value is at most 64 MiB. One over
 // 1 MiB is stored apart from its record and read from IndexedDB

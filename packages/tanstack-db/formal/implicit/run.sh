@@ -9,4 +9,7 @@ npx tsx --conditions=opfs-lsm-source formal/implicit/value-order.ts
 npx tsx --conditions=opfs-lsm-source formal/implicit/planner-differential.ts
 npx tsx --conditions=opfs-lsm-source formal/implicit/id-bound.ts
 npx tsx --conditions=opfs-lsm-source formal/implicit/key-budget.ts
+npx tsx --conditions=opfs-lsm-source formal/implicit/sync-bookkeeping.ts
+npx tsx --conditions=opfs-lsm-source formal/implicit/gap-takeover.ts
+npx tsx --conditions=opfs-lsm-source formal/implicit/write-shown-on-resolve.ts
 python3 -I formal/implicit/value-order.py

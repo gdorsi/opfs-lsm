@@ -628,8 +628,6 @@ class DbImpl implements Db {
   /** Applied and not yet announced, in seq order. Drained outside IndexedDB callbacks. */
   private unannounced: ChangeEvent[] = [];
   private announcing = false;
-  /** A repair may have recorded another manifest, so the next install can change what reads return. */
-  private repaired = false;
   private readonly bus: BroadcastChannel | undefined;
   /** Batches this tab's rows onto `bus`. */
   private readonly rows: RowPost | undefined;
@@ -704,8 +702,7 @@ class DbImpl implements Db {
 
   /** The one place the memtable drops rows an installed generation covers. */
   private advance(through: Seq): void {
-    if (this.mem.advanceTo(through) || this.repaired) {
-      this.repaired = false;
+    if (this.mem.advanceTo(through)) {
       this.unannounced.push({ kind: "gap", through: this.mem.appliedThrough });
     }
   }
@@ -945,7 +942,10 @@ class DbImpl implements Db {
         if (finished(step)) return step;
         if (step === "gone") {
           if (++gone >= GENERATION_RETRIES) throw new CorruptDatabaseError(GENERATION_GONE);
-          await this.repair();
+          // After a power loss the files can be gone for good: the host's `reconcile` records a
+          // generation that pairs with the WAL (design.md, "Recovery"), and changes nothing while
+          // IndexedDB names another generation than the one found broken.
+          await this.ingestClient.repair(this.name);
         }
       }
     });
@@ -994,18 +994,6 @@ class DbImpl implements Db {
     }
     if (missing === undefined) return "done";
     return whole ? "behind" : "gone";
-  }
-
-  /**
-   * The recorded generation did not load. Usually a newer one replaced it
-   * and the next tail names that one. After a power loss its manifest or
-   * runs can be gone for good: the host's `reconcile` then records one
-   * that pairs with the WAL (design.md, "Recovery"). It changes nothing
-   * while IndexedDB names a generation other than the one found broken.
-   */
-  private async repair(): Promise<void> {
-    await this.ingestClient.repair(this.name);
-    this.repaired = true;
   }
 
   /**

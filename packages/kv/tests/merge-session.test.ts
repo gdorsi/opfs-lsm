@@ -113,7 +113,8 @@ function fold(sources: readonly Source[], drop: boolean, marks: Marks): SstEntry
   for (let i = sources.length - 1; i >= 0; i--) for (const e of sources[i]!.entries) byKey.set(keyToString(e.key), e);
   const entries: SstEntry[] = [];
   for (const e of [...byKey.values()].sort((a, b) => compareBytes(a.key, b.key))) {
-    if (marks.length > 0 && e.seq <= throughAt(marks, e.key)) continue;
+    const through = throughAt(marks, e.key);
+    if (through > 0 && e.seq <= through) continue;
     if (!(drop && e.kind === "del")) entries.push(e);
   }
   return entries;

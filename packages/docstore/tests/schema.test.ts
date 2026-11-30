@@ -1,5 +1,5 @@
 import type { Db, ViewSnapshot } from "@opfs-lsm/kv";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type DocStore } from "../src/index.js";
 import { encodeCatalog, type StoredCatalog } from "../src/catalog.js";
 import { CATALOG_KEY } from "../src/keys.js";
@@ -390,6 +390,23 @@ describe("opening a schema", () => {
       const c = next.store.collection("docs");
       expect(await c.queryIds({ index: "byTagBody" }).catch((e: unknown) => e)).toMatchObject({ code: "index-failed", ids: ["big"] });
       expect(await c.get("small")).toMatchObject({ id: "small" });
+    }
+  });
+
+  it("builds each backfilled row's entries in the new index once, deriving only the other indexes for its delete", async () => {
+    const name = freshName();
+    const todos = collection<Todo>();
+    const old = await at(name, defineSchema({ version: 1, collections: { todos } }));
+    await old.store.collection("todos").putMany(rows(300));
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      const next = await at(name, defineSchema({ version: 2, collections: { todos: todos.index("byTitle", "title", { include: ["createdAt"] }) } }));
+      await next.store.whenIdle();
+      expect(await next.store.collection("todos").count({ index: "byTitle" })).toBe(300);
+      // One include value per row, and a few catalog writes.
+      expect(stringify.mock.calls.length).toBeLessThan(320);
+    } finally {
+      stringify.mockRestore();
     }
   });
 

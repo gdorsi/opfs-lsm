@@ -18,7 +18,7 @@ import {
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
-import { decodeDoc, docEncoder, indexEntries, uniqueConflict, type Claim } from "./derive.js";
+import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, KV_BATCH_BYTES, OP_BYTES, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
@@ -92,6 +92,10 @@ const RETRY: unique symbol = Symbol("retry");
 
 export interface StoreCore {
   readonly db: Db;
+  /** The seq of the last record kv announced. A write that resolved is at or below it. */
+  readonly head: number;
+  /** Per change feed: the read to wait for while its feed of collection `name` has not shown the record at `seq`. */
+  readonly feeds: Set<(name: string, seq: number) => Promise<unknown> | undefined>;
   /** The collection in the catalog that `snap` holds. A promise only when the catalog has to be read. */
   collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection>;
   /** The collection in this handle's latest catalog, or undefined when it has none. */
@@ -106,10 +110,6 @@ export interface StoreCore {
 const BACKFILL_ROWS = 500;
 const BACKFILL_OPS = 8_000;
 const BACKFILL_BYTES = 4 * 1024 * 1024;
-/** What kv's batch limit counts for an op besides its key and value. */
-const OP_BYTES = 256;
-/** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
-const KV_BATCH_BYTES = 8 * 1024 * 1024;
 
 function collectionOf(bound: Bound, name: string): BoundCollection {
   const coll = bound.collections.get(name);
@@ -140,6 +140,8 @@ function building(bound: Bound, collection: CollectionId, index: IndexId): { rea
 
 class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   private readonly jobs = new Set<Promise<void>>();
+  readonly feeds: StoreCore["feeds"] = new Set();
+  head = 0;
   /**
    * The kv seq whose state has `bound` as its catalog, or NaN when none is
    * known, as at open, whose catalog read has no seq. A handle reads one
@@ -179,8 +181,10 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   private follow(event: ChangeEvent): void {
     // The catalog may have changed in records that kv never announced.
     if (event.kind === "gap") this.move(this.bound, NaN);
+    if (event.kind !== "append") return;
+    this.head = event.seq;
     // A read ahead of the feed bound a state that already holds a record at or below `syncedAt`.
-    if (event.kind !== "append" || event.seq <= this.syncedAt) return;
+    if (event.seq <= this.syncedAt) return;
     // A record with no catalog op has the catalog of the seq before it.
     let next = event.seq === this.syncedAt + 1 ? this.bound : undefined;
     for (const op of event.ops) {
@@ -268,8 +272,21 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         }
         return plan.apply(values, tx);
       });
-      if (out !== RETRY) return out;
+      if (out === RETRY) continue;
+      await this.shown(name);
+      return out;
     }
+  }
+
+  /**
+   * Resolves once every change feed of `name` has shown the records kv
+   * announced so far, a resolved write's among them. A feed that reads
+   * meanwhile holds the events behind the read, so this waits for the reads
+   * that hold those records, and for no later one.
+   */
+  private async shown(name: string): Promise<void> {
+    const head = this.head;
+    for (const feed of this.feeds) for (let read, last; (read = feed(name, head)) !== last; ) await (last = read);
   }
 
   /**
@@ -278,7 +295,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
    * collection retries, then finds its index ready.
    */
   clear(name: string): Promise<void> {
-    return this.editCatalog((c) => clearCollection(c, name));
+    return this.editCatalog((c) => clearCollection(c, name)).then(() => this.shown(name));
   }
 
   /**
@@ -352,12 +369,14 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       let bytes = 0;
       const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };
       for await (const row of this.db.range(range)) {
-        const got = indexEntries(plan, row.key.subarray(rowPrefix.length), decodeDoc(row.value));
+        const id = row.key.subarray(rowPrefix.length);
+        const doc = decodeDoc(row.value);
+        const got = indexEntries(plan, id, doc);
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
         if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
-        // One kv batch cannot hold these entries, so no backfill step can write them.
-        if (size > KV_BATCH_BYTES) {
+        // One kv batch cannot hold these entries, or the delete of the document with them, so no step may write them.
+        if (size > KV_BATCH_BYTES || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
           entries = undefined;
           size = 0;
         }

@@ -1,7 +1,8 @@
 #!/bin/sh
-# Every non-counterexample check of this slice. Exits non-zero if one fails.
-# cex-load-race.ts is the counterexample: it exits 1 while the race exists.
+# Every check of this slice. Exits non-zero if one fails.
 set -e
 cd "$(dirname "$0")/../.."
 npx tsx --conditions=opfs-lsm-source formal/implicit/codec-exhaustive.ts
 npx tsx --conditions=opfs-lsm-source formal/implicit/two-tab-converge.ts
+npx tsx --conditions=opfs-lsm-source formal/implicit/shared-db.ts
+npx tsx --conditions=opfs-lsm-source formal/implicit/load-race.ts

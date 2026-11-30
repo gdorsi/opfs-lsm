@@ -27,12 +27,15 @@
  * promise the file's close resolves), so its holder's later waits are not
  * seen by the wrapper; NeverWaits covers it: no exclusive run request waits.
  *
- * Found order: open < compact < reclaim < ingest < run. The documented one
- * names open, compaction and ingest only. A tab retrying a load holds the
- * reclaim lock shared and waits on the host repair's ingest section
- * (reclaim -> ingest), while the host requests reclaim inside ingest. That
- * is no cycle only because the host's reclaim request never waits
- * (`ifAvailable`), which NeverWaits checks.
+ * Found order: open < compact < reclaim < ingest < run, and a pin, which is
+ * a leaf: a tab asks for it under open or reclaim, holds nothing in it, and
+ * no one asks for it exclusively. The watch and reserve locks take no edge:
+ * a host probes them with `ifAvailable` and holds them from a request it
+ * does not await. The documented order names open, compaction and ingest
+ * only. A tab retrying a load holds the reclaim lock shared and waits on
+ * the host repair's ingest section (reclaim -> ingest), while the host
+ * requests reclaim inside ingest. That is no cycle only because the host's
+ * reclaim request never waits (`ifAvailable`), which NeverWaits checks.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
@@ -72,7 +75,7 @@ for (const s of sites) {
   if (/reclaimLock|lockName\(path\)/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:11", "locks.ts:53", "locks.ts:134", "locks.ts:146", "locks.ts:148", "host/storage-full.ts:43", "host/storage-full.ts:76", "opfs/browser-fs.ts:80", "opfs/browser-fs.ts:183"]);
+const knownSites = new Set(["locks.ts:11", "locks.ts:53", "locks.ts:134", "locks.ts:146", "locks.ts:148", "host/storage-full.ts:43", "host/storage-full.ts:78", "opfs/browser-fs.ts:80", "opfs/browser-fs.ts:183"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "host/storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?webLocks\(\)\s*\?\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {

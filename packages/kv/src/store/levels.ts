@@ -71,7 +71,9 @@ function bytesOf(runs: readonly RunMeta[]): number {
  *
  * `maxSources` is the most sources a step reads. A step holds a window of
  * each, so its memory grows with the source count and not with the inputs'
- * size. L0 runs past `maxSources - 1` wait for the next step.
+ * size. L0 runs past `maxSources - 1` wait for the next step. It is at
+ * least 2, one L0 run and L1, as `hostBudget` gives: at 1 the step would
+ * take every L0 run.
  */
 export function planCompaction(
   { runs, marks }: Pick<GenerationMeta, "runs" | "marks">,
@@ -135,10 +137,6 @@ export function replaceRuns(
   const kept = runs.filter((r) => !inputs.includes(r.path));
   const l0 = kept.filter((r) => r.level === 0);
   const leveled = [...kept.filter((r) => r.level !== 0), ...outputs];
-  leveled.sort((a, b) => {
-    if (a.level !== b.level) return a.level - b.level;
-    if (!a.range || !b.range) return 0;
-    return compareBytes(a.range.smallest, b.range.smallest);
-  });
+  leveled.sort((a, b) => a.level - b.level || compareBytes(a.range!.smallest, b.range!.smallest));
   return [...l0, ...leveled];
 }

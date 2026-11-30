@@ -13,13 +13,14 @@ run() {
 run python3 -I formal/implicit/utf8.py
 run python3 -I formal/implicit/touches.py 12
 run python3 -I formal/implicit/past.py 8
-for f in utf8 touches cursor json-batch unique-conflict key-order missing-path-order model-states; do
+for f in utf8 touches cursor json-batch unique-conflict key-order missing-path-order missing-multi model-states bounds-limit stored-entries batch-budget delete-after-upgrade write-bounded; do
   run $TSX formal/implicit/$f.ts
 done
 run $TSX formal/implicit/catalog-transitions.ts 3
 run $TSX formal/implicit/model-sequences.ts 3
 run $TSX formal/implicit/model-random.ts 300 20261129
 run $TSX formal/implicit/model-tabs.ts 500 20261129
+run $TSX formal/implicit/none-shared.ts 300 20261129
 if [ -n "$failed" ]; then
   echo "FAILED:$failed"
   exit 1

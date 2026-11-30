@@ -138,7 +138,8 @@ class Session implements MergeCore {
   }
 
   private emit(e: SstEntry): void {
-    if (this.marks.length > 0 && e.seq <= throughAt(this.marks, e.key)) return;
+    const through = throughAt(this.marks, e.key);
+    if (through > 0 && e.seq <= through) return;
     if (e.kind === "del" && this.dropTombstones) {
       return;
     }

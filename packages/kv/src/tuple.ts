@@ -1,4 +1,4 @@
-import { pooledCopier, successor } from "./bytes.js";
+import { pooledCopier } from "./bytes.js";
 import type { KeyBounds } from "./db.js";
 import { CorruptDatabaseError } from "./errors.js";
 
@@ -8,7 +8,6 @@ export type TupleValue = null | boolean | number | string;
 export type TupleBounds = Required<KeyBounds>;
 
 /** kv's key limit. */
-const MAX_KEY_BYTES = 8 * 1024;
 const TAG_NULL = 0x01;
 const TAG_FALSE = 0x02;
 const TAG_TRUE = 0x03;
@@ -147,9 +146,6 @@ export function stringPrefixBounds(prefix: Uint8Array, s: string): TupleBounds {
  * `prefix` with U+0000, which encode as 00 FF.
  */
 export function tupleBounds(prefix: Uint8Array): TupleBounds {
-  // No key continues a prefix of the full key length, so its successor ends the same keys within the limit.
-  const end = prefix.length === MAX_KEY_BYTES ? successor(prefix) : undefined;
-  if (end) return { start: prefix, endExclusive: end };
   const endExclusive = new Uint8Array(prefix.length + 1);
   endExclusive.set(prefix);
   endExclusive[prefix.length] = 0xff;
