@@ -4,7 +4,7 @@ The suite in `bench/` runs each workload in headless Chrome against every conten
 
 ## Sub-features
 
-- `kv/` compares `kv/kv` (`@opfs-lsm/kv` on SharedWorker + OPFS) with `kv/idb` (raw IndexedDB). Workloads: `fillrandom` (single awaited puts, random fill, reads, misses, cold open, deletes), `fillseq`, `ycsb-a` (YCSB A then F), `compaction-memory` (kv only).
+- `kv/` compares `kv/kv` (`@opfs-lsm/kv` on SharedWorker + OPFS) with `kv/idb` (raw IndexedDB). Workloads: `fillrandom` (single awaited puts, bursts of 10 puts, random fill, reads, misses, cold open, deletes), `fillseq`, `ycsb-a` (YCSB A then F), `compaction-memory` (kv only).
 - `tracker/` compares `tracker/docstore` with `tracker/dexie` and `tracker/sqlite` (wa-sqlite on OPFS) on a task-tracker workspace built from its history, then 11 goals each checked against an oracle (`tracker/goals`).
 - `tanstack/` and `tanstack-ondemand/` compare `@opfs-lsm/tanstack-db` with TanStack DB's IndexedDB collection and its SQLite persistence on todo rows. `tanstack-live/` runs four tracker screens as TanStack DB live queries on all four, eager and on demand, each answer checked against the tracker's oracle (`tanstack-live/screens`).
 - `automerge/` compares the kv storage adapter (`automerge/kv`) with `IndexedDBStorageAdapter` (`automerge/idb`). Workloads: `trace` (persist, typing at one key per frame, reopen before and after settle), `many-docs`.

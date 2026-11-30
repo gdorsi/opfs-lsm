@@ -126,9 +126,10 @@ function statementsOf(events: readonly Event[]): [string, unknown[]][] {
   return out;
 }
 
-/** Opens the store with SQLite's default settings. */
-async function openSqlite(name: string): Promise<TrackerStore> {
-  const database = await openBrowserWASQLiteOPFSDatabase({ databaseName: `tracker-${name}.sqlite` });
+type Database = Pick<Awaited<ReturnType<typeof openBrowserWASQLiteOPFSDatabase>>, "execute" | "close">;
+
+/** The store over an open connection, so the plan test can run it on wa-sqlite in Node. */
+export async function sqliteTracker(database: Database): Promise<TrackerStore> {
   const sql = <T>(text: string, params: readonly unknown[] = []) => database.execute<T>(text, params);
   // Like an app's migration check: the schema statements run on the first open only, not on every fresh page.
   const [version] = await sql<{ user_version: number }>("PRAGMA user_version");
@@ -231,5 +232,6 @@ export default defineContender({
   fastPath:
     "wa-sqlite on OPFS (OPFSCoopSyncVFS) in a dedicated worker, opened by @tanstack/browser-db-sqlite-persistence, SQLite's default settings; normalized tables, issue_labels junction, 8 secondary indexes; one SQL statement per goal (two for a thread); a batch = one transaction, folded per row and run as at most five json_each statements per entity (delete, unlabel, UPDATE FROM, INSERT, label)",
   engine: false,
-  open: openSqlite,
+  /** Opens the store with SQLite's default settings. */
+  open: async (name) => sqliteTracker(await openBrowserWASQLiteOPFSDatabase({ databaseName: `tracker-${name}.sqlite` })),
 });

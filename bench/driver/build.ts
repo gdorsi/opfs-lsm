@@ -5,6 +5,7 @@
  * measures. The rows build apart from the page: a chunk they shared with it
  * also held the test helpers the page imports, which no app downloads.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { build, type Plugin } from "vite";
@@ -29,6 +30,14 @@ export type BuildOutput = {
 const ROW_PREFIX = "\0size-row:";
 
 export async function buildBench(opts: { quiet?: boolean; minify?: boolean } = {}): Promise<BuildOutput> {
+  // The page imports each package's `dist`, which git does not track: built here, a run measures the checkout its commit stamp names.
+  try {
+    execFileSync("pnpm", ["--filter", "./packages/*", "build"], { cwd: path.dirname(BENCH_DIR), stdio: "pipe" });
+  } catch (err) {
+    const { stdout, stderr } = err as { stdout?: Buffer; stderr?: Buffer };
+    process.stderr.write(`${stdout ?? ""}${stderr ?? ""}`);
+    throw err;
+  }
   rmSync(OUT_DIR, { recursive: true, force: true });
   const staticImports = new Map<string, string[]>();
   const rowEntries = new Map<string, string>();
