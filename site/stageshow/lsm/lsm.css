@@ -1,0 +1,211 @@
+/* The write across the top, the log and the table under it, the sorted files across the foot and off the bottom.
+   Keys are chips, so their order reads left to right. One 32px gutter. */
+.lsm {
+  & .ss-stage {
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--ss-well);
+    font: 12px/1.4 var(--ss-font);
+    color: var(--ss-text-strong);
+  }
+
+  .lsm-strip,
+  .lsm-card {
+    position: absolute;
+    left: 32px;
+    width: 576px;
+    border-radius: 12px;
+    background: var(--ss-surface);
+    box-shadow: var(--ss-shadow-ground);
+  }
+
+  .lsm-strip {
+    top: 28px;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 16px;
+  }
+
+  .lsm-written {
+    font: 12px/16px var(--ss-mono);
+    color: var(--ss-accent-text);
+  }
+
+  /* One card off the bottom: what is in memory over a rule, the files on disk under it. */
+  .lsm-card {
+    top: 128px;
+    height: 400px;
+  }
+
+  .lsm-memory {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--ss-line);
+  }
+
+  .lsm-half {
+    padding: 14px 16px 20px;
+  }
+
+  .lsm-half + .lsm-half {
+    border-left: 1px solid var(--ss-line);
+  }
+
+  .lsm-files {
+    padding: 28px 16px 0;
+  }
+
+  .lsm-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 20px;
+  }
+
+  .lsm-title {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .lsm-where {
+    order: 2;
+    margin-left: auto;
+    color: var(--ss-text);
+    font-size: 11.5px;
+  }
+
+  .lsm-badge {
+    display: inline-flex;
+    opacity: 0;
+    translate: 0 4px;
+    will-change: transform;
+    transition: opacity 0.5s ease, translate 0.8s cubic-bezier(0.25, 0.8, 0.25, 1);
+  }
+
+  .lsm-badge[data-in] {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  .lsm-keys {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 24px;
+    margin-top: 12px;
+  }
+
+  .lsm-key .ss-chip {
+    padding: 0 9px;
+    background: var(--ss-ink-2);
+    font: 11.5px/16px var(--ss-mono);
+    transition: background-color 0.6s ease, color 0.6s ease;
+  }
+
+  .lsm-key[data-last] .ss-chip {
+    background: color-mix(in srgb, var(--ss-accent) 14%, var(--ss-surface));
+    color: var(--ss-accent-text);
+  }
+
+  .lsm-empty {
+    position: absolute;
+    top: 0;
+    left: 0;
+    line-height: 24px;
+    color: var(--ss-text);
+    font-size: 11.5px;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+
+  .lsm-empty[data-in] {
+    opacity: 1;
+    transition-delay: 0.3s;
+  }
+
+  .lsm-files .lsm-head {
+    box-sizing: content-box;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--ss-line);
+  }
+
+  /* A file: its name, then its keys. */
+  .lsm-file {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    align-items: start;
+    gap: 6px 12px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--ss-line-faint);
+    transition: opacity 0.6s ease;
+
+    & > .ss-bar {
+      margin-top: 8.5px;
+    }
+
+    & .lsm-keys {
+      grid-column: 2;
+      margin-top: 0;
+    }
+  }
+
+  .lsm-name {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 24px;
+    transition: color 0.6s ease;
+  }
+
+  .lsm-file[data-new] .lsm-name {
+    color: var(--ss-accent-text);
+  }
+
+  .lsm-file[data-merging] {
+    opacity: 0.5;
+  }
+
+  /* Narrow: one column. The write sits between the log above and the table below, each a section of the card. */
+  & .ss-stage[data-layout="compact"] {
+    & .lsm-card {
+      top: 20px;
+      left: 16px;
+      width: 326px;
+      height: 600px;
+    }
+
+    & .lsm-memory {
+      grid-template-columns: 1fr;
+    }
+
+    & .lsm-half,
+    & .lsm-files {
+      padding-inline: 14px;
+    }
+
+    & .lsm-half + .lsm-half {
+      border-left: 0;
+    }
+
+    & .lsm-half:first-child {
+      padding-bottom: 36px;
+    }
+
+    & .lsm-half:last-child {
+      padding-top: 36px;
+    }
+
+    & .lsm-strip {
+      position: static;
+      width: auto;
+      padding-inline: 14px;
+      border-block: 1px solid var(--ss-line);
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+    }
+  }
+}
