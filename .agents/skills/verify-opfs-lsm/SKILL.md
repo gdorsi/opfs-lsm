@@ -64,6 +64,7 @@ Read `features/README.md`, then the feature file. Drive through the helper so st
 .agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive two-tab-dedicated
 .agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive two-tab-staged
 .agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive destroy
+.agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive freeze
 ```
 
 Harness mapping (repo-native; do not invent a second browser stack):
@@ -76,6 +77,7 @@ Harness mapping (repo-native; do not invent a second browser stack):
 | `two-tab-dedicated` | `TWO_TAB_HOSTS=dedicated pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts` |
 | `two-tab-staged` | `TWO_TAB_HOSTS=dedicated TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts` |
 | `destroy` | `TWO_TAB_DESTROY=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts` |
+| `freeze` | `TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts` |
 | `bench <args…>` | `pnpm bench <args…>`: a selector (`kv/`, `tracker/`, `tanstack-live/`, `automerge/`, `yjs/`, or one workload such as `kv/fillrandom`) plus optional `--size`, `--reps`, `--contenders` |
 | `bench-smoke` | `pnpm bench:smoke` |
 

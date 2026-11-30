@@ -12,11 +12,12 @@
  *   ?nobc=1            drop BroadcastChannel messages before openDb
  *   ?scenario=quota    databases with a reserve under an origin limit the script sets, with a handler in each tab and with none
  *   ?scenario=destroy  destroyDb with other tabs open: one live, one crashed, one frozen, one navigated away
+ *   ?scenario=freeze   another tab's dedicated Worker host frozen, idle and then holding the ingest lock
  *   ?role=holder&tag=t&db=name  a tab that holds `name` open for the destroy scenario, read through DevTools
  *   ?hosts=dedicated   each tab hosts its handles in dedicated Workers that write (host-modes.ts)
  *   &staged=1          those hosts stage their files, as where OPFS has no createWritable
  */
-import { STAGED, hostLabel } from "./host-modes.ts";
+import { DEDICATED, STAGED, hostLabel } from "./host-modes.ts";
 
 const params = new URLSearchParams(location.search);
 const ROLE = params.get("role");
@@ -26,6 +27,7 @@ const AUTO = params.has("auto");
 const DB_NAME = params.get("name") ?? "two-tab";
 const QUOTA = params.get("scenario") === "quota";
 const DESTROY = params.get("scenario") === "destroy";
+const FREEZE = params.get("scenario") === "freeze";
 
 const statusEl = document.getElementById("status")!;
 const out = document.getElementById("out")!;
@@ -321,6 +323,17 @@ async function fillRows(db: Db): Promise<void> {
   }
 }
 
+const bulkKey = (prefix: string, i: number) => enc.encode(`${prefix}${String(i).padStart(6, "0")}`);
+
+/** Rows of 1 KiB, so a flush of them writes several megabytes and holds the ingest lock long enough to freeze its tab. */
+async function putBulk(db: Db, prefix: string, rows: number): Promise<void> {
+  for (let i = 0; i < rows; i += 500) {
+    await db.batch((tx) => {
+      for (let j = i; j < Math.min(rows, i + 500); j++) tx.put(bulkKey(prefix, j), crypto.getRandomValues(new Uint8Array(1024)));
+    });
+  }
+}
+
 /**
  * A tab that holds `db` open, with rows flushed and a WAL tail. The destroy
  * scenario reads `window.holder` through DevTools.
@@ -348,10 +361,18 @@ async function holder(): Promise<void> {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   let viewed: Promise<string> | undefined;
+  let flushed: Promise<number | string> | undefined;
   const errorName = (err: unknown) => (err instanceof Error ? err.name : String(err));
   Object.assign(globalThis, {
     holder: {
       state: () => ({ closed, restored, reloaded: false }),
+      /** Puts `rows` rows of 1 KiB under `prefix`, then starts a flush and returns before it ends. */
+      async startFlush(prefix: string, rows: number) {
+        await putBulk(db, prefix, rows);
+        flushed = testing.ingest(db).then((r) => r.generation, errorName);
+        return "started";
+      },
+      flushed: () => flushed,
       /** A view that reads the first row, then waits, then reads the last one, which is on another page. */
       async startView() {
         let started!: () => void;
@@ -532,6 +553,99 @@ async function destroyScenario(): Promise<void> {
   await destroyPast(mod, "d", `${DB_NAME}-frozen`, "freeze", "resume", "frozen tab");
   await destroyPast(mod, "e", `${DB_NAME}-bfcache`, "away", "back", "tab navigated away");
   log("destroy ok");
+}
+
+/** The rows of `db` whose key starts with each prefix, after a `sync`. */
+async function countPrefixes(db: Db, prefixes: string[]): Promise<Record<string, number>> {
+  await db.sync();
+  const counts = Object.fromEntries(prefixes.map((p) => [p, 0]));
+  for await (const { key } of db.range()) {
+    const k = text(key)!;
+    const p = prefixes.find((p) => k.startsWith(p));
+    if (p) counts[p]! += 1;
+  }
+  return counts;
+}
+
+/** The flush of this tab while tab f is frozen: its time in ms, or undefined after `ms`. */
+async function timedFlush(flush: Promise<unknown>, ms: number): Promise<number | undefined> {
+  const t0 = performance.now();
+  const end = await Promise.race([flush.then(() => performance.now()), sleep(ms)]);
+  return end === undefined ? undefined : Math.round(end - t0);
+}
+
+const FREEZE_ROWS = 500;
+
+/**
+ * Two tabs whose dedicated Worker hosts both write one database, and tab f
+ * frozen with DevTools. First f is frozen while its host is idle: this tab
+ * must flush without it. Then f is frozen while its host holds the ingest
+ * lock: this tab's flush waits, its puts go on, and once f resumes both
+ * flushes end and no row is lost.
+ */
+async function freezeScenario(): Promise<void> {
+  log(`mode=${modeLabel()}`);
+  must(DEDICATED, "the freeze scenario needs dedicated Worker hosts");
+  const testing = await import("../dist/testing.js");
+  const name = `${DB_NAME}-freeze`;
+  const db = await testing.openHarnessDb({ name, maxWalBytes });
+  await openHolder("f", name);
+
+  await devtools("freeze", "f");
+  await putBulk(db, "a1/", FREEZE_ROWS);
+  const idle = await timedFlush(testing.ingest(db), 10_000);
+  must(idle !== undefined, "idle host frozen: this tab's flush still waits after 10 s");
+  log(`idle host frozen: this tab flushed in ${idle} ms`);
+  await devtools("resume", "f");
+
+  // The ingest lock is taken per run of a flush, so the freeze can land between two runs. A bigger flush is tried then.
+  const lock = `opfs-lsm-ingest/${name}`;
+  const held = async () => ((await navigator.locks.query()).held ?? []).some((l) => l.name === lock);
+  let bulk = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const rows = 4000 << attempt;
+    must((await devtools("eval", "f", { expr: `holder.startFlush("f${attempt}/", ${rows})` })) === "started", "tab f did not start its flush");
+    bulk += rows;
+    const t0 = performance.now();
+    while (!(await held()) && performance.now() - t0 < 20_000) await pause(1);
+    must(await held(), "tab f's flush never took the ingest lock");
+    await devtools("freeze", "f");
+    const caught = await held();
+    await sleep(1_000);
+    if (caught && (await held())) {
+      log(`host frozen holding the ingest lock: the lock stays held 1 s later (attempt ${attempt + 1}, ${rows} rows)`);
+      break;
+    }
+    log(
+      caught
+        ? `host frozen holding the ingest lock: its dedicated Worker ran on and released the lock (attempt ${attempt + 1})`
+        : `attempt ${attempt + 1}: the freeze landed after the lock was released`,
+    );
+    await devtools("resume", "f");
+    must((await devtools("eval", "f", { expr: "holder.flushed()" })) !== null, "tab f lost its flush");
+    must(attempt < 3, "four freezes missed the ingest lock");
+  }
+
+  await putBulk(db, "a2/", FREEZE_ROWS);
+  log("this tab's puts go on while the other host is frozen");
+  const flush = testing.ingest(db);
+  const early = await timedFlush(flush, 5_000);
+  log(early === undefined ? "this tab's flush waits for the frozen host" : `this tab's flush ended in ${early} ms with the other host frozen`);
+  await devtools("resume", "f");
+  const late = await timedFlush(flush, 20_000);
+  must(late !== undefined, "this tab's flush still waits 20 s after tab f resumed");
+  log(`tab f resumed: this tab's flush ended ${late} ms later`);
+  const gen = await devtools("eval", "f", { expr: "holder.flushed()" });
+  must(typeof gen === "number", `tab f's flush ended with ${String(gen)}`);
+
+  const prefixes = ["a1/", "a2/", "f0/", "f1/", "f2/", "f3/", "r"];
+  const counts = await countPrefixes(db, prefixes);
+  const got = Object.values(counts).reduce((a, b) => a + b, 0);
+  const want = 2 * FREEZE_ROWS + bulk + DESTROY_ROWS;
+  must(got === want, `this tab reads ${got} rows, wants ${want}: ${JSON.stringify(counts)}`);
+  log(`no row lost: ${got} rows`);
+  await db.close();
+  log("freeze ok");
 }
 
 type PeerResult = {
@@ -1146,6 +1260,7 @@ async function run(): Promise<void> {
   }
 
   if (DESTROY) return destroyScenario();
+  if (FREEZE) return freezeScenario();
   const open = (name: string) => openHandle(mod, testing, "tab-a", name);
   const db = await open(DB_NAME);
   if (QUOTA) await quotaScenario(await remoteOther());

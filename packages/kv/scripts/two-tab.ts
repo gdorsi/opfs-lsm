@@ -7,6 +7,7 @@
  *   TWO_TAB_REPEAT=3 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_QUOTA=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_DESTROY=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
+ *   TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_HOSTS=dedicated pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_HOSTS=dedicated TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  */
@@ -56,6 +57,8 @@ type RunOptions = {
   quota: boolean;
   /** Run the destroyDb scenario, which asks this script to open, crash, freeze and navigate tabs. */
   destroy: boolean;
+  /** Run the freeze scenario, which asks this script to open a tab and to freeze and resume it. */
+  freeze: boolean;
   /** No SharedWorker in the pages: each handle's host is a dedicated Worker that writes (proof/host-modes.ts). */
   dedicated: boolean;
   /** Those hosts stage their files, as where OPFS has no `createWritable()`. */
@@ -459,7 +462,7 @@ async function runOnce(options: RunOptions): Promise<number> {
     };
   });
 
-  /** The destroy scenario's holder tabs, by tag. */
+  /** The holder tabs of the destroy and freeze scenarios, by tag. */
   const holders = new Map<string, { targetId: string; session?: PageSession }>();
   const latches = new Map<string, { promise: Promise<void>; open: () => void }>();
   const latch = (what: string) => {
@@ -478,7 +481,7 @@ async function runOnce(options: RunOptions): Promise<number> {
     entry.session ??= await PageSession.open(debugPort, entry.targetId);
     return entry.session;
   };
-  /** One DevTools step of the destroy scenario on the tab `tag`. */
+  /** One DevTools step of the destroy or freeze scenario on the tab `tag`. */
   const devtools = async (q: URLSearchParams): Promise<unknown> => {
     const op = q.get("op");
     const tag = q.get("tag") ?? "";
@@ -645,6 +648,7 @@ async function runOnce(options: RunOptions): Promise<number> {
   if (options.nobc) query.set("nobc", "1");
   if (options.quota) query.set("scenario", "quota");
   if (options.destroy) query.set("scenario", "destroy");
+  if (options.freeze) query.set("scenario", "freeze");
   if (options.local) query.set("local", "1");
   else query.set("role", "a");
   const tabA = `http://127.0.0.1:${port}/proof/two-tab.html?${query}`;
@@ -672,11 +676,11 @@ async function runOnce(options: RunOptions): Promise<number> {
   chrome.stdout?.on("data", (chunk: Buffer) => {
     if (process.env.TWO_TAB_VERBOSE) process.stdout.write(chunk);
   });
-  const timeoutMs = options.destroy ? 150_000 : 45_000;
+  const timeoutMs = options.destroy || options.freeze ? 150_000 : 45_000;
   let exitCode = 0;
   try {
     wsUrl = await waitForDebugger(debugPort);
-    if (!options.local && !options.destroy) await openTarget(wsUrl, tabB);
+    if (!options.local && !options.destroy && !options.freeze) await openTarget(wsUrl, tabB);
     const raw = await Promise.race([
       resultsPromise,
       sleep(timeoutMs).then(() => {
@@ -698,16 +702,16 @@ async function runOnce(options: RunOptions): Promise<number> {
     if (parsed.error) {
       console.error(parsed.error);
       exitCode = 1;
-    } else if (!parsed.log?.includes(options.destroy ? "destroy ok" : options.quota ? "quota ok" : "two-tab ok")) {
+    } else if (!parsed.log?.includes(options.destroy ? "destroy ok" : options.freeze ? "freeze ok" : options.quota ? "quota ok" : "two-tab ok")) {
       console.error("missing the ok line");
       exitCode = 1;
-    } else if (!options.quota && !options.destroy && !parsed.log.includes("two-databases ok")) {
+    } else if (!options.quota && !options.destroy && !options.freeze && !parsed.log.includes("two-databases ok")) {
       console.error("missing the two-databases ok line");
       exitCode = 1;
-    } else if (!options.quota && !options.destroy && !parsed.log.includes("large value ok")) {
+    } else if (!options.quota && !options.destroy && !options.freeze && !parsed.log.includes("large value ok")) {
       console.error("missing the large value ok line");
       exitCode = 1;
-    } else if (!options.local && !options.quota && !options.destroy && !parsed.log.includes("shipped-worker ok")) {
+    } else if (!options.local && !options.quota && !options.destroy && !options.freeze && !parsed.log.includes("shipped-worker ok")) {
       console.error("missing the shipped-worker ok line");
       exitCode = 1;
     } else if (!parsed.log.split("\n").some((line) => line === mode.label || line === `${mode.label} nobc`)) {
@@ -746,11 +750,16 @@ async function main(): Promise<number> {
     nobc: flag("TWO_TAB_NOBC"),
     quota: flag("TWO_TAB_QUOTA"),
     destroy: flag("TWO_TAB_DESTROY"),
+    freeze: flag("TWO_TAB_FREEZE"),
     dedicated: process.env.TWO_TAB_HOSTS === "dedicated",
     staged: flag("TWO_TAB_STAGED"),
   };
   if (options.staged && !options.dedicated) {
     console.error("TWO_TAB_STAGED=1 needs TWO_TAB_HOSTS=dedicated: Chrome gives a sync access handle to a dedicated Worker only");
+    return 1;
+  }
+  if (options.freeze && !options.dedicated) {
+    console.error("TWO_TAB_FREEZE=1 needs TWO_TAB_HOSTS=dedicated: it freezes a host that writes, and a SharedWorker outlives the tab");
     return 1;
   }
   for (let i = 0; i < repeat; i += 1) {

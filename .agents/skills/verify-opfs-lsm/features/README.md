@@ -42,3 +42,4 @@ Each feature file starts with an H1 and one paragraph of user-visible behavior, 
 - [Two-tab with a dedicated Worker host per tab](./two-tab-dedicated.md): no SharedWorker in the page, so several hosts write one database, and the same with the staged writer of a browser without `createWritable()`.
 - [Storage full: the reserve and `onStorageFull`](./quota.md): a real origin limit refuses a flush, the reserve takes it, one tab's handler answers, and the warning when no tab has one.
 - [destroyDb with other tabs open](./destroy.md) — every handle closes, both stores go, the next open starts past them, and crashed, frozen and back/forward-cached tabs.
+- [A frozen dedicated Worker host](./freeze.md): another tab's writing host frozen, idle and then holding the ingest lock.
