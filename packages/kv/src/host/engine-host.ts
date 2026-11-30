@@ -12,6 +12,7 @@ import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FL
 import { installStep, mergeNextStep } from "./compact.js";
 import { ingestChunk, type Chunk } from "./ingest.js";
 import { fillReserve, inspectReserve, removeReserve, step, type Reserve, type ReserveEffect, type ReserveEvent } from "./reserve.js";
+import { collectValues, VALUE_GRACE_MS, type Doomed } from "./values.js";
 import {
   HOST_CALLS,
   type BusMessage,
@@ -49,10 +50,14 @@ export type Meter = {
 
 const UNMETERED: Meter = { fs: (_name, inner) => inner, flushed() {}, compacted() {} };
 
-/** How a host is built: figures of the budget and idle waits a test replaces, and whether it writes. */
+/** How a host is built: figures of the budget and waits a test replaces, and whether it writes. */
 export type HostOptions = Partial<HostBudget> & {
   readonly idleFlushMs?: number;
   readonly idleFlushDueMs?: number;
+  /** Replaces `VALUE_GRACE_MS`. */
+  readonly valueGraceMs?: number;
+  /** The clock the wait of a large value is counted on, in ms. Default `performance.now`. */
+  readonly now?: () => number;
   /**
    * False where the host cannot write run files (design.md, "Where code
    * runs"): it folds nothing, compacts nothing and keeps no reserve, so every
@@ -218,6 +223,10 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   let destroying = false;
   /** What this host knows of the reserve file (docs/reserve.md). Only `step` moves it. */
   let reserve: Reserve = { kind: "unknown" };
+  /** The large values no recorded state referred to when this host last looked, and since when (`collectValues`). */
+  const doomed: Doomed = new Map();
+  /** Starts the pass that frees the first of them to have waited long enough. */
+  let valuesDue: ReturnType<typeof setTimeout> | undefined;
   /** Run compaction passes until no request arrives during one. */
   const compact = coalesced(() => withLock(compactLock(name), compactPass));
 
@@ -402,6 +411,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     watch.bus?.close();
     clearTimeout(watch.idle);
     clearTimeout(watch.due);
+    clearTimeout(valuesDue);
     watching = undefined;
     reserve = step(reserve, { kind: "last-unwatch" }).next;
   }
@@ -743,7 +753,23 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       const { generation } = await reconcile(wal, fs, trusted);
       trusted = generation;
       await sweep(fs, generation, (await wal.meta()).destroyedTop);
+      await freeValues(fs, wal);
     });
+  }
+
+  /**
+   * Free the large values no state refers to any more (`collectValues`),
+   * after a sweep, which leaves the recorded manifest alone in `m/`. When
+   * some still wait, a compaction pass is asked for once the first has
+   * waited long enough: a pass that installs nothing ends in `sweepIdle`. A
+   * host that writes no run file frees none, as it truncates no WAL either.
+   */
+  async function freeValues(fs: AsyncFs, wal: IdBWal): Promise<void> {
+    if (!writes) return;
+    clearTimeout(valuesDue);
+    const wait = await collectValues(wal, fs, doomed, (options.now ?? (() => performance.now()))(), options.valueGraceMs ?? VALUE_GRACE_MS);
+    // With no tab left there is no reader to wait for, and the next tab's first flush looks again.
+    if (wait !== undefined && watching) valuesDue = setTimeout(() => void compact().catch(() => undefined), wait);
   }
 
   /**
@@ -757,7 +783,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     await unlessHeld(name, async () => {
       const meta = await wal.meta();
       const generation = meta.generation ?? GENERATION_NONE;
-      if (generation === trusted) await sweep(fs, generation, meta.destroyedTop);
+      if (generation !== trusted) return;
+      await sweep(fs, generation, meta.destroyedTop);
+      await freeValues(fs, wal);
     });
   }
 

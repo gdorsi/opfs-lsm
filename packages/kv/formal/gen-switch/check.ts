@@ -87,7 +87,7 @@ function sourceSync(): string[] {
   };
   need(
     "db.ts",
-    /const behind = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*const layers = this\.loaded\?\.generation === tail\.generation \? this\.loaded : undefined;[\s\S]*?if \(\s*\(tail\.generation > this\.installed\.generation && !this\.old\(tail\)\) \|\|\s*\(behind && tail\.generation < this\.installed\.generation\)\s*\) \{\s*if \(layers\) \{\s*this\.release\(this\.installed\);\s*this\.installed = layers;\s*this\.loaded = undefined;\s*\} else if \(behind\) \{\s*return tail\.generation;\s*\}\s*\}\s*if \(this\.loaded && \(this\.loaded\.generation <= this\.installed\.generation \|\| this\.loaded === layers\)\) \{\s*this\.release\(this\.loaded\);\s*this\.loaded = undefined;\s*\}\s*if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*\}\s*for \(const record of tail\.records\) \{\s*if \(this\.applyRecord\(record\) === "gap"\) \{/,
+    /const behind = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*const layers = this\.loaded\?\.generation === tail\.generation \? this\.loaded : undefined;[\s\S]*?if \(\s*\(tail\.generation > this\.installed\.generation && !this\.old\(tail\)\) \|\|\s*\(behind && tail\.generation < this\.installed\.generation\)\s*\) \{\s*if \(layers\) \{\s*this\.release\(this\.installed\);\s*this\.installed = layers;\s*this\.loaded = undefined;\s*\} else if \(behind\) \{\s*return tail;\s*\}\s*\}\s*if \(this\.loaded && \(this\.loaded\.generation <= this\.installed\.generation \|\| this\.loaded === layers\)\) \{\s*this\.release\(this\.loaded\);\s*this\.loaded = undefined;\s*\}\s*if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*if \(this\.installed\.through !== this\.mem\.ingestedThrough\) this\.repin\(\);\s*\}\s*for \(const record of tail\.records\) \{\s*if \(this\.applyRecord\(record\) === "gap"\) \{/,
     "catchUp installs a loaded generation by the rule the model encodes, advances only to its own generation's ingestedThrough, then applies the records",
   );
   need(
@@ -99,7 +99,7 @@ function sourceSync(): string[] {
   need("db.ts", /if \(this\.mem\.advanceTo\(through\) \|\| this\.repaired\) \{\s*this\.repaired = false;\s*this\.unannounced\.push\(\{ kind: "gap", through: this\.mem\.appliedThrough \}\);/, "advance announces a gap when the memtable jumps");
   need(
     "db.ts",
-    /if \(tail\.generation !== this\.installed\.generation && !this\.old\(tail\)\) \{\s*const ahead = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*whole = await this\.load\(tail\.generation, ahead, tail\.manifest\);/,
+    /if \(tail\.generation !== this\.installed\.generation && !this\.old\(tail\)\) \{\s*const ahead = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*whole = await this\.load\(tail, ahead, tail\.manifest\);/,
     "follow loads a tail's generation unless it is installed or the tail is old",
   );
   need("db.ts", /private async load\([^)]*\): Promise<boolean> \{\s*if \(this\.has\(generation, ahead\)\) return true;/, "load returns at once for a generation the tab has");

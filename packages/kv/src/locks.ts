@@ -61,6 +61,42 @@ export function compactLock(name: string): string {
   return `opfs-lsm-compact/${name}`;
 }
 
+/**
+ * A pin: held shared while a tab can read the state `state` of database
+ * `name`, so the host frees no large value that state reaches (design.md,
+ * "Large values"). A state is `<generation>.<ingestedThrough>`, or `boot`
+ * for a tab that has not read its first tail.
+ */
+function pinLock(name: string, state: string): string {
+  return `opfs-lsm-pin/${name}/${state}`;
+}
+
+export type Pin = {
+  /** Resolves once the pin is held. */
+  readonly granted: Promise<void>;
+  /** Lets go of the pin, also when it is not granted yet. */
+  readonly unpin: () => void;
+};
+
+/** Ask for the pin of `state`. Without Web Locks it is granted at once and holds nothing. */
+export function holdPin(name: string, state: string): Pin {
+  let unpin!: () => void;
+  const released = new Promise<void>((resolve) => (unpin = resolve));
+  const granted = new Promise<void>((resolve, reject) => {
+    withLock(pinLock(name, state), () => (resolve(), released), "shared").catch(reject);
+  });
+  return { granted, unpin };
+}
+
+/** The states pinned for `name`, held or asked for, by any tab. Undefined without Web Locks, where nothing says what a tab reads. */
+export async function pinsOf(name: string): Promise<string[] | undefined> {
+  const locks = webLocks();
+  if (!locks) return undefined;
+  const { held = [], pending = [] } = await locks.query();
+  const prefix = pinLock(name, "");
+  return [...held, ...pending].flatMap(({ name: lock }) => (lock?.startsWith(prefix) ? [lock.slice(prefix.length)] : []));
+}
+
 /** Held by the one handle that answers the host's offers when storage is full, while it has a handler. */
 export function fullLock(name: string): string {
   return `opfs-lsm-full/${name}`;

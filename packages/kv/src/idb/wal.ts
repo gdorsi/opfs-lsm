@@ -966,6 +966,39 @@ export async function syncAppends(wal: IdBWal, through: Seq): Promise<void> {
   await txDone(tx);
 }
 
+/** The key of a large value in `wal`: the seq of the record that names it, and its `at` in that record. */
+export type ValueKey = readonly [seq: number, at: number];
+
+/** The recorded state, as a pin names it (`holdPin`), and the key of every large value stored, from one transaction. */
+export async function storedValues(wal: IdBWal): Promise<{ readonly generation: Generation; readonly ingestedThrough: Seq; readonly keys: ValueKey[] }> {
+  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readonly");
+  const meta = tx.objectStore(META_STORE);
+  const [generation, ingestedThrough, keys] = await Promise.all([
+    metaGeneration(meta, META_GENERATION),
+    metaSeq(meta, META_INGESTED),
+    // Every array key: they sort after the seqs of the records.
+    reqToPromise(tx.objectStore(WAL_STORE).getAllKeys(IDBKeyRange.lowerBound([]))),
+  ]);
+  return { generation, ingestedThrough, keys: keys as unknown as ValueKey[] };
+}
+
+/**
+ * Delete the large values under `keys`, in one transaction that first reads
+ * the recorded state again. Deletes nothing and returns false unless it is
+ * still `generation` and `ingestedThrough`: the keys were judged against
+ * that state alone.
+ */
+export async function deleteValues(wal: IdBWal, generation: Generation, ingestedThrough: Seq, keys: readonly ValueKey[]): Promise<boolean> {
+  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
+  const done = txDone(tx);
+  const meta = tx.objectStore(META_STORE);
+  const [recorded, through] = await Promise.all([metaGeneration(meta, META_GENERATION), metaSeq(meta, META_INGESTED)]);
+  const same = recorded === generation && through === ingestedThrough;
+  if (same) for (const key of keys) tx.objectStore(WAL_STORE).delete(key as unknown as IDBValidKey);
+  await done;
+  return same;
+}
+
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */
 export async function raiseGeneration(wal: IdBWal, generation: Generation, manifest: Uint8Array): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite");
