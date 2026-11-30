@@ -144,7 +144,13 @@ function combos(by: readonly string[], k: number, facts: Facts): Scalar[][] {
   return out;
 }
 
-type Choice = { readonly name: string; readonly info: IndexInfo; readonly k: number; readonly score: readonly number[] };
+type Choice = {
+  readonly name: string;
+  readonly info: IndexInfo;
+  readonly k: number;
+  readonly match: string | undefined;
+  readonly score: readonly number[];
+};
 
 function best(choices: readonly Choice[]): Choice | undefined {
   let top: Choice | undefined;
@@ -186,13 +192,12 @@ function orderedRanges(facts: Facts, order: Order, indexes: ReadonlyMap<string, 
     if (at < 0 || pinnedPrefix(info.by, facts, at) < at) continue;
     const own = facts.pins.get(order.path)?.length ?? 1;
     if (combos(info.by, at, facts).length * own > MAX_RANGES) continue;
-    const match = matchOf(info, facts) === undefined ? 0 : 1;
-    choices.push({ name, info, k: at, score: [at, match, info.kind === "sorted" ? 1 : 0, -info.by.length] });
+    const match = matchOf(info, facts);
+    choices.push({ name, info, k: at, match, score: [at, match === undefined ? 0 : 1, info.kind === "sorted" ? 1 : 0, -info.by.length] });
   }
   const choice = best(choices);
   if (!choice) return undefined;
-  const { name, info, k } = choice;
-  const match = matchOf(info, facts);
+  const { name, info, k, match } = choice;
   const base = (eq: readonly Scalar[]): DocstoreQuery => ({
     index: name,
     eq,
@@ -222,14 +227,13 @@ function unorderedRanges(facts: Facts, indexes: ReadonlyMap<string, IndexInfo>):
     const k = pinnedPrefix(info.by, facts, info.by.length);
     const next = info.by[k];
     const bounded = next !== undefined && (facts.lower.has(next) || facts.upper.has(next)) ? 1 : 0;
-    const match = matchOf(info, facts) === undefined ? 0 : 1;
-    if (k === 0 && !bounded && !match) continue;
-    choices.push({ name, info, k, score: [k, bounded, match, -info.by.length, info.kind === "sorted" ? 1 : 0] });
+    const match = matchOf(info, facts);
+    if (k === 0 && !bounded && match === undefined) continue;
+    choices.push({ name, info, k, match, score: [k, bounded, match === undefined ? 0 : 1, -info.by.length, info.kind === "sorted" ? 1 : 0] });
   }
   const choice = best(choices);
   if (!choice) return undefined;
-  const { name, info, k } = choice;
-  const match = matchOf(info, facts);
+  const { name, info, k, match } = choice;
   const next = info.by[k];
   const bounds = next === undefined ? {} : boundsOn(next, facts);
   const ranges = combos(info.by, k, facts).map(
