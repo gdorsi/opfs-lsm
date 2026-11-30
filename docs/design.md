@@ -31,6 +31,7 @@ IndexedDB  "opfs-lsm-wal/<name>"
              "topGeneration"   -> n    highest manifest number recovery has seen
              "destroyedTop"    -> n    manifests numbered up to this predate a destroy
              "reserve"         -> state  the reserve's state, shared by every host
+             "reserveAsks"     -> sizes  the `reserveBytes` hosts asked for, some perhaps of hosts that ended
 
 IndexedDB  "opfs-lsm-destroyed"         one per origin
   └── destroyed  <name> -> { head, top }  a database destroyDb removed, until <name> opens again
@@ -412,8 +413,7 @@ The planner reads only the manifest. It scores each level and serves the highest
 Scoring lets L0 pass 4 runs while a deeper level is further over budget. If L0 always went
 first, L1 would never be pushed down.
 
-A plan is `bottom` when no run below the output level overlaps the inputs. Only a bottom merge
-drops tombstones.
+A plan is `bottom` when no run below the output level overlaps the inputs. Only a bottom merge drops tombstones.
 
 ### Merging
 
@@ -626,8 +626,7 @@ it opened, so `destroyDb` can run next.
 
 ## Crash behavior
 
-Each step writes new files before anything points at them, and deletes files only after nothing
-points at them.
+Each step writes new files before anything points at them, and deletes files only after nothing points at them.
 
 A **process crash** keeps every completed write of both stores. Every acked write survives.
 

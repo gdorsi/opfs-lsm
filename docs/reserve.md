@@ -85,9 +85,12 @@ two builds run SharedWorkers whose URLs differ. They share the reserve this way:
   takes no lock, except a refused write and `full-done`, which can arrive before the offer's state
   is saved.
 - **Target.** While a tab of it has the database open, a host holds the Web Lock
-  `opfs-lsm-reserve/<name>/<bytes>` shared for each `reserveBytes` over 0 that its tabs passed. The target is the largest `<bytes>` that the held and
-  pending locks of the database name, or the largest of the host's own tabs. The browser lets go
-  of a host's locks when it ends, so the target is that of the hosts alive.
+  `opfs-lsm-reserve/<name>/<bytes>` shared for each `reserveBytes` over 0 that its tabs passed. In
+  the exclusive section, when its first tab opens and each time it moves the state, it adds the
+  largest to the sizes saved under the `meta` key `reserveAsks`. It drops a saved size whose lock
+  it gets with `ifAvailable`, since no host alive holds it. The target is the largest size left.
+  No host lists the locks with `locks.query()`: in Chrome that evicts every page in the
+  back/forward cache that holds a lock.
 - **Session.** While a tab of it has the database open, a host holds the Web Lock
   `opfs-lsm-watch/<name>` shared. A host probes it in the exclusive section when its first tab opens
   the database. When no other host holds it or asks for it,

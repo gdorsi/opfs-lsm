@@ -117,22 +117,21 @@ export function watchLock(name: string): string {
 
 /**
  * Held shared by each host whose tabs ask for a reserve of `bytes`, while
- * they do. The browser lets go of a host's locks when it ends, so the names
- * held are the reserve sizes of the hosts alive.
+ * they do. The browser lets go of a host's locks when it ends, so a size
+ * whose lock no context holds is no live host's.
  */
 export function reserveLock(name: string, bytes: number): string {
   return `opfs-lsm-reserve/${name}/${bytes}`;
 }
 
-/** The largest bytes a reserve lock of `name` held or asked for names. 0 for none, and without Web Locks. */
-export async function reserveTarget(name: string): Promise<number> {
-  const prefix = reserveLock(name, 0).slice(0, -1);
-  const locks = await webLocks()?.query();
-  let target = 0;
-  for (const { name: lock = "" } of [...(locks?.held ?? []), ...(locks?.pending ?? [])]) {
-    if (lock.startsWith(prefix)) target = Math.max(target, Number(lock.slice(prefix.length)) || 0);
-  }
-  return target;
+/**
+ * True when a context holds Web Lock `name` or asks for it, false without
+ * Web Locks. Unlike `locks.query()`, it asks nothing of the locks a page
+ * holds, so Chrome evicts no page from the back/forward cache for it.
+ */
+export function heldElsewhere(name: string): Promise<boolean> {
+  const locks = webLocks();
+  return locks ? locks.request(name, { ifAvailable: true }, (lock) => lock === null) : Promise.resolve(false);
 }
 
 /**
