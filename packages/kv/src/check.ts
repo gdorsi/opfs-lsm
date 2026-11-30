@@ -95,9 +95,6 @@ export function assertBuffer(bytes: Uint8Array, label: string): void {
   }
 }
 
-/** A range bound is not a stored key, so it may be one byte longer: `key ++ FF` then bounds every key that continues the longest key. */
-const BOUND_BYTES = LIMITS.keyBytes + 1;
-
 function assertKey(bytes: Uint8Array, max = LIMITS.keyBytes): void {
   assertBuffer(bytes, "key");
   if (bytes.byteLength > max) {
@@ -110,14 +107,15 @@ export function checkKey(bytes: Uint8Array): CheckedKey {
   return new Uint8Array(bytes) as CheckedKey;
 }
 
+/** A range bound is not a stored key, so it may be one byte longer: `key ++ FF` then bounds every key that continues the longest key. */
 export function checkBound(bytes: Uint8Array): CheckedKey {
-  assertKey(bytes, BOUND_BYTES);
+  assertKey(bytes, LIMITS.keyBytes + 1);
   return new Uint8Array(bytes) as CheckedKey;
 }
 
 /** A checked copy of a key a write keeps, from the pool its values come from: a key over 64 bytes would otherwise get a buffer of its own. */
-function storedKey(bytes: Uint8Array, max?: number): CheckedKey {
-  assertKey(bytes, max);
+function storedKey(bytes: Uint8Array): CheckedKey {
+  assertKey(bytes);
   return copyIn(bytes) as CheckedKey;
 }
 
@@ -165,8 +163,8 @@ export function flushBytes(ops: readonly CheckedOp[]): number {
 }
 
 function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): CheckedOp {
-  const start = storedKey(op.start ?? new Uint8Array(0), BOUND_BYTES);
-  const end = op.endExclusive && storedKey(op.endExclusive, BOUND_BYTES);
+  const start = checkBound(op.start ?? new Uint8Array(0));
+  const end = op.endExclusive && checkBound(op.endExclusive);
   if (end && compareBytes(start, end) >= 0) {
     throw new ConstraintError("deleteRange needs start below endExclusive");
   }
