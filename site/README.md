@@ -1,6 +1,6 @@
 # Docs site
 
-The VitePress site published at https://opfs-lsm.guidodorsi.dev/. Its home page frames a build of [LinearLite on TanStack DB](../examples/linearlite-tanstackdb#the-home-page-demo), served from the same origin under `demo/`. `pnpm docs:dev` starts both, and `pnpm docs:build` builds both into `site/.vitepress/dist`.
+The VitePress site published at https://opfs-lsm.guidodorsi.dev/. Its home page frames a build of the [LinearLite demo](../examples/linearlite-docstore), served from the same origin under `demo/`. `pnpm docs:dev` starts both, and `pnpm docs:build` builds both into `site/.vitepress/dist`.
 
 ## Logo
 
@@ -13,7 +13,7 @@ The site and the demo send OpenTelemetry from the visitor's browser to [Everr](h
 | Service | Code | Signals |
 |---|---|---|
 | `opfs-lsm-site` | [`.vitepress/theme/telemetry.ts`](.vitepress/theme/telemetry.ts), loaded by [`.vitepress/theme/index.ts`](.vitepress/theme/index.ts) | Errors, page views, clicks and submits, web vitals, `fetch` and XHR spans, and the errors Vue components throw. |
-| `opfs-lsm-demo` | [`src/demo/telemetry.ts`](../examples/linearlite-tanstackdb/src/demo/telemetry.ts) of the demo, fed by `post()` and `failed()` in [`src/demo/protocol.ts`](../examples/linearlite-tanstackdb/src/demo/protocol.ts) | The same browser signals, the demo's timings, and the errors the demo catches. |
+| `opfs-lsm-demo` | [`src/telemetry.ts`](../examples/linearlite-docstore/src/telemetry.ts) of the demo, fed by `post()` and `failed()` in [`src/protocol.ts`](../examples/linearlite-docstore/src/protocol.ts) | The same browser signals, the demo's timings, and the errors the demo catches. |
 
 One build makes both apps, so they read the same variables.
 
@@ -46,9 +46,9 @@ Two limits remain. Each request reaches Everr's ingest from the visitor's IP add
 | `VITE_EVERR_PUBLIC_INGEST_KEY` | The public ingest key, sent as a bearer token. | Unset | The public key for `https://opfs-lsm.guidodorsi.dev` | In CI, the repository variable `EVERR_PUBLIC_INGEST_KEY`. | Build time |
 | `VITE_EVERR_SERVICE_VERSION` | `service.version` | Unset, so the SDK's version | The commit | In CI, `github.sha`. | Build time |
 | `serviceName` | `service.name` | `opfs-lsm-site`, `opfs-lsm-demo` | The same | The two `telemetry.ts` files. | Build time |
-| `deploymentEnvironment` | `deployment.environment.name` | Vite's mode for the site, `production` for the demo | `production` | The two `telemetry.ts` files. | Build time |
+| `deploymentEnvironment` | `deployment.environment.name` | Vite's mode | `production` | The two `telemetry.ts` files. | Build time |
 
-The endpoint alone selects where records go. A key without an endpoint turns nothing on. With an endpoint and no key, requests carry no `Authorization` header. The local collector accepts them, and the remote installation needs the key. Vite's mode is `development` for the site under `pnpm docs:dev` and `production` in every build. The demo is built in its own mode, `demo`, and reports `production`, because `pnpm docs:dev` builds it before it serves it.
+The endpoint alone selects where records go. A key without an endpoint turns nothing on. With an endpoint and no key, requests carry no `Authorization` header. The local collector accepts them, and the remote installation needs the key. Vite's mode is `development` for the site under `pnpm docs:dev` and `production` in every build, the demo's included, because `pnpm docs:dev` builds the demo before it serves it.
 
 The `docs` workflow ([`.github/workflows/docs.yml`](../.github/workflows/docs.yml)) sets the three variables on its `pnpm docs:build` step for pull requests and pushes alike. Only a push to `main` deploys. A fork, or this repository without the variables, builds both apps with telemetry off.
 
@@ -61,12 +61,12 @@ The `docs` workflow ([`.github/workflows/docs.yml`](../.github/workflows/docs.ym
 | `browser.web_vital`, and `slow_interaction` spans | Both | `performance()` | LCP, CLS, TTFB and INP, with their rating. |
 | Client spans named after the method and path | Both | `network()` | The URL without its query, and the status. |
 | `exception` | Both | `errors()`, Vue's `errorHandler` on the site, `failed()` in the demo | `exception.type`, `exception.message`, `exception.stacktrace` |
-| `linearlite.open` | Demo | The `opened` message | `linearlite.duration_ms`, `linearlite.issues` (0 for an empty database, otherwise the count the demo stored) |
+| `linearlite.open` | Demo | The `opened` message | `linearlite.duration_ms`, `linearlite.first_page_rows` (0 for an empty database, 50 at most) |
 | `linearlite.first_rows` | Demo | The `first-rows` message | `linearlite.duration_ms` |
-| `linearlite.filter` | Demo | The `filter` message | `linearlite.duration_ms` |
-| `linearlite.write` | Demo | The `generated` message | `linearlite.duration_ms`, `linearlite.count` |
+| `linearlite.filter` | Demo | The `filter` message | `linearlite.duration_ms` for the first page, `linearlite.total_duration_ms` for the count, `linearlite.total`, `linearlite.read_path` (`index`, `ranges`, `scan` or `search`) |
+| `linearlite.write` | Demo | The `generated` message | `linearlite.duration_ms`, `linearlite.generate_duration_ms`, `linearlite.count` |
 
-The demo's README defines each timing, in [Timings](../examples/linearlite-tanstackdb/README.md#timings). Every record of the demo also carries `linearlite.framed`, `linearlite.navigation` (the frame's navigation type, such as `navigate` or `reload`), `linearlite.device.cores` and `linearlite.device.memory_gb`. The SDK adds these to every record of both services: the session id, the page URL, the referrer, the landing URL with its UTM parameters and the user agent. The demo in the frame has no referrer.
+The demo's README defines each timing, in [Timings](../examples/linearlite-docstore/README.md#timings). Every record of the demo also carries `linearlite.framed`, `linearlite.navigation` (the frame's navigation type, such as `navigate` or `reload`), `linearlite.device.cores` and `linearlite.device.memory_gb`. The SDK adds these to every record of both services: the session id, the page URL, the referrer, the landing URL with its UTM parameters and the user agent. The demo in the frame has no referrer.
 
 No record holds text a visitor typed. The demo's search text stays in the `filter` message to the page, and a KPI attribute cannot hold a free string. Page URLs are sent with their query, and neither app puts visitor input in one.
 

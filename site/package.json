@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "demo": "pnpm --filter \"@opfs-lsm/example-linearlite-tanstackdb^...\" build && pnpm --filter @opfs-lsm/example-linearlite-tanstackdb exec vite build --mode demo && rm -rf .vitepress/dist/demo && mkdir -p .vitepress/dist && cp -R ../examples/linearlite-tanstackdb/dist/client .vitepress/dist/demo",
+    "demo": "pnpm --filter \"@opfs-lsm/example-linearlite-docstore^...\" build && pnpm --filter @opfs-lsm/example-linearlite-docstore exec vite build --outDir ../../site/.vitepress/dist/demo --emptyOutDir",
     "dev": "pnpm demo && vitepress dev",
     "build": "vitepress build && pnpm demo",
     "check": "tsc -p tsconfig.json",

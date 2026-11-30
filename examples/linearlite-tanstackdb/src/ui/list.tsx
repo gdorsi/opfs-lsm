@@ -2,7 +2,6 @@ import { useNavigate } from "@tanstack/solid-router";
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
 import type { IssueFilter } from "../model/filter.ts";
 import { useIssueList, usePreloadDetails } from "../app/hooks.ts";
-import { useListMarks } from "../app/marks.ts";
 import { LIST_WINDOW } from "../model/list.ts";
 import { model } from "../app/open.ts";
 import type { Issue } from "../domain/model.ts";
@@ -25,7 +24,6 @@ export function ListScreen() {
   const filter = useIssueFilter();
   const view = useIssueList(filter);
   const filterKey = createMemo(() => JSON.stringify(filter()));
-  useListMarks(filter, filterKey, () => view.rows.length > 0);
   const total = () => view.total ?? (view.rows.length > 0 ? view.offset + view.rows.length : undefined);
   return (
     <>
