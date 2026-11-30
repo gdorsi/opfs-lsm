@@ -23,7 +23,7 @@ db.changes((event) => {
 |---|---|---|
 | `put`, `batch`, `tx.put` of an `update` | in the record | beside the record, in the same transaction |
 | `get`, `getMany`, `range`, `view`, `update` | from memory or a cached block | one IndexedDB read per value and per call, never cached |
-| `count`, `offset`, entries past `limit` | no value is copied | no value is read |
+| `count`, `offset`, entries past `limit` | no value is copied | no value is read, unless `valueContains` must match it |
 | `range({ valueContains })` | matched in the block | read, then matched, once the entry is known to be live |
 | `changes()` | `{ type: "put", key, value }` | `{ type: "putLarge", key }` |
 
