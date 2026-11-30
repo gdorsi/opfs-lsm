@@ -289,9 +289,10 @@ export function encodeSstRef(entries: readonly SstEntry[], blockTarget = SST_BLO
 /** A run's footer as `readFooter` checks it, with the field only this reference reads. */
 export type FooterRef = SstFooter & { entryCount: number };
 
-/** `tail` is the last `tail.byteLength` bytes of a `fileSize`-byte run, as for `readFooter`. */
+/** `tail` is the last `tail.byteLength` bytes of a `fileSize`-byte run. Refuses data that ends past the footer, as the engine does. */
 export function footerRef(tail: Uint8Array, fileSize: number): FooterRef {
-  const f = readFooter(tail, fileSize);
+  const f = readFooter(tail);
+  if (fileSize < tail.byteLength || f.dataLen > fileSize - SST_FOOTER_BYTES) throw new CorruptDatabaseError("sst footer sections OOB");
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
   return { ...f, entryCount: view.getUint32(tail.byteLength - SST_FOOTER_BYTES, true) };
 }

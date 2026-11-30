@@ -41,9 +41,8 @@ const QUIET_TURNS = 2;
 export function coalesceReads(readSpan: ReadSpan): (offset: number, length: number) => Promise<Uint8Array> {
   let batch: Want[] = [];
 
-  const issue = (wants: readonly Want[]): void => {
+  const issue = (wants: readonly Want[], to: number): void => {
     const from = wants[0]!.offset;
-    const to = wants.reduce((end, w) => Math.max(end, w.offset + w.length), from);
     readSpan(from, to - from)
       .then((span) => {
         let wanted = 0;
@@ -77,12 +76,12 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
       const w = wants[i]!;
       const joined = Math.max(end, w.offset + w.length);
       if (w.offset - end > MAX_GAP || joined - wants[first]!.offset > MAX_SPAN) {
-        issue(wants.slice(first, i));
+        issue(wants.slice(first, i), end);
         first = i;
         end = w.offset + w.length;
       } else end = joined;
     }
-    issue(wants.slice(first));
+    issue(wants.slice(first), end);
   };
 
   return (offset, length) =>

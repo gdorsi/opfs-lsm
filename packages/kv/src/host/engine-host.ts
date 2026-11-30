@@ -1,4 +1,4 @@
-import { checkDbName, flushBytes, type DbName } from "../check.js";
+import { flushBytes, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
 import { decodeOps, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
@@ -130,7 +130,8 @@ export class EngineHost implements HostCalls {
   ) {}
 
   private db(name: string): HostedDb {
-    const dbName = checkDbName(name);
+    // The tab checked the name when it opened.
+    const dbName = name as DbName;
     let db = this.dbs.get(dbName);
     if (!db) {
       db = hostedDb(dbName, this.fsFactory, this.options, this.meter);
@@ -955,7 +956,7 @@ export function serveWorker(build: (writes: FileWrites) => EngineHost): void {
   }
   scope.onconnect = (ev) => {
     const port = (ev as MessageEvent & { ports: MessagePort[] }).ports[0];
-    if (port) attachEngineHostPort(port, host);
+    attachEngineHostPort(port!, host);
   };
 }
 

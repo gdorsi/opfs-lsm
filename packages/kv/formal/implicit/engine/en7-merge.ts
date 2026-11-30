@@ -98,7 +98,7 @@ function merge(name: string, sources: SstEntry[][][], marks: Marks, p: Params): 
           const run = encoded[d.source]?.[d.run];
           if (!run) fail("en7 a demand names no input run", { ...what(), d });
           const size = run.end.bytes;
-          const { dataLen } = readFooter(run.body, size);
+          const { dataLen } = readFooter(run.body);
           const tail = Math.min(size, Math.max(p.tailBytes, 24));
           const starts = decodeIndex(run.end.index, size).blockStart;
           const end = d.offset + d.length;
@@ -144,7 +144,7 @@ function merge(name: string, sources: SstEntry[][][], marks: Marks, p: Params): 
     if (!entries.length) fail("en7 an output run is empty", { ...what(), run: i });
     if (!end.range || compareBytes(end.range.smallest, entries[0]!.key) !== 0 || compareBytes(end.range.largest, entries.at(-1)!.key) !== 0) fail("en7 M5 RUN_END keys are not the run's first and last", { ...what(), run: i });
     const index = decodeIndex(end.index, end.bytes);
-    if (index.blockStart.at(-1) !== readFooter(body, body.length).dataLen) fail("en7 M5 the index does not end where the data does", { ...what(), run: i });
+    if (index.blockStart.at(-1) !== readFooter(body).dataLen) fail("en7 M5 the index does not end where the data does", { ...what(), run: i });
     blocksOut += checkSeparators({ body, end }, { ...what(), run: i });
     const sizes = entries.map(entrySize);
     const before = sizes.slice(0, -1).reduce((a, b) => a + b, 0);

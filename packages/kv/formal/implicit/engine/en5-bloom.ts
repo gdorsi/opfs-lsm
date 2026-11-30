@@ -74,7 +74,7 @@ for (const n of [...Array.from({ length: 301 }, (_, i) => i), 5000]) {
   const keys = Array.from({ length: n }, (_, i) => new TextEncoder().encode(`k/${i}/${rand() % 1000}`));
   const unique = [...new Map(keys.map((k) => [Buffer.from(k).toString("hex"), k])).values()];
   const run = encodeRunIn(engine, unique.map((key, i) => ({ kind: i % 5 ? "put" : "del", key, value: Uint8Array.of(i & 0xff), seq: asSeq(i + 1) }) as const));
-  const { dataLen, bloomHashCount } = readFooter(run.body, run.body.byteLength);
+  const { dataLen, bloomHashCount } = readFooter(run.body);
   const bits = run.body.subarray(dataLen, run.body.byteLength - 24);
   if (bits.length !== bloomLen(unique.length) || bloomHashCount !== 7) fail("en5 the run's filter has another size or hash count", { n: unique.length, len: bits.length, bloomHashCount });
   for (const key of unique) if (!bloomMightContain({ bits, hashCount: bloomHashCount }, bloomHash(key))) fail("en5 a run's filter misses one of its keys", { n, key });

@@ -71,7 +71,7 @@ export function successor(prefix: Uint8Array): Uint8Array | undefined {
     const v = out[i]!;
     if (v < 0xff) {
       out[i] = v + 1;
-      return out.slice(0, i + 1);
+      return out.subarray(0, i + 1);
     }
   }
   return undefined;

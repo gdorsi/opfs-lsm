@@ -209,7 +209,7 @@ export class SstReader {
       const { size } = this.file;
       const from = this.index.blockStart[this.index.sepEnd.length]!;
       const tail = await this.read(from, size - from);
-      const { dataLen, bloomHashCount: hashCount } = readFooter(tail, size);
+      const { dataLen, bloomHashCount: hashCount } = readFooter(tail);
       if (dataLen !== from) throw new CorruptDatabaseError("sst bloom OOB");
       // A copy: the read may share its buffer with blocks, which the filter would keep alive past their eviction.
       const bits = tail.slice(0, tail.byteLength - SST_FOOTER_BYTES);

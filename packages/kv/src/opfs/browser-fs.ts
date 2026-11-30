@@ -5,7 +5,7 @@ import { runLock } from "../locks.js";
 import { coalesceReads } from "./coalesce-reads.js";
 
 function splitPath(path: string): string[] {
-  return path.split("/").filter((p) => p.length > 0 && p !== ".");
+  return path ? path.split("/") : [];
 }
 
 /**
@@ -207,7 +207,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
   private async writable(path: string): Promise<Sink> {
     const writable = await (await this.fileHandle(path, true)).createWritable();
     return {
-      write: (bytes) => writable.write(new Uint8Array(bytes)),
+      write: (bytes) => writable.write(bytes as Uint8Array<ArrayBuffer>),
       close: () => writable.close(),
       abort: () => writable.abort(),
     };
@@ -334,8 +334,7 @@ async function findFolder(dbName: DbName): Promise<[FileSystemDirectoryHandle, F
  * `opfs-lsm/`. The SharedWorker resolves the folder with it at the start of
  * every operation.
  */
-export async function findBrowserFs(name: string, writes?: FileWrites): Promise<BrowserFs | undefined> {
-  const dbName: DbName = checkDbName(name);
+export async function findBrowserFs(dbName: DbName, writes?: FileWrites): Promise<BrowserFs | undefined> {
   const found = await findFolder(dbName);
   return found && new BrowserFs(found[1], dbName, writes);
 }

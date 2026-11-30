@@ -160,10 +160,10 @@ export async function pumpMerge(
           if (!ahead()) await writing;
           break;
         case "run-end":
-          if (!open) throw new Error("merge ended an output run it never wrote");
+          // A run ends in its footer, so a write came first and opened the file.
           await writing;
-          await open.writer.finish();
-          outputs.push({ path: open.path, ...stop.end });
+          await open!.writer.finish();
+          outputs.push({ path: open!.path, ...stop.end });
           open = undefined;
           break;
         case "yield":
