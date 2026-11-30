@@ -30,8 +30,8 @@ export const SIZE_ROWS: readonly SizeRow[] = [
   {
     id: "docstore",
     kv: true,
-    source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore"; export { openDb } from "@opfs-lsm/kv";`,
-    note: "collection, defineSchema, openDocStore and openDb, includes kv",
+    source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
+    note: "collection, defineSchema and openDocStore, which opens kv",
     budget: 53_441,
   },
   { id: "dexie", source: `export { default } from "dexie";`, note: "Dexie" },
