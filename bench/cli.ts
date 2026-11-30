@@ -21,6 +21,7 @@
  * --seed (default 1) seeds every op stream, history and curated binding; the
  * byte budgets hold for the default seed only.
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,8 +45,12 @@ import { formatSizes, measureSizes, overBudget } from "./driver/size.ts";
 
 const RESULTS_DIR = path.join(BENCH_DIR, "results");
 
-/** Vite loads only for the commands that build, so `docs`, `report` and `compare` run without it. */
+/**
+ * Vite loads only for the commands that build, so `docs`, `report` and `compare` run without it. The packages build
+ * first: the page imports their `dist`, which git does not track, so a run measures the checkout its commit stamp names.
+ */
 async function build(): Promise<BuildOutput> {
+  execFileSync("pnpm", ["--filter", "./packages/*", "build"], { cwd: path.dirname(BENCH_DIR), stdio: ["ignore", "ignore", "inherit"] });
   return (await import("./driver/build.ts")).buildBench({ quiet: true });
 }
 
