@@ -373,6 +373,40 @@ test("a save that resolves while the snapshot read runs reaches the incremental 
   }
 });
 
+test("a second snapshot read does not hand on the first one's incrementals from before a save", async () => {
+  const db = await openHarnessDb({ name: dbName(), forceMemory: true });
+  const gates: (() => void)[] = [];
+  // Each view lands only when the test lets it go, after its snapshot was taken.
+  const gated = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target) as (...args: never[]) => unknown;
+      if (key !== "view") return typeof value === "function" ? value.bind(target) : value;
+      return (body: (snap: object) => unknown) =>
+        value.call(target, (async (snap: object) => {
+          const out = await body(snap);
+          await new Promise<void>((resolve) => gates.push(resolve));
+          return out;
+        }) as never);
+    },
+  });
+  const storage = kvStorage(gated);
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 5));
+  try {
+    const first = storage.loadRange(["doc", "snapshot"]);
+    await turn();
+    await storage.save(["doc", "incremental", "i1"], Uint8Array.of(1));
+    const second = storage.loadRange(["doc", "snapshot"]);
+    await turn();
+    gates.shift()!();
+    await first;
+    assert.deepEqual((await storage.loadRange(["doc", "incremental"])).map((c) => c.key), [["doc", "incremental", "i1"]]);
+    gates.shift()!();
+    await second;
+  } finally {
+    await storage.close();
+  }
+});
+
 test("an incremental read in a later task than the snapshot read sees the writes between them", async () => {
   const storage = kvStorage(await openHarnessDb({ name: dbName(), forceMemory: true }));
   try {

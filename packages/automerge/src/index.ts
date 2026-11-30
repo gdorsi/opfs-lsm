@@ -17,7 +17,7 @@ import { decodeKey, encodeKey } from "./key.js";
 export function kvStorage(db: Db): StorageAdapterInterface {
   const handoffs = new Map<string, Chunk[]>();
   /** Documents with a snapshot read in flight that no write has passed. */
-  const reading = new Set<string>();
+  const reading = new Map<string, object>();
   const wrote = (key: StorageKey) => {
     if (key.length === 0) {
       handoffs.clear();
@@ -48,11 +48,13 @@ export function kvStorage(db: Db): StorageAdapterInterface {
         return handed ?? read(db, prefix);
       }
       if (type !== "snapshot") return read(db, prefix);
-      reading.add(documentId);
+      const mine = {};
+      reading.set(documentId, mine);
       const [snapshots, incrementals] = await db.view((snap) =>
         Promise.all([read(snap, prefix), read(snap, [documentId, "incremental"])]),
       );
-      if (!reading.delete(documentId)) return snapshots;
+      if (reading.get(documentId) !== mine) return snapshots;
+      reading.delete(documentId);
       handoffs.set(documentId, incrementals);
       // automerge-repo reads the incrementals in the same task. A snapshot read no incremental read follows hands nothing on.
       setTimeout(() => {
