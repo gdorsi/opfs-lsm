@@ -20,7 +20,7 @@ An LSM storage engine never changes a file in place. Every write goes to a log (
 
 <Illustration name="lsm" />
 
-### The two OPFS APIs
+### What's OPFS
 
 OPFS is a private file system that the browser gives to every origin, and it comes with two APIs.
 
