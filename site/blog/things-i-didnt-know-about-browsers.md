@@ -103,15 +103,17 @@ So I have a test that kills Chrome in the middle of the writes, over and over, a
 
 Well, it turns out that Chrome is the one that doesn't always come back well.
 
-Sometimes it [damages its own IndexedDB store](../../docs/research/corruption-hardening-test-suite.md), and at the next launch it just deletes every IndexedDB database of the origin, WAL included!
+After a crash, the OPFS files created by the next session can be gone one launch later, even when that session was closed normally. The page gets no error at any point, the files are just not there anymore.
+
+It's rare, but it's there. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
+
+IndexedDB has its own version of it. Sometimes Chrome [damages its own IndexedDB store](../../docs/research/corruption-hardening-test-suite.md), and at the next launch it just deletes every IndexedDB database of the origin, WAL included!
 
 I use IndexedDB with relaxed durability (the default setting), so losing the newest writes is expected. Losing every database is not!
 
-OPFS has its own version of it. After a kill Chrome can lose the files created by the next session, even when that session was closed normally. It's rare (I've seen it in 2 of 60 tries) but it's there.
-
 There is no API to prevent any of this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, with the newest writes lost but nothing missing in the middle.
 
-That works when the WAL gets wiped. When Chrome loses the files it doesn't, the database goes back to an older state and there isn't much I can do about it, which is a real bummer.
+That works when the WAL gets wiped. When Chrome loses the files it doesn't, the database goes back to an older state, which is a real bummer.
 
 ## The semi-final design
 
