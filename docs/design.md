@@ -2,8 +2,7 @@
 
 `@opfs-lsm/kv` is an embedded key-value store for the browser. Keys and values are byte arrays.
 It is a log-structured merge tree (LSM). Writes go to a write-ahead log (WAL) in IndexedDB.
-Sorted, immutable SST files in the Origin Private File System (OPFS) hold the data once it has
-been flushed out of the log.
+Sorted, immutable SST files in the Origin Private File System (OPFS) hold the data once it has been flushed out of the log.
 
 Every tab of an origin can open the same database. Each tab appends to the shared log, keeps its
 own memtable of the writes that are not yet in an SST, and answers reads on its main thread. The
@@ -400,8 +399,7 @@ Levels are created as they fill, with no maximum depth. Budgets count bytes on d
 
 ### Planning
 
-The planner reads only the manifest. It scores each level and serves the highest score. On a tie
-the shallower level wins.
+The planner reads only the manifest. It scores each level and serves the highest score. On a tie the shallower level wins.
 
 * L0 scores its run count over 4, and reports at 4 runs. Its step merges the oldest L0 runs, at
   most `l0StopRuns`, with the L1 runs whose ranges overlap them.
@@ -676,13 +674,13 @@ of OPFS, independently.
 | Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 
-A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required:
-`openDb` rejects with `StorageUnavailableError` when it does not load. The host writes each file through
-`createWritable()`. Where OPFS has none, the host runs in a dedicated Worker and writes `<name>.crswap` through a
-sync access handle, flushes it and renames it into place, provided a scratch file in `opfs-lsm/` written that way
-when the worker starts reads back. A host that can do neither writes no file. It answers a flush with the recorded
-generation and never compacts, keeps a reserve or frees a large value, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)).
-A tab ends its dedicated Worker host at a `pagehide` into the back/forward cache, and at `pageshow` starts another, which gets the tab's watches and unanswered calls.
+A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required: `openDb` rejects with
+`StorageUnavailableError` when it does not load. The host writes each file through `createWritable()`. Where OPFS has none, the host
+runs in a dedicated Worker and writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a
+scratch file in `opfs-lsm/` written that way at worker start reads back. A host that can do neither writes no file. It answers a
+flush with the recorded generation and never compacts, keeps a reserve or frees a large value, so every record stays in the WAL
+([costs](browser-support.md#where-the-host-cannot-write)). A tab ends its dedicated Worker host at a `pagehide` into the
+back/forward cache and starts another at `pageshow`, which gets the tab's watches and unanswered calls.
 
 ## Assumptions about the platform
 

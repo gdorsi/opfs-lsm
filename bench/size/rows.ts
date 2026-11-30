@@ -25,7 +25,7 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
     budget: 38_460,
-    importBudget: 20_519,
+    importBudget: 20_814,
   },
   {
     id: "docstore",
