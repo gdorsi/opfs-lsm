@@ -5,12 +5,6 @@ navbar: false
 intro:
   title: Fast local storage for your web app
   menu:
-    - text: Adapters
-      link: /#adapters
-    - text: Under the hood
-      link: /#under-the-hood
-    - text: Benchmarks
-      link: /#our-benchmarks
     - text: Docs
       link: /guide/
     - text: Blog
