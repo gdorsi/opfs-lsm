@@ -13,7 +13,7 @@ run() {
 run python3 -I formal/implicit/utf8.py
 run python3 -I formal/implicit/touches.py 12
 run python3 -I formal/implicit/past.py 8
-for f in utf8 touches cursor json-batch unique-conflict key-order missing-path-order model-states bounds-limit stored-entries batch-budget; do
+for f in utf8 touches cursor json-batch unique-conflict key-order missing-path-order missing-multi model-states bounds-limit stored-entries batch-budget; do
   run $TSX formal/implicit/$f.ts
 done
 run $TSX formal/implicit/catalog-transitions.ts 3
