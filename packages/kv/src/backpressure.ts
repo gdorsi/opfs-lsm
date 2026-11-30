@@ -1,7 +1,8 @@
-const DEFAULT_MEMTABLE_BYTES = 16 * 1024 * 1024;
-
-/** Below this, one batch may not fit. */
-const MIN_MEMTABLE_BYTES = 1024 * 1024;
+const enum K {
+  DEFAULT_MEMTABLE_BYTES = 16 * 1024 * 1024,
+  /** Below this, one batch may not fit. */
+  MIN_MEMTABLE_BYTES = 1024 * 1024,
+}
 
 /** The two thresholds on `Memtable.bytes`. */
 export type MemtableCaps = {
@@ -15,9 +16,9 @@ export type MemtableCaps = {
  * 7/8 and 1x, the split RocksDB's write buffer manager makes between starting
  * a flush and stalling writes. The flush has the last eighth to finish in.
  */
-export function memtableCaps(requested = DEFAULT_MEMTABLE_BYTES): MemtableCaps {
+export function memtableCaps(requested: number = K.DEFAULT_MEMTABLE_BYTES): MemtableCaps {
   // A comparison, not Math.max: NaN gets the minimum too.
-  const hard = requested > MIN_MEMTABLE_BYTES ? requested : MIN_MEMTABLE_BYTES;
+  const hard = requested > K.MIN_MEMTABLE_BYTES ? requested : K.MIN_MEMTABLE_BYTES;
   return { soft: Math.floor((hard * 7) / 8), hard };
 }
 

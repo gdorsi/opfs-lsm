@@ -2,16 +2,29 @@ import { compareBytes, copyIn } from "./bytes.js";
 import { ConstraintError } from "./errors.js";
 import type { Seq } from "./seq.js";
 
-/** A value longer than this is stored apart from its record (design.md, "Large values"). */
-const LARGE_VALUE_BYTES = 1024 * 1024;
-
-const LIMITS = {
-  keyBytes: 8 * 1024,
+const enum K {
+  /** A value longer than this is stored apart from its record (design.md, "Large values"). */
+  LARGE_VALUE_BYTES = 1024 * 1024,
+  KEY_BYTES = 8 * 1024,
   /** Keys, values up to `LARGE_VALUE_BYTES`, range bounds, and `ROW_OVERHEAD` per op. */
-  batchBytes: 8 * 1024 * 1024,
+  BATCH_BYTES = 8 * 1024 * 1024,
   /** The values over `LARGE_VALUE_BYTES` of one batch, together: the most one value holds. Fewer than 64 fit (`largeKey`). */
-  largeBytes: 64 * 1024 * 1024,
-} as const;
+  LARGE_BYTES = 64 * 1024 * 1024,
+  /**
+   * What an op counts at least toward a flush. The encoder keeps a few dozen
+   * bytes per entry whatever its size, so a chunk of tiny ops would otherwise
+   * cost far more memory than its op bytes say, and ops of no bytes, such as
+   * a range delete of everything, would never start a flush.
+   */
+  FLUSH_MIN_OP_BYTES = 32,
+  /**
+   * What a large put counts toward a flush besides its key. Its bytes never
+   * reach a run, but only a flush and the compactions after it let the bytes
+   * of the value it replaced be freed, so a database that writes nothing but
+   * large values must still flush.
+   */
+  FLUSH_LARGE_BYTES = LARGE_VALUE_BYTES / 8,
+}
 
 /**
  * What an op costs in memory besides its key and value bytes: the row object,
@@ -97,8 +110,8 @@ export function assertBuffer(bytes: Uint8Array, label: string): void {
 
 function assertKey(bytes: Uint8Array): void {
   assertBuffer(bytes, "key");
-  if (bytes.byteLength > LIMITS.keyBytes) {
-    throw new ConstraintError(`key longer than ${LIMITS.keyBytes} bytes`);
+  if (bytes.byteLength > K.KEY_BYTES) {
+    throw new ConstraintError(`key longer than ${K.KEY_BYTES} bytes`);
   }
 }
 
@@ -133,27 +146,11 @@ function opBytes(op: BatchOp | CheckedOp): number {
   }
 }
 
-/**
- * What an op counts at least toward a flush. The encoder keeps a few dozen
- * bytes per entry whatever its size, so a chunk of tiny ops would otherwise
- * cost far more memory than its op bytes say, and ops of no bytes, such as
- * a range delete of everything, would never start a flush.
- */
-const FLUSH_MIN_OP_BYTES = 32;
-
-/**
- * What a large put counts toward a flush besides its key. Its bytes never
- * reach a run, but only a flush and the compactions after it let the bytes
- * of the value it replaced be freed, so a database that writes nothing but
- * large values must still flush.
- */
-const FLUSH_LARGE_BYTES = LARGE_VALUE_BYTES / 8;
-
 /** What a record's ops count toward the ingest trigger and a flush chunk: their key and value bytes, `FLUSH_LARGE_BYTES` for a large put, and at least `FLUSH_MIN_OP_BYTES` times the op count. */
 export function flushBytes(ops: readonly CheckedOp[]): number {
   let bytes = 0;
-  for (const op of ops) bytes += opBytes(op) + (op.type === "putLarge" ? FLUSH_LARGE_BYTES : 0);
-  return Math.max(bytes, ops.length * FLUSH_MIN_OP_BYTES);
+  for (const op of ops) bytes += opBytes(op) + (op.type === "putLarge" ? K.FLUSH_LARGE_BYTES : 0);
+  return Math.max(bytes, ops.length * K.FLUSH_MIN_OP_BYTES);
 }
 
 function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): CheckedOp {
@@ -183,16 +180,16 @@ export class CheckedBatch {
     if (op.type === "put" && op.value == null) {
       throw new ConstraintError("put requires a value");
     }
-    const large = op.type === "put" && op.value.byteLength > LARGE_VALUE_BYTES ? op.value.byteLength : 0;
+    const large = op.type === "put" && op.value.byteLength > K.LARGE_VALUE_BYTES ? op.value.byteLength : 0;
     // Counted before the copies below, so an oversized value is never copied.
     this.bytes += ROW_OVERHEAD + opBytes(op) - large;
     this.largeBytes += large;
-    const tooLarge = this.largeBytes > LIMITS.largeBytes;
-    if (tooLarge || this.bytes > LIMITS.batchBytes) {
+    const tooLarge = this.largeBytes > K.LARGE_BYTES;
+    if (tooLarge || this.bytes > K.BATCH_BYTES) {
       throw new ConstraintError(
         tooLarge
-          ? `batch holds over ${LIMITS.largeBytes} bytes of large values`
-          : `batch larger than ${LIMITS.batchBytes} bytes, counting ${ROW_OVERHEAD} bytes per op`,
+          ? `batch holds over ${K.LARGE_BYTES} bytes of large values`
+          : `batch larger than ${K.BATCH_BYTES} bytes, counting ${ROW_OVERHEAD} bytes per op`,
       );
     }
     switch (op.type) {

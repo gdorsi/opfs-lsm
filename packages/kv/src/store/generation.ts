@@ -5,8 +5,14 @@ import { crc32 } from "./crc32.js";
 import { decodeMarks, encodeMarks, NO_MARKS, type Marks } from "./marks.js";
 import type { RunEnd } from "./sst.js";
 
-/** Magic ASCII "OLGN". */
-const GEN_MAGIC = 0x4f4c474e;
+const enum K {
+  /** Magic ASCII "OLGN". */
+  GEN_MAGIC = 0x4f4c474e,
+  /** Where a manifest's head says how many bytes it is. */
+  HEAD_BYTES_AT = 24,
+  /** Bytes of one reference of `RunEnd.refs`. */
+  REF_BYTES = 12,
+}
 /** Version 7: a head that names the runs, then each run's block index and references. */
 const GEN_VERSION = 7;
 
@@ -51,11 +57,6 @@ export function manifestPath(generation: Generation): string {
   return `m/${String(generation).padStart(16, "0")}.mft`;
 }
 
-/** Where a manifest's head says how many bytes it is. */
-const HEAD_BYTES_AT = 24;
-/** Bytes of one reference of `RunEnd.refs`. */
-const REF_BYTES = 12;
-
 /** The manifest file of `meta`: its head, then each run's block index and its references, in run order. */
 export function encodeGeneration(meta: GenerationMeta): Uint8Array {
   const enc = new TextEncoder();
@@ -72,7 +73,7 @@ export function encodeGeneration(meta: GenerationMeta): Uint8Array {
   const view = new DataView(out.buffer);
   let at = head;
   let o = 0;
-  view.setUint32(o, GEN_MAGIC, true);
+  view.setUint32(o, K.GEN_MAGIC, true);
   o += 4;
   view.setUint32(o, GEN_VERSION, true);
   o += 4;
@@ -104,7 +105,7 @@ export function encodeGeneration(meta: GenerationMeta): Uint8Array {
     view.setBigUint64(o, BigInt(r.marksThrough), true);
     o += 8;
     view.setUint32(o, r.index.byteLength, true);
-    view.setUint32(o + 4, r.refs.byteLength / REF_BYTES, true);
+    view.setUint32(o + 4, r.refs.byteLength / K.REF_BYTES, true);
     o += 8;
     out.set(r.index, at);
     at += r.index.byteLength;
@@ -121,7 +122,7 @@ export function encodeGeneration(meta: GenerationMeta): Uint8Array {
  * of runs, not of blocks.
  */
 export function manifestHead(file: Uint8Array): Uint8Array {
-  return file.slice(0, new DataView(file.buffer, file.byteOffset).getUint32(HEAD_BYTES_AT, true));
+  return file.slice(0, new DataView(file.buffer, file.byteOffset).getUint32(K.HEAD_BYTES_AT, true));
 }
 
 /** A run as the manifest head names it: all of `RunMeta` but the block index and the references. */
@@ -141,7 +142,7 @@ function decode<R>(
     throw new CorruptDatabaseError("generation too short");
   }
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (view.getUint32(0, true) !== GEN_MAGIC) {
+  if (view.getUint32(0, true) !== K.GEN_MAGIC) {
     throw new CorruptDatabaseError("bad generation magic");
   }
   if (view.getUint32(4, true) !== GEN_VERSION) {
@@ -149,13 +150,13 @@ function decode<R>(
   }
   const generation = Number(view.getBigUint64(8, true)) as Generation;
   const through = Number(view.getBigUint64(16, true)) as Seq;
-  let indexAt = view.getUint32(HEAD_BYTES_AT, true);
+  let indexAt = view.getUint32(K.HEAD_BYTES_AT, true);
   if (indexAt < 40 || indexAt > buf.byteLength) throw new CorruptDatabaseError("generation truncated");
   const crcOff = indexAt - 4;
   if (crc32(buf.subarray(0, crcOff)) !== view.getUint32(crcOff, true)) {
     throw new CorruptDatabaseError("generation crc mismatch");
   }
-  const { marks, end } = decodeMarks(buf, HEAD_BYTES_AT + 4, crcOff, through);
+  const { marks, end } = decodeMarks(buf, K.HEAD_BYTES_AT + 4, crcOff, through);
   let o = end;
   const dec = new TextDecoder("utf-8", { ignoreBOM: true });
   const runs: R[] = [];
@@ -189,7 +190,7 @@ function decode<R>(
         range ? { ...head, range } : head,
         indexAt,
         (indexAt += view.getUint32(take(4), true)),
-        (indexAt += REF_BYTES * view.getUint32(take(4), true)),
+        (indexAt += K.REF_BYTES * view.getUint32(take(4), true)),
       ),
     );
   }
@@ -280,7 +281,7 @@ export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): [seq: number, at
   const out: [number, number][] = [];
   for (const { refs } of runs) {
     const view = new DataView(refs.buffer, refs.byteOffset, refs.byteLength);
-    for (let o = 0; o < refs.byteLength; o += REF_BYTES) out.push([Number(view.getBigUint64(o, true)), view.getUint32(o + 8, true)]);
+    for (let o = 0; o < refs.byteLength; o += K.REF_BYTES) out.push([Number(view.getBigUint64(o, true)), view.getUint32(o + 8, true)]);
   }
   return out;
 }

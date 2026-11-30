@@ -33,8 +33,10 @@ export interface MemRows {
   range(bounds?: ScanBounds): MemRange;
 }
 
-/** Rows per chunk after a split. A chunk splits when it passes twice this. */
-const CHUNK_ROWS = 512;
+const enum K {
+  /** Rows per chunk after a split. A chunk splits when it passes twice this. */
+  CHUNK_ROWS = 512,
+}
 
 function rowBytes(row: MemRow): number {
   return ROW_OVERHEAD + row.key.byteLength + (row.value?.byteLength ?? 0);
@@ -272,8 +274,8 @@ export class Memtable extends Chunks {
       this.live += rowBytes(row);
       rows.splice(i, 0, row);
     }
-    if (rows.length > 2 * CHUNK_ROWS) {
-      const tail = rows.splice(CHUNK_ROWS);
+    if (rows.length > 2 * K.CHUNK_ROWS) {
+      const tail = rows.splice(K.CHUNK_ROWS);
       this.chunks.splice(c + 1, 0, tail);
       this.firsts.splice(c + 1, 0, tail[0]!.key);
       this.owned.splice(c + 1, 0, true);
@@ -301,8 +303,8 @@ export class Memtable extends Chunks {
     this.firsts = [];
     this.live = 0;
     for (const row of keep) this.live += rowBytes(row);
-    for (let i = 0; i < keep.length; i += CHUNK_ROWS) {
-      const rows = keep.slice(i, i + CHUNK_ROWS);
+    for (let i = 0; i < keep.length; i += K.CHUNK_ROWS) {
+      const rows = keep.slice(i, i + K.CHUNK_ROWS);
       this.chunks.push(rows);
       this.firsts.push(rows[0]!.key);
     }

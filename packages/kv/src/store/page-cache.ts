@@ -6,15 +6,18 @@ import { heldReads, Miss, type Fill } from "./cursor.js";
  * hold more than 32 KiB, so 2^24 slots cover any u32-addressed run file.
  */
 type CacheKey = number | string;
-const SLOTS = 0x1000000;
-const META_SLOT = SLOTS - 1;
+const enum K {
+  SLOTS = 0x1000000,
+  META_SLOT = SLOTS - 1,
+  PROBATION_SHARE = 0.1,
+}
 
 export function pageKey(runId: number, page: number): CacheKey {
-  return runId * SLOTS + page;
+  return runId * K.SLOTS + page;
 }
 
 export function metaKey(runId: number): CacheKey {
-  return runId * SLOTS + META_SLOT;
+  return runId * K.SLOTS + K.META_SLOT;
 }
 
 /** A loaded value and the bytes it charges against the budget. */
@@ -38,7 +41,6 @@ type Entry = {
 let runs = 0;
 
 export const DEFAULT_CACHE_BYTES = 256 * 1024 * 1024;
-const PROBATION_SHARE = 0.1;
 
 /**
  * The bytes of run files a tab holds, under one byte budget. S3-FIFO-lite:
@@ -107,8 +109,8 @@ export class PageCache {
 
   /** Drops a run's entries. Its loads still in flight land and are discarded. */
   dropRun(runId: number): void {
-    const from = runId * SLOTS;
-    const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + SLOTS;
+    const from = runId * K.SLOTS;
+    const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + K.SLOTS;
     for (const key of this.loading.keys()) if (inRun(key)) this.loading.delete(key);
     for (const [key, e] of this.entries) if (inRun(key)) this.remove(key, e);
   }
@@ -128,7 +130,7 @@ export class PageCache {
 
   private evictPage(): boolean {
     const probationFirst =
-      this.queueBytes.probation > this.budget * PROBATION_SHARE || this.queues.main.size === 0;
+      this.queueBytes.probation > this.budget * K.PROBATION_SHARE || this.queues.main.size === 0;
     return probationFirst
       ? this.evictFrom("probation") || this.evictFrom("main")
       : this.evictFrom("main") || this.evictFrom("probation");

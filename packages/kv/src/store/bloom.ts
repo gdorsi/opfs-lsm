@@ -4,15 +4,17 @@
  * builds it.
  */
 
-const FNV_OFFSET = 2166136261;
-const FNV_PRIME = 16777619;
+const enum K {
+  FNV_OFFSET = 2166136261,
+  FNV_PRIME = 16777619,
+}
 
 /** The hash of `key` that every run's filter is probed with, so a read of several runs hashes its key once. */
 export function bloomHash(data: Uint8Array): number {
-  let h = FNV_OFFSET;
+  let h: number = K.FNV_OFFSET;
   for (let i = 0; i < data.byteLength; i++) {
     h ^= data[i]!;
-    h = Math.imul(h, FNV_PRIME);
+    h = Math.imul(h, K.FNV_PRIME);
   }
   return h >>> 0;
 }

@@ -8,28 +8,30 @@ type Want = {
   readonly reject: (err: unknown) => void;
 };
 
-/**
- * Two wants closer than this share a span, and the bytes between them are
- * read and dropped. In Chrome a read costs about as much as 128 KiB to
- * 256 KiB of extra bytes (docs/research/coalesced-page-reads.md).
- */
-const MAX_GAP = 128 * 1024;
-/** A span is copied out want by want, so its size is extra memory while it lands. */
-const MAX_SPAN = 1024 * 1024;
-/**
- * Results share their span's buffer when they cover at least this share of
- * it. One of them still held then keeps the whole span alive, so a holder
- * that counts its bytes can be off by the rest of the span: at most
- * `MAX_SPAN` per span, and under a third more than it counts when every
- * result is held.
- */
-const SHARE_NUMERATOR = 3;
-const SHARE_DENOMINATOR = 4;
-/**
- * Microtask turns with no new want before a batch is read. Callers that
- * woke on the same promise reach their read a turn or two apart.
- */
-const QUIET_TURNS = 2;
+const enum K {
+  /**
+   * Two wants closer than this share a span, and the bytes between them are
+   * read and dropped. In Chrome a read costs about as much as 128 KiB to
+   * 256 KiB of extra bytes (docs/research/coalesced-page-reads.md).
+   */
+  MAX_GAP = 128 * 1024,
+  /** A span is copied out want by want, so its size is extra memory while it lands. */
+  MAX_SPAN = 1024 * 1024,
+  /**
+   * Results share their span's buffer when they cover at least this share of
+   * it. One of them still held then keeps the whole span alive, so a holder
+   * that counts its bytes can be off by the rest of the span: at most
+   * `MAX_SPAN` per span, and under a third more than it counts when every
+   * result is held.
+   */
+  SHARE_NUMERATOR = 3,
+  SHARE_DENOMINATOR = 4,
+  /**
+   * Microtask turns with no new want before a batch is read. Callers that
+   * woke on the same promise reach their read a turn or two apart.
+   */
+  QUIET_TURNS = 2,
+}
 
 /**
  * A `read(offset, length)` over one immutable file that serves the reads
@@ -49,7 +51,7 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
         let wanted = 0;
         for (const w of wants) wanted += w.length;
         // Wants that fill most of the span share its buffer: a copy each would cost a second pass over bytes that are nearly all kept anyway.
-        const share = wanted * SHARE_DENOMINATOR >= span.byteLength * SHARE_NUMERATOR;
+        const share = wanted * K.SHARE_DENOMINATOR >= span.byteLength * K.SHARE_NUMERATOR;
         for (const w of wants) {
           const at = w.offset - from;
           w.resolve(share ? new Uint8Array(span, at, w.length) : new Uint8Array(span.slice(at, at + w.length)));
@@ -62,7 +64,7 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
   };
 
   const drain = async (): Promise<void> => {
-    for (let quiet = 0, seen = batch.length; quiet < QUIET_TURNS; ) {
+    for (let quiet = 0, seen = batch.length; quiet < K.QUIET_TURNS; ) {
       await null;
       if (batch.length > seen) {
         seen = batch.length;
@@ -76,7 +78,7 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
     for (let i = 1; i < wants.length; i++) {
       const w = wants[i]!;
       const joined = Math.max(end, w.offset + w.length);
-      if (w.offset - end > MAX_GAP || joined - wants[first]!.offset > MAX_SPAN) {
+      if (w.offset - end > K.MAX_GAP || joined - wants[first]!.offset > K.MAX_SPAN) {
         issue(wants.slice(first, i));
         first = i;
         end = w.offset + w.length;

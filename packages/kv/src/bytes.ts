@@ -35,8 +35,10 @@ export function sharedPrefix(a: Uint8Array, b: Uint8Array): number {
  * multiple of 8, so any typed array fits over it. A Node Buffer's `slice` is
  * a view, so a short copy uses the constructor.
  */
-const POOLED = 1024;
-const POOL_BYTES = 8192;
+const enum K {
+  POOLED = 1024,
+  POOL_BYTES = 8192,
+}
 /**
  * A copier with a pool of its own. Reads and writes each keep one, so an app
  * that transfers the buffer of a value it read detaches no stored value.
@@ -46,9 +48,9 @@ export function pooledCopier(): (src: Uint8Array) => Uint8Array {
   let used = 0;
   return (src) => {
     const n = src.length;
-    if (n <= 64 || n > POOLED) return new Uint8Array(src);
+    if (n <= 64 || n > K.POOLED) return new Uint8Array(src);
     if (used + n > pool.length) {
-      pool = new Uint8Array(POOL_BYTES);
+      pool = new Uint8Array(K.POOL_BYTES);
       used = 0;
     }
     const at = used;

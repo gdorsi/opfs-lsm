@@ -7,13 +7,17 @@ export type TupleValue = null | boolean | number | string;
 /** `KeyBounds` with an upper bound, which `tupleBounds` and `stringPrefixBounds` always set. */
 export type TupleBounds = Required<KeyBounds>;
 
-/** kv's key limit. */
-const MAX_KEY_BYTES = 8 * 1024;
-const TAG_NULL = 0x01;
-const TAG_FALSE = 0x02;
-const TAG_TRUE = 0x03;
-const TAG_NUMBER = 0x04;
-const TAG_STRING = 0x05;
+const enum K {
+  /** kv's key limit. */
+  MAX_KEY_BYTES = 8 * 1024,
+  TAG_NULL = 0x01,
+  TAG_FALSE = 0x02,
+  TAG_TRUE = 0x03,
+  TAG_NUMBER = 0x04,
+  TAG_STRING = 0x05,
+  /** Past this many UTF-16 units TextEncoder beats the loop in `writeAscii`. */
+  ASCII_LOOP_MAX = 64,
+}
 const utf8 = new TextEncoder();
 // `ignoreBOM` keeps a leading U+FEFF, which is part of the string. `fatal` rejects bytes no string encodes to.
 const fromUtf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
@@ -37,8 +41,6 @@ function write(bytes: Uint8Array): void {
   len += bytes.length;
 }
 
-/** Past this many UTF-16 units TextEncoder beats the loop in `writeAscii`. */
-const ASCII_LOOP_MAX = 64;
 
 /**
  * Copies a short string of ASCII only, nearly every string, unit by unit with
@@ -48,7 +50,7 @@ const ASCII_LOOP_MAX = 64;
  */
 function writeAscii(s: string): boolean {
   const n = s.length;
-  if (n > ASCII_LOOP_MAX) return false;
+  if (n > K.ASCII_LOOP_MAX) return false;
   room(n * 2);
   const out = buf;
   let w = len;
@@ -84,12 +86,12 @@ function writeEscaped(s: string): void {
 
 function writeValue(v: TupleValue): void {
   room(9);
-  if (v === null) buf[len++] = TAG_NULL;
-  else if (v === false) buf[len++] = TAG_FALSE;
-  else if (v === true) buf[len++] = TAG_TRUE;
+  if (v === null) buf[len++] = K.TAG_NULL;
+  else if (v === false) buf[len++] = K.TAG_FALSE;
+  else if (v === true) buf[len++] = K.TAG_TRUE;
   else if (typeof v === "number") {
     if (!Number.isFinite(v)) throw new RangeError("a tuple number must be finite");
-    buf[len++] = TAG_NUMBER;
+    buf[len++] = K.TAG_NUMBER;
     f64.setFloat64(0, v === 0 ? 0 : v);
     const negative = f64.getUint8(0) >= 0x80;
     for (let i = 0; i < 8; i++) {
@@ -97,7 +99,7 @@ function writeValue(v: TupleValue): void {
       buf[len++] = negative ? ~b & 0xff : i === 0 ? b ^ 0x80 : b;
     }
   } else if (typeof v === "string") {
-    buf[len++] = TAG_STRING;
+    buf[len++] = K.TAG_STRING;
     writeEscaped(v);
     room(1);
     buf[len++] = 0x00;
@@ -134,7 +136,7 @@ export function stringPrefixBounds(prefix: Uint8Array, s: string): TupleBounds {
   len = 0;
   write(prefix);
   room(1);
-  buf[len++] = TAG_STRING;
+  buf[len++] = K.TAG_STRING;
   writeEscaped(s);
   return tupleBounds(take());
 }
@@ -148,7 +150,7 @@ export function stringPrefixBounds(prefix: Uint8Array, s: string): TupleBounds {
  */
 export function tupleBounds(prefix: Uint8Array): TupleBounds {
   // No key continues a prefix of the full key length, so its successor ends the same keys within the limit.
-  const end = prefix.length === MAX_KEY_BYTES ? successor(prefix) : undefined;
+  const end = prefix.length === K.MAX_KEY_BYTES ? successor(prefix) : undefined;
   if (end) return { start: prefix, endExclusive: end };
   const endExclusive = new Uint8Array(prefix.length + 1);
   endExclusive.set(prefix);
@@ -162,14 +164,14 @@ function corrupt(at: number): never {
 
 function fieldEnd(key: Uint8Array, at: number): number {
   switch (key[at]) {
-    case TAG_NULL:
-    case TAG_FALSE:
-    case TAG_TRUE:
+    case K.TAG_NULL:
+    case K.TAG_FALSE:
+    case K.TAG_TRUE:
       return at + 1;
-    case TAG_NUMBER:
+    case K.TAG_NUMBER:
       if (at + 9 <= key.length) return at + 9;
       break;
-    case TAG_STRING:
+    case K.TAG_STRING:
       for (let i = at + 1; i < key.length; i++) {
         if (key[i] !== 0x00) continue;
         if (key[i + 1] !== 0xff) return i + 1;
@@ -193,7 +195,7 @@ export function skipTuple(key: Uint8Array, count: number, from = 0): number {
  * id or an indexed word, a TextDecoder call costs several times this loop.
  */
 export function asciiAt(bytes: Uint8Array, from: number, to: number): string | undefined {
-  if (to - from > ASCII_LOOP_MAX) return undefined;
+  if (to - from > K.ASCII_LOOP_MAX) return undefined;
   let s = "";
   let i = from;
   for (; i + 4 <= to; i += 4) {
@@ -214,13 +216,13 @@ export function asciiAt(bytes: Uint8Array, from: number, to: number): string | u
 
 function valueAt(key: Uint8Array, at: number, end: number): TupleValue {
   switch (key[at]) {
-    case TAG_NULL:
+    case K.TAG_NULL:
       return null;
-    case TAG_FALSE:
+    case K.TAG_FALSE:
       return false;
-    case TAG_TRUE:
+    case K.TAG_TRUE:
       return true;
-    case TAG_NUMBER: {
+    case K.TAG_NUMBER: {
       const negative = key[at + 1]! < 0x80;
       for (let i = 0; i < 8; i++) {
         const b = key[at + 1 + i]!;

@@ -22,8 +22,10 @@ import {
   type RunEnd,
 } from "./sst.js";
 
-/** Blocks a scan asks for past the one it enters, at most: 1 MiB of full blocks, the longest span one read covers. */
-const MAX_READ_AHEAD = 32;
+const enum K {
+  /** Blocks a scan asks for past the one it enters, at most: 1 MiB of full blocks, the longest span one read covers. */
+  MAX_READ_AHEAD = 32,
+}
 
 /** An immutable run file of known size. `OpenFile` is one. */
 export type RunFile = {
@@ -259,7 +261,7 @@ function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, ste
   return {
     extend(b: number): void {
       if (asked !== undefined && (asked - b) * step > windowSize / 2) return;
-      windowSize = Math.min(windowSize * 2 || 1, MAX_READ_AHEAD);
+      windowSize = Math.min(windowSize * 2 || 1, K.MAX_READ_AHEAD);
       const to = step > 0 ? Math.min(last, b + windowSize) : Math.max(last, b - windowSize);
       for (let q = (asked ?? b) + step; (to - q) * step >= 0; q += step) {
         const block = load(q);

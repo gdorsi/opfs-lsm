@@ -458,7 +458,7 @@ function sourceSync(): string[] {
     if (found !== n) out.push(`${file}: ${what} (found ${found}, the model knows ${n})`);
   };
   need("idb/wal.ts", /export function rowValid\(validAt: Seq \| undefined, seq: Seq\): boolean \{\s*return validAt === undefined \|\| validAt === seq;\s*\}/, "a row with a header has its ops at the seq the header names, and at no other");
-  need("idb/wal.ts", /if \(bytes\[0\] === ROW_VALID_AT\) \{\s*at = 1;\s*validAt = seqOf\("valid at"\);\s*\}/, "decodeOps reads the header from the first byte of the row only");
+  need("idb/wal.ts", /if \(bytes\[0\] === K\.ROW_VALID_AT\) \{\s*at = 1;\s*validAt = seqOf\("valid at"\);\s*\}/, "decodeOps reads the header from the first byte of the row only");
   need("idb/wal.ts", /throw new CommitError\(`corrupt wal op \$\{type\}`\);\s*\}\s*\}\s*return rowValid\(validAt, seq\) \? ops : \[\];/, "decodeOps parses the whole row, then gives its ops by rowValid");
   count("idb/wal.ts", /decodeOps\(/g, 3, "the tail read and the flush read decode a row with decodeOps");
   count("db.ts", /decodeOps\(/g, 1, "a BroadcastChannel row is decoded with decodeOps");
@@ -493,7 +493,7 @@ function sourceSync(): string[] {
   // an op of a large put names its value by the row's seq and its place in the row, the same for every reader, and
   // the value is written in the transaction that writes the row.
   need("check.ts", /this\.ops\.push\(large \? \{ type: "putLarge", key, at: this\.large\.push\(value\) - 1 \} : \{ type: "put", key, value \}\);/, "a batch numbers its large puts in op order, and such an op holds no bytes");
-  need("idb/wal.ts", /let large = 0;\s*while \(at < bytes\.byteLength\) \{[\s\S]*?\} else if \(type === OP_PUT_LARGE\) \{\s*ops\.push\(\{ type: "putLarge", key, at: large\+\+ \}\);/, "decodeOps numbers the large puts of a row in op order");
+  need("idb/wal.ts", /let large = 0;\s*while \(at < bytes\.byteLength\) \{[\s\S]*?\} else if \(type === K\.OP_PUT_LARGE\) \{\s*ops\.push\(\{ type: "putLarge", key, at: large\+\+ \}\);/, "decodeOps numbers the large puts of a row in op order");
   need(
     "idb/wal.ts",
     /records\.add\(record, seq\);\s*decision\.large\?\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);\s*(?:\/\/[^\n]*\n\s*)*tx\.commit\(\);/,

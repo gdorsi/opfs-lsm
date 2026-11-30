@@ -105,13 +105,19 @@ function metaGenerationOpt(meta: IDBObjectStore, key: string): Promise<Generatio
 
 const EMPTY_RECORD = new ArrayBuffer(0);
 
-const OP_PUT = 0;
-const OP_DEL = 1;
-/** A put of a large value: a key and no bytes. It is the `at`-th such op of its row, counted from 0. */
-const OP_PUT_LARGE = 2;
-const OP_DELETE_RANGE = 3;
-/** A row's header, never an op: the type byte, then the `u64` seq the row is valid at. */
-const ROW_VALID_AT = 4;
+const enum K {
+  OP_PUT = 0,
+  OP_DEL = 1,
+  /** A put of a large value: a key and no bytes. It is the `at`-th such op of its row, counted from 0. */
+  OP_PUT_LARGE = 2,
+  OP_DELETE_RANGE = 3,
+  /** A row's header, never an op: the type byte, then the `u64` seq the row is valid at. */
+  ROW_VALID_AT = 4,
+  /** Seqs per `getAll` of a flush read, which sizes each read from the last. */
+  READ_CHUNK = 25_000,
+  /** Seqs per `getAll` of a tail read. Every chunk is in flight at once, so one decodes while the next is read. */
+  TAIL_CHUNK = 100,
+}
 
 /**
  * The verdict on a row (design.md, "WAL records"): a row with a header has
@@ -159,19 +165,19 @@ export function encodeOps(ops: readonly CheckedOp[], validAt?: Seq): ArrayBuffer
     at += 8;
   };
   if (validAt !== undefined) {
-    view.setUint8(at++, ROW_VALID_AT);
+    view.setUint8(at++, K.ROW_VALID_AT);
     u64(validAt);
   }
   for (const op of ops) {
     if (op.type === "deleteRange") {
-      view.setUint8(at++, OP_DELETE_RANGE);
+      view.setUint8(at++, K.OP_DELETE_RANGE);
       bytes(op.start);
       view.setUint8(at++, op.endExclusive ? 1 : 0);
       if (op.endExclusive) bytes(op.endExclusive);
       u64(op.through);
       continue;
     }
-    view.setUint8(at++, op.type === "put" ? OP_PUT : op.type === "del" ? OP_DEL : OP_PUT_LARGE);
+    view.setUint8(at++, op.type === "put" ? K.OP_PUT : op.type === "del" ? K.OP_DEL : K.OP_PUT_LARGE);
     bytes(op.key);
     if (op.type === "put") bytes(op.value);
   }
@@ -216,7 +222,7 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     return Number(n) as Seq;
   };
   let validAt: Seq | undefined;
-  if (bytes[0] === ROW_VALID_AT) {
+  if (bytes[0] === K.ROW_VALID_AT) {
     at = 1;
     validAt = seqOf("valid at");
   }
@@ -225,14 +231,14 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     const type = view.getUint8(at);
     at += 1;
     const key = take(u32()) as CheckedKey;
-    if (type === OP_PUT) {
+    if (type === K.OP_PUT) {
       const value = take(u32()) as CheckedValue;
       ops.push({ type: "put", key, value });
-    } else if (type === OP_PUT_LARGE) {
+    } else if (type === K.OP_PUT_LARGE) {
       ops.push({ type: "putLarge", key, at: large++ });
-    } else if (type === OP_DEL) {
+    } else if (type === K.OP_DEL) {
       ops.push({ type: "del", key });
-    } else if (type === OP_DELETE_RANGE) {
+    } else if (type === K.OP_DELETE_RANGE) {
       const hasEnd = take(1)[0]!;
       if (hasEnd > 1) throw new CommitError("corrupt wal row: end flag");
       const end = hasEnd === 1 ? (take(u32()) as CheckedKey) : undefined;
@@ -360,11 +366,6 @@ function sameMeta(a: WalMeta, b: WalMeta): boolean {
   );
 }
 
-/** Seqs per `getAll` of a flush read, which sizes each read from the last. */
-const READ_CHUNK = 25_000;
-/** Seqs per `getAll` of a tail read. Every chunk is in flight at once, so one decodes while the next is read. */
-const TAIL_CHUNK = 100;
-
 /**
  * Records with `after < seq <= head`, ascending. Committed seqs are gapless
  * above ingestedThrough, so a value's position in its range gives its seq,
@@ -379,8 +380,8 @@ async function readRecords(
   head: Seq,
 ): Promise<WalRecord[]> {
   const chunks: Promise<WalRecord[]>[] = [];
-  for (let lo = after + 1; lo <= head; lo += TAIL_CHUNK) {
-    const hi = Math.min(head, lo + TAIL_CHUNK - 1);
+  for (let lo = after + 1; lo <= head; lo += K.TAIL_CHUNK) {
+    const hi = Math.min(head, lo + K.TAIL_CHUNK - 1);
     chunks.push(
       readRange(wal, lo, hi).then((values) =>
         values.map((value, i) => ({ seq: (lo + i) as Seq, ops: decodeOps(value, (lo + i) as Seq) })),
@@ -428,7 +429,7 @@ async function readRecordsUpTo(
     }
     lo = hi + 1;
     const fits = ((maxBytes - bytes) * records.length) / Math.max(bytes, 1);
-    span = Math.max(1, Math.min(READ_CHUNK, Math.floor(fits)));
+    span = Math.max(1, Math.min(K.READ_CHUNK, Math.floor(fits)));
   }
   return { records, bytes };
 }

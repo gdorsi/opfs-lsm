@@ -4,15 +4,24 @@ import { crc32 } from "./crc32.js";
 import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
 import type { LargeOf, LoadLarge } from "./memtable.js";
 
-/** Magic ASCII "OLST" (opfs-lsm SST). Version and magic sit in the last 8 bytes. */
-const SST_MAGIC = 0x4f4c5354;
+const enum K {
+  /** Magic ASCII "OLST" (opfs-lsm SST). Version and magic sit in the last 8 bytes. */
+  SST_MAGIC = 0x4f4c5354,
+  /**
+   * The most Bloom hashes a footer may name. The encoder writes 7; a get
+   * loops once per hash, so a corrupt count must not set its cost.
+   */
+  MAX_BLOOM_HASHES = 32,
+  /**
+   * A block stores the offset of every `OFFSET_STRIDE`th record after
+   * the first, so a get binary-searches them and walks at most
+   * `OFFSET_STRIDE - 1` records. `packages/kv/engine/sst.ts` uses the
+   * same stride.
+   */
+  OFFSET_STRIDE = 4,
+}
 const VERSION = 4;
 export const SST_FOOTER_BYTES = 24;
-/**
- * The most Bloom hashes a footer may name. The encoder writes 7; a get
- * loops once per hash, so a corrupt count must not set its cost.
- */
-const MAX_BLOOM_HASHES = 32;
 
 export const TAG_PUT = 1;
 export const TAG_DEL = 2;
@@ -20,19 +29,11 @@ export const TAG_DEL = 2;
 export const TAG_LARGE = 3;
 
 /**
- * A block stores the offset of every `OFFSET_STRIDE`th record after
- * the first, so a get binary-searches them and walks at most
- * `OFFSET_STRIDE - 1` records. `packages/kv/engine/sst.ts` uses the
- * same stride.
- */
-const OFFSET_STRIDE = 4;
-
-/**
  * Bytes of a block's offset table: a u16 per sampled record. Only a
  * block of one record can pass the u16 range, and it has no table.
  */
 function offsetTableBytes(count: number): number {
-  return count > 1 ? 2 * Math.floor((count - 1) / OFFSET_STRIDE) : 0;
+  return count > 1 ? 2 * Math.floor((count - 1) / K.OFFSET_STRIDE) : 0;
 }
 
 /** `seq` is the WAL seq that wrote the entry. Seqs start at 1. */
@@ -295,7 +296,7 @@ export function readFooter(tail: Uint8Array, fileSize: number): SstFooter {
   if (tail.byteLength < SST_FOOTER_BYTES || fileSize < tail.byteLength) throw new CorruptDatabaseError("sst too short");
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
   const magic = view.getUint32(tail.byteLength - 4, true);
-  if (magic !== SST_MAGIC) throw new CorruptDatabaseError(`bad sst magic ${magic.toString(16)}`);
+  if (magic !== K.SST_MAGIC) throw new CorruptDatabaseError(`bad sst magic ${magic.toString(16)}`);
   const version = view.getUint32(tail.byteLength - 8, true);
   if (version !== VERSION) throw new CorruptDatabaseError(`unsupported sst version ${version}`);
   const at = tail.byteLength - SST_FOOTER_BYTES;
@@ -303,7 +304,7 @@ export function readFooter(tail: Uint8Array, fileSize: number): SstFooter {
   const dataLen = view.getUint32(at + 4, true);
   const bloomHashCount = view.getUint32(at + 8, true);
   if (dataLen > fileSize - SST_FOOTER_BYTES) throw new CorruptDatabaseError("sst footer sections OOB");
-  if (bloomHashCount > MAX_BLOOM_HASHES) throw new CorruptDatabaseError(`sst bloom hash count ${bloomHashCount}`);
+  if (bloomHashCount > K.MAX_BLOOM_HASHES) throw new CorruptDatabaseError(`sst bloom hash count ${bloomHashCount}`);
   return { dataLen, bloomHashCount };
 }
 
@@ -340,10 +341,10 @@ export function compareAt(buf: Uint8Array, at: number, len: number, key: Uint8Ar
 function seekSuffix(w: RecordWalker, key: Uint8Array): number {
   const p = w.prefixLen;
   let i = 0;
-  if (w.count > OFFSET_STRIDE) {
+  if (w.count > K.OFFSET_STRIDE) {
     const first = w.o;
     let lo = 0;
-    let hi = ((w.count - 1) / OFFSET_STRIDE) | 0;
+    let hi = ((w.count - 1) / K.OFFSET_STRIDE) | 0;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
       w.o = w.sampleAt(mid);
@@ -352,7 +353,7 @@ function seekSuffix(w: RecordWalker, key: Uint8Array): number {
       else hi = mid - 1;
     }
     w.o = lo === 0 ? first : w.sampleAt(lo);
-    i = lo * OFFSET_STRIDE;
+    i = lo * K.OFFSET_STRIDE;
   }
   for (; i < w.count; i++) {
     const at = w.o;
@@ -422,13 +423,13 @@ export function reverseBlockEntries(b: BlockBytes, seek?: Uint8Array, stop?: Uin
   const group: BlockEntry[] = [];
   return () => {
     if (group.length === 0 && left > floor) {
-      const g = ((left - 1) / OFFSET_STRIDE) | 0;
+      const g = ((left - 1) / K.OFFSET_STRIDE) | 0;
       w.o = g === 0 ? first : w.sampleAt(g);
-      for (let i = g * OFFSET_STRIDE; i < left; i++) {
+      for (let i = g * K.OFFSET_STRIDE; i < left; i++) {
         w.next();
         if (i >= floor) group.push(w.inPlace());
       }
-      left = g * OFFSET_STRIDE;
+      left = g * K.OFFSET_STRIDE;
     }
     return group.pop();
   };
