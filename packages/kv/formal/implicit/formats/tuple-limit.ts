@@ -2,9 +2,9 @@
  * The two tuple.ts changes since add454c8, real code.
  *
  * T-LIM-END    tupleBounds(p) is [p, p ++ FF) for every p, and for a p of
- *              at most 8192 bytes checkKey takes the start and checkEnd the
- *              end, 8193 bytes at the limit (tuple-bounds-ff.ts runs it
- *              through count and deleteRange)
+ *              at most 8192 bytes checkBound takes both bounds, the end
+ *              8193 bytes at the limit (tuple-bounds-ff.ts runs it through
+ *              count and deleteRange)
  * T-LIM-SAME   a key of at most 8192 bytes is inside tupleBounds(p) exactly
  *              when it starts with p and the next byte, if any, is not FF
  * T-APPEND     decodeTuple(key, count, from, values) pushes onto `values`
@@ -21,7 +21,7 @@
  */
 import fc from "fast-check";
 import { compareBytes, successor } from "../../../src/bytes.js";
-import { checkEnd, checkKey } from "../../../src/check.js";
+import { checkBound } from "../../../src/check.js";
 import { decodeTuple, encodeTuple, tupleBounds, type TupleValue } from "../../../src/tuple.js";
 import { fail, hex, holds, pass } from "./lib.ts";
 
@@ -32,7 +32,7 @@ const short = (b: Uint8Array) => (b.length > 12 ? `${b.length} bytes ..${hex(b.s
 const withEnd = (p: Uint8Array, tail: readonly number[]) => Uint8Array.from([...p.subarray(0, p.length - tail.length), ...tail]);
 const plusFF = (p: Uint8Array) => Uint8Array.from([...p, 0xff]);
 const inside = (k: Uint8Array, start: Uint8Array, end: Uint8Array) => compareBytes(k, start) >= 0 && compareBytes(k, end) < 0;
-const accepted = (k: Uint8Array, check = checkKey) => {
+const accepted = (k: Uint8Array, check: (k: Uint8Array) => unknown) => {
   try {
     check(k);
     return true;
@@ -77,7 +77,7 @@ function checkPrefix(p: Uint8Array, probes: readonly Uint8Array[]): string | und
   if (compareBytes(start, p) !== 0) return `T-LIM-END: start of ${short(p)} is ${short(start)}`;
   if (compareBytes(end, plusFF(p)) !== 0) return `T-LIM-END: end of ${short(p)} is ${short(end)}, want ${short(plusFF(p))}`;
   if (p.length > LIMIT) return undefined;
-  if (!(accepted(start) && accepted(end, checkEnd))) return `T-LIM-END: the checks refuse the bounds of ${short(p)}`;
+  if (!(accepted(start, checkBound) && accepted(end, checkBound))) return `T-LIM-END: the checks refuse the bounds of ${short(p)}`;
   for (const k of probes) {
     if (k.length > LIMIT) continue;
     const continues = k.length >= p.length && compareBytes(k.subarray(0, p.length), p) === 0 && k[p.length] !== 0xff;

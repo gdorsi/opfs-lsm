@@ -95,8 +95,8 @@ export function assertBuffer(bytes: Uint8Array, label: string): void {
   }
 }
 
-/** An exclusive end is never stored, so it may be one byte longer than a key: `key ++ FF` then ends every key that continues the longest key. */
-const END_BYTES = LIMITS.keyBytes + 1;
+/** A range bound is not a stored key, so it may be one byte longer: `key ++ FF` then bounds every key that continues the longest key. */
+const BOUND_BYTES = LIMITS.keyBytes + 1;
 
 function assertKey(bytes: Uint8Array, max = LIMITS.keyBytes): void {
   assertBuffer(bytes, "key");
@@ -110,8 +110,8 @@ export function checkKey(bytes: Uint8Array): CheckedKey {
   return new Uint8Array(bytes) as CheckedKey;
 }
 
-export function checkEnd(bytes: Uint8Array): CheckedKey {
-  assertKey(bytes, END_BYTES);
+export function checkBound(bytes: Uint8Array): CheckedKey {
+  assertKey(bytes, BOUND_BYTES);
   return new Uint8Array(bytes) as CheckedKey;
 }
 
@@ -165,8 +165,8 @@ export function flushBytes(ops: readonly CheckedOp[]): number {
 }
 
 function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): CheckedOp {
-  const start = storedKey(op.start ?? new Uint8Array(0));
-  const end = op.endExclusive && storedKey(op.endExclusive, END_BYTES);
+  const start = storedKey(op.start ?? new Uint8Array(0), BOUND_BYTES);
+  const end = op.endExclusive && storedKey(op.endExclusive, BOUND_BYTES);
   if (end && compareBytes(start, end) >= 0) {
     throw new ConstraintError("deleteRange needs start below endExclusive");
   }
