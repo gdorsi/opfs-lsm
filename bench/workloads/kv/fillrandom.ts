@@ -1,22 +1,31 @@
-import { defineWorkload } from "../../core/types.ts";
+import { defineWorkload, type PhaseContext } from "../../core/types.ts";
 import { permutation } from "../../page/model.ts";
 import { fillPhase, getIds, getMisses, kvParams, settlePhase, uniform, warmPhase } from "../kv-lib.ts";
+
+/** Single puts an event handler fires before it awaits any of them. */
+const BURST = 10;
+
+/** N/100 single puts (at least 100) of distinct keys from the whole key range, built before the first call. */
+function singlePuts(ctx: PhaseContext<"kv">): [Uint8Array, Uint8Array][] {
+  const ids = permutation(ctx.params.entries, ctx.rng).subarray(0, Math.max(100, ctx.params.entries / 100));
+  return Array.from(ids, (id) => [ctx.model.key(id), ctx.model.nextValue(id)]);
+}
 
 /** Values a page of the scan over fresh tombstones reads. */
 const PAGE_DELETED = 100;
 
 /**
  * db_bench order on one database: N/100 single puts each awaited on the empty
- * store (fillsync), random fill, reads while compaction still runs, then reads
- * and misses over warm pages once it has settled, a cold open in a fresh tab
+ * store (fillsync), as many again fired 10 at a time (putburst), random fill,
+ * reads while compaction still runs, then reads and misses over warm pages once it has settled, a cold open in a fresh tab
  * after the SharedWorker has exited, the same reads over that tab's cold
  * pages, then deletes of a random tenth, reads and a cursor-paged scan over those fresh tombstones,
  * and the space compaction gives back.
  */
 export default defineWorkload({
   family: "kv",
-  title: "single awaited puts, random fill, random reads during compaction, then warm, misses, cold open, cold reads, random deletes, reads and pages over the tombstones",
-  owns: ["kv-single-put", "kv-random-fill", "kv-point-get", "kv-cold-open", "kv-delete", "kv-read-deleted"],
+  title: "single awaited puts, bursts of single puts, random fill, random reads during compaction, then warm, misses, cold open, cold reads, random deletes, reads and pages over the tombstones",
+  owns: ["kv-single-put", "kv-put-burst", "kv-random-fill", "kv-point-get", "kv-cold-open", "kv-delete", "kv-read-deleted"],
   params: (size) => kvParams(size),
   phases: [
     {
@@ -25,9 +34,24 @@ export default defineWorkload({
       timed: true,
       async run(ctx) {
         const { keyBytes, valueBytes } = ctx.params;
-        const puts = Array.from(permutation(Math.max(100, ctx.params.entries / 100), ctx.rng), (id): [Uint8Array, Uint8Array] => [ctx.model.key(id), ctx.model.nextValue(id)]);
+        const puts = singlePuts(ctx);
         const store = await ctx.store();
         for (const kv of puts) await ctx.time("put", keyBytes + valueBytes, () => store.putMany([kv]));
+      },
+    },
+    {
+      name: "putburst",
+      page: "same",
+      timed: true,
+      async run(ctx) {
+        const { keyBytes, valueBytes } = ctx.params;
+        const puts = singlePuts(ctx);
+        const bursts: [Uint8Array, Uint8Array][][] = [];
+        for (let i = 0; i < puts.length; i += BURST) bursts.push(puts.slice(i, i + BURST));
+        const store = await ctx.store();
+        for (const burst of bursts) {
+          await ctx.time("burst", burst.length * (keyBytes + valueBytes), () => Promise.all(burst.map((kv) => store.putMany([kv]))), burst.length);
+        }
       },
     },
     fillPhase("fillrandom", "random"),

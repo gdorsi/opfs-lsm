@@ -10,6 +10,7 @@
  */
 export const PATTERNS = {
   "kv-single-put": "kv: one put, awaited until acknowledged",
+  "kv-put-burst": "kv: single puts fired together in one task, timed to the last acknowledgement",
   "kv-random-fill": "kv: batched random ingest, flush and compaction, W-Amp",
   "kv-point-get": "kv: point gets while compaction runs, then gets that hit and miss over warm pages",
   "kv-cold-open": "kv: opening the store in a fresh tab, the first get, then gets over its cold pages",
