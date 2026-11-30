@@ -233,6 +233,7 @@ const manifestArb: fc.Arbitrary<GenerationMeta> = fc.integer({ min: 0, max: 2 **
 const rowOpArb: fc.Arbitrary<RowOp> = fc.oneof(
   fc.record({ put: fc.uint8Array({ maxLength: 16 }), value: fc.uint8Array({ maxLength: 32 }) }),
   fc.record({ del: fc.uint8Array({ maxLength: 16 }) }),
+  fc.record({ putLarge: fc.uint8Array({ maxLength: 16 }) }),
   fc
     .record({ start: fc.uint8Array({ maxLength: 8 }), size: fc.option(fc.uint8Array({ minLength: 1, maxLength: 4 })), through: fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER }) })
     .map(({ start, size, through }) => ({ deleteRange: start, ...(size === null ? {} : { end: new Uint8Array([...start, ...size]) }), through })),
