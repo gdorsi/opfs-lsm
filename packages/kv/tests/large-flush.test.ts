@@ -3,7 +3,8 @@ import type { Db, Entry } from "../src/index.js";
 import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, settle, type AsyncFs } from "../src/testing.js";
 import type { GenerationMeta } from "../src/store/generation.js";
 import { loadLatestGeneration } from "./latest-generation.js";
-import { bytesOf, freshName, INLINE_MAX, openLarge, same, utf, watchValueReads } from "./large.js";
+import { checkDatabase } from "./sim/check-database.js";
+import { bytesOf, freshName, INLINE_MAX, openLarge, same, utf, watchValueReads, withWalStore } from "./large.js";
 
 const opened: Db[] = [];
 afterEach(async () => {
@@ -215,5 +216,27 @@ describe("the ingest trigger", () => {
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.length).toBeGreaterThan(0), { timeout: 2000, interval: 5 });
     await db.sync();
     expect(same(await db.get(utf("k")), bytesOf(LARGE, 9))).toBe(true);
+  });
+});
+
+describe("the database checker over large values", () => {
+  it("folds the stored values into the state it reads from the files, and reports a live one that is gone", async () => {
+    const name = freshName("large-check");
+    const fs = new MemoryFs();
+    const db = await open(name, fs);
+    await db.put(utf("flushed"), bytesOf(LARGE, 1));
+    await db.put(utf("replaced"), bytesOf(LARGE, 2));
+    await ingest(db);
+    await db.put(utf("replaced"), utf("small"));
+    const waiting = await db.put(utf("waiting"), bytesOf(LARGE, 3));
+    const report = await checkDatabase(fs, name);
+    expect(report.problems).toEqual([]);
+    expect(report.state.map((e) => [text(e.key), e.value.byteLength])).toEqual([["flushed", LARGE], ["replaced", 5], ["waiting", LARGE]]);
+    expect(same(report.state[2]!.value, bytesOf(LARGE, 3))).toBe(true);
+    const entries = await collect(db.range());
+    expect(entries.map((e) => [text(e.key), e.value.byteLength])).toEqual(report.state.map((e) => [text(e.key), e.value.byteLength]));
+
+    await withWalStore(name, "readwrite", (store) => store.delete([waiting, 0]));
+    expect((await checkDatabase(fs, name)).problems).toEqual([`the large value [${waiting}, 0] of a live key is not stored`]);
   });
 });

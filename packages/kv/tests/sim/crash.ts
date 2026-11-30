@@ -291,7 +291,8 @@ export function committedLog(ops: readonly DurableOp[]): Oracle {
   for (const op of ops) {
     if (op.store !== "idb") continue;
     for (const m of op.muts) {
-      if (m.store !== "wal") continue;
+      // A large value is stored beside its record, under an array key: only the records are the log.
+      if (m.store !== "wal" || Array.isArray(m.key)) continue;
       if (m.kind === "delete") {
         if (typeof m.key === "number") rows.delete(m.key);
         continue;
@@ -336,7 +337,7 @@ export function headAt(ops: readonly DurableOp[], count: number): number {
     for (const m of op.muts) {
       if (m.kind !== "put") continue;
       if (op.db === "destroyed") head = Math.max(head, (m.value as { head: number }).head);
-      else if (m.store === "wal") head = Math.max(head, m.key as number);
+      else if (m.store === "wal" && typeof m.key === "number") head = Math.max(head, m.key);
     }
   }
   return head;

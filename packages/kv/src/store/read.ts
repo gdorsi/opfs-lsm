@@ -97,19 +97,14 @@ export function keysReader<T = Uint8Array>(
     for (let j = 0; j < count; j++) {
       const i = missed ? missed[j]! : j;
       const put = livePut(mems[i], levels, keys[i]!, at);
-      if (put instanceof Miss) {
-        misses.push(put);
+      // A large value is one more thing a key waits for, so they load together and before `decode` runs on any value.
+      const miss = put instanceof Miss ? put : put?.large?.();
+      if (miss instanceof Miss) {
+        misses.push(miss);
         still.push(i);
-      } else found[i] = put;
+      } else found[i] = put as MemRow | RecordWalker | undefined;
     }
     missed = still;
-    // The large values load together, and before `decode` runs on any value.
-    if (!misses.length) {
-      for (const put of found) {
-        const bytes = put?.large?.();
-        if (bytes instanceof Miss) misses.push(bytes);
-      }
-    }
     if (misses.length) return allMissed(misses);
     // Pushed, not assigned by index: a key with no value must be an element, not a hole.
     const values: (T | undefined)[] = [];
@@ -398,18 +393,23 @@ function loaded(e: LayerEntry, value: Uint8Array): MemRow {
  * that holds its loaded bytes, so the caller reads every entry's value where
  * the entry is. The load runs when the scan reaches the entry, and a scan
  * that only counts or passes over entries takes the bare step and loads none.
+ * With `keep`, a large put whose bytes it refuses is passed over.
  */
-export function withValues(step: ScanStep): ScanStep {
+export function withValues(step: ScanStep, keep?: (value: Uint8Array) => boolean): ScanStep {
   /** A large put whose value missed, loaded again on the next call. */
   let held: LayerEntry | undefined;
   return () => {
-    const e = held ?? step();
-    held = undefined;
-    if (!e || e instanceof Miss || !e.large) return e;
-    const value = e.large();
-    if (!(value instanceof Miss)) return loaded(e, value);
-    held = e;
-    return value;
+    for (;;) {
+      const e = held ?? step();
+      held = undefined;
+      if (!e || e instanceof Miss || !e.large) return e;
+      const value = e.large();
+      if (value instanceof Miss) {
+        held = e;
+        return value;
+      }
+      if (!keep || keep(value)) return loaded(e, value);
+    }
   };
 }
 
@@ -438,8 +438,8 @@ export function liveStep(cursors: readonly LayerCursor[], marks: Marks, reverse 
  * Each source filters on its own: memtable rows in JS, each level's runs in
  * wasm per block, so a block with no hit costs no JS per row. A large put
  * passes every source's filter, since its bytes are stored apart: they are
- * loaded and judged here, only once the entry is known to be live and not
- * shadowed. The newest source that matches a key wins the merge. A newer source can still hold
+ * loaded and judged last (`withValues`), only once the entry is known to be
+ * live and not shadowed. The newest source that matches a key wins the merge. A newer source can still hold
  * that key with a value that does not match, or a tombstone, so the key is
  * kept only when no newer source holds it. That check asks only the newer
  * sources, mostly their Bloom filters, and leaves the page the match came
@@ -459,9 +459,9 @@ export function matchingStep(
     boundsPrefix(bounds),
   );
   const inside = marksIn(marks, bounds);
-  /** A match whose check against the newer sources, or whose large value, missed: checked again on the next call. */
+  /** A match whose check against the newer sources missed, checked again on the next call. */
   let held: LayerEntry | undefined;
-  return () => {
+  return withValues(() => {
     for (;;) {
       const entry = held ?? merge.next();
       if (entry instanceof Miss || !entry) return entry;
@@ -477,17 +477,9 @@ export function matchingStep(
         }
         if (newer) continue;
       }
-      if (!isLiveEntry(entry, inside)) continue;
-      const load = entry.large;
-      if (!load) return entry;
-      const value = load();
-      if (value instanceof Miss) {
-        held = entry;
-        return value;
-      }
-      if (containsAll(value, patterns)) return loaded(entry, value);
+      if (isLiveEntry(entry, inside)) return entry;
     }
-  };
+  }, (value) => containsAll(value, patterns));
 }
 
 /** How many entries `step` has, read without copying one. Awaits only on a miss. */

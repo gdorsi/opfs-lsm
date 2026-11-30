@@ -12,13 +12,11 @@
  * - NoLeak, in every state where the tab is at rest on the recorded state:
  *   two more passes leave no value that nothing refers to.
  *
- * Broken variants must each fail: an open that reads its first tail before
- * it asks for the boot pin, a delete that does not read the recorded state
- * again, layers that keep their pin when their generation is recorded past
- * other seqs, and layers let go before their replacement's pin is granted
- * under a pass that reads only the pins that are held. That last pair is
- * two guards for one fact: with either alone, every state still holds, which
- * the check also shows.
+ * Broken variants must each fail: a pass that does not count a tab inside
+ * `openDb`, a pass that reads only the pins that are held, a delete that
+ * does not read the recorded state again, layers that keep their pin when
+ * their generation is recorded past other seqs, and layers that let go of
+ * the pin they replace before they ask for their own.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -75,22 +73,21 @@ function sourceSync(): string[] {
   };
   need(
     "locks.ts",
-    /const granted = new Promise<void>\(\(resolve, reject\) => \{\s*withLock\(pinLock\(name, state\), \(\) => \(resolve\(\), released\), "shared"\)\.catch\(reject\);/,
-    "a pin is a shared lock, held from its grant until it is let go",
+    /const released = new Promise<void>\(\(resolve\) => \(unpin = resolve\)\);\s*(?:\/\/[^\n]*\n\s*)*withLock\(pinLock\(name, state\), \(\) => released, "shared"\)\.catch\(\(\) => undefined\);\s*return unpin;/,
+    "a pin is a shared lock asked for at once, and held until it is let go",
   );
-  need("locks.ts", /const \{ held = \[\], pending = \[\] \} = await locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(/, "the host reads the pins that are held and the ones asked for");
+  need(
+    "locks.ts",
+    /const \{ held = \[\], pending = \[\] \} = await locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
+    "the host reads the pins that are held and the ones asked for, and counts the open lock as one",
+  );
+  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, caps, reserveBytes, engine, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
   need(
     "db.ts",
-    /const pin = holdPin\(name, "boot"\);\s*pin\.granted\.catch\(\(\) => undefined\);\s*try \{\s*const wal = await TabWal\.open\(/,
-    "the open asks for the boot pin before it opens the WAL database",
+    /const unpin = holdPin\(this\.name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?this\.loaded = \{\s*generation,\s*through: ingestedThrough,\s*unpin,/,
+    "a load pins the state its tail names before its layers can be installed",
   );
-  need("db.ts", /await pin\.granted;\s*const db = new DbImpl\([\s\S]*?pin\.unpin,\s*\);\s*heldDb = db;\s*await db\.boot\(recovering, head\);/, "the open holds the boot pin before it reads its first tail, and its first layers carry it");
-  need(
-    "db.ts",
-    /const pin = holdPin\(this\.name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?await Promise\.allSettled\(\[\s*manifest,\s*pin\.granted,[\s\S]*?this\.loaded = \{\s*generation,\s*through: ingestedThrough,\s*unpin: pin\.unpin,/,
-    "a load pins the state its tail names, and holds the pin before its layers can be installed",
-  );
-  need("db.ts", /if \(--layers\.refs > 0\) return;\s*this\.dropRuns\(layers\.runs\);\s*layers\.unpin\(\);/, "layers let go of their pin with their last holder");
+  need("db.ts", /if \(--layers\.refs > 0\) return;\s*this\.dropRuns\(layers\.runs\);\s*layers\.unpin\?\.\(\);/, "layers let go of their pin with their last holder");
   need(
     "db.ts",
     /if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*if \(this\.installed\.through !== this\.mem\.ingestedThrough\) this\.repin\(\);/,
@@ -98,8 +95,8 @@ function sourceSync(): string[] {
   );
   need(
     "db.ts",
-    /const pin = holdPin\(this\.name, `\$\{old\.generation\}\.\$\{through\}`\);\s*for \(const run of old\.runs\) run\.layers \+= 1;\s*this\.installed = \{ \.\.\.old, through, unpin: pin\.unpin, refs: 1 \};\s*void pin\.granted\.then\(\s*\(\) => this\.release\(old\),/,
-    "repin installs a copy of the layers under a pin of the state read now, and lets the old ones go once it is granted",
+    /for \(const run of old\.runs\) run\.layers \+= 1;\s*this\.installed = \{ \.\.\.old, through, unpin: holdPin\(this\.name, `\$\{old\.generation\}\.\$\{through\}`\), refs: 1 \};\s*this\.release\(old\);/,
+    "repin installs a copy of the layers under a pin of the state read now, asked for before the old ones are let go",
   );
   need(
     "db.ts",
@@ -135,10 +132,11 @@ if (drift.length > 0) {
 
 console.log(`bound: ${BOUNDS.appends} appends, ${BOUNDS.installs} installs (flush, compaction or destroy), ${BOUNDS.repairs} repair, the open and ${BOUNDS.syncs} more sync(s), ${BOUNDS.views} view, ${BOUNDS.passes} passes`);
 const broken: [string, Variant][] = [
-  ["the open reads its first tail before it asks for the boot pin", { bootAfterTail: true }],
+  ["a pass does not count a tab inside openDb", { openUnpinned: true }],
+  ["a pass reads only the pins that are held", { ignorePending: true }],
   ["the delete does not read the recorded state again", { noRecheck: true }],
   ["layers keep their pin when their generation is recorded past other seqs", { advanceInPlace: true }],
-  ["layers are let go before their replacement's pin is granted, and a pass reads only the pins that are held", { releaseBeforeGrant: true, ignorePending: true }],
+  ["layers let go of the pin they replace before they ask for their own", { releaseFirst: true }],
 ];
 for (const [name, v] of broken) {
   if (!explore(v)) {
@@ -147,20 +145,6 @@ for (const [name, v] of broken) {
   }
   console.log(`  broken variant caught: ${name}`);
 }
-// Two guards for one fact: a tab always has a pin the host can see. Either alone keeps it.
-for (const [name, v] of [
-  ["layers let go before their replacement's pin is granted, under a pass that reads the pins asked for too", { releaseBeforeGrant: true }],
-  ["a pass that reads only the pins that are held, with layers let go once their replacement's pin is granted", { ignorePending: true }],
-] as [string, Variant][]) {
-  const found = explore(v);
-  if (found) {
-    console.error(`FAIL ValueHold: one guard alone no longer holds: ${name}`);
-    console.error(found);
-    process.exit(1);
-  }
-  console.log(`  one guard alone holds: ${name}`);
-}
-
 const found = explore({});
 if (found) {
   console.error("FAIL ValueHold");

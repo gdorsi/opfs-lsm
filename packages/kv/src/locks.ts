@@ -63,38 +63,39 @@ export function compactLock(name: string): string {
 
 /**
  * A pin: held shared while a tab can read the state `state` of database
- * `name`, so the host frees no large value that state reaches (design.md,
- * "Large values"). A state is `<generation>.<ingestedThrough>`, or `boot`
- * for a tab that has not read its first tail.
+ * `name`, `<generation>.<ingestedThrough>`, so the host frees no large value
+ * that state reaches (design.md, "Large values").
  */
 function pinLock(name: string, state: string): string {
   return `opfs-lsm-pin/${name}/${state}`;
 }
 
-export type Pin = {
-  /** Resolves once the pin is held. */
-  readonly granted: Promise<void>;
-  /** Lets go of the pin, also when it is not granted yet. */
-  readonly unpin: () => void;
-};
-
-/** Ask for the pin of `state`. Without Web Locks it is granted at once and holds nothing. */
-export function holdPin(name: string, state: string): Pin {
+/**
+ * Ask for the pin of `state`, and return what lets go of it, before or
+ * after it is granted. The host counts a pin from the moment it is asked for
+ * (`pinsOf`), so no caller waits for the grant. Without Web Locks it holds
+ * nothing.
+ */
+export function holdPin(name: string, state: string): () => void {
   let unpin!: () => void;
   const released = new Promise<void>((resolve) => (unpin = resolve));
-  const granted = new Promise<void>((resolve, reject) => {
-    withLock(pinLock(name, state), () => (resolve(), released), "shared").catch(reject);
-  });
-  return { granted, unpin };
+  // Refused only to a page that is not active, which reads nothing either.
+  withLock(pinLock(name, state), () => released, "shared").catch(() => undefined);
+  return unpin;
 }
 
-/** The states pinned for `name`, held or asked for, by any tab. Undefined without Web Locks, where nothing says what a tab reads. */
+/**
+ * What the tabs of `name` pin, held or asked for: a state each, and `open`
+ * for a tab inside `openDb`, which holds the open lock from before its first
+ * read until its first state is pinned. Undefined without Web Locks, where
+ * nothing says what a tab reads.
+ */
 export async function pinsOf(name: string): Promise<string[] | undefined> {
   const locks = webLocks();
   if (!locks) return undefined;
   const { held = [], pending = [] } = await locks.query();
   const prefix = pinLock(name, "");
-  return [...held, ...pending].flatMap(({ name: lock }) => (lock?.startsWith(prefix) ? [lock.slice(prefix.length)] : []));
+  return [...held, ...pending].flatMap(({ name: lock }) => (lock === openLock(name) ? ["open"] : lock?.startsWith(prefix) ? [lock.slice(prefix.length)] : []));
 }
 
 /** Held by the one handle that answers the host's offers when storage is full, while it has a handler. */

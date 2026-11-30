@@ -576,11 +576,13 @@ export type TabWal = IdBWal & {
    */
   append(record: ArrayBuffer, large?: LargeValues): Promise<Seq>;
   /**
-   * The large value stored under `[seq, at]`, a copy the caller owns. One
-   * that is gone rejects with `CorruptDatabaseError`: a value a readable
-   * state refers to is never freed (design.md, "Large values").
+   * The large value stored under `[seq, at]`, as a load of the page cache
+   * that the cache keeps none of: its `bytes` are infinite, so a large value
+   * never evicts a page. One that is gone rejects with
+   * `CorruptDatabaseError`: a value a readable state refers to is never freed
+   * (design.md, "Large values").
    */
-  large(seq: Seq, at: number): Promise<Uint8Array>;
+  large(seq: Seq, at: number): Promise<{ readonly value: Uint8Array; readonly bytes: number }>;
 };
 
 /** Hears each record a tab's WAL commits, with its encoded bytes. */
@@ -730,10 +732,10 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
     return { seq, ops: decision.ops, record, result: decision.result };
   }
 
-  async function large(seq: Seq, at: number): Promise<Uint8Array> {
+  async function large(seq: Seq, at: number): Promise<{ readonly value: Uint8Array; readonly bytes: number }> {
     const value = await reqToPromise<Uint8Array | undefined>(transaction(WAL_STORE, "readonly").objectStore(WAL_STORE).get([seq, at]));
-    if (!value) throw new CorruptDatabaseError(`large value ${seq}.${at} is gone`);
-    return value;
+    if (!value) throw new CorruptDatabaseError("a large value is gone");
+    return { value, bytes: Infinity };
   }
 
   function append(record: ArrayBuffer, large: LargeValues = []): Promise<Seq> {

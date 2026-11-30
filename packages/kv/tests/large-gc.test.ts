@@ -170,13 +170,13 @@ describe("a reader of an older state", () => {
   });
 
   it.each([
-    ["a tab on another state", "0.0"],
-    ["a tab that has not read its first tail", "boot"],
-  ])("blocks the pass while %s holds its pin", async (_what, state) => {
+    ["a tab on another state holds its pin", (name: string) => `opfs-lsm-pin/${name}/0.0`],
+    ["a tab is inside openDb, which holds the open lock", (name: string) => `opfs-lsm-open/${name}`],
+  ])("blocks the pass while %s", async (_what, lock) => {
     const { name, clock, open } = setup();
     const db = await open();
     const { old, live } = await overwritten(db);
-    const release = await holdShared(`opfs-lsm-pin/${name}/${state}`);
+    const release = await holdShared(lock(name));
     clock.now = GRACE;
     await pass(db);
     expect(await valueKeys(name)).toEqual([[old, 0], [live, 0]]);
@@ -258,31 +258,22 @@ describe("a handle's pins", () => {
     await vi.waitFor(async () => expect(await pinsOf(name)).toEqual([]), WAIT);
   });
 
-  it("are held from before the open reads its first tail", async () => {
+  it("cover an open from before it reads its first tail: the host counts openDb as a pin of no state", async () => {
     const { name, open } = setup();
     const first = await open();
     await first.put(utf("k"), bytesOf(LARGE, 1));
     await first.close();
     opened.pop();
 
-    const order: string[] = [];
-    const request = navigator.locks.request.bind(navigator.locks);
-    vi.spyOn(navigator.locks, "request").mockImplementation(((lock: string, ...rest: unknown[]) => {
-      const callback = rest[rest.length - 1] as (held: unknown) => unknown;
-      if (!lock.endsWith(`${name}/boot`)) return request(lock, ...(rest as [LockOptions, LockGrantedCallback<unknown>]));
-      const options = rest.slice(0, -1) as [LockOptions];
-      return request(lock, ...options, (held) => {
-        order.push("boot pin held");
-        return callback(held);
-      });
-    }) as typeof navigator.locks.request);
+    const during: Promise<string[] | undefined>[] = [];
     const getAll = IDBObjectStore.prototype.getAll;
     vi.spyOn(IDBObjectStore.prototype, "getAll").mockImplementation(function (this: IDBObjectStore, ...args) {
-      if (this.name === "wal") order.push("records read");
+      if (this.name === "wal") during.push(pinsOf(name));
       return getAll.apply(this, args);
     });
     await open();
-    expect(order[0]).toBe("boot pin held");
-    expect(order).toContain("records read");
+    expect(during.length).toBeGreaterThan(0);
+    expect(await during[0]).toContain("open");
+    await vi.waitFor(async () => expect(await pinsOf(name)).toEqual(["0.0"]), WAIT);
   });
 });

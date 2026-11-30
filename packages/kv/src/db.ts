@@ -41,7 +41,7 @@ import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from
 import { NO_MARKS, type Marks } from "./store/marks.js";
 import { countOf, keysReader, pointGet, runLevels, withValues, type RunLevel } from "./store/read.js";
 import { ensureEngine } from "./store/engine.js";
-import { DEFAULT_CACHE_BYTES, largeKey, PageCache } from "./store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
 import { ViewSnapshotImpl, rangeScan, scanStep, type Decode, type ViewSnapshot } from "./view.js";
 import type { ChangeEvent, ChangeListener } from "./changes.js";
@@ -389,7 +389,8 @@ export async function openOn(
   engine.catch(() => undefined);
   const caps = memtableCaps(options.memtableBytes);
   const connect = prepare();
-  // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing").
+  // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
+  // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
     return await withLock(openLock(name), () => openStores(name, options, caps, reserveBytes, engine, connect(name)), "shared");
   } catch (cause) {
@@ -413,9 +414,6 @@ async function openStores(
   let heldDb: DbImpl | undefined;
   const head: HeadStart = { files: new Map() };
   headStart(tabFs, head).catch(() => undefined);
-  // Asked for while IndexedDB opens, and held from before the first tail read (design.md, "Large values").
-  const pin = holdPin(name, "boot");
-  pin.granted.catch(() => undefined);
   try {
     const wal = await TabWal.open(
       name,
@@ -430,7 +428,6 @@ async function openStores(
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
     // A comparison, not Math.max: NaN gets the minimum too.
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
-    await pin.granted;
     const db = new DbImpl(
       name,
       parts.writerId,
@@ -441,7 +438,6 @@ async function openStores(
       ownsIngestClient,
       caps,
       parts.rowPostMs,
-      pin.unpin,
     );
     heldDb = db;
     await db.boot(recovering, head);
@@ -457,7 +453,6 @@ async function openStores(
   } catch (err) {
     if (heldDb) await heldDb.close();
     else {
-      pin.unpin();
       if (ownsIngestClient) ingest.close();
       heldWal?.close();
     }
@@ -536,11 +531,11 @@ type Layers = {
   /**
    * The memtable's `ingestedThrough` this state was pinned at: with
    * `generation` it names the state every holder of these layers reads.
-   * Undefined for the state a handle starts with, which the `boot` pin holds.
+   * Undefined for the state a handle starts with, which the open lock covers.
    */
-  readonly through: Seq | undefined;
+  readonly through?: Seq;
   /** Lets go of the state's pin. */
-  readonly unpin: () => void;
+  readonly unpin?: () => void;
   readonly runs: readonly Run[];
   /** The readers as scan sources, newest first. */
   readonly levels: readonly RunLevel[];
@@ -604,12 +599,19 @@ class DbImpl implements Db {
    * The loader of the large value under `[seq, at]`, for the memtable and
    * every run. It goes through the page cache, which shares one load between
    * the reads that ask for it together and hands it to their `ReadSet`s, but
-   * keeps no large value: each operation reads it from IndexedDB once.
+   * keeps no large value: each operation reads it from IndexedDB once. Its
+   * cache key is below zero, which no page's key is, and `at` is under 64:
+   * fewer large values fit one batch.
    */
-  private readonly largeOf: LargeOf = (seq, at) => () =>
-    this.cache.lookup(largeKey(seq, at), "probation", async () => ({ value: await this.wal.large(seq, at), bytes: Infinity }));
+  private readonly largeOf: LargeOf = (seq, at) => () => this.cache.lookup(-(seq * 64 + at) - 1, "probation", () => this.wal.large(seq, at));
   private readonly mem = new Memtable(this.largeOf);
-  private installed: Layers;
+  private installed: Layers = {
+    generation: GENERATION_NONE,
+    runs: [],
+    levels: [],
+    marks: NO_MARKS,
+    refs: 1,
+  };
   /** The newest generation loaded and not yet installed. */
   private loaded: Layers | undefined = undefined;
   /** What the open read ahead of IndexedDB, from `boot` until its first load. */
@@ -654,10 +656,7 @@ class DbImpl implements Db {
     private readonly ownsIngestClient: boolean,
     caps: MemtableCaps,
     rowPostMs: number,
-    /** Lets go of the `boot` pin, which the open holds by now. */
-    unpin: () => void,
   ) {
-    this.installed = { generation: GENERATION_NONE, through: undefined, unpin, runs: [], levels: [], marks: NO_MARKS, refs: 1 };
     this.pressure = new Backpressure(
       caps,
       () => this.mem.bytes,
@@ -754,7 +753,7 @@ class DbImpl implements Db {
   /**
    * Make the generation of `tail` the loaded one, opening its runs when
    * needed, and pin the state the tail names, so the layers are pinned
-   * before they are installed. `ahead` says the tail holds seqs past the
+   * from before they can be installed. `ahead` says the tail holds seqs past the
    * memtable, and `copy` is the manifest head that tail read. It names the
    * runs, so they open while the manifest file is read. The file is read
    * either way: it holds the block indexes, and a power loss can keep the
@@ -772,7 +771,7 @@ class DbImpl implements Db {
     const manifest = early ?? loadGeneration(this.fs, generation);
     const paths = runsOfCopy(copy, generation) ?? (await manifest)?.runs.map((r) => r.path);
     if (!paths) return false;
-    const pin = holdPin(this.name, `${generation}.${ingestedThrough}`);
+    const unpin = holdPin(this.name, `${generation}.${ingestedThrough}`);
     const runs: (Run | undefined)[] = [];
     let next = 0;
     let gone = false;
@@ -785,7 +784,6 @@ class DbImpl implements Db {
     };
     const settled = await Promise.allSettled([
       manifest,
-      pin.granted,
       ...Array.from({ length: Math.min(OPEN_CONCURRENCY, paths.length) }, openNext),
     ]);
     const held = runs.filter((r) => r !== undefined);
@@ -793,7 +791,7 @@ class DbImpl implements Db {
     const meta = failed ? undefined : await manifest;
     if (failed || gone || !meta || this.closed || this.has(generation, ahead)) {
       this.dropRuns(held);
-      pin.unpin();
+      unpin();
       if (failed) throw failed.reason;
       return !gone && !!meta;
     }
@@ -801,7 +799,7 @@ class DbImpl implements Db {
     this.loaded = {
       generation,
       through: ingestedThrough,
-      unpin: pin.unpin,
+      unpin,
       runs: held,
       levels: runLevels(meta.runs.map((r) => r.level), held.map((r) => r.reader)),
       marks: meta.marks,
@@ -841,27 +839,22 @@ class DbImpl implements Db {
   private release(layers: Layers): void {
     if (--layers.refs > 0) return;
     this.dropRuns(layers.runs);
-    layers.unpin();
+    layers.unpin?.();
   }
 
   /**
    * Pin the state the handle reads now, when the installed layers were
    * pinned under another `ingestedThrough`: the first tail of an open, or a
    * destroy or a repair that recorded the same generation past other seqs.
-   * The layers are replaced by a copy over the same runs. The old ones, which
-   * a view may still hold with their pin, are let go once the new pin is
-   * granted, so the handle is never without one.
+   * The layers are replaced by a copy over the same runs, pinned before the
+   * old ones, which a view may still hold with their pin, are let go.
    */
   private repin(): void {
     const old = this.installed;
     const through = this.mem.ingestedThrough;
-    const pin = holdPin(this.name, `${old.generation}.${through}`);
     for (const run of old.runs) run.layers += 1;
-    this.installed = { ...old, through, unpin: pin.unpin, refs: 1 };
-    void pin.granted.then(
-      () => this.release(old),
-      () => undefined,
-    );
+    this.installed = { ...old, through, unpin: holdPin(this.name, `${old.generation}.${through}`), refs: 1 };
+    this.release(old);
   }
 
   private dropRuns(runs: readonly Run[]): void {

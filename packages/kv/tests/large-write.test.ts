@@ -129,7 +129,7 @@ describe("the limits of large values", () => {
         tx.put(utf("a"), half);
         tx.put(utf("b"), half);
       }),
-    ).rejects.toThrow(/values over 1048576 bytes/);
+    ).rejects.toThrow(/batch holds over 67108864 bytes of large values/);
     expect(await valueKeys(name)).toEqual([]);
     expect(await recordSeqs(name)).toEqual([]);
   });

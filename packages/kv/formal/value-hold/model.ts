@@ -15,16 +15,17 @@
  * removed from under it (`reconcile`, rule 3, and its intact rule).
  *
  * The tab (`DbImpl` in src/db.ts) holds a pin, a shared Web Lock, for each
- * state it can read (`holdPin` in src/locks.ts):
- * - the open asks for the `boot` pin and holds it before it reads its first
- *   tail (`openStores`);
+ * state it can read (`holdPin` in src/locks.ts). It never waits for one: a
+ * pin counts from the moment it is asked for.
+ * - `openDb` holds the open lock, which is granted before it touches a
+ *   store, until it resolves (`openOn`). The host counts it as a pin of no
+ *   state;
  * - a load asks for the pin of the tail's `<generation>.<ingestedThrough>`
- *   and holds it before the layers can be installed (`load`);
+ *   before its layers can be installed (`load`);
  * - an install lets go of the layers it replaces, and of their pin unless a
  *   view holds them (`catchUp`, `release`);
  * - layers whose generation is recorded past other seqs are replaced by a
- *   copy with a pin of its own, and let go once that pin is granted
- *   (`repin`);
+ *   copy whose pin is asked for before the old ones are let go (`repin`);
  * - a view retains the installed layers and the rows of its turn (`view`).
  * The tab reads its rows over the newest value of its layers' generation.
  *
@@ -44,10 +45,10 @@
 
 /** Product decisions a broken variant flips, to show the check catches each. */
 export type Variant = {
-  /** The open reads its first tail before it asks for the `boot` pin. */
-  readonly bootAfterTail?: boolean;
-  /** Layers are installed, and the ones they replace let go, before the new pin is granted. */
-  readonly releaseBeforeGrant?: boolean;
+  /** A pass does not count the open lock: a tab inside `openDb` has no pin. */
+  readonly openUnpinned?: boolean;
+  /** Layers that replace others under a new pin let go of the old ones before they ask for it. */
+  readonly releaseFirst?: boolean;
   /** A pass reads the pins that are held, and not the ones asked for. */
   readonly ignorePending?: boolean;
   /** The delete does not read the recorded state again. */
@@ -71,14 +72,14 @@ export type Bounds = {
 /** A request for a pin. One that was let go before its grant is dropped when it is granted. */
 type Pin = { readonly id: number; readonly name: string; held: boolean; drop: boolean };
 
-/** `through` is -1 for the layers a handle starts with, which the `boot` pin holds. */
+/** `through` is -1 and `pin` 0 for the layers a handle starts with, which have no pin: the open lock covers them. */
 type Layers = { readonly gen: number; readonly through: number; readonly pin: number; refs: number };
 
 type Tail = { readonly gen: number; readonly through: number; readonly head: number };
 
 type Tab = {
   started: boolean;
-  /** The first install is done: the handle is open, and reads. */
+  /** `openDb` resolved: the handle reads, and the open lock is let go. */
   opened: boolean;
   pins: Pin[];
   layers: Record<number, Layers>;
@@ -87,11 +88,9 @@ type Tab = {
   /** The memtable holds the records in `(ingested, applied]`. */
   ingested: number;
   applied: number;
-  op: { at: "tail" | "boot" | "pin" | "install"; tail: Tail | undefined } | undefined;
+  op: { at: "tail" | "install" | "repin" | "resolve"; tail: Tail | undefined } | undefined;
   /** The value the view reads, 0 for none, and the layers it retains. */
   view: { readonly layers: number; readonly value: number } | undefined;
-  /** Layers to let go once a pin is granted. */
-  waiting: { readonly pin: number; readonly layers: number }[];
   nextId: number;
   syncsLeft: number;
   viewsLeft: number;
@@ -141,14 +140,13 @@ export function initial(b: Bounds): State {
       started: false,
       opened: false,
       pins: [],
-      layers: { 1: { gen: 0, through: -1, pin: 1, refs: 1 } },
+      layers: { 1: { gen: 0, through: -1, pin: 0, refs: 1 } },
       installed: 1,
       loaded: undefined,
       ingested: 0,
       applied: 0,
       op: undefined,
       view: undefined,
-      waiting: [],
       nextId: 2,
       syncsLeft: b.syncs,
       viewsLeft: b.views,
@@ -165,16 +163,17 @@ export function encode(s: State): string {
   const t = s.tab;
   const ids = new Map<number, number>();
   const idOf = (id: number | undefined) => (id === undefined ? -1 : (ids.get(id) ?? ids.set(id, ids.size).get(id)!));
-  const layers = [t.installed, t.loaded, t.view?.layers, ...t.waiting.map((w) => w.layers)].map((id) => {
+  const layers = [t.installed, t.loaded, t.view?.layers].map((id) => {
     const l = id === undefined ? undefined : t.layers[id];
     return l && [idOf(id), l.gen, l.through, idOf(l.pin), l.refs];
   });
   const pins = t.pins.map((pin) => [idOf(pin.id), pin.name, pin.held, pin.drop]).sort();
-  const waiting = t.waiting.map((w) => [idOf(w.pin), idOf(w.layers)]);
-  return JSON.stringify([s.head, s.values, s.recorded, s.top, s.refs, s.noted, s.pass, s.appendsLeft, s.installsLeft, s.repairsLeft, s.passesLeft, s.fault, t.started, t.opened, layers, pins, waiting, t.ingested, t.applied, t.op, t.view?.value, t.syncsLeft, t.viewsLeft]);
+  return JSON.stringify([s.head, s.values, s.recorded, s.top, s.refs, s.noted, s.pass, s.appendsLeft, s.installsLeft, s.repairsLeft, s.passesLeft, s.fault, t.started, t.opened, layers, pins, t.ingested, t.applied, t.op, t.view?.value, t.syncsLeft, t.viewsLeft]);
 }
 
 const pinName = (gen: number, through: number) => `${gen}.${through}`;
+/** The open lock, as a pass reads it (`pinsOf`). */
+const OPEN = "open";
 
 /** The values no read of the recorded state reaches. */
 function unreferenced(s: State, gen: number, through: number): number[] {
@@ -207,10 +206,9 @@ export function enabled(s: State): Action[] {
   const t = s.tab;
   if (!t.started) out.push({ who: "tab", type: "open" });
   for (const pin of t.pins) if (!pin.held) out.push({ who: "locks", type: "grant", pin: pin.id });
-  const held = (id: number) => t.pins.some((pin) => pin.id === id && pin.held);
   if (t.op) {
-    // The open waits for its `boot` pin before its first tail, and a load for its pin before the layers can be installed.
-    const waits = t.op.at === "tail" ? !t.opened && t.pins.length > 0 && !held(1) : t.op.at === "pin" && !held(t.layers[t.loaded!]!.pin);
+    // `openDb` runs under the open lock: it reads nothing before the lock is granted.
+    const waits = !t.opened && t.op.at === "tail" && t.pins.some((pin) => pin.name === OPEN && !pin.held);
     if (!waits) out.push({ who: "tab", type: "step" });
   } else if (t.opened && t.syncsLeft > 0) out.push({ who: "tab", type: "sync" });
   if (t.opened && !t.view && t.viewsLeft > 0) out.push({ who: "tab", type: "openView" });
@@ -235,19 +233,6 @@ function release(t: Tab, id: number): void {
   else pin.drop = true;
 }
 
-/** What follows a tail read: a load of its generation when the tab is on another, which asks for that state's pin. */
-function afterTail(t: Tab, tail: Tail, v: Variant): void {
-  const op = t.op!;
-  if (tail.gen === t.layers[t.installed]!.gen) {
-    op.at = "install";
-    return;
-  }
-  const pin = ask(t, pinName(tail.gen, tail.through));
-  t.loaded = t.nextId++;
-  t.layers[t.loaded] = { gen: tail.gen, through: tail.through, pin, refs: 1 };
-  op.at = v.releaseBeforeGrant ? "install" : "pin";
-}
-
 /** `catchUp` over `tail`, with the layers its load pinned. */
 function install(s: State, tail: Tail, v: Variant): string {
   const t = s.tab;
@@ -266,18 +251,31 @@ function install(s: State, tail: Tail, v: Variant): string {
     }
     if (layers.through !== t.ingested && !v.advanceInPlace) {
       const old = t.installed;
+      if (v.releaseFirst) {
+        // The copy is installed with no pin yet: the next step asks for it.
+        t.installed = t.nextId++;
+        t.layers[t.installed] = { gen: layers.gen, through: t.ingested, pin: 0, refs: 1 };
+        release(t, old);
+        if (tail.head > t.applied) t.applied = tail.head;
+        t.op!.at = "repin";
+        return `tab: ${what}lets go of its layers' pin, and applies the tail through ${tail.head}`;
+      }
       const pin = ask(t, pinName(layers.gen, t.ingested));
       t.installed = t.nextId++;
       t.layers[t.installed] = { gen: layers.gen, through: t.ingested, pin, refs: 1 };
-      if (v.releaseBeforeGrant) release(t, old);
-      else t.waiting.push({ pin, layers: old });
-      what += `asks for the pin of ${pinName(layers.gen, t.ingested)} in place of its layers' pin, `;
+      release(t, old);
+      what += `asks for the pin of ${pinName(layers.gen, t.ingested)} and lets go of its layers' pin, `;
     }
   }
   if (tail.head > t.applied) t.applied = tail.head;
-  t.op = undefined;
-  t.opened = true;
+  done(t);
   return `tab: ${what}applies the tail through ${tail.head}`;
+}
+
+/** The op ends. The open's own goes on to resolve `openDb`, which lets go of the open lock. */
+function done(t: Tab): void {
+  if (t.opened) t.op = undefined;
+  else t.op!.at = "resolve";
 }
 
 /** Applies `act` to `s` in place and says what happened, in product words. */
@@ -287,9 +285,7 @@ export function step(s: State, act: Action, v: Variant): string {
     const pin = t.pins.find((p) => p.id === act.pin)!;
     pin.held = true;
     if (pin.drop) t.pins = t.pins.filter((p) => p !== pin);
-    for (const w of t.waiting.filter((w) => w.pin === pin.id)) release(t, w.layers);
-    t.waiting = t.waiting.filter((w) => w.pin !== pin.id);
-    return `locks: the pin of ${pin.name} is granted`;
+    return pin.name === OPEN ? "locks: the open lock is granted" : `locks: the pin of ${pin.name} is granted`;
   }
   if (act.who === "host") {
     switch (act.type) {
@@ -331,7 +327,7 @@ export function step(s: State, act: Action, v: Variant): string {
           return `host: a pass on ${pinName(gen, through)} finds [${found.join(",")}] unreferenced, [${due.join(",")}] of them for the second time`;
         }
         if (pass.at === "pins") {
-          const names = t.pins.filter((pin) => pin.held || !v.ignorePending).map((pin) => pin.name);
+          const names = t.pins.filter((pin) => (pin.held || !v.ignorePending) && !(v.openUnpinned && pin.name === OPEN)).map((pin) => pin.name);
           const ok = names.every((name) => name === pinName(pass.gen, pass.through));
           s.pass = ok ? { ...pass, at: "delete" } : undefined;
           return `host: the pass reads the pins [${names.join(", ")}]${ok ? "" : " and stops"}`;
@@ -349,9 +345,9 @@ export function step(s: State, act: Action, v: Variant): string {
   switch (act.type) {
     case "open":
       t.started = true;
-      if (!v.bootAfterTail) t.pins.push({ id: 1, name: "boot", held: false, drop: false });
+      ask(t, OPEN);
       t.op = { at: "tail", tail: undefined };
-      return v.bootAfterTail ? "tab: the open starts" : "tab: the open asks for the boot pin";
+      return "tab: openDb asks for the open lock";
     case "sync":
       t.syncsLeft--;
       t.op = { at: "tail", tail: undefined };
@@ -374,17 +370,28 @@ export function step(s: State, act: Action, v: Variant): string {
     case "tail": {
       const tail = { gen: s.recorded.gen, through: s.recorded.through, head: s.head };
       op.tail = tail;
-      if (v.bootAfterTail && !t.opened) op.at = "boot";
-      else afterTail(t, tail, v);
+      op.at = "install";
+      if (tail.gen !== t.layers[t.installed]!.gen) {
+        // `load`: the pin is asked for before the layers can be installed.
+        const pin = ask(t, pinName(tail.gen, tail.through));
+        t.loaded = t.nextId++;
+        t.layers[t.loaded] = { gen: tail.gen, through: tail.through, pin, refs: 1 };
+      }
       return `tab: reads the tail of ${pinName(tail.gen, tail.through)} through ${tail.head}`;
     }
-    case "boot":
-      t.pins.push({ id: 1, name: "boot", held: false, drop: false });
-      afterTail(t, op.tail!, v);
-      return "tab: the open asks for the boot pin";
-    case "pin":
-      op.at = "install";
-      return "tab: the load holds its pin";
+    case "repin": {
+      const old = t.layers[t.installed]!;
+      t.layers[t.installed] = { ...old, pin: ask(t, pinName(old.gen, old.through)) };
+      done(t);
+      return `tab: asks for the pin of ${pinName(old.gen, old.through)}`;
+    }
+    case "resolve": {
+      const open = t.pins.find((pin) => pin.name === OPEN)!;
+      t.pins = t.pins.filter((pin) => pin !== open);
+      t.opened = true;
+      t.op = undefined;
+      return "tab: openDb resolves and lets go of the open lock";
+    }
     case "install":
       return install(s, op.tail!, v);
   }
@@ -407,7 +414,7 @@ export function violation(s: State): string | undefined {
 export function leak(s: State, v: Variant): string | undefined {
   const t = s.tab;
   const { gen, through } = s.recorded;
-  const atRest = t.opened && !t.op && !t.view && !s.pass && t.waiting.length === 0 && t.pins.every((pin) => pin.held);
+  const atRest = t.opened && !t.op && !t.view && !s.pass && t.pins.every((pin) => pin.held);
   if (!atRest || t.layers[t.installed]!.gen !== gen || t.ingested !== through) return undefined;
   const after = copy(s);
   after.passesLeft = 2;

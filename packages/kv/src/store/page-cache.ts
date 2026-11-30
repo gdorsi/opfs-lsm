@@ -17,16 +17,6 @@ export function metaKey(runId: number): CacheKey {
   return runId * SLOTS + META_SLOT;
 }
 
-/**
- * The key of the large value stored under `[seq, at]`. It is below zero,
- * which no page's key is, and `at` is under 64: fewer large values fit one
- * batch. A load under it reports infinite bytes, so the cache keeps none and
- * a large value never evicts a page.
- */
-export function largeKey(seq: number, at: number): CacheKey {
-  return -(seq * 64 + at) - 1;
-}
-
 /** A loaded value and the bytes it charges against the budget. */
 export type Sized<T> = { readonly value: T; readonly bytes: number };
 

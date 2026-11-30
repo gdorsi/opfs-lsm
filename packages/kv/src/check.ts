@@ -191,7 +191,7 @@ export class CheckedBatch {
     if (tooLarge || this.bytes > LIMITS.batchBytes) {
       throw new ConstraintError(
         tooLarge
-          ? `values over ${LARGE_VALUE_BYTES} bytes pass ${LIMITS.largeBytes} bytes in one batch`
+          ? `batch holds over ${LIMITS.largeBytes} bytes of large values`
           : `batch larger than ${LIMITS.batchBytes} bytes, counting ${ROW_OVERHEAD} bytes per op`,
       );
     }
