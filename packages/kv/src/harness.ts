@@ -17,7 +17,7 @@ import { ROW_POST_MS } from "./row-post.js";
 import { DEFAULT_MAX_WAL_BYTES } from "./host/budget.js";
 import { createLocalIngestClient } from "./host/engine-host.js";
 import { MeteredHost } from "./host/metered-host.js";
-import { createPortIngestClient } from "./host/port-client.js";
+import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { IngestClient } from "./host/protocol.js";
 import type { AsyncFs, ReadFs, RemovableFs } from "./opfs/async-fs.js";
 import { openBrowserReadFs, openParent } from "./opfs/browser-fs.js";
@@ -79,8 +79,8 @@ export async function openDbWith(options: OpenWithOptions): Promise<Db> {
 function meteredWorker(name: DbName): IngestClient {
   // Inline in the constructor, as in `workerIngest`, so bundlers emit the worker chunk.
   return createPortIngestClient(
-    typeof SharedWorker === "undefined"
-      ? new Worker(new URL("./host/metered-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` })
+    dedicatedHost()
+      ? () => new Worker(new URL("./host/metered-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` })
       : new SharedWorker(new URL("./host/metered-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` }).port,
   );
 }
