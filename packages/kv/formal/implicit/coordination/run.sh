@@ -3,7 +3,7 @@
 # exit non-zero while their bug exists). Exits non-zero if one fails.
 cd "$(dirname "$0")/../../.." || exit 1
 failed=""
-for check in turns protocol coalesce-reads row-post changes-delivery head-past-applied pending-bytes lock-order reserve-driver full-lock range-iterator run-files file-names boot-load; do
+for check in turns protocol coalesce-reads row-post changes-delivery repair-gap head-past-applied pending-bytes lock-order reserve-driver full-lock range-iterator run-files file-names boot-load; do
   echo "== $check"
   pnpm exec tsx "formal/implicit/coordination/$check/check.ts" || failed="$failed $check"
 done

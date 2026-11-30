@@ -1,17 +1,12 @@
 /**
- * Counterexample to the `changes()` contract (src/changes.ts, `ChangeEvent`):
+ * The `changes()` contract (src/changes.ts, `ChangeEvent`) across a repair:
  * "for every seq a handle applies, its listeners get exactly one `append`
  * with that seq, or one `gap` whose `through` covers it, in increasing seq
- * order".
+ * order". A repair announces a `gap` only when the generation it installs
+ * moves the memtable past what the handle announced.
  *
- * After a repair, `advance` (src/db.ts) pushes a `gap` even when the
- * memtable did not jump (`this.mem.advanceTo(through) || this.repaired`),
- * with `through` at the handle's `appliedThrough`. A handle that announced
- * an `append` for its last seq then hears a `gap` with that same seq: the
- * seq gets two events and the order is not increasing.
- *
- * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/cex-repair-gap.ts
- * Exits 1 while the bug exists, 0 once a repair's event is ordered.
+ * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/repair-gap/check.ts
+ * Exits 0 when the feed stays ordered, 1 when an event repeats or goes back.
  *
  * Sequence: tab A puts (append 1). Tab B puts seq 2 and flushes
  * (generation 1 holds seqs 1 and 2). A has heard neither: here it opened with
@@ -21,24 +16,24 @@
  * of site data). A syncs: it is behind, the load fails, the retries hold the
  * reclaim lock and ask for a repair, the host records generation 0 (the WAL
  * still holds seqs 1 and 2), and A, already on generation 0, advances with no
- * jump. A hears `append 1, gap 1, append 2`.
+ * jump. A must hear `append 1, append 2`.
  * A lost run with its manifest kept is corruption by design (recover.ts):
  * the sync throws `CorruptDatabaseError` and nothing is announced.
  */
-import { bytes, deleteWal, turns } from "./support/env.js";
-import { fakeOpfs, type FakeDir } from "../../../tests/fake-opfs.js";
-import type { ChangeEvent, Db } from "../../../src/index.js";
-import { createLocalIngestClient, EngineHost } from "../../../src/host/engine-host.js";
-import { findBrowserFs } from "../../../src/opfs/browser-fs.js";
-import { openDbWith } from "../../../src/harness.js";
-import { ingest } from "../../../src/testing.js";
+import { bytes, deleteWal, turns } from "../support/env.js";
+import { fakeOpfs, type FakeDir } from "../../../../tests/fake-opfs.js";
+import type { ChangeEvent, Db } from "../../../../src/index.js";
+import { createLocalIngestClient, EngineHost } from "../../../../src/host/engine-host.js";
+import { findBrowserFs } from "../../../../src/opfs/browser-fs.js";
+import { openDbWith } from "../../../../src/harness.js";
+import { ingest } from "../../../../src/testing.js";
 
 const root: FakeDir = fakeOpfs();
 Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
 (globalThis as { Worker?: unknown }).Worker = class {};
 
 const host = new EngineHost((name) => findBrowserFs(name));
-const name = "cex-repair-gap";
+const name = "repair-gap";
 const open = (writerId: string): Promise<Db> => openDbWith({ name, writerId, ingest: createLocalIngestClient(host), rowPostMs: 0 });
 
 await deleteWal(name);
@@ -87,7 +82,7 @@ for (const e of feed) {
   if (e.kind === "closed") continue;
   const at = e.kind === "append" ? e.seq : e.through;
   if (at <= prev) {
-    console.error(`COUNTEREXAMPLE changes() order: A heard [${before}]`);
+    console.error(`VIOLATION changes() order: A heard [${before}]`);
     console.error(`  ${e.kind} ${at} came after an event at seq ${prev}; the contract says one event per seq, in increasing order`);
     console.error(`  lost run files ${lost.join(", ")}; A's sync: ${synced}; A applied through ${applied}`);
     process.exit(1);

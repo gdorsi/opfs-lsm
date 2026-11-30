@@ -258,7 +258,7 @@ class World {
         }
       }
     } else if (e.kind === "gap") {
-      if (e.through < tab.last) tab.faults.push(`gap through ${e.through} announced with its events at ${tab.last}`);
+      if (e.through <= tab.last) tab.faults.push(`gap through ${e.through} announced with its events at ${tab.last}`);
       tab.last = e.through;
       tab.stale = true;
     }
@@ -525,9 +525,8 @@ const VARIANTS: readonly Variant[] = [
     name: "a generation install that jumps the memtable announces no gap",
     method: "advance",
     broken: () =>
-      function (this: { mem: { advanceTo(through: number): boolean }; repaired: boolean }, through: number) {
+      function (this: { mem: { advanceTo(through: number): boolean } }, through: number) {
         this.mem.advanceTo(through);
-        this.repaired = false;
       } as never,
   },
   {

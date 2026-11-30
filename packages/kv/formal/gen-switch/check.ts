@@ -96,7 +96,7 @@ function sourceSync(): string[] {
     "has counts a lower generation as held only when the tail is not ahead",
   );
   need("db.ts", /return tail\.ingestedThrough < this\.mem\.ingestedThrough;/, "old compares the tail's ingestedThrough with the memtable's");
-  need("db.ts", /if \(this\.mem\.advanceTo\(through\) \|\| this\.repaired\) \{\s*this\.repaired = false;\s*this\.unannounced\.push\(\{ kind: "gap", through: this\.mem\.appliedThrough \}\);/, "advance announces a gap when the memtable jumps");
+  need("db.ts", /if \(this\.mem\.advanceTo\(through\)\) \{\s*this\.unannounced\.push\(\{ kind: "gap", through: this\.mem\.appliedThrough \}\);/, "advance announces a gap when the memtable jumps, and only then");
   need(
     "db.ts",
     /if \(tail\.generation !== this\.installed\.generation && !this\.old\(tail\)\) \{\s*const ahead = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*whole = await this\.load\(tail, ahead, tail\.manifest\);/,
