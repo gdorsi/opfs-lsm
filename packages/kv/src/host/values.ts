@@ -2,7 +2,7 @@ import { deleteValues, storedValues, type IdBWal, type ValueKey } from "../idb/w
 import { pinsOf } from "../locks.js";
 import type { ReadFs } from "../opfs/async-fs.js";
 import { GENERATION_NONE } from "../seq.js";
-import { loadRecorded, manifestNumbers, type RunMeta } from "../store/generation.js";
+import { loadRecorded, manifestNumbers, refsOf } from "../store/generation.js";
 
 /**
  * How long a large value must have been unreferenced before it is freed.
@@ -18,16 +18,6 @@ export type Doomed = Map<string, number>;
 
 function valueId([seq, at]: ValueKey): string {
   return `${seq}.${at}`;
-}
-
-/** The key of every large value the runs refer to (`RunEnd.refs`). */
-export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): ValueKey[] {
-  const out: ValueKey[] = [];
-  for (const { refs } of runs) {
-    const view = new DataView(refs.buffer, refs.byteOffset, refs.byteLength);
-    for (let o = 0; o < refs.byteLength; o += 12) out.push([Number(view.getBigUint64(o, true)), view.getUint32(o + 8, true)]);
-  }
-  return out;
 }
 
 /**

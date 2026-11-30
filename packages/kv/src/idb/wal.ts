@@ -982,6 +982,14 @@ export async function storedValues(wal: IdBWal): Promise<{ readonly generation: 
   return { generation, ingestedThrough, keys: keys as unknown as ValueKey[] };
 }
 
+/** True when a large value is stored under each of `keys`. */
+export async function hasValues(wal: IdBWal, keys: readonly ValueKey[]): Promise<boolean> {
+  if (keys.length === 0) return true;
+  const store = wal.db.transaction(WAL_STORE, "readonly").objectStore(WAL_STORE);
+  const found = await Promise.all(keys.map((key) => reqToPromise(store.getKey(key as unknown as IDBValidKey))));
+  return found.every((key) => key !== undefined);
+}
+
 /**
  * Delete the large values under `keys`, in one transaction that first reads
  * the recorded state again. Deletes nothing and returns false unless it is

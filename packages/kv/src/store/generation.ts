@@ -275,7 +275,21 @@ export async function loadRecorded(fs: ReadFs, recorded: Generation): Promise<Ge
   return meta;
 }
 
-/** True when every run `meta` lists is on disk and not empty. */
+/** The key `[seq, at]` of every large value the runs refer to (`RunEnd.refs`). */
+export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): [seq: number, at: number][] {
+  const out: [number, number][] = [];
+  for (const { refs } of runs) {
+    const view = new DataView(refs.buffer, refs.byteOffset, refs.byteLength);
+    for (let o = 0; o < refs.byteLength; o += REF_BYTES) out.push([Number(view.getBigUint64(o, true)), view.getUint32(o + 8, true)]);
+  }
+  return out;
+}
+
+/**
+ * True when every run `meta` lists is on disk and not empty. A manifest
+ * other than the recorded one is intact only when the large values it lists
+ * are stored too, which the host checks (`reconcile`).
+ */
 export async function isIntact(fs: ReadFs, meta: GenerationMeta): Promise<boolean> {
   for (const run of meta.runs) {
     const head = await fs.read(run.path, 0, 1);

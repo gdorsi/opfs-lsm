@@ -21,9 +21,39 @@
  * IndexedDB commit, database deletion or OPFS file op each. A crash state
  * replays a prefix of each store's ops (`replay`), and keeps every strict op
  * that came before an op it keeps (`possibleCut`).
+ *
+ * Large values (design.md, "Large values"). A write whose id is at or past
+ * `LARGE` is a large put of one key: its bytes are a row of the WAL database
+ * (`values`, by seq), written by the commit that appends its record, and a
+ * read shows only the newest of the large puts it holds (`visible`). A run
+ * drops the large puts a newer one in it shadows, and refers to the ones it
+ * keeps. A flush whose run refers to one first commits strict. Recovery
+ * takes a manifest other than the recorded one as intact only when the
+ * values its runs refer to are stored. A sweep ends by freeing the values no
+ * record past `ingestedThrough` and no run of the recorded manifest refers
+ * to (`collectValues`), in a commit of its own. The product waits out a
+ * grace period first, which the model, having no time, leaves out: a crash
+ * state may keep that commit and lose any OPFS op before it.
  */
 
 export type Write = { readonly seq: number; readonly id: number };
+
+/** Write ids from here up are large puts of one key. Ids below it are writes of keys of their own. */
+export const LARGE = 1_000_000;
+export const isLarge = (id: number): boolean => id >= LARGE;
+
+/** What a read of the writes `ids` shows: all of them but the large puts a newer large put shadows. */
+export function visible(ids: Iterable<number>): Set<number> {
+  const all = [...ids];
+  const newest = Math.max(0, ...all.filter(isLarge));
+  return new Set(all.filter((id) => !isLarge(id) || id === newest));
+}
+
+/** The writes a run of `writes` holds: a large put shadowed by a newer one of the run is dropped, as the encoder and the merge drop it. */
+function fold(writes: readonly Write[]): Write[] {
+  const shown = visible(writes.map((w) => w.id));
+  return writes.filter((w) => shown.has(w.id));
+}
 
 /** In `Sys.acked`, a destroy: the writes before it are gone. Write ids start at 1. */
 export const DESTROYED = 0;
@@ -45,6 +75,8 @@ export type Idb = {
   /** `destroyedTop`: manifests numbered at or below it predate a destroy. */
   destroyedTop: number;
   rows: Map<number, number>;
+  /** The seqs whose large value is stored. */
+  values: Set<number>;
 };
 export type Opfs = {
   runs: Map<string, readonly Write[]>;
@@ -63,6 +95,10 @@ export type Op =
       readonly store: "idb";
       readonly label: string;
       readonly put?: readonly [number, number][];
+      /** Store the large value of each of these seqs, in the commit that appends their rows. */
+      readonly values?: readonly number[];
+      /** Delete the large value of each of these seqs. */
+      readonly free?: readonly number[];
       /** Delete rows with seq <= this. */
       readonly deleteTo?: number;
       /** Move the key generator up to this (an `add` at `next - 1`, then its delete). */
@@ -134,11 +170,22 @@ export type Variant = {
   readonly dropFirst?: boolean;
   /** A sweep removes the runs of the manifests numbered past the recorded one, and keeps those manifests. */
   readonly sweepDropsNewerRuns?: boolean;
+  /** A flush writes a run that refers to a large value without a strict commit before it. */
+  readonly noSyncBeforeRun?: boolean;
+  /** Recovery takes a manifest as intact by its runs alone, whatever values it lists. */
+  readonly noValueCheck?: boolean;
+  /** A sweep frees every value at or below `ingestedThrough`, the ones the recorded manifest lists included. */
+  readonly freeListed?: boolean;
   /**
    * `pastHead` finds nothing. Not a broken design: with it, a seq handed
    * out twice must show in a read.
    */
   readonly headUnchecked?: boolean;
+  /**
+   * Every append is a large put of one key. Not a broken design: the
+   * properties must hold with and without it.
+   */
+  readonly large?: boolean;
   /**
    * A tab holds the reclaim lock through the whole run, so the host's
    * manifest and run removals are all skipped (`unlessHeld`). Not a broken
@@ -162,8 +209,11 @@ export class Refused extends Error {}
  */
 export class Mixed extends Error {}
 
+/** A read that reaches a large put whose value is not stored. No log prefix: the read fails. */
+export class Dangling extends Error {}
+
 function emptyIdb(): Idb {
-  return { next: 1, ingested: 0, generation: undefined, top: 0, destroyedTop: 0, rows: new Map() };
+  return { next: 1, ingested: 0, generation: undefined, top: 0, destroyedTop: 0, rows: new Map(), values: new Set() };
 }
 function emptyOpfs(): Opfs {
   return { runs: new Map(), manifests: new Map() };
@@ -172,7 +222,7 @@ export function emptyDisk(): Disk {
   return { idb: emptyIdb(), reg: undefined, opfs: emptyOpfs() };
 }
 function cloneIdb(s: Idb): Idb {
-  return { ...s, rows: new Map(s.rows) };
+  return { ...s, rows: new Map(s.rows), values: new Set(s.values) };
 }
 export function cloneOpfs(s: Opfs): Opfs {
   return { runs: new Map(s.runs), manifests: new Map(s.manifests) };
@@ -214,6 +264,8 @@ function applyOp(disk: Disk, op: Op): void {
       idb.rows.set(seq, id);
       idb.next = Math.max(idb.next, seq + 1);
     }
+    for (const seq of op.values ?? []) idb.values.add(seq);
+    for (const seq of op.free ?? []) idb.values.delete(seq);
     // A delete never moves the key generator back.
     if (op.next !== undefined) idb.next = Math.max(idb.next, op.next);
     if (op.ingested !== undefined) idb.ingested = op.ingested;
@@ -303,6 +355,11 @@ export class Sys implements Disk {
     return m !== undefined && m.runs.every((p) => this.opfs.runs.has(p));
   }
 
+  /** Intact, for a manifest other than the recorded one: the values its runs refer to are stored too. */
+  private standsIn(m: Manifest | undefined): m is Manifest {
+    return this.intact(m) && (this.v.noValueCheck === true || m.holds.every((w) => !isLarge(w.id) || this.wal().values.has(w.seq)));
+  }
+
   private numbers(): number[] {
     return [...this.opfs.manifests.keys()].sort((a, b) => b - a);
   }
@@ -339,7 +396,7 @@ export class Sys implements Disk {
       for (const n of numbers) {
         if (generation !== undefined && n <= generation) break;
         const m = this.manifest(n);
-        if (m && m.through > head && this.intact(m)) {
+        if (m && m.through > head && this.standsIn(m)) {
           pick = m;
           break;
         }
@@ -350,13 +407,13 @@ export class Sys implements Disk {
       if (this.intact(recorded)) return { gen: generation, top };
       if (recorded && !this.v.lossyRecovery) {
         // R1: only a manifest that holds every ingested seq may stand in.
-        pick = numbers.map((n) => this.manifest(n)).find((m) => this.intact(m) && m.through >= ingested);
+        pick = numbers.map((n) => this.manifest(n)).find((m) => this.standsIn(m) && m.through >= ingested);
         if (!pick) throw new Refused(`manifest ${generation} lists a run that is gone`);
       }
       if (!pick && this.v.noFallback) throw new Stuck(`manifest ${generation} is gone`);
     }
     const fallback = this.v.fallBehindDestroy ? numbers : numbers.filter((n) => n > idb.destroyedTop);
-    pick ??= fallback.map((n) => this.manifest(n)).find((m) => this.intact(m)) ?? ZERO;
+    pick ??= fallback.map((n) => this.manifest(n)).find((m) => this.standsIn(m)) ?? ZERO;
     const floor = this.highestThrough(pick.through);
     const past = this.v.noHeadRaise ? head : Math.max(head, pick.through, floor);
     const nextTop = Math.max(idb.top, top, pick.gen);
@@ -387,18 +444,20 @@ export class Sys implements Disk {
 
   /** `TabWal.appendAfter`, the write of `update`: the record goes in at the explicit key `head + 1`. */
   appendAfter(): void {
-    const seq = headOf(this.wal()) + 1;
-    const id = this.nextId++;
-    this.write({ store: "idb", label: `append ${seq} after the head`, put: [[seq, id]] });
+    this.put(headOf(this.wal()) + 1, " after the head");
+  }
+
+  /** One commit: the record, and the value beside it when the write is a large put. */
+  private put(seq: number, how: string): void {
+    const large = this.v.large === true;
+    const id = (large ? LARGE : 0) + this.nextId++;
+    this.write({ store: "idb", label: `append ${seq}${how}`, put: [[seq, id]], ...(large ? { values: [seq] } : {}) });
     this.acked.push(id);
   }
 
   /** `TabWal.append`: the record takes the seq the key generator hands out. */
   append(): void {
-    const seq = this.wal().next;
-    const id = this.nextId++;
-    this.write({ store: "idb", label: `append ${seq}`, put: [[seq, id]] });
-    this.acked.push(id);
+    this.put(this.wal().next, "");
   }
 
   /**
@@ -421,7 +480,9 @@ export class Sys implements Disk {
     const last = rows[rows.length - 1]![0];
     const path = `l0/${first}-${last}`;
     const gen = top + 1;
-    const writes = rows.map(([seq, id]) => ({ seq, id }));
+    const writes = fold(rows.map(([seq, id]) => ({ seq, id })));
+    // `syncAppends`: the appends, with their values, are on disk before a run refers to one.
+    if (writes.some((w) => isLarge(w.id)) && !this.v.noSyncBeforeRun) this.write({ store: "idb", label: "sync the appends", strict: true });
     this.write({ store: "opfs", label: `publish ${path}`, run: [path, writes] });
     this.write({ store: "opfs", label: `publish m/${gen}`, manifest: { gen, through: last, runs: [path, ...meta.runs], holds: [...meta.holds, ...writes] } });
     // Both files stay on disk: `HostedDb.fold` throws before it removes a manifest.
@@ -441,16 +502,20 @@ export class Sys implements Disk {
   compact(flushDuring = false, commitFails = false): void {
     const { meta, top } = this.base();
     if (meta.runs.length < 2) return;
-    const merged: Write[] = [];
-    for (const p of meta.runs) merged.push(...(this.opfs.runs.get(p) ?? []));
+    const inputs: Write[] = [];
+    for (const p of meta.runs) inputs.push(...(this.opfs.runs.get(p) ?? []));
+    const merged = fold(inputs);
     const path = `l1/c${top + 1}`;
     this.write({ store: "opfs", label: `publish ${path}`, run: [path, merged] });
     if (flushDuring) this.ingest();
     const { meta: now, top: top2 } = this.base();
     if (!meta.runs.every((p) => now.runs.includes(p))) return;
     const gen = top2 + 1;
-    const runs = [...now.runs.filter((p) => !meta.runs.includes(p)), path];
-    this.write({ store: "opfs", label: `publish m/${gen}`, manifest: { gen, through: now.through, runs, holds: now.holds } });
+    const kept = now.runs.filter((p) => !meta.runs.includes(p));
+    const runs = [...kept, path];
+    // What the inputs held and the output dropped, the manifest holds no more.
+    const holds = now.holds.filter((w) => !inputs.some((i) => i.id === w.id) || merged.some((m) => m.id === w.id));
+    this.write({ store: "opfs", label: `publish m/${gen}`, manifest: { gen, through: now.through, runs, holds } });
     // The pass ends with the output and the manifest on disk, and `reclaim` never runs.
     if (commitFails) return;
     this.write({ store: "idb", label: `raiseGeneration ${gen}`, generation: Math.max(this.wal().generation ?? 0, gen) });
@@ -538,6 +603,22 @@ export class Sys implements Disk {
     for (const p of [...this.opfs.runs.keys()].sort()) {
       if (!keep.has(p)) this.write({ store: "opfs", label: `remove ${p}`, rmRun: p });
     }
+    this.freeValues(gen);
+  }
+
+  /**
+   * `collectValues` in src/host/values.ts, at the end of a sweep: with the
+   * recorded manifest alone in `m/`, free the values at or below
+   * `ingestedThrough` that it does not list. The one reader of the model is
+   * on the recorded state, so every pin names it.
+   */
+  private freeValues(gen: number): void {
+    const idb = this.wal();
+    const numbers = this.numbers();
+    if (gen === 0 ? numbers.length > 0 : numbers.length !== 1 || numbers[0] !== gen) return;
+    const listed = new Set((this.manifest(gen)?.holds ?? []).filter((w) => isLarge(w.id)).map((w) => w.seq));
+    const free = [...idb.values].filter((seq) => seq <= idb.ingested && (this.v.freeListed === true || !listed.has(seq))).sort((a, b) => a - b);
+    if (free.length > 0) this.write({ store: "idb", label: `free the values of ${free.join(",")}`, free });
   }
 
   /** `reclaimManifests` in src/host/reclaim.ts: the manifests older than `keepFrom`. */
@@ -580,24 +661,31 @@ export class Sys implements Disk {
 
   /**
    * What a tab reads after `reconcile`: the recorded manifest's runs, then
-   * the WAL in (ingestedThrough, head]. `Mixed` when those runs hold other
-   * writes than the manifest was written over.
+   * the WAL in (ingestedThrough, head], less the large puts a newer one
+   * shadows. `Mixed` when those runs hold other writes than the manifest was
+   * written over, `Dangling` when the value of a large put it shows is not
+   * stored.
    */
   read(): Set<number> {
     const { gen } = this.reconcile();
     const meta = this.manifest(gen);
     if (!this.intact(meta)) throw new Stuck(`manifest ${gen} does not load`);
     const idb = this.wal();
-    const out = new Set<number>();
-    for (const p of meta.runs) for (const w of this.opfs.runs.get(p)!) out.add(w.id);
+    /** Each write read, with its seq. */
+    const out = new Map<number, number>();
+    for (const p of meta.runs) for (const w of this.opfs.runs.get(p)!) out.set(w.id, w.seq);
     if (out.size !== meta.holds.length || !meta.holds.every((w) => out.has(w.id))) {
-      throw new Mixed(`manifest ${gen} was written over the writes {${meta.holds.map((w) => w.id).join(",")}}, and its runs hold {${[...out].join(",")}}`);
+      throw new Mixed(`manifest ${gen} was written over the writes {${meta.holds.map((w) => w.id).join(",")}}, and its runs hold {${[...out.keys()].join(",")}}`);
     }
     for (let seq = idb.ingested + 1; seq <= headOf(idb); seq++) {
       const id = idb.rows.get(seq);
       if (id === undefined) throw new Stuck(`wal gap at ${seq}`);
-      out.add(id);
+      out.set(id, seq);
     }
-    return out;
+    const shown = visible(out.keys());
+    for (const id of shown) {
+      if (isLarge(id) && !idb.values.has(out.get(id)!)) throw new Dangling(`the value of the large put at seq ${out.get(id)} is not stored`);
+    }
+    return shown;
   }
 }
