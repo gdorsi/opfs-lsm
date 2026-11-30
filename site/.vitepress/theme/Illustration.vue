@@ -3,7 +3,7 @@ import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch }
 import { createPlayhead } from "../../stageshow/playhead.ts";
 import { SIZES, type SceneName } from "../../stageshow/sizes.ts";
 import { usePageDark } from "./dark.ts";
-import { CHAPTERS, FIGURES, STILLS } from "./figures.ts";
+import { CHAPTERS, FIGURES } from "./figures.ts";
 import PlayerBar from "./PlayerBar.vue";
 
 /**
@@ -15,7 +15,7 @@ import PlayerBar from "./PlayerBar.vue";
  * An illustration with an entry in `CHAPTERS` plays with a player: pause and a timeline of the chapters on the
  * stage's bottom edge, and the chapters' titles and details, in a list beside the stage on wide screens and as the
  * playing chapter's caption under it otherwise. They are page elements, because the stage is one `role="img"` and
- * nothing inside it is reachable. An illustration in `STILLS` is a picture, so it has no Replay.
+ * nothing inside it is reachable.
  */
 const props = defineProps<{ name: SceneName; full?: boolean }>();
 
@@ -24,7 +24,6 @@ const host = ref<HTMLElement>();
 const run = ref(0);
 const size = computed(() => SIZES[props.name]);
 const chapters = computed(() => CHAPTERS[props.name]);
-const picture = computed(() => STILLS.has(props.name));
 const vars = computed(() => ({
   "--wide": `${size.value.wide[0]} / ${size.value.wide[1]}`,
   "--wide-width": `${size.value.wide[0]}px`,
@@ -143,6 +142,6 @@ onBeforeUnmount(() => {
   </figure>
   <figure v-else class="illustration" :class="{ full }">
     <div ref="host" class="illustration-stage" role="img" :aria-label="FIGURES[name]" :style="vars" />
-    <button v-if="!picture" class="illustration-replay" type="button" @click="run++">Replay</button>
+    <button class="illustration-replay" type="button" @click="run++">Replay</button>
   </figure>
 </template>

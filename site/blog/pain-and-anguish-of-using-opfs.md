@@ -18,12 +18,43 @@ An LSM storage engine never changes a file in place. Every write goes to a log (
 
 <Illustration name="lsm" />
 
-OPFS is a private file system that the browser gives to every origin, and it comes with two APIs:
+OPFS is a private file system that the browser gives to every origin, and it comes with two APIs.
 
-- the async one works everywhere, tabs included. You read with `file.slice()`, and you write with `createWritable()`, which writes to a copy that replaces the file when you close it
-- the sync one works only inside a WebWorker. `createSyncAccessHandle()` gives a handle with plain `read()` and `write()` calls, and it locks the file for everyone else while it's open
+The async one works everywhere, tabs included:
 
-<Illustration name="opfs" />
+```js
+const root = await navigator.storage.getDirectory();
+const handle = await root.getFileHandle("data.bin", { create: true });
+
+// Reading: getFile() gives you a File, and you slice the range you need
+const file = await handle.getFile();
+const bytes = await file.slice(0, 4096).arrayBuffer();
+
+// Writing: the writes go to a copy of the file...
+const writable = await handle.createWritable();
+await writable.write(bytes);
+// ...and the copy replaces the file only when you close it
+await writable.close();
+```
+
+The sync one works only inside a WebWorker:
+
+```js
+const root = await navigator.storage.getDirectory();
+const handle = await root.getFileHandle("data.bin");
+
+// Opening the handle locks the file,
+// nobody else can open it until you close it
+const access = await handle.createSyncAccessHandle();
+
+// From here reads and writes are plain sync calls, in place, at any offset
+const buffer = new Uint8Array(4096);
+access.read(buffer, { at: 0 });
+access.write(buffer, { at: 4096 });
+
+access.flush();
+access.close();
+```
 
 My initial design was:
 
