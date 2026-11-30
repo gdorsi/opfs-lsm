@@ -1,17 +1,15 @@
 /**
- * Y1 counterexample. Every stored update has a key no other update has. A
- * key is `<doc prefix><session u32><seq u32>`; the session is a random u32
- * per KvPersistence and seq starts at 0 in each one. Two persistences of one
- * doc that draw the same session write the same keys, so the later one's
- * first `put` replaces an update the earlier one stored. A later load misses
- * that update, and Yjs holds every update that builds on it as pending, so
- * their content does not show either.
+ * Y1. Every stored update has a key no other update has. A key is
+ * `<doc prefix><session u64><seq u32>`; seq counts per persistence, and each
+ * persistence claims its session from a counter kv updates atomically, so
+ * two persistences of one db never share one, whatever Math.random draws.
  *
- * Math.random is fixed for the two constructions only, to force the draw
- * that happens with probability 2^-32 per pair of persistences whose keys are
- * stored at once: up to about n^2 / 2^33 for n of them, and n grows until a
- * merge replaces them (500 stored updates by default). Exits 1 while a draw
- * can collide.
+ * Math.random is fixed for the two constructions, the draw that collided
+ * when the session was random: the later session's first `put` replaced an
+ * update the earlier one stored, a later load missed it, and Yjs held every
+ * update built on it as pending. Exits 1 if the fresh load misses an update.
+ *
+ *   ../kv/node_modules/.bin/tsx --conditions=opfs-lsm-source formal/implicit/session-unique.ts
  */
 import "fake-indexeddb/auto";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
@@ -59,4 +57,4 @@ if (reloaded !== "hello world") {
   console.error('Y1 COUNTEREXAMPLE: two persistences that drew one session overwrote a stored update; expected "hello world"');
   process.exit(1);
 }
-console.log("Y1 holds on this run");
+console.log("Y1 holds: two persistences that draw the same random number keep every update");

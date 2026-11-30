@@ -1,14 +1,15 @@
 /**
- * The key's seq is a u32 that `nextKey` writes with `setUint32(this.seq++)`,
- * so after 2^32 writes of one persistence it wraps to 0 and the next update
- * replaces the session's first one: the sibling of cex-session-collision.ts
- * within one session. Every write takes a seq, each update and each merge.
+ * Y2, the sibling of Y1 (session-unique.ts) within one session. The key's
+ * seq is a u32, so a persistence that used all 2^32 of a session's seqs
+ * claims a new session: the next update cannot replace the session's first.
+ * Every write takes a seq, each update and each merge.
  *
  * No public call reaches it in practice: it takes 4,294,967,296 writes of one
  * persistence instance. The script sets the private counter to 2^32 to stand
- * in for them, then shows the loss: the reloaded doc holds "b" only as
- * pending, since "a", which it builds on, was overwritten. Exits 1 while the
- * seq wraps, 0 once fixed.
+ * in for them. Exits 1 if the reloaded doc misses "a", the first update, and
+ * so holds "b" only as pending.
+ *
+ *   ../kv/node_modules/.bin/tsx --conditions=opfs-lsm-source formal/implicit/seq-wrap.ts
  */
 import "fake-indexeddb/auto";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
@@ -32,7 +33,7 @@ await q.destroy();
 const text = again.getText("t").toString();
 await db.close();
 if (text !== "ab") {
-  console.log(`COUNTEREXAMPLE: after 2^32 writes the next update replaced the first, and the reload reads ${JSON.stringify(text)}, not "ab"`);
+  console.log(`Y2 COUNTEREXAMPLE: after 2^32 writes the next update replaced the first, and the reload reads ${JSON.stringify(text)}, not "ab"`);
   process.exit(1);
 }
-console.log("fixed: the reload reads \"ab\"");
+console.log("Y2 holds: after 2^32 writes the reload reads \"ab\"");

@@ -7,8 +7,11 @@ import * as Y from "yjs";
  * the db and closes it.
  *
  * Every local update is one `put`. Yjs updates commute, so the keys only have
- * to be unique, not ordered: `<doc prefix><session u32><seq u32>`, where the
- * session is random per persistence instance. Loading reads the doc's prefix
+ * to be unique, not ordered: `<doc prefix><session u64><seq u32>`. Before its
+ * first write a persistence claims the next session from a counter that kv
+ * updates atomically, so no two persistences of a db share one, in any tab.
+ * Keys with a random u32 session, which earlier versions wrote, still load:
+ * their length differs, so no new key equals one. Loading reads the doc's prefix
  * in one range scan and applies every update in one transaction. Once this
  * instance has loaded and written `trimSize` updates or more and the doc has
  * had no update for `trimDelayMs`, the doc's stored updates are replaced with
@@ -25,7 +28,7 @@ export class KvPersistence {
   trimDelayMs = 1000;
 
   private readonly prefix: Uint8Array;
-  private readonly session = (Math.random() * 0x1_0000_0000) >>> 0;
+  private session: Promise<number> | undefined;
   private seq = 0;
   /** Stored updates of this doc as this instance counts them: its own writes since the last merge, plus what it loaded. */
   private stored = 0;
@@ -105,7 +108,7 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    if (this.prefix.byteLength + 8 > MAX_KEY_BYTES) throw new ConstraintError("document name too long for a kv key");
+    if (this.prefix.byteLength + 12 > MAX_KEY_BYTES) throw new ConstraintError("document name too long for a kv key");
     const { updates, through } = await this.readStored();
     this.loadedUpdates = updates.length;
     const storedDuringLoad = this.stored;
@@ -168,8 +171,8 @@ export class KvPersistence {
    */
   private async replace(count: number, through: number): Promise<void> {
     const state = Y.encodeStateAsUpdate(this.doc);
-    const key = this.nextKey();
     this.stored = Math.max(1, this.stored - count + 1);
+    const key = await this.nextKey();
     await this.db.batch((tx) => {
       tx.deleteRange(prefixBound(this.prefix), { through });
       tx.put(key, state);
@@ -177,7 +180,7 @@ export class KvPersistence {
   }
 
   private write(update: Uint8Array): void {
-    this.track(this.db.put(this.nextKey(), update), update);
+    this.track(this.nextKey().then((key) => this.db.put(key, update)), update);
   }
 
   /** A failed merge, tracked with no `update`, loses nothing: its batch lands whole or not at all. */
@@ -196,14 +199,48 @@ export class KvPersistence {
     while (this.pending.size > 0) await Promise.all(this.pending);
   }
 
-  private nextKey(): Uint8Array {
-    const key = new Uint8Array(this.prefix.byteLength + 8);
+  private async nextKey(): Promise<Uint8Array> {
+    // A seq is a u32, so a session that used them all takes a new one.
+    if (this.seq > 0xffff_ffff) {
+      this.session = undefined;
+      this.seq = 0;
+    }
+    const seq = this.seq++;
+    const session = await (this.session ??= this.claimSession());
+    const key = new Uint8Array(this.prefix.byteLength + 12);
     key.set(this.prefix);
     const view = new DataView(key.buffer);
-    view.setUint32(this.prefix.byteLength, this.session);
-    view.setUint32(this.prefix.byteLength + 4, this.seq++);
+    setU64(view, this.prefix.byteLength, session);
+    view.setUint32(this.prefix.byteLength + 8, seq);
     return key;
   }
+
+  /** A failed claim is dropped, so the write that `flush` puts again claims anew. */
+  private claimSession(): Promise<number> {
+    const claim = this.db.update([SESSIONS], ([stored], tx) => {
+      const session = stored ? getU64(new DataView(stored.buffer, stored.byteOffset, 8), 0) : 0;
+      const next = new Uint8Array(8);
+      setU64(new DataView(next.buffer), 0, session + 1);
+      tx.put(SESSIONS, next);
+      return session;
+    });
+    claim.catch(() => {
+      if (this.session === claim) this.session = undefined;
+    });
+    return claim;
+  }
+}
+
+/** The next session to claim, as a u64. No doc prefix is one byte long, so no load reads it. */
+const SESSIONS = Uint8Array.of(0x79);
+
+function setU64(view: DataView, at: number, n: number): void {
+  view.setUint32(at, Math.floor(n / 0x1_0000_0000));
+  view.setUint32(at + 4, n >>> 0);
+}
+
+function getU64(view: DataView, at: number): number {
+  return view.getUint32(at) * 0x1_0000_0000 + view.getUint32(at + 4);
 }
 
 const DEFAULT_TRIM_SIZE = 500;

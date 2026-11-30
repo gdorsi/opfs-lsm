@@ -1,5 +1,5 @@
 /**
- * Y1. Each document's keys are `y` + u16 name length + UTF-8 name + 8 bytes,
+ * Y1. Each document's keys are `y` + u16 name length + UTF-8 name + 12 bytes,
  * and `load`, the merge's range delete and `clearData` read or delete
  * `prefixBound` of the first part. That reaches exactly one document's keys
  * only if no document's prefix is a byte prefix of another document's key.
@@ -50,15 +50,15 @@ for (const [i, name] of NAMES.entries()) {
   await p.destroy();
   content.set(name, JSON.stringify(doc.getArray("a").toJSON()));
   const mine: Uint8Array[] = [];
-  for await (const entry of db.range()) if (!before.has(hex(entry.key))) mine.push(entry.key.slice());
+  for await (const entry of db.range()) if (entry.key.length > 1 && !before.has(hex(entry.key))) mine.push(entry.key.slice());
   if (mine.length === 0) fail("a document stored no key", { name });
   keysOf.set(name, mine);
 }
 
 let pairs = 0;
 for (const a of NAMES) {
-  const prefix = keysOf.get(a)![0]!.subarray(0, keysOf.get(a)![0]!.length - 8);
-  for (const k of keysOf.get(a)!) if (!startsWith(k, prefix) || k.length !== prefix.length + 8) fail("a document's keys do not share one prefix", { a });
+  const prefix = keysOf.get(a)![0]!.subarray(0, keysOf.get(a)![0]!.length - 12);
+  for (const k of keysOf.get(a)!) if (!startsWith(k, prefix) || k.length !== prefix.length + 12) fail("a document's keys do not share one prefix", { a });
   for (const b of NAMES) {
     if (a === b) continue;
     pairs++;
