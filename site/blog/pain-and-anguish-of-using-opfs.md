@@ -107,7 +107,7 @@ After a crash, the OPFS files created by the next session can be gone one launch
 
 It's rare, but it's there. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
-IndexedDB has its own version of it. Sometimes Chrome [damages its own IndexedDB store](../../docs/research/corruption-hardening-test-suite.md), and at the next launch it just deletes every IndexedDB database of the origin, WAL included!
+And it's not only OPFS. Sometimes Chrome [damages its own IndexedDB store](../../docs/research/corruption-hardening-test-suite.md), and at the next launch it just deletes every IndexedDB database of the origin, WAL included!
 
 I use IndexedDB with relaxed durability (the default setting), so losing the newest writes is expected. Losing every database is not!
 

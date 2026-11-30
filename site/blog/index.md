@@ -7,7 +7,7 @@ aside: false
 
 Notes from building opfs-lsm.
 
-## [The pain and anguish of using OPFS](things-i-didnt-know-about-browsers.md)
+## [The pain and anguish of using OPFS](pain-and-anguish-of-using-opfs.md)
 
 30 November 2026 · Guido D'Orsi
 
