@@ -62,7 +62,9 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
     async answer(full) {
       if (holding && !answering) {
         answering = true;
-        for (const handler of [...handlers]) {
+        // The live set: a handler unsubscribed meanwhile is not called.
+        for (const handler of handlers) {
+          if (closed) return;
           try {
             await handler(full);
           } catch (err) {
@@ -70,8 +72,7 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
           }
         }
         answering = false;
-        // A handle that let go of the lock meanwhile stays silent, so the next holder pulls the offer.
-        if (holding) post({ kind: "full-done" });
+        if (!closed) post({ kind: "full-done" });
       } else if (handlers.size === 0) {
         const free = await webLocks()?.request(fullLock(name), { mode: "shared", ifAvailable: true }, (lock) => lock !== null);
         if (!free || closed) return;
@@ -85,6 +86,7 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
       }
     },
     close() {
+      if (answering && !closed) post({ kind: "full-done" });
       closed = true;
       unlock?.();
     },
