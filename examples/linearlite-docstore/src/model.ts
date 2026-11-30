@@ -25,19 +25,23 @@ const Comment = v.strictObject({ id: v.string(), body: v.string(), username: v.s
 const Detail = v.strictObject({ id: v.string(), description: v.string(), comments: v.array(Comment) });
 export type Detail = v.InferOutput<typeof Detail>;
 
-/**
- * One index per read of the list. `byModified` is also the text index of the titles: read without a `match`, it
- * lists every issue by `modified`. `byStatus` and `byPriority` hold both codes, so a filter on one or both is a
- * set of ranges, each counted from its entries.
- */
+/** The fields each sort orders by, which are the fields of the index that serves it. */
+export const SORT_FIELDS = {
+  modified: ["modified"],
+  created: ["created"],
+  status: ["status", "priority", "modified"],
+  priority: ["priority", "status", "modified"],
+} as const satisfies Record<Sort, readonly (keyof Issue)[]>;
+
+/** One index per order of the list. `byModified` is also the text index of the titles. */
 export const schema = defineSchema({
   version: 2,
   collections: {
     issues: collection(Issue)
-      .text("byModified", "modified", "title")
-      .index("byCreated", "created")
-      .index("byStatus", ["status", "priority", "modified"])
-      .index("byPriority", ["priority", "status", "modified"]),
+      .text("byModified", SORT_FIELDS.modified, "title")
+      .index("byCreated", SORT_FIELDS.created)
+      .index("byStatus", SORT_FIELDS.status)
+      .index("byPriority", SORT_FIELDS.priority),
     details: collection(Detail),
   },
 });

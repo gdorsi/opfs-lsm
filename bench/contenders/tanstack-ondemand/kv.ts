@@ -20,7 +20,7 @@ export default defineContender({
   async open(name) {
     const kv = await openKv(name);
     const todos = createCollection(
-      docstoreCollectionOptions({ collection: (await openDocStore(kv, schema)).collection("todos"), syncMode: "on-demand" }),
+      docstoreCollectionOptions({ collection: (await openDocStore({ db: kv, ...schema })).collection("todos"), syncMode: "on-demand" }),
     );
     await todos.preload();
     const common = kvCommon(kv);

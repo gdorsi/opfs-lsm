@@ -83,7 +83,7 @@ describe("indexes on dot paths", () => {
       fc.asyncProperty(fc.array(opArb, { maxLength: 25 }), async (ops) => {
         const kv = await openKv(freshName());
         try {
-          const c = (await openDocStore(kv, schema)).collection("docs");
+          const c = (await openDocStore({ db: kv, ...schema })).collection("docs");
           let model = new Map<string, Doc>();
           for (const op of ops) {
             const next = new Map(model);

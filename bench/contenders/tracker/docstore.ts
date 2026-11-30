@@ -44,7 +44,7 @@ export default defineContender({
   engine: true,
   async open(name) {
     const kv = await openKv(name);
-    const store = await openDocStore(kv, schema);
+    const store = await openDocStore({ db: kv, ...schema });
     const users = store.collection("users");
     const projects = store.collection("projects");
     const labels = store.collection("labels");

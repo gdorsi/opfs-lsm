@@ -17,12 +17,12 @@ for (const syncMode of ["eager", "on-demand"] as const) {
   test(`${syncMode}: a query on a field whose index failed its backfill still shows its rows`, async () => {
     const kv = await openHarnessDb({ name: `db${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
     try {
-      await (await openDocStore(kv, v1)).collection("todos").putMany([
+      await (await openDocStore({ db: kv, ...v1 })).collection("todos").putMany([
         { id: "a", title: "milk", done: false },
         { id: "b", title: "milk", done: true },
         { id: "c", title: "eggs", done: false },
       ]);
-      const todos = (await openDocStore(kv, v2)).collection("todos");
+      const todos = (await openDocStore({ db: kv, ...v2 })).collection("todos");
       await assert.rejects(todos.query({ index: "byTitle" }), { code: "index-failed" });
 
       const coll = createCollection(docstoreCollectionOptions({ collection: todos, syncMode }));
@@ -41,7 +41,7 @@ test("on-demand: a query routed through an index a newer schema still builds sho
   const kv = await openHarnessDb({ name: `db${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
   try {
     const plain = defineSchema({ version: 1, collections: { todos: collection<Todo>().index("byTitle", "title") } });
-    const todos = (await openDocStore(kv, plain)).collection("todos");
+    const todos = (await openDocStore({ db: kv, ...plain })).collection("todos");
     await todos.putMany([
       { id: "a", title: "milk", done: false },
       { id: "c", title: "eggs", done: false },

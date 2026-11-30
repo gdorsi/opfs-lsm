@@ -172,3 +172,61 @@ export async function codeOf(p: Promise<unknown>): Promise<string> {
   }
   return "no error";
 }
+
+/** Resolves once `done()` holds, checked after each turn of the event loop. Rejects with `what` after two seconds. */
+export async function until(done: () => boolean, what: string | (() => string) = "the condition"): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${typeof what === "string" ? what : what()}`);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/**
+ * `kv` whose reads are counted and whose views can be held: a held view
+ * takes its snapshot and reads, and hands its result over only after
+ * `release`. `views` counts the views, and `reads` every read of any kind.
+ */
+export function holdViews(kv: Db): { readonly db: Db; readonly views: () => number; readonly reads: () => number; hold(): void; release(): void; fail(error: Error | undefined): void } {
+  let views = 0;
+  let others = 0;
+  let gate: Promise<void> | undefined;
+  let open: (() => void) | undefined;
+  let failure: Error | undefined;
+  const counted = <K extends "get" | "getMany" | "range" | "count">(method: K): Db[K] =>
+    ((...args: never[]) => {
+      others++;
+      return (kv[method] as (...args: never[]) => unknown)(...args);
+    }) as Db[K];
+  const db = wrap(kv, {
+    get: counted("get"),
+    getMany: counted("getMany"),
+    range: counted("range"),
+    count: counted("count"),
+    view: (body) => {
+      views++;
+      if (failure) return Promise.reject(failure);
+      const held = gate;
+      return kv.view(async (snap) => {
+        const result = await body(snap);
+        await held;
+        return result;
+      });
+    },
+  });
+  return {
+    db,
+    views: () => views,
+    reads: () => views + others,
+    hold() {
+      gate = new Promise((resolve) => (open = resolve));
+    },
+    release() {
+      open?.();
+      gate = undefined;
+    },
+    fail(error) {
+      failure = error;
+    },
+  };
+}

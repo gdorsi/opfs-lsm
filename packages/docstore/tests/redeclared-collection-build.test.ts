@@ -4,7 +4,7 @@
  * its index by collection id, so it must leave the new index alone.
  */
 import { describe, expect, it } from "vitest";
-import { collection, defineSchema, openDocStore } from "../src/index.js";
+import { collection, defineSchema, openDocStore, type DocStore } from "../src/index.js";
 import { freshName, gate, openKv, wrap } from "./harness.js";
 
 type Row = { id: string; a: number };
@@ -18,7 +18,7 @@ describe("a build that outlives a drop of its collection", () => {
   it("leaves alone the index that the collection declared again gets under the same name and id", async () => {
     const name = freshName();
     const kv = await openKv(name);
-    const first = await openDocStore(kv, defineSchema({ version: 1, collections: { rows: plain, other: plain } }));
+    const first = await openDocStore({ db: kv, version: 1, collections: { rows: plain, other: plain } });
     // More rows than one backfill step takes, so the build commits twice.
     await first.collection("rows").putMany(rows("r", 600));
     await first.collection("other").putMany(rows("o", 5, 1));
@@ -26,23 +26,23 @@ describe("a build that outlives a drop of its collection", () => {
     // Holds the new build's scan, so the old build runs first.
     const held = gate(tab, "range", 0);
     const v5 = defineSchema({ version: 5, collections: { rows: byA, other: plain } });
-    let again: ReturnType<typeof openDocStore<typeof v5>> | undefined;
+    let again: Promise<DocStore<typeof v5>> | undefined;
     let steps = 0;
     const db = wrap(kv, {
       update: async (keys, body) => {
         // A backfill step reads its rows besides the catalog.
         if (keys.length > 1 && ++steps === 2) {
-          await (await openDocStore(tab, defineSchema({ version: 3, collections: { other: plain }, drop: ["rows"] }))).whenIdle();
-          const declared = await openDocStore(tab, defineSchema({ version: 4, collections: { rows: plain, other: plain } }));
+          await (await openDocStore({ db: tab, version: 3, collections: { other: plain }, drop: ["rows"] })).whenIdle();
+          const declared = await openDocStore({ db: tab, version: 4, collections: { rows: plain, other: plain } });
           await declared.collection("rows").putMany(rows("n", 10, 1));
-          again = openDocStore(held.db, v5);
+          again = openDocStore({ db: held.db, ...v5 });
           await held.arrived(1);
           await kv.sync();
         }
         return kv.update(keys, body);
       },
     });
-    await (await openDocStore(db, defineSchema({ version: 2, collections: { rows: byA, other: plain } }))).whenIdle();
+    await (await openDocStore({ db, version: 2, collections: { rows: byA, other: plain } })).whenIdle();
     expect(steps).toBeGreaterThanOrEqual(2);
     held.release();
     const store = await again!;

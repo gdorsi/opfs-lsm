@@ -84,7 +84,7 @@ export class World {
 
   async open(): Promise<void> {
     this.kv = await openHarnessDb({ name: this.dbName, forceMemory: true, maxWalBytes: 1 << 30 });
-    this.store = await openDocStore(this.kv, schemaAt(this.version, this.names));
+    this.store = await openDocStore({ db: this.kv, ...schemaAt(this.version, this.names) });
     if (this.catalog.size === 0) for (const n of this.names) this.catalog.set(n, "ready");
     await this.follow();
   }
@@ -195,7 +195,7 @@ export class World {
           catalog.set(n, kept || !failsBefore ? "ready" : "failed");
         }
         const old = this.c;
-        const opening = openDocStore(this.kv, schemaAt(this.version, cmd.names));
+        const opening = openDocStore({ db: this.kv, ...schemaAt(this.version, cmd.names) });
         const during = (async () => {
           for (const d of writes) {
             await new Promise((r) => setTimeout(r, 0));

@@ -25,16 +25,16 @@ describe("before on a building index", () => {
     const v2 = defineSchema({ version: 2, collections: { docs: byA } });
     const v3 = defineSchema({ version: 3, collections: { docs: byA } });
     // 600 rows, so the backfill takes two steps; one value an index cannot hold fails byA in v2.
-    await (await openDocStore(kv, v1))
+    await (await openDocStore({ db: kv, ...v1 }))
       .collection("docs")
       .putMany(Array.from({ length: 600 }, (_, i) => ({ id: `d${String(i).padStart(3, "0")}`, a: i === 0 ? ({ not: "scalar" } as never) : i })));
-    const old = (await openDocStore(kv, v2)).collection("docs");
+    const old = (await openDocStore({ db: kv, ...v2 })).collection("docs");
     expect(await codeOf(old.queryIds({ index: "byA" }))).toBe("index-failed");
     await old.put({ id: "d000", a: 0 });
 
     // v3 declares byA again with the same spec: it rebuilds, and the old handle declares it as stored.
     const held = gate(await kvOf(name), "range", 1);
-    const opening = openDocStore(held.db, v3);
+    const opening = openDocStore({ db: held.db, ...v3 });
     await held.arrived(2);
     await kv.sync();
     expect(await codeOf(old.queryIds({ index: "byA" }))).toBe("schema");

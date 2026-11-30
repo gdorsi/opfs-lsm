@@ -55,7 +55,7 @@ export type KvOptions = {
 
 /** The replica in `db`, with the sync row loaded. The caller opened `db` and closes it. */
 export async function openKvBackend(db: Db, { hidden = () => false }: KvOptions = {}): Promise<KvBackend> {
-  const docs = await openDocStore(db, schema);
+  const docs = await openDocStore({ db, ...schema });
   const collections = {
     issues: createCollection(
       docstoreCollectionOptions({ collection: issueDocs(docs), syncMode: STORES.issues.load, defaultStringCollation: { stringSort: "lexical" } }),

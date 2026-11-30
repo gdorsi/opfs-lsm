@@ -22,7 +22,7 @@ const schema = defineSchema({
 /** The ids one `loadSubset` syncs into the collection. */
 async function synced(docs: Doc[], options: LoadSubsetOptions): Promise<string[]> {
   const kv = await openHarnessDb({ name: `t${randomUUID().replaceAll("-", "").slice(0, 16)}`, forceMemory: true });
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   await store.collection("docs").putMany(docs);
   const held = new Set<string>();
   const handle = docstoreCollectionOptions({ collection: store.collection("docs"), syncMode: "on-demand" }).sync.sync({

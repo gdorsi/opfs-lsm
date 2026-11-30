@@ -27,7 +27,7 @@ afterEach(async () => {
 async function open(name = `tsdb${randomUUID().slice(0, 8)}`) {
   const kv = await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 });
   opened.push(kv);
-  return { kv, store: await openDocStore(kv, schema), name };
+  return { kv, store: await openDocStore({ db: kv, ...schema }), name };
 }
 
 const tracked = <C extends { cleanup(): Promise<void> }>(c: C): C => (cleanups.push(c), c);

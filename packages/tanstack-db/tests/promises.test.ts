@@ -42,7 +42,7 @@ async function both(
 ) {
   const kv = await openHarnessDb({ name: `promises${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
   try {
-    const store = await openDocStore(kv, schema);
+    const store = await openDocStore({ db: kv, ...schema });
     await store.collection(name).putMany(docs as Doc[]);
     const target = createCollection(docstoreCollectionOptions({ collection: store.collection(name), syncMode: "on-demand" }));
     const reference = createCollection(localOnlyCollectionOptions({ getKey: (d: Doc) => d.id, initialData: [...docs] }));
@@ -67,7 +67,7 @@ test("a document stores null for a text index's text field, and a load through t
 
 test("closing kv stops every collection on it, eager and on-demand, and later writes reject with ClosedError", async () => {
   const kv = await openHarnessDb({ name: `promises${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   const eagerC = createCollection(docstoreCollectionOptions({ collection: store.collection("sorted") }));
   const lazyC = createCollection(docstoreCollectionOptions({ collection: store.collection("texted"), syncMode: "on-demand" }));
   await eagerC.preload();
@@ -92,7 +92,7 @@ test("an update stores the whole row as this tab holds it, so the last of two ta
   });
   try {
     const [a, b] = await Promise.all(
-      [kvA, kvB].map(async (kv) => createCollection(docstoreCollectionOptions({ collection: (await openDocStore(kv, schema)).collection("todos") }))),
+      [kvA, kvB].map(async (kv) => createCollection(docstoreCollectionOptions({ collection: (await openDocStore({ db: kv, ...schema })).collection("todos") }))),
     );
     await a!.preload();
     await a!.insert({ id: "1", title: "milk", done: false }).when("settled");
@@ -106,7 +106,7 @@ test("an update stores the whole row as this tab holds it, so the last of two ta
       d.done = true;
     }).when("settled");
     await kvA.sync();
-    const stored = await (await openDocStore(kvA, schema)).collection("todos").get("1");
+    const stored = await (await openDocStore({ db: kvA, ...schema })).collection("todos").get("1");
     assert.deepEqual(stored, { id: "1", title: "milk", done: true }, "b's whole row replaced a's title");
     await Promise.all([a!.cleanup(), b!.cleanup()]);
   } finally {

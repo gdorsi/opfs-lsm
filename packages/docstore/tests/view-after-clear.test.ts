@@ -39,7 +39,7 @@ describe("a query that started before a clear", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const { db, hold } = holdingReads(kv);
-    const c = (await openDocStore(db, schema)).collection("docs");
+    const c = (await openDocStore({ db, ...schema })).collection("docs");
     await c.put({ id: "x", a: 1 });
 
     const { pinned, release } = hold();
@@ -59,8 +59,8 @@ describe("a query that started before a clear", () => {
     open.push(kv);
     const { db, hold } = holdingReads(kv);
     let afterWrite: (() => Promise<unknown>) | undefined;
-    const store = await openDocStore(
-      wrap(db, {
+    const store = await openDocStore({
+      db: wrap(db, {
         update: async (keys, body) => {
           const out = await kv.update(keys, body);
           const run = afterWrite;
@@ -69,8 +69,8 @@ describe("a query that started before a clear", () => {
           return out;
         },
       }),
-      schema,
-    );
+      ...schema,
+    });
     const c = store.collection("docs");
     await c.put({ id: "x", a: 1 });
     const old = await storedPrefix(kv, "docs");
@@ -92,10 +92,10 @@ describe("two views in flight, one from before another handle's clear and one fr
     const writerKv = await openKv(name);
     const kv = await openKvWithoutBus(name);
     open.push(writerKv, kv);
-    const writerStore = await openDocStore(writerKv, schema);
+    const writerStore = await openDocStore({ db: writerKv, ...schema });
     const writer = writerStore.collection("docs");
     const { db, hold } = holdingReads(kv);
-    const c = (await openDocStore(db, schema)).collection("docs");
+    const c = (await openDocStore({ db, ...schema })).collection("docs");
     await writer.put({ id: "x", a: 1 });
     await kv.sync();
 

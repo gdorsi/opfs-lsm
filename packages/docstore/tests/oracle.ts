@@ -30,11 +30,13 @@ function wordsOf(text: string): string[] {
     .filter((w) => w !== "");
 }
 
+/** A unique index holds a document that has every path, a multi index one with an element at its first. Any other missing path reads as null. */
 function entries(doc: Doc, ix: ModelIndex): Scalar[][] {
-  const values = ix.paths.map((p) => at(doc, p));
-  if (values.some((v) => v === undefined)) return [];
+  const read = ix.paths.map((p) => at(doc, p));
+  if (read.some((v, i) => v === undefined && (ix.kind === "unique" || (ix.kind === "multi" && i === 0)))) return [];
+  const values = read.map((v) => v ?? null);
   if (ix.kind === "text") {
-    const text = at(doc, ix.text);
+    const text = at(doc, ix.text) ?? null;
     if (text !== null && typeof text !== "string") return [];
   }
   const rest = values.slice(1) as Scalar[];
@@ -73,7 +75,7 @@ export function expected(docs: readonly Doc[], ix: ModelIndex | undefined, q: Qu
     ? indexOrder(docs, ix)
     : [...docs].sort((a, b) => compareCodePoints(a.id, b.id)).map((doc) => ({ id: doc.id, values: [doc.id], doc }));
   const eq = q.eq ?? [];
-  const words = q.match === undefined ? [] : wordsOf(q.match);
+  const words = typeof q.match === "string" ? wordsOf(q.match) : (q.match ?? []);
   const out = all.filter((h) => {
     if (eq.some((slot, i) => !(Array.isArray(slot) ? slot : [slot]).some((v) => compareScalar(h.values[i]!, v) === 0))) return false;
     if (eq.length < h.values.length && !inBound(h.values[eq.length]!, q)) return false;

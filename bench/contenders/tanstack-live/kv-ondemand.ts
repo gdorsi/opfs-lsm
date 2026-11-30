@@ -28,7 +28,7 @@ export default defineContender({
   engine: true,
   async open(name) {
     const kv = await openKv(name);
-    const store = await openDocStore(kv, schema);
+    const store = await openDocStore({ db: kv, ...schema });
     const users = createCollection(docstoreCollectionOptions({ collection: store.collection("users"), syncMode: "on-demand" }));
     const projects = createCollection(docstoreCollectionOptions({ collection: store.collection("projects"), syncMode: "on-demand" }));
     const labels = createCollection(docstoreCollectionOptions({ collection: store.collection("labels"), syncMode: "on-demand" }));

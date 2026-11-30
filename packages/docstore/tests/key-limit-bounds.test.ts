@@ -1,6 +1,6 @@
 import type { Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it } from "vitest";
-import { collection, defineSchema, openDocStore } from "../src/index.js";
+import { collection, openDocStore } from "../src/index.js";
 import { freshName, openKv } from "./harness.js";
 
 const open: Db[] = [];
@@ -14,7 +14,7 @@ describe("a rows bound whose key is exactly kv's 8 KiB limit", () => {
   it("reads like any other bound, as an index bound at the limit does", async () => {
     const kv = await openKv(freshName());
     open.push(kv);
-    const c = (await openDocStore(kv, defineSchema({ version: 1, collections: { docs: collection<Doc>().index("byA", "a") } }))).collection("docs");
+    const c = (await openDocStore({ db: kv, version: 1, collections: { docs: collection<Doc>().index("byA", "a") } })).collection("docs");
     await c.putMany([
       { id: "a", a: "a" },
       { id: "y", a: "y" },

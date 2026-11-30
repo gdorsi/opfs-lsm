@@ -232,7 +232,7 @@ const runs = Number(process.env.IMPLICIT_PLAN_RUNS ?? 2000);
 const seed = Number(process.env.IMPLICIT_PLAN_SEED ?? 20261129);
 
 const kv = await openHarnessDb({ name: `implicitplan${process.pid}`, forceMemory: true, maxWalBytes: 1 << 30 });
-const coll = (await openDocStore(kv, schema)).collection("docs");
+const coll = (await openDocStore({ db: kv, ...schema })).collection("docs");
 let held: string[] = [];
 
 await fc.assert(

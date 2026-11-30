@@ -162,10 +162,10 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
   let version = 1;
   /** The indexes of the stored catalog. */
   let catalog = new Map<string, IndexState>(first.map((n) => [n, "ready"]));
-  let store: Store = await openDocStore(kv, schemaAt(version, first));
+  let store: Store = await openDocStore({ db: kv, ...schemaAt(version, first) });
   let storeNames: readonly string[] = first;
   let tabKv: Db = await openKv(name);
-  let tab: Store = await openDocStore(tabKv, schemaAt(version, first));
+  let tab: Store = await openDocStore({ db: tabKv, ...schemaAt(version, first) });
   let tabNames: readonly string[] = first;
   let previous: Store | undefined;
   let previousNames: readonly string[] = first;
@@ -191,7 +191,7 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
         await tab.whenIdle();
         await tabKv.close();
         tabKv = await openKv(name);
-        tab = await openDocStore(tabKv, schemaAt(version, storeNames));
+        tab = await openDocStore({ db: tabKv, ...schemaAt(version, storeNames) });
         tabNames = storeNames;
         continue;
       }
@@ -282,14 +282,14 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
           reader.stop();
           await kv.close();
           kv = await openKv(name);
-          store = await openDocStore(kv, schemaAt(version, storeNames));
+          store = await openDocStore({ db: kv, ...schemaAt(version, storeNames) });
           previous = undefined;
           reader = mirror(c());
           break;
         case "upgrade": {
           const built = cmd.names.filter((n) => catalog.get(n) !== "ready");
           const failing = built.filter((n) => DECLS[n]!.unique && sharesUniqueIn(model.values(), new Set([n])));
-          const opening = openDocStore(kv, schemaAt(version + 1, cmd.names));
+          const opening = openDocStore({ db: kv, ...schemaAt(version + 1, cmd.names) });
           const writes = (async () => {
             for (const { wait, ...patch } of cmd.during) {
               await new Promise((r) => setTimeout(r, wait));

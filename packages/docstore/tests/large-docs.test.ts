@@ -21,7 +21,7 @@ afterEach(async () => {
 async function handle(name = freshName()) {
   const kv = await openKv(name);
   open.push(kv);
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   return { kv, notes: store.collection("notes") };
 }
 
@@ -81,7 +81,7 @@ describe("the change feed over a document over 1 MiB", () => {
     const writer = await handle(name);
     const kv = await openKvWithoutBus(name);
     open.push(kv);
-    const notes = (await openDocStore(kv, schema)).collection("notes");
+    const notes = (await openDocStore({ db: kv, ...schema })).collection("notes");
     const events: CollectionChange<Note>[] = [];
     notes.changes((e) => events.push(e));
     await writer.notes.put(large("big", "first"));

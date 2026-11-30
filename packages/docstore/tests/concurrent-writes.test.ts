@@ -72,7 +72,7 @@ async function run(steps: readonly { op: Op; by: number; wait: number }[]): Prom
   const name = freshName();
   const kvs: Db[] = [await openKv(name), await openKv(name), await openKvWithoutBus(name)];
   const stores: Store[] = [];
-  for (const kv of kvs) stores.push(await openDocStore(kv, v1));
+  for (const kv of kvs) stores.push(await openDocStore({ db: kv, ...v1 }));
   const upgraded: Store[] = [];
   const reader = mirror(stores[0]!.collection("docs"));
   try {
@@ -103,7 +103,7 @@ async function run(steps: readonly { op: Op; by: number; wait: number }[]): Prom
         case "upgrade": {
           const kv = await openKv(name);
           kvs.push(kv);
-          upgraded.push(await openDocStore(kv, v2));
+          upgraded.push(await openDocStore({ db: kv, ...v2 }));
           return;
         }
       }

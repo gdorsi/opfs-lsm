@@ -66,7 +66,7 @@ let kv: Db;
 let issues: Collection<Issue, any>;
 before(async () => {
   kv = await openHarnessDb({ name: `tsdb-reads-${process.pid}`, forceMemory: true, maxWalBytes: 1 << 30 });
-  issues = (await openDocStore(kv, schema)).collection("issues");
+  issues = (await openDocStore({ db: kv, ...schema })).collection("issues");
   await issues.putMany(ISSUES);
 });
 after(() => kv.close());

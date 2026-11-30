@@ -40,7 +40,7 @@ test("a join onto an on-demand collection shows each issue's comments, and follo
   const kv = await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 });
   const otherKv = await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 });
   opened.push(kv, otherKv);
-  const other = (await openDocStore(otherKv, schema)).collection("comments");
+  const other = (await openDocStore({ db: otherKv, ...schema })).collection("comments");
   await other.putMany([
     { id: "c1", issue_id: "i1", body: "one" },
     { id: "c2", issue_id: "i2", body: "two" },
@@ -60,7 +60,7 @@ test("a join onto an on-demand collection shows each issue's comments, and follo
       }),
     ),
   );
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   const comments = tracked(createCollection(docstoreCollectionOptions({ collection: store.collection("comments"), syncMode: "on-demand" })));
   const joined = tracked(
     createLiveQueryCollection((q) =>

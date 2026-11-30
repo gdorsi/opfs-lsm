@@ -1,54 +1,104 @@
 # LinearLite on docstore
 
-An issue tracker that lives in the browser only: a list, an issue page with edits, and new issues, built on [`@opfs-lsm/docstore`](../../packages/docstore) with kv underneath. There is no server and no sync. The views are [Solid 2.0](https://docs.solidjs.com) components. They read the app's state and the list's rows through Solid's `from()`, which turns a subscription into a reactive value. The docs site frames it on its home page. For the full app, with sync and a board, see [LinearLite on TanStack DB](../linearlite-tanstackdb).
+An issue tracker that lives in the browser only: a list, an issue page with edits, and new issues, built on [`@opfs-lsm/docstore`](../../packages/docstore) with kv underneath. There is no server and no sync. The views are [Solid 2.0](https://docs.solidjs.com) components. They read docstore's live queries through Solid's `from()`, which turns a subscription into a reactive value. The docs site frames it on its home page. For the full app, with sync and a board, see [LinearLite on TanStack DB](../linearlite-tanstackdb).
 
 ```sh
 pnpm --filter "@opfs-lsm/example-linearlite-docstore^..." build
 pnpm --filter @opfs-lsm/example-linearlite-docstore dev
 ```
 
-On first load it holds no issue. **Generate** makes 100,000 issues in a dedicated WebWorker (a background thread of the page), which hands them over in batches as it makes them. The page writes each batch in one transaction: 200 issues first, so the list has rows at once, then 2,000 at a time. The Data menu at the end of the toolbar holds two more actions. **Generate more** appends as many again, with new ids, beside the issues already stored, and a bar along the toolbar's bottom edge shows its progress. **Delete the data** destroys the database and reloads the page. `?count=` changes how many, and `?db=` names the database.
+On first load it holds no issue. **Generate** makes 100,000 issues in a dedicated WebWorker (a background thread of the page), which hands them over in batches as it makes them. The page writes each batch in one transaction: 200 issues first, so the list has rows at once, then 2,000 at a time. The Data menu at the end of the toolbar holds two more actions. **Generate more** appends as many again, with new ids, beside the issues already stored, and a bar along the toolbar's bottom edge shows its progress. **Delete the data** deletes every issue and reloads the page. Other tabs then show an empty list. `?count=` changes how many, and `?db=` names the database.
 
 ## Reads
 
-An issue is one document, declared with a [valibot](https://valibot.dev) schema, and the document type is inferred from it. Four indexes serve the list, and every total is a count of index entries, which reads no document.
+An issue is one document, declared with a [valibot](https://valibot.dev) schema, and the document type is inferred from it. Each order of the list has an index on the fields it sorts by, and one table in `src/model.ts` lists those fields for both the indexes and the queries.
 
 ```ts
+const SORT_FIELDS = {
+  modified: ["modified"],
+  created: ["created"],
+  status: ["status", "priority", "modified"],
+  priority: ["priority", "status", "modified"],
+} as const satisfies Record<Sort, readonly (keyof Issue)[]>;
+
 issues: collection(Issue)
-  .text("byModified", "modified", "title")
-  .index("byCreated", "created")
-  .index("byStatus", ["status", "priority", "modified"])
-  .index("byPriority", ["priority", "status", "modified"]),
+  .text("byModified", SORT_FIELDS.modified, "title")
+  .index("byCreated", SORT_FIELDS.created)
+  .index("byStatus", SORT_FIELDS.status)
+  .index("byPriority", SORT_FIELDS.priority),
 ```
 
-| List | Rows | Total |
-|---|---|---|
-| By modified or created, no filter | One page of `byModified` or `byCreated`. A page deep in the list starts at a cursor reached by walking index entries without their documents. | Entries of that index. |
-| By status or priority, with or without filters | One range of `byStatus` or `byPriority` per code, or per pair of codes under both filters, one after the other. | Entries of those ranges. |
-| By modified or created, with a status or priority filter | Pages of the sort's index, filtered in memory, read only as far as the rows on screen. | Entries of the filter's ranges in `byStatus` or `byPriority`. |
-| Title search | `byModified` with `match`: the titles holding every word of the query. A substring test, the filters and the sort run in memory. | The rows found. |
+The list is two queries built from the filter in `src/list.ts`: one per page of 50 rows, and the same `where` without an order for the total.
 
-Only the rows in view are in the document, and only the pages scrolled to are read.
+```ts
+const matching = (issues: Issues, { status, priority, q }: Filter) =>
+  issues.where({
+    status: status.length > 0 ? status : undefined,
+    priority: priority.length > 0 ? priority : undefined,
+    title: { match: q },
+  });
 
-An issue's description and comments are one document of a second collection, `details`, under the issue's id. It is generated from the id and stored the first time the issue is opened, so generating 100,000 issues writes no description.
+export function pageOf(issues: Issues, filter: Filter, page: number) {
+  let list = matching(issues, filter);
+  for (const field of SORT_FIELDS[filter.sort]) list = list.orderBy(field, filter.dir);
+  return list.offset(page * PAGE).limit(PAGE);
+}
+```
+
+The search keeps a title when every word of the query lies inside one of its words, whatever the case. "export tab" finds "Exporting tables is slow", and "csvexport" does not find "Fix the CSV-export of tabs", since a word ends at the hyphen.
+
+docstore picks the index each query reads. This table is `explain()` of each list: its `docs` for a page at any offset, and its `count` for the total.
+
+| List | By modified | By created | By status | By priority | Total |
+|---|---|---|---|---|---|
+| No filter | `byModified` | `byCreated` | `byStatus` | `byPriority` | `byCreated`, entries |
+| One status | `byStatus`, each priority | `byCreated`, filtered | `byStatus` | `byStatus` | `byStatus`, entries |
+| Several statuses | `byStatus`, each priority | `byCreated`, filtered | `byStatus`, 2 ranges | `byStatus`, each priority, 2 ranges | `byStatus`, entries |
+| One priority | `byPriority`, each status | `byCreated`, filtered | `byPriority` | `byPriority` | `byPriority`, entries |
+| Several priorities | `byPriority`, each status | `byCreated`, filtered | `byPriority`, each status, 2 ranges | `byPriority`, 2 ranges | `byPriority`, entries |
+| Status and priority | `byStatus` | `byCreated`, filtered | `byStatus`, 4 ranges | `byStatus`, 4 ranges | `byStatus`, entries |
+| Search | `byModified` | `byCreated`, filtered | `byStatus`, filtered | `byPriority`, filtered | `byModified`, entries |
+| Search and a filter | `byModified`, filtered | `byCreated`, filtered | `byStatus`, filtered | `byStatus`, filtered | `byStatus`, filtered |
+
+| In a cell | What the read does |
+|---|---|
+| An index alone | Reads the page in the list's order, and passes over the rows before it as index entries, without their documents. |
+| each priority, each status | The filter leaves that field of the index open. The read first finds the values it holds, one seek per value, then reads as above. |
+| 2 ranges, 4 ranges | Reads that many ranges of the index, one after the other. |
+| filtered | The index holds issues the list does not, so the read takes their documents too, from the start of the list, and keeps the ones that fit. When its first page finds few, it turns to the index of the filter or of the search, if that one holds fewer issues than the read has left. |
+| entries | Counts index entries and reads no document. |
+
+The view in `src/issues.tsx` draws only the pages scrolled to. Each page in view is a component that watches its own query, and shows placeholders until its rows are read. `live` in `src/live.ts` turns a watch into a Solid accessor with `from()`:
+
+```tsx
+function Page(props: { app: App; at: number; from: number; to: number }) {
+  const rows = live(() => props.app.page(props.at));
+  const stale = () => isPending(() => rows());
+  return (
+    <Repeat from={props.from} count={Math.max(0, Math.min(props.to, rows().length) - props.from)}>
+      {(i) => <Row at={props.at * PAGE + i} issue={rows()[i]!} stale={stale()} app={props.app} />}
+    </Repeat>
+  );
+}
+```
+
+`props.app.page` reads the filter, a signal, so a change of filter moves each watch to the new query. Until the new rows are read, the page keeps its rows, dimmed. A row element stays at its place and shows the issue there, and an issue that did not change is the same object as before, so an edit redraws only its own row. The total is a `watchCount` of the same filter.
+
+An issue's description and comments are one document of a second collection, `details`, under the issue's id. It is generated from the issue and stored the first time the issue is opened, so generating 100,000 issues writes no description.
 
 ## Writes
 
 Each edit of a title, a status or a priority is one `modify` of the issue. A new issue is two writes: its description, then the issue. Every write goes through the collection's schema, which rejects a document of another shape and stores nothing.
 
-The list does not read again after a write. It listens to the collection's change feed (`changes`), which sends every written issue, from this tab or another. Each change gives the issue as it is now, and with `before` its entries in `byStatus` and `byCreated` before the write: its status, priority, modified and created times, which set its place in every list (`placeBefore` in `src/store.ts`). Every issue has an entry in both, so none means the write created it. The list takes the row out of its old place and puts it in its new one, and moves the total by one where the filter gains or loses the issue, whether or not it has read that row.
+No code in the app follows a write. Each page in view and the total are watched queries, which read again after a write that may change them, whether this tab or another made it. The total of a list without a search follows each write with no read. The issue page watches a query by id, so it follows the same writes. Generated issues arrive the same way: after each batch the pages in view read again, and the total moves.
 
-It reads the rows in view again and counts from the index entries in three cases: after a gap, during a title search, since no entry holds the title an issue had, and for a write of more issues than a page holds, which costs more to place one by one than to read.
-
-Generated issues arrive through the same feed. While this tab writes them the list adds them to its total, and it reads the rows in view again after each batch.
-
-`pnpm --filter @opfs-lsm/example-linearlite-docstore test` checks the list against the store, without the page: two handles on one database stand in for two tabs, and the list follows the other one's writes under each kind of read.
+`pnpm --filter @opfs-lsm/example-linearlite-docstore test` checks the queries and the writes without the page, in `src/list.test.ts`. It compares each page and total, under each filter, sort and search, with a filter and a sort over every stored issue. Two handles on one database stand in for two tabs: a write from one shows up in a page and a total the other watches.
 
 ## Timings
 
 The app times itself and posts each figure to the page that frames it (`src/protocol.ts`).
 
-- **Open and read first rows** starts once the kv wasm module is loaded, at the call that opens the database. It ends when the store returns the first 50 issues, before they are drawn. A first visit and a reload measure the same work: open kv, open the document store, read the page.
+- **Open and read first rows** starts once the kv wasm module is loaded, at the call that opens the database. It ends when the store returns the first 50 issues, before they are drawn. A first visit and a reload measure the same work: open kv, open the document store, read the page and count the list.
 - **Read a filtered page** starts when a filter, the sort or the search changes and ends when the store returns the first page of the new list, before it is drawn.
 - **Write** is the time the transactions took, each from its call to its acknowledgement. The worker generates the next batches meanwhile.
 
@@ -58,7 +108,7 @@ A build made with `VITE_EVERR_INGEST_ENDPOINT` set sends the timings and the bro
 
 - `linearlite.open` from `opened`.
 - `linearlite.first_rows` from `first-rows`.
-- `linearlite.filter` from `filter`, with the read that served the list as `linearlite.read_path`. The search text stays out.
+- `linearlite.filter` from `filter`, with the index the first page read as `linearlite.read_path`, and whether that read was ordered and exact as `linearlite.read_ordered` and `linearlite.read_exact`, all from the `docs` of the query's `explain()`. The search text stays out.
 - `linearlite.write` from `generated`.
 
 Each event carries its time as `linearlite.duration_ms`. A message type with no entry in `KPIS` fails the type check. `failed()` records each error the app catches once. To run the app alone against a local collector:

@@ -167,7 +167,7 @@ export function followCollection<T extends JsonDoc, Ix>(
   name: string,
   listener: (change: CollectionChange<T, Ix>) => void,
 ): () => void {
-  const kv = store.kv;
+  const kv = store.db;
   let live = true;
   let held: ChangeEvent[] | undefined;
   let id: CollectionId | undefined;

@@ -43,7 +43,7 @@ const and = (xs: IR.BasicExpression[]) => (xs.length === 1 ? xs[0]! : fn("and", 
 const ofUnits = (c: string, units: number) => c.repeat(units / c.length);
 
 const kv = await openHarnessDb({ name: `implicitkey${process.pid}`, forceMemory: true, maxWalBytes: 1 << 30 });
-const coll = (await openDocStore(kv, schema)).collection("docs");
+const coll = (await openDocStore({ db: kv, ...schema })).collection("docs");
 
 let loads = 0;
 let longest = 0;

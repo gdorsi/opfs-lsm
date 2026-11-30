@@ -286,7 +286,7 @@ async function check(docs: readonly Doc[], specs: readonly Spec[], writes: reado
   const name = `tsdb-wide-${process.pid}-${++dbs}`;
   const kvs: Db[] = [await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 })];
   kvs.push(await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 }));
-  const [mine, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore(kv, schema)).collection("docs")));
+  const [mine, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore({ db: kv, ...schema })).collection("docs")));
   await mine!.putMany(docs);
   const concurrent = ticks !== undefined;
   const source = concurrent ? slowViews(mine!, ticks) : mine!;

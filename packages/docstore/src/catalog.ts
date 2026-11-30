@@ -14,7 +14,7 @@ import { collectionPrefix, fromUtf8, indexPrefix, rowPrefix, utf8, type Collecti
 import type { IndexInfo, Schema } from "./schema.js";
 
 /** Bumped when stored bytes change meaning. */
-const FORMAT = 4;
+const FORMAT = 5;
 const MAX_COLLECTION_ID = 0xffff;
 const MAX_INDEX_ID = 0xff;
 const MAX_FIELDS = 8;

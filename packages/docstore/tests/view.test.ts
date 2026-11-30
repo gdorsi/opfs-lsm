@@ -12,7 +12,7 @@ afterEach(async () => {
 async function docs(name = freshName()): Promise<{ kv: Db; c: Docs }> {
   const kv = await openKv(name);
   open.push(kv);
-  return { kv, c: (await openDocStore(kv, schema)).collection("docs") };
+  return { kv, c: (await openDocStore({ db: kv, ...schema })).collection("docs") };
 }
 
 describe("indexes", () => {
@@ -41,8 +41,8 @@ describe("indexes", () => {
     const kvNew = await openKv(name);
     const kvOld = await openKv(name);
     open.push(kvNew, kvOld);
-    const next = (await openDocStore(kvNew, v2)).collection("rows");
-    const old = (await openDocStore(kvOld, v1)).collection("rows");
+    const next = (await openDocStore({ db: kvNew, ...v2 })).collection("rows");
+    const old = (await openDocStore({ db: kvOld, ...v1 })).collection("rows");
     expect([...next.indexes.keys()]).toEqual(["byA", "byB"]);
     expect([...old.indexes.keys()]).toEqual(["byA"]);
   });
@@ -149,8 +149,8 @@ describe("view", () => {
     const kvOld = await openKv(name);
     const kvNew = await openKv(name);
     open.push(kvOld, kvNew);
-    const old = await openDocStore(kvOld, both);
-    await openDocStore(kvNew, only);
+    const old = await openDocStore({ db: kvOld, ...both });
+    await openDocStore({ db: kvNew, ...only });
     await kvOld.sync();
     let runs = 0;
     expect(

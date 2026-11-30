@@ -9,17 +9,15 @@ pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv \
 
 ```ts
 import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
-import { openDb } from "@opfs-lsm/kv";
 import { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db";
 import { createCollection } from "@tanstack/db";
 
 type Todo = { id: string; title: string; done: boolean };
-const schema = defineSchema({
+const store = await openDocStore({
+	name: "app",
 	version: 1,
 	collections: { todos: collection<Todo>() },
 });
-const kv = await openDb({ name: "app" });
-const store = await openDocStore(kv, schema);
 const options = docstoreCollectionOptions({
 	collection: store.collection("todos"),
 });
@@ -40,8 +38,7 @@ const tracker = defineSchema({
 		issues: collection<Issue>().index("byStatus", ["status", "modified"]),
 	},
 });
-const trackerKv = await openDb({ name: "tracker" });
-const trackerStore = await openDocStore(trackerKv, tracker);
+const trackerStore = await openDocStore({ name: "tracker", ...tracker });
 const issuesOptions = docstoreCollectionOptions({
 	collection: trackerStore.collection("issues"),
 	syncMode: "on-demand",
@@ -60,7 +57,7 @@ const status1 = createLiveQueryCollection((q) =>
 
 **Note.** A load through an index assumes each document fits it, or it misses documents the query matches:
 
-- A document without an indexed field, or without a text index's text field, has no entry in that index. Store `null` instead.
+- A document without an indexed field is read as `null` there, and has no entry in a unique index. Store `null` instead.
 - A unique index holds `null` once, so it cannot stand in for a missing field. Keep a unique index's fields on every document.
 - The index orders by type first (null, then false, then true, then numbers, then strings) where JavaScript coerces, so `gt(i.status, 0)` misses a `status` stored as `true`, and `lt(i.status, 9)` misses `"7"`. Keep one type, plus `null`, in an indexed field, and compare it with values of that type: `gt(i.estimate, "2")` misses an `estimate` stored as `3`.
 - A text index holds text in NFC, so `like` and `ilike` through it miss text stored decomposed (NFD). Store `text.normalize("NFC")`.
@@ -83,4 +80,4 @@ todos.get("1"); // => { id: "1", title: "Buy milk", done: true }
 
 ## Closing
 
-You own `kv` and the store. Closing `kv` stops every collection on it, and later writes throw `ClosedError`.
+You own the store. `store.close()` closes its kv, which stops every collection on it, and later writes throw `ClosedError`. A store you opened on your own `db` leaves it open, and closing that `db` does the same.

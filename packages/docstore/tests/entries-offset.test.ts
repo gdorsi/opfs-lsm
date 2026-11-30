@@ -22,7 +22,7 @@ describe("queryEntries with offset", () => {
   it("returns the entries after offset, with their values and fields, on one range and on a merge", async () => {
     const kv = await openKv(freshName());
     try {
-      const c = (await openDocStore(kv, schema)).collection("docs");
+      const c = (await openDocStore({ db: kv, ...schema })).collection("docs");
       await c.putMany(docs);
       for (const q of [
         { index: "covered" },

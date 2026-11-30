@@ -1,7 +1,7 @@
 import { prefixBound, type Db } from "@opfs-lsm/kv";
 import { ingest } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it } from "vitest";
-import { collection, defineSchema, openDocStore, type Query } from "../src/index.js";
+import { collection, defineSchema, openDocStore, type IndexQuery } from "../src/index.js";
 import { idOf, rowPrefix, type CollectionId } from "../src/keys.js";
 import { codeOf, freshName, openKv, openKvWithoutBus, recording, storedCatalog, wrap } from "./harness.js";
 
@@ -26,7 +26,7 @@ const schema = defineSchema({
   },
 });
 
-type NoteQuery = Query<Note, (typeof schema)["collections"]["notes"]["indexes"]>;
+type NoteQuery = IndexQuery<Note, (typeof schema)["collections"]["notes"]["indexes"]>;
 const everyIndex: NoteQuery[] = [{ index: "byCreated" }, { index: "bySlug" }, { index: "byTag" }, { index: "byTitle" }];
 
 const open: Db[] = [];
@@ -37,7 +37,7 @@ afterEach(async () => {
 async function notes(name = freshName()) {
   const kv = await openKv(name);
   open.push(kv);
-  return { kv, notes: (await openDocStore(kv, schema)).collection("notes") };
+  return { kv, notes: (await openDocStore({ db: kv, ...schema })).collection("notes") };
 }
 
 describe("index entries come from the stored form", () => {
@@ -70,10 +70,15 @@ describe("index entries come from the stored form", () => {
     expect((await c.get("1"))!.title).toBe("from toJSON");
   });
 
-  it("gives undefined at an indexed path no entry, while the rows still hold the document", async () => {
+  it("reads undefined at an indexed path as null in a sorted index, and as no entry in a unique or multi one", async () => {
     const { notes: c } = await notes();
-    await c.putMany([{ id: "1", createdAt: undefined }, { id: "2", createdAt: 2 }]);
-    expect(await c.count({ index: "byCreated" })).toBe(1);
+    await c.putMany([{ id: "1", createdAt: undefined, slug: undefined, tags: undefined }, { id: "2", createdAt: 2 }]);
+    expect((await c.queryEntries({ index: "byCreated" })).entries).toEqual([
+      { id: "1", values: [null] },
+      { id: "2", values: [2] },
+    ]);
+    expect(await c.count({ index: "bySlug" })).toBe(0);
+    expect(await c.count({ index: "byTag" })).toBe(0);
     expect((await c.queryIds({})).ids).toEqual(["1", "2"]);
   });
 
@@ -162,7 +167,7 @@ describe("putMany", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const { db, updates } = recording(kv);
-    const c = (await openDocStore(db, schema)).collection("notes");
+    const c = (await openDocStore({ db, ...schema })).collection("notes");
     await c.putMany([
       { id: "1", title: "a", createdAt: 1, tags: ["x"] },
       { id: "2", title: "b", slug: "s" },
@@ -181,7 +186,7 @@ describe("putMany", () => {
     open.push(kv);
     const { db, updates } = recording(kv);
     const bare = defineSchema({ version: 1, collections: { notes: collection<Note>() } });
-    const c = (await openDocStore(db, bare)).collection("notes");
+    const c = (await openDocStore({ db, ...bare })).collection("notes");
     await c.putMany([
       { id: "1", title: "a" },
       { id: "2", title: "b" },
@@ -239,7 +244,7 @@ describe("modify", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const { db, updates } = recording(kv);
-    const c = (await openDocStore(db, schema)).collection("notes");
+    const c = (await openDocStore({ db, ...schema })).collection("notes");
     await c.put({ id: "1", slug: "s", n: 1 });
     updates.length = 0;
     await c.modify("1", (d) => ({ ...d, n: 2 }));
@@ -263,7 +268,7 @@ describe("modifyMany", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const { db, updates } = recording(kv);
-    const c = (await openDocStore(db, schema)).collection("notes");
+    const c = (await openDocStore({ db, ...schema })).collection("notes");
     const replaced: Note = { id: "replace", title: "old", createdAt: 1, slug: "r", tags: ["x"] };
     const deleted: Note = { id: "delete", title: "gone", createdAt: 2, slug: "d", tags: ["y"] };
     const left: Note = { id: "leave", title: "same", createdAt: 3, slug: "l" };
@@ -299,7 +304,7 @@ describe("modifyMany", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const { db, updates } = recording(kv);
-    const c = (await openDocStore(db, schema)).collection("notes");
+    const c = (await openDocStore({ db, ...schema })).collection("notes");
     await c.putMany([{ id: "a", n: 1 }, { id: "b", n: 2 }]);
     updates.length = 0;
     await c.modifyMany(["a", "b", "missing"], ([a]) => [a, undefined, null]);
@@ -324,7 +329,7 @@ describe("modifyMany", () => {
     const kv = await openKv(freshName());
     open.push(kv);
     const { db, updates } = recording(kv);
-    const c = (await openDocStore(db, schema)).collection("notes");
+    const c = (await openDocStore({ db, ...schema })).collection("notes");
     await c.putMany([{ id: "a", n: 1 }, { id: "b", n: 2 }]);
     updates.length = 0;
     expect(await codeOf(c.modifyMany(ids, fn))).toBe("document");
@@ -394,7 +399,7 @@ describe("modifyMany", () => {
     // This handle hears of no other write, so `fn` first reads the limit it wrote itself.
     const kv = await openKvWithoutBus(name);
     open.push(kv);
-    const c = (await openDocStore(kv, schema)).collection("notes");
+    const c = (await openDocStore({ db: kv, ...schema })).collection("notes");
     await c.putMany([{ id: "limit", n: 1 }, { id: "counter", n: 0 }]);
     await other.notes.put({ id: "limit", n: 5 });
     const seen: (number | undefined)[] = [];
@@ -415,7 +420,7 @@ describe("modifyMany", () => {
       getMany: ((...args: Parameters<Db["getMany"]>) => (gets++, kv.getMany(...args))) as Db["getMany"],
     });
     const { db, updates } = recording(counted);
-    const c = (await openDocStore(db, schema)).collection("notes");
+    const c = (await openDocStore({ db, ...schema })).collection("notes");
     await c.putMany([
       { id: "replace", slug: "r", n: 1 },
       { id: "keep", slug: "k", n: 1 },
@@ -430,8 +435,8 @@ describe("modifyMany", () => {
     });
     expect(gets - before).toBe(0);
     expect(runs).toBe(1);
-    // The catalog, the four rows, and the keys of "c" and "r2".
-    expect(updates).toEqual([{ reads: 7, puts: 5, deletes: 1 }]);
+    // Read: the catalog, the four rows, and the keys of "c" and "r2". Put: three rows, those two keys, and the entries "create" gets in byCreated and byTitle.
+    expect(updates).toEqual([{ reads: 7, puts: 7, deletes: 1 }]);
     expect((await c.queryIds({ index: "bySlug" })).ids).toEqual(["create", "keep", "leave", "replace"]);
   });
 });
@@ -582,7 +587,7 @@ describe("unique", () => {
     const tagged = defineSchema({ version: 1, collections: { t: collection<Note>().unique("byTag", "tags[]") } });
     const kv = await openKv(freshName());
     open.push(kv);
-    const c = (await openDocStore(kv, tagged)).collection("t");
+    const c = (await openDocStore({ db: kv, ...tagged })).collection("t");
     await c.put({ id: "a", tags: ["x", "y", "x"] });
     const err = await c.put({ id: "b", tags: ["z", "y"] }).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "unique", ids: ["b", "a"] });
@@ -662,7 +667,7 @@ describe("two handles on one database", () => {
     const a = await notes(name);
     const kv = await openKvWithoutBus(name);
     open.push(kv);
-    const b = (await openDocStore(kv, schema)).collection("notes");
+    const b = (await openDocStore({ db: kv, ...schema })).collection("notes");
     await a.notes.put({ id: "a", slug: "s" });
     await kv.sync();
     await a.notes.delete("a");
@@ -675,7 +680,7 @@ describe("two handles on one database", () => {
     const a = await notes(name);
     const kv = await openKvWithoutBus(name);
     open.push(kv);
-    const b = (await openDocStore(kv, schema)).collection("notes");
+    const b = (await openDocStore({ db: kv, ...schema })).collection("notes");
     await a.notes.put({ id: "n", n: 1 });
     await kv.sync();
     await a.notes.put({ id: "n", n: 2 });
@@ -694,12 +699,12 @@ describe("two handles on one database", () => {
     const a = await notes(name);
     const kv = await openKvWithoutBus(name);
     open.push(kv);
-    const b = (await openDocStore(kv, schema)).collection("notes");
+    const b = (await openDocStore({ db: kv, ...schema })).collection("notes");
     const withoutSlug = defineSchema({
       version: 2,
       collections: { notes: collection<Note>().index("byCreated", "createdAt").index("byTag", "tags[]").index("byTitle", "title") },
     });
-    await openDocStore(a.kv, withoutSlug);
+    await openDocStore({ db: a.kv, ...withoutSlug });
     if (flush) await ingest(a.kv);
     await b.putMany([{ id: "x", slug: "s" }, { id: "y", slug: "s" }]);
     expect(await b.getMany(["x", "y"])).toEqual([{ id: "x", slug: "s" }, { id: "y", slug: "s" }]);
@@ -733,7 +738,7 @@ describe("modifyMany on a collection without a unique index", () => {
     let gets = 0;
     const counted = wrap(kv, { get: (key) => (gets++, kv.get(key)) });
     const { db, updates } = recording(counted);
-    const c = (await openDocStore(db, plain)).collection("notes");
+    const c = (await openDocStore({ db, ...plain })).collection("notes");
     return { kv, c, updates, gets: () => gets };
   }
 
@@ -784,7 +789,9 @@ describe("modifyMany on a collection without a unique index", () => {
     await Promise.all([bump(a.c), bump(b.c)]);
     await a.kv.sync();
     expect(await a.c.getMany(["x", "y"])).toEqual([{ id: "x", n: 100, createdAt: 100 }, { id: "y", n: 200 }]);
-    expect((await a.c.query({ index: "byCreated", eq: [100] })).docs.map((d) => d.id)).toEqual(["x"]);
-    expect(await a.c.count({ index: "byCreated" })).toBe(1);
+    expect((await a.c.queryEntries({ index: "byCreated" })).entries).toEqual([
+      { id: "y", values: [null] },
+      { id: "x", values: [100] },
+    ]);
   });
 });

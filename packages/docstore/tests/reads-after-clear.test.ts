@@ -14,7 +14,7 @@ afterEach(async () => {
 async function handle(name: string, connect = openKv) {
   const kv = await connect(name);
   open.push(kv);
-  const store = await openDocStore(kv, schema);
+  const store = await openDocStore({ db: kv, ...schema });
   return { kv, store, c: store.collection("docs") };
 }
 

@@ -112,7 +112,7 @@ await fc.assert(
     const a = { seen: 0, seq: -1 };
     const openB = async (version: number, names: readonly string[]) => {
       const kv = await openKv(w.dbName, bus);
-      const store = await openDocStore(kv, schemaAt(version, names));
+      const store = await openDocStore({ db: kv, ...schemaAt(version, names) });
       const seq = await store.collection("d").view(async (s) => s.seq);
       b = { kv, store, version, names, seen: 0, seq };
       b.seen = floor(seq, 0);

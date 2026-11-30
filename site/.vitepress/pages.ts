@@ -20,7 +20,6 @@ const sections: Section[] = [
     pages: [
       { label: "Overview", source: "README.md", route: "guide", sidebarSections: true },
       { label: "How it works", source: "docs/how-it-works.md", route: "how-it-works" },
-      { label: "Use it well", source: "docs/use-it-well.md", route: "use-it-well", sidebarSections: true },
       { label: "Benchmarks", source: "docs/benchmarks.md", route: "benchmarks", sidebarSections: true },
       { label: "Browser support", source: "docs/browser-support.md", route: "browser-support" },
     ],
@@ -29,8 +28,8 @@ const sections: Section[] = [
     title: "Packages",
     nav: "Packages",
     pages: [
-      { label: "kv", source: "packages/kv/README.md", route: "kv", sidebarSections: true },
       { label: "docstore", source: "packages/docstore/README.md", route: "docstore", sidebarSections: true },
+      { label: "kv", source: "packages/kv/README.md", route: "kv", sidebarSections: true },
     ],
   },
   {
