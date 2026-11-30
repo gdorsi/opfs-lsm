@@ -42,40 +42,11 @@ A whole read through `postMessage` takes 15 to 20 µs ([research note](../../doc
 
 Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
 
-So I went to read the spec first, and then the Chromium source.
+The spec doesn't explain it either. All it asks from [`arrayBuffer()`](https://w3c.github.io/FileAPI/#blob-get-stream) is to read the bytes on another thread and to check that the file didn't change in the meantime, which is more or less what my read through `postMessage` does in 15 to 20 µs.
 
-### What the spec asks for
+`file.slice().arrayBuffer()` reads through a `Blob`, and every read is a round trip to the browser process.
 
-The async read is made of two calls, and the [File API spec](https://w3c.github.io/FileAPI/) describes both.
-
-[`slice()`](https://w3c.github.io/FileAPI/#dfn-slice) only returns a new `Blob` that points to a range of bytes. No I/O there.
-
-[`arrayBuffer()`](https://w3c.github.io/FileAPI/#dom-blob-arraybuffer) does the real work. It [creates a stream](https://w3c.github.io/FileAPI/#blob-get-stream), reads the bytes "in parallel" (which means away from the thread that made the call), queues a task to bring them back and resolves a promise.
-
-There is also a rule about changes. The `File` returned by [`getFile()`](https://fs.spec.whatwg.org/#api-filesystemfilehandle-getfile) is a [snapshot](https://w3c.github.io/FileAPI/#SnapshotStateFR) of the file as it was in that moment. If the file changes later the reads are supposed to fail with a `NotReadableError`, so the browser has to check on every read.
-
-The sync handle skips all of this. Its [`read()`](https://fs.spec.whatwg.org/#api-filesystemsyncaccesshandle-read) has no "in parallel" step and no snapshot to check. The lock is taken once, by [`createSyncAccessHandle()`](https://fs.spec.whatwg.org/#api-filesystemfilehandle-createsyncaccesshandle).
-
-So the spec explains why the async read can't be as cheap as the sync one. For every read it wants a trip to another thread and back, plus a check that the file is still the same.
-
-But that is more or less what my read through `postMessage` does, and that one takes 15 to 20 µs. Where are the other 140 µs?
-
-### What Chrome does
-
-The rest comes from how Chrome implements it (I've read the source at [this commit](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44)).
-
-In Chrome a `Blob` lives in the browser process and not in the tab, so every read is a round trip to it:
-
-- [`slice()`](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/third_party/blink/renderer/core/fileapi/blob.cc#234) registers a brand new `Blob` in the browser process, and it takes two messages
-- [`arrayBuffer()`](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/third_party/blink/renderer/core/fileapi/file_reader_loader.cc#78) creates a pipe and sends a third message, which asks the browser process to read the blob into it
-- the browser process [looks the file up](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/storage/browser/file_system/sandbox_file_stream_reader.cc#55) and stats it, to get the size and to check the modification time
-- then it [stats the file again, opens it, seeks and reads the bytes](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/storage/browser/file_system/local_file_stream_reader.cc#116), and sends them back to the tab through the pipe
-
-Nothing is kept for the next read, so the next `slice()` starts all over again, open included.
-
-A sync handle pays that price once. When it's created the browser process [opens the file and hands it over to the worker](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/content/browser/file_system_access/file_system_access_file_handle_impl.cc#475), and from there a `read` is [a plain read on a file the worker already holds](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/third_party/blink/renderer/modules/file_system_access/file_system_access_regular_file_delegate.cc#51), with no messages at all.
-
-The spec only asks to check that the file didn't change. Nothing in it stops a browser from keeping the file open between two reads, so most of those 160 µs are Chrome's choice and not the spec's.
+I went through the Chromium source to see why. Every [`slice()`](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/third_party/blink/renderer/core/fileapi/blob.cc#234) registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser [looks the file up, stats it twice, opens it, seeks, reads the bytes](https://chromium.googlesource.com/chromium/src/+/a5d6fca5e6ae60af1fa95560ae4b55be21dadf44/storage/browser/file_system/local_file_stream_reader.cc#116) and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
 
 We could optimize the sync handle even further using a SharedArrayBuffer to pass messages (cost goes down to 7 µs, see the [SharedArrayBuffer research note](../../docs/research/sab-sync-read.md)) but browser vendors have made SharedArrayBuffer quite hard to adopt for libraries (the page must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated), which takes both the COOP and the COEP headers).
 
