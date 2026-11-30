@@ -40,8 +40,8 @@ export function kvStorage(db: Db): StorageAdapterInterface {
       wrote(key);
     },
     async loadRange(prefix) {
-      const [documentId, type] = prefix;
-      if (prefix.length !== 2 || documentId === undefined) return read(db, prefix);
+      const [documentId, type] = prefix as [string, string];
+      if (prefix.length !== 2) return read(db, prefix);
       if (type === "incremental") {
         const handed = handoffs.get(documentId);
         handoffs.delete(documentId);
