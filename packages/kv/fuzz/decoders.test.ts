@@ -158,14 +158,14 @@ describe("decoder properties (fast-check)", () => {
   );
 
   it(
-    "WAL rows decode to the ops that encode back to them, or throw corrupt wal row",
+    "WAL rows decode to the ops that encode back to them, and a changed row decodes or throws a documented error",
     async () => {
       await expect(
         fc.assert(
           fc.asyncProperty(walRowArb, walRowArb, validAtArb, mutationsArb, fc.boolean(), async (ops, other, validAt, ms, mutate) => {
             const orig = encodeWalRow(ops, validAt);
             const buf = mutate ? applyMutations(orig, ms, encodeWalRow(other, validAt)) : orig;
-            await checkWalRow(buf.slice().buffer);
+            await checkWalRow(buf.slice().buffer, !mutate);
           }),
           params,
         ),

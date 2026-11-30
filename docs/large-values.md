@@ -120,4 +120,4 @@ manifest and takes the newest intact one before it.
 | An overwritten or deleted large value | stored until a merge drops its record, then 60 s more. A key overwritten again and again keeps every value of the last 60 s, and each older one that no merge has dropped yet |
 | The browser throws the WAL database away | the values go with it: the open reads the newest manifest that lists none |
 | A power loss keeps a delete and loses OPFS writes older than 60 s | the open reads an older log prefix |
-| A host that writes no file, or a browser with no Web Locks | no value is ever freed |
+| A host that writes no file | no value is ever freed |

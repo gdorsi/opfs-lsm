@@ -148,7 +148,10 @@ describe("wasm against TypeScript", () => {
               expect(await scanBoth(block, hot)).toBe("same");
               return;
             }
-            const got = await scanBoth(applyMutations(block, ms, buf), hot);
+            const mutated = applyMutations(block, ms, buf);
+            // A block holds its 4-byte count at least: the index says so, under its CRC.
+            if (mutated.byteLength < 4) return;
+            const got = await scanBoth(mutated, hot);
             count(`scan of a mutated block: ${got}`);
             if (got === "differ") differ++;
           }),

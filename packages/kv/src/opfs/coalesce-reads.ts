@@ -44,8 +44,8 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
   const issue = (wants: readonly Want[]): void => {
     const from = wants[0]!.offset;
     const to = wants.reduce((end, w) => Math.max(end, w.offset + w.length), from);
-    readSpan(from, to - from).then(
-      (span) => {
+    readSpan(from, to - from)
+      .then((span) => {
         let wanted = 0;
         for (const w of wants) wanted += w.length;
         // Wants that fill most of the span share its buffer: a copy each would cost a second pass over bytes that are nearly all kept anyway.
@@ -54,11 +54,11 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
           const at = w.offset - from;
           w.resolve(share ? new Uint8Array(span, at, w.length) : new Uint8Array(span.slice(at, at + w.length)));
         }
-      },
-      (err: unknown) => {
+      })
+      // A throw above, as from a span shorter than the wants, rejects them too.
+      .catch((err: unknown) => {
         for (const w of wants) w.reject(err);
-      },
-    );
+      });
   };
 
   const drain = async (): Promise<void> => {

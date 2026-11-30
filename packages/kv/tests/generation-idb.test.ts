@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openHarnessDb, __resetMemoryFsForTests, ingest, MemoryFs } from "../src/testing.js";
-import { TabWal } from "../src/idb/wal.js";
+import * as walModule from "../src/idb/wal.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { publishGeneration } from "../src/host/publish.js";
@@ -198,8 +198,8 @@ describe("generation recorded in IndexedDB", () => {
     const o = observedFs(inner);
     o.holdNextManifestRead();
     const tails = vi.fn<() => void>();
-    const open = TabWal.open;
-    TabWal.open = async (...args) => {
+    const open = walModule.openTabWal;
+    const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async (...args) => {
       const wal = await open(...args);
       const tail = wal.tail;
       wal.tail = (...rest) => {
@@ -207,7 +207,7 @@ describe("generation recorded in IndexedDB", () => {
         return tail(...rest);
       };
       return wal;
-    };
+    });
     const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes });
     await o.isHeld;
     // The held read can be the one the open starts before IndexedDB answers, so the run opens a moment later.
@@ -215,7 +215,7 @@ describe("generation recorded in IndexedDB", () => {
     o.release();
     const db = await reopening;
     expect(tails).toHaveBeenCalledTimes(1);
-    TabWal.open = open;
+    spy.mockRestore();
     expect(text(await db.get(utf("k7")))).toBe("v7");
     expect(text(await db.get(utf("tail")))).toBe("t");
     await db.close();
@@ -232,17 +232,17 @@ describe("generation recorded in IndexedDB", () => {
     return inner;
   };
 
-  /** Holds every `TabWal.open` until `release`, as a cold IndexedDB does. */
+  /** Holds every `openTabWal` until `release`, as a cold IndexedDB does. */
   const heldWalOpen = () => {
-    const open = TabWal.open;
+    const open = walModule.openTabWal;
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    TabWal.open = async (...args) => {
+    const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async (...args) => {
       await held;
       return open(...args);
-    };
+    });
     return () => {
-      TabWal.open = open;
+      spy.mockRestore();
       release();
     };
   };
@@ -294,7 +294,7 @@ describe("generation recorded in IndexedDB", () => {
     const [file] = await inner.list("m");
     const recorded = decodeGeneration((await inner.read(`m/${file}`, 0, Number.POSITIVE_INFINITY))!);
     // A manifest no flush recorded, numbered past the recorded one, over a copy of the run. Recovery keeps the
-    // recorded one: this one reaches no further.
+    // recorded one: this one reaches no further. The tab cannot tell, so it asks the host before it reads.
     const run = recorded.runs[0]!;
     const copy = await inner.create("l0/copy.sst");
     await copy.write((await inner.read(run.path, 0, Number.POSITIVE_INFINITY))!);
@@ -308,10 +308,11 @@ describe("generation recorded in IndexedDB", () => {
     const db = await reopening;
     expect(text(await db.get(utf("k7")))).toBe("v7");
     expect(text(await db.get(utf("tail")))).toBe("t");
-    await vi.waitFor(() => expect(o.closed).toEqual(["l0/copy.sst"]));
-    expect(o.opened).toEqual(["l0/copy.sst", run.path]);
+    // The host finds nothing to record, and the open loads again what the repair left.
+    expect(o.opened).toEqual(["l0/copy.sst", run.path, run.path]);
+    await vi.waitFor(() => expect(o.closed).toContain("l0/copy.sst"));
     await db.close();
-    expect(o.closed).toEqual(["l0/copy.sst", run.path]);
+    expect([...o.closed].sort()).toEqual([...o.opened].sort());
   });
 
   it("a reopen opens the recorded run again when an unrecorded manifest listed the same path", async () => {
@@ -329,9 +330,9 @@ describe("generation recorded in IndexedDB", () => {
     release();
     const db = await reopening;
     expect(text(await db.get(utf("k7")))).toBe("v7");
-    expect(o.opened).toEqual([run.path, run.path]);
-    await vi.waitFor(() => expect(o.closed).toEqual([run.path]));
+    expect(o.opened).toEqual([run.path, run.path, run.path]);
     await db.close();
+    expect(o.closed).toEqual(o.opened);
   });
 
   it("a reopen whose early read met a manifest still being written reads it again", async () => {
@@ -364,13 +365,12 @@ describe("generation recorded in IndexedDB", () => {
 
   it("a reopen that fails closes the run it opened ahead", async () => {
     const o = observedFs(await oneRunAndTail());
-    const open = TabWal.open;
-    TabWal.open = async () => {
+    const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async () => {
       await vi.waitFor(() => expect(o.opened).toHaveLength(1));
       throw new Error("no IndexedDB");
-    };
+    });
     await expect(openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes })).rejects.toThrow("no IndexedDB");
-    TabWal.open = open;
+    spy.mockRestore();
     await vi.waitFor(() => expect(o.closed).toEqual(o.opened));
   });
 

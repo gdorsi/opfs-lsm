@@ -290,9 +290,8 @@ asks a tab to free space. kv never removes a row itself. The steps are in [reser
 
 ### Seeing other tabs' writes
 
-After an append commits, a tab posts `{ kind: "rows", writerId, rows, bytes }` on the
-BroadcastChannel `opfs-lsm-layers/<name>`: the WAL rows it appended, each `{ seq, record }`, and
-what their ops count toward a flush (see [Trigger](#trigger)). A row is posted when it commits, unless the tab posted in
+After an append commits, a tab posts `{ kind: "rows", writerId, rows }` on the
+BroadcastChannel `opfs-lsm-layers/<name>`: the WAL rows it appended, each `{ seq, record }`. A row is posted when it commits, unless the tab posted in
 the last 4 ms. Then it waits for the first commit past that time, a timer, or `close`, and one
 message carries every row that waited: a post costs per message, not per row. A row that commits after `close` is posted at once. A hidden page
 posts every row when it commits, and what waits when it becomes hidden, because browsers slow
@@ -345,7 +344,7 @@ Ingest moves WAL records into L0 runs. It runs in the host.
 ### Trigger
 
 Per database, the host keeps `pendingBytes`, the key and value bytes of the ops that are not yet
-folded. A record counts as at least 32 bytes per op. Each `rows` message adds its `bytes`. When it reaches `maxWalBytes`, 1 MiB by default, the
+folded. A record counts as at least 32 bytes per op. Each `rows` message adds what its records count. When it reaches `maxWalBytes`, 1 MiB by default, the
 host flushes. The limit is the smallest any of its tabs asked for until the last one closes, and each tab
 asks for at most 7/8 of its `memtableBytes`. Once an eighth of the limit waits, the host also flushes
 2 s after the last `rows` message, or 5 s after the first since a flush began or the last 5 s wait ended, so an open replays a short tail.
@@ -585,7 +584,7 @@ prefix. Without those records, the manifest alone is one.
    numbered past `destroyedTop`, or the empty generation 0. A manifest file that is missing or
    empty counts as lost.
 
-In a running database only rule 2 applies. A manifest newer than the recorded one is a leftover
+In a running database only rule 2 applies. A manifest newer than the recorded one is a flush's, not recorded yet, or a leftover
 of a crash between a publish and its IndexedDB commit. Its seqs are still in the WAL, so it is ignored.
 
 ### Recording a manifest
@@ -621,8 +620,10 @@ it opened, so `destroyDb` can run next.
   and before a sweep, except one in a pass that installed nothing: that sweep only runs for the
   generation the host last checked.
 * `openDb` checks while it reads the tail and loads its generation. It records generation 0 for a
-  database with nothing stored, and asks the host for every other write. It applies that tail
-  only when nothing was written, and reads again otherwise. A tab writes only after this check.
+  database with nothing stored, and asks the host for every other write, and for any manifest numbered
+  past the recorded one: a flush may be recording it, and a crash may have left one that waits for a
+  later flush to reclaim it. It applies that tail only when nothing was written, and reads again
+  otherwise. A tab writes only after this check.
 
 ## Crash behavior
 
@@ -694,7 +695,6 @@ back/forward cache and starts another at `pageshow`, which gets the tab's watche
 4. A SharedWorker with the same URL and name is shared by every tab of the origin.
 5. Web Locks are shared by the tabs and workers of an origin, and the browser releases the locks of a context when it goes
    away. It takes the requests and releases of one context in order, and a query lists the locks held and the ones asked for.
-6. BroadcastChannel delivers the messages of one sender in order. Messages may arrive late or
-   not at all.
+6. BroadcastChannel delivers the messages of one sender in order. Messages may arrive late or not at all.
 7. An IndexedDB open at a higher version sends `versionchange` to every other connection and
    waits until each has closed.

@@ -81,11 +81,9 @@ A run's references are the `[seq, at]` of each large put it holds, in key order
 ([large-values.md](large-values.md)). The host reads them to tell which stored values are still
 referred to. A tab reads none.
 
-A reader rejects any other version as corrupt, and a marks block that breaks its rules, a
-mark with `through` 0, an end not above its start, `at` at or below its `through` or past the
-manifest's `through`, a run whose `marksThrough` is past it, a run whose path names no level, a
-run below L0 with no key range, a u64 of the head past 2^53 - 1, a `head bytes` past the file, or
-indexes and references that do not end with the file. An index whose CRC does not match, whose block count the
+A reader rejects any other version as corrupt, and a `head bytes` past the file, a head whose
+CRC does not match, or indexes and references that do not end with the file. It trusts the other fields under a
+matching CRC, which only the encoder writes. An index whose CRC does not match, whose block count the
 bytes cannot hold, or whose blocks end past the run's `bytes` is refused when a tab first reads
 the run: the manifest still decodes, and that run's read throws. A compaction refuses an input
 whose index fails the same checks, or whose block lengths do not add up to the data length in

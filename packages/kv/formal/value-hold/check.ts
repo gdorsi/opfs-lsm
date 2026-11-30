@@ -78,7 +78,7 @@ function sourceSync(): string[] {
   );
   need(
     "locks.ts",
-    /const \{ held = \[\], pending = \[\] \} = await locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
+    /const \{ held = \[\], pending = \[\] \} = await navigator\.locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
     "the host reads the pins that are held and the ones asked for, and counts the open lock as one",
   );
   need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, caps, reserveBytes, engine, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
@@ -107,7 +107,7 @@ function sourceSync(): string[] {
   need("host/values.ts", /const since = doomed\.get\(id\) \?\? now;\s*doomed\.set\(id, since\);\s*if \(now - since >= grace\) due\.push\(key\);/, "a value is deleted only once it was unreferenced for the grace period");
   need(
     "host/values.ts",
-    /if \(!pins\?\.every\(\(pin\) => pin === `\$\{generation\}\.\$\{ingestedThrough\}`\) \|\| !alone \|\| !\(await deleteValues\(wal, generation, ingestedThrough, due\)\)\) \{/,
+    /if \(!pins\.every\(\(pin\) => pin === `\$\{generation\}\.\$\{ingestedThrough\}`\) \|\| !alone \|\| !\(await deleteValues\(wal, generation, ingestedThrough, due\)\)\) \{/,
     "a pass deletes only when every pin names the recorded state",
   );
   need(

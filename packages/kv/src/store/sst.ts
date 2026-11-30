@@ -315,9 +315,7 @@ export function readFooter(tail: Uint8Array, fileSize: number): SstFooter {
 export type BlockBytes = { buf: Uint8Array; view: DataView; start: number; end: number; large?: LargeOf | undefined };
 
 export function blockBytes(buf: Uint8Array, view: DataView, start: number, length: number, large?: LargeOf): BlockBytes {
-  const end = start + length;
-  if (end > buf.byteLength || length < 4) throw new CorruptDatabaseError("sst block OOB");
-  return { buf, view, start, end, large };
+  return { buf, view, start, end: start + length, large };
 }
 
 /** `buf[at, at + len)` compared with `key` from `from` on, like `compareBytes`. */

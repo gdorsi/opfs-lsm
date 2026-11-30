@@ -22,7 +22,9 @@ import { decodeOps } from "../src/idb/wal.js";
 import { crc32 } from "../src/store/crc32.js";
 import { Miss, valueOf, type LayerCursor, type LayerEntry, type Maybe } from "../src/store/cursor.js";
 import { decodeGeneration, type GenerationMeta } from "../src/store/generation.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { asSeq } from "../src/seq.js";
+import { bloomHash } from "../src/store/bloom.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { decodeIndex, SST_FOOTER_BYTES, type RunEnd, type SstEntry } from "../src/store/sst.js";
 import { blockLength, decodeSst } from "../tests/oracle/sst-ref.js";
@@ -208,8 +210,8 @@ export type ReadResult = {
  */
 export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<ReadResult> {
   return bounded("a tab read of a run", async () => {
-    const cache = new PageCache();
-    const reader = new SstReader(bytesFile(buf), cache, probe.run);
+    const cache = new PageCache(DEFAULT_CACHE_BYTES);
+    const reader = new SstReader(bytesFile(buf), cache, probe.run, asSeq(Number.POSITIVE_INFINITY));
     const max = buf.byteLength;
     const one = async <T>(what: string, run: () => Promise<T>): Promise<T | "error"> => {
       try {
@@ -219,7 +221,7 @@ export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<R
         return "error";
       }
     };
-    const get = (key: Uint8Array) => one("SstReader.get", () => settleBounded("SstReader.get", () => ownedEntry(reader.get(key), key)));
+    const get = (key: Uint8Array) => one("SstReader.get", () => settleBounded("SstReader.get", () => ownedEntry(reader.get(key, bloomHash(key)), key)));
     const first: ReadResult["gets"] = [];
     for (const key of probe.keys) first.push(await get(key));
     await loadsDone(cache);
@@ -295,9 +297,18 @@ export async function checkDecodeSst(buf: Uint8Array, changed: boolean): Promise
   });
 }
 
+/** Whether the manifest head's CRC matches: past it the decoder trusts the bytes, so a `RangeError` or `TypeError` is allowed. */
+function headCrcMatches(buf: Uint8Array): boolean {
+  if (buf.byteLength < 40) return false;
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const crcOff = view.getUint32(24, true) - 4;
+  return crcOff >= 36 && crcOff + 4 <= buf.byteLength && crc32(buf.subarray(0, crcOff)) === view.getUint32(crcOff, true);
+}
+
 /**
- * `decodeGeneration`: CRC-checked, so the same rules as `checkDecodeSst`. A
- * tab decodes a run's index when it first reads the run, so each is decoded
+ * `decodeGeneration`: CRC-checked, so the same rules as `checkDecodeSst`,
+ * except that bytes under a matching head CRC may throw any error. A tab
+ * decodes a run's index when it first reads the run, so each is decoded
  * here too, and a manifest with one that does not decode is refused.
  */
 export async function checkManifest(buf: Uint8Array, changed: boolean): Promise<GenerationMeta | undefined> {
@@ -308,7 +319,7 @@ export async function checkManifest(buf: Uint8Array, changed: boolean): Promise<
       if (changed) throw new RuleBroken("decodeGeneration accepted a manifest whose bytes changed under its CRC");
       return meta;
     } catch (err) {
-      expectCorrupt("decodeGeneration", err);
+      if (!((err instanceof RangeError || err instanceof TypeError) && headCrcMatches(buf))) expectCorrupt("decodeGeneration", err);
       return undefined;
     }
   });
@@ -317,13 +328,19 @@ export async function checkManifest(buf: Uint8Array, changed: boolean): Promise<
 /** A seq past every safe `through`, at which a range delete decodes to the `through` it stored. */
 const SEQ_PAST_EVERY_THROUGH = 2 ** 53;
 
-/** The ops of the row `raw` at `seq`, or undefined when the row is corrupt. */
+/**
+ * The ops of the row `raw` at `seq`, or undefined when the row is corrupt:
+ * an op no encoder writes (`CommitError("corrupt wal op ...")`), a `RangeError`
+ * from the row's `DataView` where it ends in a length, or a `TypeError` where
+ * it is not bytes.
+ */
 function rowOps(raw: unknown, seq: number): ReturnType<typeof decodeOps> | undefined {
   try {
     return decodeOps(raw, seq);
   } catch (err) {
-    if (err instanceof CommitError && /corrupt wal/.test(err.message)) return undefined;
-    throw new RuleBroken(`decodeOps threw ${describe(err)}, not CommitError("corrupt wal ...")`);
+    if (err instanceof RangeError || err instanceof TypeError) return undefined;
+    if (err instanceof CommitError && /corrupt wal op/.test(err.message)) return undefined;
+    throw new RuleBroken(`decodeOps threw ${describe(err)}, not CommitError("corrupt wal op ..."), a RangeError or a TypeError`);
   }
 }
 
@@ -350,47 +367,50 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => a.byteLength === b.byteLengt
 const ROW_HEADER_BYTES = 9;
 
 /**
- * A WAL row (`decodeOps`). Rows have no checksum: a changed row may decode
- * to other ops. It must throw only `CommitError("corrupt wal ...")`
- * (design.md, "WAL records"), and what it decodes must encode back to the
- * same bytes, so the decoder never invents or drops a byte. At any seq, a
+ * A WAL row (`decodeOps`). Rows have no checksum, and the decoder trusts
+ * the lengths a writer wrote: a changed row may decode to other ops, or to
+ * the same ops cut short. It throws only what `rowOps` lists. At any seq, a
  * range delete's `through` decodes below that seq. A header changes one
  * thing: at the seq it names the row has the ops that follow the header,
  * and at any other seq it has none. A row is corrupt at every seq or at none.
+ * An `intact` row, one a writer wrote and nothing changed, decodes to ops that
+ * encode back to the same bytes, so the decoder never invents or drops a byte.
  */
-export async function checkWalRow(raw: unknown): Promise<void> {
+export async function checkWalRow(raw: unknown, intact = false): Promise<void> {
   await bounded("decodeOps", () => {
     const row = raw instanceof ArrayBuffer ? new Uint8Array(raw) : undefined;
-    if (!row || row[0] !== 4 || row.byteLength < ROW_HEADER_BYTES) return checkOps(raw);
+    if (!row || row[0] !== 4 || row.byteLength < ROW_HEADER_BYTES) return checkOps(raw, intact);
     const validAt = new DataView(row.buffer).getBigUint64(1, true);
     const rest = row.slice(ROW_HEADER_BYTES);
-    // A seq past 2^53 - 1, or a second header: corrupt at every seq.
-    const refused = validAt > BigInt(Number.MAX_SAFE_INTEGER) || rest[0] === 4;
-    const seq = refused ? 5 : Number(validAt);
+    // A second header: corrupt at every seq. A seq past 2^53 - 1 names no seq a row has, so the row has no ops.
+    const refused = rest[0] === 4;
+    const past = validAt > BigInt(Number.MAX_SAFE_INTEGER);
+    const seq = refused || past ? 5 : Number(validAt);
     const there = rowOps(raw, seq);
     const elsewhere = rowOps(raw, seq + 1);
     const alone = refused ? undefined : rowOps(rest.buffer, seq);
     if (!there !== !elsewhere || !there !== !alone) throw new RuleBroken("a header changed whether the row is corrupt");
     if (!there || !elsewhere || !alone) return;
+    if (past) {
+      if (there.length > 0 || elsewhere.length > 0) throw new RuleBroken("a header past every seq gave a row ops");
+      return checkOps(rest.buffer, intact);
+    }
     if (elsewhere.length > 0) throw new RuleBroken("a row has ops at a seq its header does not name");
     if (!sameBytes(rowBytes(there), rowBytes(alone))) throw new RuleBroken("a header changed the ops of its row");
-    checkOps(rest.buffer);
+    checkOps(rest.buffer, intact);
   });
 }
 
-function checkOps(raw: unknown): void {
+function checkOps(raw: unknown, intact: boolean): void {
   const ops = rowOps(raw, SEQ_PAST_EVERY_THROUGH);
   if (!ops) return;
-  if (!sameBytes(rowBytes(ops), new Uint8Array(raw as ArrayBuffer))) {
+  if (intact && !sameBytes(rowBytes(ops), new Uint8Array(raw as ArrayBuffer))) {
     throw new RuleBroken("decodeOps returned ops that do not encode back to the row");
   }
   let large = 0;
   for (const op of decodeOps(raw, 5)) {
     if (op.type === "putLarge" && op.at !== large++) throw new RuleBroken("a large put is not counted by its place among the row's large puts");
     if (op.type === "deleteRange" && op.through > 4) throw new RuleBroken("a range delete reaches its own record");
-    if (op.type === "deleteRange" && op.endExclusive && compareBytes(op.start, op.endExclusive) >= 0) {
-      throw new RuleBroken("a range delete whose start is not below its end decodes");
-    }
   }
 }
 

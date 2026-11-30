@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName, checkKey, checkValue, flushBytes, type CheckedOp } from "../src/check.js";
 import { ClosedError, CorruptDatabaseError } from "../src/errors.js";
 import type { ChangeEvent } from "../src/index.js";
-import { adopt, TabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
+import { adopt, openTabWal, type TabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { advance } from "./advance.js";
 import { forgetDestroyed, recordDestroyed } from "../src/idb/destroyed.js";
@@ -39,7 +39,7 @@ function put(i: number): CheckedOp[] {
 
 async function walWith(appends: number): Promise<TabWal> {
   name = `recover-${++n}`;
-  const wal = await TabWal.open(checkDbName(name));
+  const wal = await openTabWal(checkDbName(name));
   for (let i = 1; i <= appends; i++) await wal.append(encodeOps(put(i)));
   return wal;
 }
@@ -402,6 +402,23 @@ describe("reconcileOpen", () => {
     expect(await reconcileOpen(wal, fs, repair)).toBe(false);
     expect(asked.times).toBe(1);
     expect(await wal.meta()).toMatchObject({ head: 4, ingestedThrough: 4, generation: 2 });
+    wal.close();
+  });
+
+  it("asks the host for any newer manifest, and the host keeps the recorded one that nothing past it beats", async () => {
+    const wal = await walWith(1);
+    const fs = new MemoryFs();
+    await manifest(fs, 1, 1, ["l0/1-1.sst"]);
+    await advance(wal, { through: 1, generation: 1 });
+    // Numbered past the recorded one, reaching no further, and one that lists a run that is gone.
+    await manifest(fs, 2, 1, ["l0/1-1.sst"]);
+    await manifest(fs, 3, 4, ["l0/gone.sst"]);
+    await fs.remove("l0/gone.sst");
+    const before = await wal.meta();
+    const { asked, repair } = host(wal, fs);
+    expect(await reconcileOpen(wal, fs, repair)).toBe(false);
+    expect(asked.times).toBe(1);
+    expect(await wal.meta()).toEqual(before);
     wal.close();
   });
 

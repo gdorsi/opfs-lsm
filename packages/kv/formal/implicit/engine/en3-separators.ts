@@ -19,9 +19,10 @@
  *   npx tsx formal/implicit/engine/en3-separators.ts
  */
 import { compareBytes } from "../../../src/bytes.js";
+import { bloomHash } from "../../../src/store/bloom.js";
 import { untilHit } from "../../../src/store/cursor.js";
 import { encodeRunIn } from "../../../src/store/engine.js";
-import { PageCache } from "../../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { SstReader } from "../../../src/store/sst-reader.js";
 import type { EncodedRun, SstEntry } from "../../../src/store/sst.js";
 import { asSeq } from "../../../src/seq.js";
@@ -48,10 +49,10 @@ const hex = (k: Uint8Array) => Buffer.from(k).toString("hex");
 const put = (key: Uint8Array, size: number, seq: number): SstEntry => ({ kind: "put", key, value: new Uint8Array(size).fill(seq & 0xff), seq: asSeq(seq) });
 
 async function getsAgree(run: EncodedRun, held: Uint8Array[], what: unknown): Promise<void> {
-  const reader = new SstReader(bytesFile(run.body), new PageCache(), run.end);
+  const reader = new SstReader(bytesFile(run.body), new PageCache(DEFAULT_CACHE_BYTES), run.end, asSeq(Number.POSITIVE_INFINITY));
   const set = new Set(held.map(hex));
   for (const k of PROBES) {
-    const hit = await untilHit(() => reader.get(k));
+    const hit = await untilHit(() => reader.get(k, bloomHash(k)));
     const found = hit !== undefined;
     if (found !== set.has(hex(k))) fail(`en3 SstReader.get ${found ? "finds a key the run lacks" : "misses a key the run holds"}`, { what, key: k });
   }

@@ -33,16 +33,25 @@ function createRegistry(db: IDBDatabase): void {
   db.createObjectStore(DESTROYED_STORE);
 }
 
-/** The row for `name`, or undefined. Creates nothing, not even `opfs-lsm-destroyed`. */
-export async function readDestroyed(name: DbName): Promise<DestroyedFloor | undefined> {
+/** The raw row for `name`, or undefined. Creates nothing, not even `opfs-lsm-destroyed`. */
+async function readRow(name: DbName): Promise<unknown> {
   const db = await openDatabase(DESTROYED_DB, {});
   if (!db) return undefined;
   try {
     const tx = db.transaction(DESTROYED_STORE, "readonly");
-    return floorOf(await reqToPromise(tx.objectStore(DESTROYED_STORE).get(name)));
+    return await reqToPromise(tx.objectStore(DESTROYED_STORE).get(name));
   } finally {
     db.close();
   }
+}
+
+export async function readDestroyed(name: DbName): Promise<DestroyedFloor | undefined> {
+  return floorOf(await readRow(name));
+}
+
+/** Whether there is a row for `name`, for a tab, which has no use for its figures. */
+export async function hasDestroyed(name: DbName): Promise<boolean> {
+  return (await readRow(name)) !== undefined;
 }
 
 /**

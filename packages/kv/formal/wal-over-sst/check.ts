@@ -9,10 +9,12 @@
  * level still answers before the older one.
  */
 import { encodeSstRef, sstBlockIndex, sstRunEnd } from "../../tests/oracle/sst-ref.js";
+import { bloomHash } from "../../src/store/bloom.js";
+import { asSeq } from "../../src/seq.js";
 import { bytesFile, cacheUsage, loadsDone } from "../../tests/runs.js";
 import { pointGet, runLevels, type RunLevel } from "../../src/store/read.js";
 import { untilHit } from "../../src/store/cursor.js";
-import { PageCache } from "../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../../src/store/page-cache.js";
 import { SstReader } from "../../src/store/sst-reader.js";
 import type { MemRow } from "../../src/store/memtable.js";
 import { NO_MARKS, type Marks } from "../../src/store/marks.js";
@@ -51,7 +53,7 @@ function readers(kind: Kind): RunLevel[] {
           seq: SST_SEQ,
         };
   const body = encodeSstRef([entry]);
-  return runLevels([0], [new SstReader(bytesFile(body), new PageCache(), sstRunEnd(body))]);
+  return runLevels([0], [new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), sstRunEnd(body), asSeq(Number.POSITIVE_INFINITY))]);
 }
 
 function marks(mark: Mark): Marks {
@@ -122,9 +124,10 @@ async function run(seq: number, kind: Kind, warmth: Warmth): Promise<SstReader> 
   const file = bytesFile(body);
   const read = (offset: number, length: number) =>
     warmth === "block" && offset >= blocksEnd ? Promise.reject(new Error("tail unreadable")) : file.read(offset, length);
-  const cache = new PageCache();
-  const reader = new SstReader({ size: file.size, read }, cache, end);
-  if (warmth !== "cold") await untilHit(() => reader.get(warmth === "filter" ? BEFORE : KEY));
+  const cache = new PageCache(DEFAULT_CACHE_BYTES);
+  const reader = new SstReader({ size: file.size, read }, cache, end, asSeq(Number.POSITIVE_INFINITY));
+  const probe = warmth === "filter" ? BEFORE : KEY;
+  if (warmth !== "cold") await untilHit(() => reader.get(probe, bloomHash(probe)));
   // A get does not wait for the filter it started loading.
   await loadsDone(cache);
   const { resident, metadata } = cacheUsage(cache);

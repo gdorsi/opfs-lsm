@@ -1,7 +1,7 @@
 import { compareBytes } from "../bytes.js";
 import { CorruptDatabaseError } from "../errors.js";
-import { asSeq } from "../seq.js";
-import { bloomHash, bloomMightContain, type BloomFilter } from "./bloom.js";
+import type { Seq } from "../seq.js";
+import { bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
 import type { LargeOf } from "./memtable.js";
@@ -50,15 +50,15 @@ export class SstReader {
 
   /**
    * `run` is what the run's manifest entry records. `marksThrough` is the
-   * one that entry records: the run holds no version past it. By default it
-   * claims nothing, so no mark lets a scan pass the run unread. `largeOf`
+   * one that entry records: the run holds no version past it, so an infinite
+   * one claims nothing and no mark lets a scan pass the run unread. `largeOf`
    * loads the values of the run's large puts (`BlockBytes.large`).
    */
   constructor(
     private readonly file: RunFile,
     private readonly cache: PageCache,
     private readonly run: RunEnd,
-    readonly marksThrough = asSeq(Number.POSITIVE_INFINITY),
+    readonly marksThrough: Seq,
     private readonly largeOf?: LargeOf,
   ) {
     this.runId = cache.nextRunId();
@@ -78,7 +78,7 @@ export class SstReader {
    * `bloomHash(key)`, which a read of several runs computes once. `key` is
    * inside the run's range: a level asks only the run whose range holds it.
    */
-  get(key: Uint8Array, hash = bloomHash(key)): Maybe<RecordWalker | undefined> {
+  get(key: Uint8Array, hash: number): Maybe<RecordWalker | undefined> {
     const { index } = this;
     const bloom = this.bloom();
     if (bloom && !bloomMightContain(bloom, hash)) return undefined;

@@ -3,7 +3,7 @@
  * `range()` of a handle and of a view. Its comment promises "what a generator
  * promises a caller": calls answered in call order, a `return()` or a failed
  * read ends the scan and frees its layers once, nothing taken before the
- * first `next()`, and `throw()` ending it as a failed read does. A handle's
+ * first `next()`. It has no `throw()`. A handle's
  * layer refs (src/db.ts, `Layers.refs`) count on that release: one release
  * too few keeps run files the host can never remove, one too many closes a
  * run another read still uses.
@@ -24,7 +24,7 @@
  * Bound: sources of up to 3 entries before the end, each a hit, a miss that
  * loads, a miss whose load fails, or a step that throws; a start that throws
  * or not; every sequence of FORMAL_RANGE_DEPTH (default 4) actions among
- * `next()`, `return()`, `throw()`, the oldest pending load settling, and the
+ * `next()`, `return()`, the oldest pending load settling, and the
  * handle closing, each followed by the turns the promises need.
  */
 import { ClosedError } from "../../../../src/errors.js";
@@ -38,8 +38,8 @@ const MAX_ITEMS = 3;
 
 type Item = "hit" | "miss" | "miss-fail" | "throw";
 type Script = { readonly items: readonly Item[]; readonly startThrows: boolean };
-type Action = "next" | "return" | "throw" | "load" | "close";
-const ACTIONS: readonly Action[] = ["next", "return", "throw", "load", "close"];
+type Action = "next" | "return" | "load" | "close";
+const ACTIONS: readonly Action[] = ["next", "return", "load", "close"];
 
 type Host = { start(): { step: ScanStep; release: () => void }; check(): void; failed(): void };
 
@@ -156,11 +156,10 @@ async function run(script: Script, actions: readonly Action[], real: boolean): P
   let calls = 0;
   let firstNext = false;
   const ended: number[] = [];
-  const call = (what: "next" | "return" | "throw") => {
+  const call = (what: "next" | "return") => {
     const id = ++calls;
     if (what === "next") firstNext = true;
-    const p =
-      what === "next" ? it.next() : what === "return" ? it.return!() : it.throw!(new Error(`thrown into call ${id}`));
+    const p = what === "next" ? it.next() : it.return!();
     p.then(
       (r) => {
         w.log.push(`#${id} ${what}: ${r.done ? "done" : `key ${r.value.key[0]}`}`);
@@ -213,7 +212,7 @@ function sequences(depth: number): Action[][] {
 
 /**
  * What a caller observes: the calls' outcomes in settle order, then how many
- * starts and releases. A generator runs a queued `return()` or `throw()` in the
+ * starts and releases. A generator runs a queued `return()` in the
  * same job as the yield before it, so its release can land a microtask before
  * that yield's settle; the order of those two is no promise of either.
  */

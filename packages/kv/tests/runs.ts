@@ -1,4 +1,6 @@
 import { pumpMerge } from "../src/host/compact.js";
+import { bloomHash } from "../src/store/bloom.js";
+import { asSeq } from "../src/seq.js";
 import { MemoryFs } from "../src/opfs/memory-fs.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
 import type { Entry } from "../src/index.js";
@@ -6,7 +8,7 @@ import { entryOf, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, ty
 import { openMerge, type MergeCore, type MergeInput, type MergeSpec } from "../src/store/engine.js";
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import type { ScanStep } from "../src/store/read.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { TAG_LARGE, type EncodedRun, type RecordWalker, type SstEntry } from "../src/store/sst.js";
 import { indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader, type RunFile } from "../src/store/sst-reader.js";
@@ -38,8 +40,8 @@ export async function loadsDone(cache: PageCache): Promise<void> {
 }
 
 /** A lazy reader over a run held in memory, with the range and the index its manifest entry would record. */
-export function readerOfBytes(buf: Uint8Array, cache = new PageCache()): SstReader {
-  return new SstReader(bytesFile(buf), cache, sstRunEnd(buf));
+export function readerOfBytes(buf: Uint8Array, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
+  return new SstReader(bytesFile(buf), cache, sstRunEnd(buf), asSeq(Number.POSITIVE_INFINITY));
 }
 
 /** What a run's `get` found, as an entry that owns its value. A Miss passes through. */
@@ -50,9 +52,9 @@ export function ownedEntry(at: Maybe<RecordWalker | undefined>, key: Uint8Array)
   return at.tag === TAG_LARGE ? { ...put, large: true } : put;
 }
 
-/** `reader.get(key)` once its bytes are loaded, as `ownedEntry` gives it. */
+/** `reader.get(key, hash)` once its bytes are loaded, as `ownedEntry` gives it. */
 export function runGet(reader: Pick<SstReader, "get">, key: Uint8Array): Promise<SstEntry | undefined> {
-  return untilHit(() => ownedEntry(reader.get(key), key));
+  return untilHit(() => ownedEntry(reader.get(key, bloomHash(key)), key));
 }
 
 /** `e` with its value as an array of its own, wherever its cursor left it. */

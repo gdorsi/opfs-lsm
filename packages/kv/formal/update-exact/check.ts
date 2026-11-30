@@ -458,7 +458,7 @@ function sourceSync(): string[] {
     if (found !== n) out.push(`${file}: ${what} (found ${found}, the model knows ${n})`);
   };
   need("idb/wal.ts", /export function rowValid\(validAt: Seq \| undefined, seq: Seq\): boolean \{\s*return validAt === undefined \|\| validAt === seq;\s*\}/, "a row with a header has its ops at the seq the header names, and at no other");
-  need("idb/wal.ts", /if \(bytes\[0\] === ROW_VALID_AT\) \{\s*at = 1;\s*validAt = seqOf\("valid at"\);\s*\}/, "decodeOps reads the header from the first byte of the row only");
+  need("idb/wal.ts", /if \(bytes\[0\] === ROW_VALID_AT\) \{\s*at = 1;\s*validAt = seqOf\(\);\s*\}/, "decodeOps reads the header from the first byte of the row only");
   need("idb/wal.ts", /throw new CommitError\(`corrupt wal op \$\{type\}`\);\s*\}\s*\}\s*return rowValid\(validAt, seq\) \? ops : \[\];/, "decodeOps parses the whole row, then gives its ops by rowValid");
   count("idb/wal.ts", /decodeOps\(/g, 3, "the tail read and the flush read decode a row with decodeOps");
   count("db.ts", /decodeOps\(/g, 1, "a BroadcastChannel row is decoded with decodeOps");

@@ -56,6 +56,7 @@ function installCaps(getDirectory: () => Promise<never>): void {
   );
   putGlobal("Worker", class Worker {});
   putGlobal("navigator", {
+    locks: (saved.navigator as Navigator).locks,
     storage: { getDirectory },
   });
 }
@@ -127,6 +128,11 @@ afterEach(async () => {
 describe("openDb storage policy", () => {
   it("rejects where there is no document and no OPFS, as in Node", async () => {
     expect(typeof document).toBe("undefined");
+    await expect(openDb({ name: NAME })).rejects.toBeInstanceOf(StorageUnavailableError);
+  });
+
+  it("rejects on a page that is not a secure context, where navigator has neither storage nor locks", async () => {
+    putGlobal("navigator", {});
     await expect(openDb({ name: NAME })).rejects.toBeInstanceOf(StorageUnavailableError);
   });
 
@@ -253,7 +259,7 @@ describe("openDb where an API it needs is there and fails", () => {
     );
     putGlobal("Worker", class {});
     const folder = { getDirectoryHandle: async () => folder };
-    putGlobal("navigator", { storage: { getDirectory: async () => folder } });
+    putGlobal("navigator", { locks: (saved.navigator as Navigator).locks, storage: { getDirectory: async () => folder } });
 
     const failed = await failure(openDb({ name: NAME }));
 
@@ -272,7 +278,7 @@ describe("openDb where an API it needs is there and fails", () => {
       },
     );
     const folder = { getDirectoryHandle: async () => folder };
-    putGlobal("navigator", { storage: { getDirectory: async () => folder } });
+    putGlobal("navigator", { locks: (saved.navigator as Navigator).locks, storage: { getDirectory: async () => folder } });
 
     const failed = await failure(openDb({ name: NAME }));
 

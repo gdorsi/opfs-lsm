@@ -172,7 +172,7 @@ export class RunLevel {
   }
 
   /** `hash` is `bloomHash(key)`. */
-  get(key: Uint8Array, hash?: number): Maybe<RecordWalker | undefined> {
+  get(key: Uint8Array, hash: number): Maybe<RecordWalker | undefined> {
     const r = lowerBoundKeys(this.largest, key);
     if (r >= this.runs.length || compareBytes(this.runs[r]!.range.smallest, key) > 0) return undefined;
     return this.runs[r]!.get(key, hash);

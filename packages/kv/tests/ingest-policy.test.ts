@@ -11,7 +11,7 @@ import {
   readStats,
 } from "../src/testing.js";
 import { checkDbName, checkKey, checkValue, flushBytes } from "../src/check.js";
-import { TabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
+import { openTabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { compactLock, ingestLock } from "../src/locks.js";
 import { advance } from "./advance.js";
@@ -175,7 +175,7 @@ describe("ingest policy", () => {
           req.onsuccess = req.onerror = req.onblocked = () => resolve();
         }),
     );
-    const wal = await TabWal.open(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name));
     expect(await uningestedBytes(wal, 1 << 30)).toBe(0);
     const first = {
       type: "put" as const,
@@ -211,7 +211,7 @@ describe("ingest policy", () => {
   it("reports the cap once the total passes it, and the exact total at or under it", async () => {
     const name = `${NAME}-bytes`;
     onTestFinished(() => deleteWal(name));
-    const wal = await TabWal.open(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name));
     const op = (n: number) => [
       {
         type: "put" as const,
@@ -308,7 +308,7 @@ describe("ingest policy", () => {
       key: checkKey(utf("a")),
       value: checkValue(utf("2")),
     };
-    const wal = await TabWal.open(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name));
     await wal.append(encodeOps([first]));
     await wal.append(encodeOps([second]));
     await wal.close();
@@ -319,7 +319,7 @@ describe("ingest policy", () => {
       meta.put(1, "head");
       meta.put(123_456, "pendingBytes");
     });
-    const again = await TabWal.open(checkDbName(name));
+    const again = await openTabWal(checkDbName(name));
     expect((await again.meta()).head).toBe(2);
     expect((await again.tail(0)).records.map((r) => r.seq)).toEqual([1, 2]);
     expect(await uningestedBytes(again, 1 << 30)).toBe(flushBytes([first]) + flushBytes([second]));
@@ -398,7 +398,7 @@ describe("ingest policy", () => {
     const limit = 4_000;
     const { a, b } = await twoTabs(limit);
     const keys = Array.from({ length: 50 }, (_, i) => utf(`key/${String(i).padStart(4, "0")}`));
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const waiting = async () => (await wal.tail(0)).records.reduce((n, r) => n + flushBytes(r.ops), 0);
     for (let round = 0; round < 40; round++) {
       await a.batch((tx) => {
@@ -460,7 +460,7 @@ describe("ingest policy", () => {
 
     state.hold = undefined;
     release();
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     await vi.waitFor(async () => expect((await wal.meta()).ingestedThrough).toBe(5), WAIT);
     wal.close();
     expect(state.started).toBe(2);

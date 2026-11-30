@@ -36,8 +36,8 @@ Each verdict comes from a script that runs the real code:
 
 | Package | What breaks | Verdict |
 |---|---|---|
-| kv formats (#510) | `decodeGeneration` read a u64 past 2^53 - 1 as the nearest double. | Fixed: it refuses the value as corrupt, as `decodeMarks` and `decodeOps` do. |
-| kv store (#510) | The `replaceRuns` sort returned 0 for a leveled run with no key range. | Fixed: the manifest decoder refuses a leveled run with no range, and the branch is gone. |
+| kv formats (#510) | `decodeGeneration` read a u64 past 2^53 - 1 as the nearest double. | Fixed, then reverted to trust: the field is under the head CRC, which only the encoder writes, and the encoder stores no seq past 2^53 - 1. |
+| kv store (#510) | The `replaceRuns` sort returned 0 for a leveled run with no key range. | Fixed: the sort compares ranges directly. No writer builds a leveled run with no range, and the manifest decoder trusts the run list under its CRC. |
 | kv engine (#509) | The TS merge oracle dropped a seq-0 entry outside every mark that the wasm engine keeps. | Fixed: the oracle uses the engine's rule, `through > 0`. |
 | kv store (#510) | `pageKey(run, page)` collides from run id 2^29. | Stays. It takes 2^29 `SstReader`s in one JS context. |
 | kv store (#510) | `planCompaction` with `maxSources` 1 plans every L0 run. | Stays. z3 proves `hostBudget` gives at least 18. |

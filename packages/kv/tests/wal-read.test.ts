@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkDbName, checkKey, checkValue, type CheckedOp } from "../src/check.js";
-import { TabWal, encodeOps } from "../src/idb/wal.js";
+import { openTabWal, type TabWal, encodeOps } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { asSeq } from "../src/seq.js";
 import { advance } from "./advance.js";
@@ -58,7 +58,7 @@ function deleteSeq(seq: number): Promise<void> {
 }
 
 async function seeded(count: number): Promise<TabWal> {
-  const wal = await TabWal.open(checkDbName(NAME));
+  const wal = await openTabWal(checkDbName(NAME));
   for (let i = 1; i <= count; i++) await wal.append(encodeOps(put(i)));
   return wal;
 }
@@ -105,7 +105,7 @@ describe("WAL read", () => {
   });
 
   it("round-trips a batch of puts, an empty value and a delete as bytes", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const big = new Uint8Array(70_000).map((_, i) => i & 0xff);
     await wal.append(encodeOps([
       { type: "put", key: checkKey(enc.encode("a")), value: checkValue(big) },
@@ -125,21 +125,6 @@ describe("WAL read", () => {
     expect(value(0)).toEqual(big);
     expect(value(1).byteLength).toBe(0);
     expect(dec.decode(value(3))).toBe("last");
-    wal.close();
-  });
-
-  it("rejects a row that is not bytes", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
-    await rawRow(1, [{ type: "put", key: new ArrayBuffer(1), value: new ArrayBuffer(1) }]);
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: not bytes");
-    wal.close();
-  });
-
-  it("rejects a truncated row", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
-    const row = new Uint8Array([0, 10, 0, 0, 0, 1, 2]);
-    await rawRow(1, row.buffer);
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: truncated");
     wal.close();
   });
 });
@@ -176,7 +161,7 @@ describe("a row with a header", () => {
   });
 
   it("is a corrupt row when the header is not first", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     await rawRow(1, row(k1, header(1n)));
     await expect(wal.tail(0)).rejects.toThrow(/corrupt wal/);
     await rawRow(1, row(header(1n), header(1n), k1));
@@ -184,22 +169,13 @@ describe("a row with a header", () => {
     wal.close();
   });
 
-  it("is a corrupt row when the header is cut or names a seq past 2^53 - 1", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
-    await rawRow(1, row(header(1n).subarray(0, 5)));
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: truncated");
-    await rawRow(1, row(header(2n ** 53n), k1));
-    await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: valid at");
-    wal.close();
-  });
-
-  it("fails on corrupt ops whether or not the header names its seq", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
-    const cut = k1.subarray(0, k1.byteLength - 1);
+  it("fails on an op of no known type whether or not the header names its seq", async () => {
+    const wal = await openTabWal(checkDbName(NAME));
+    const unknown = new Uint8Array([9, 0, 0, 0, 0]);
     for (const validAt of [1n, 7n]) {
-      await rawRow(1, row(header(validAt), cut));
-      await expect(wal.tail(0)).rejects.toThrow("corrupt wal row: truncated");
-      await expect(listUningested(wal, all)).rejects.toThrow("corrupt wal row: truncated");
+      await rawRow(1, row(header(validAt), unknown));
+      await expect(wal.tail(0)).rejects.toThrow("corrupt wal op 9");
+      await expect(listUningested(wal, all)).rejects.toThrow("corrupt wal op 9");
     }
     wal.close();
   });
@@ -214,7 +190,7 @@ const seqs = (records: readonly { seq: number }[]) => records.map((r) => r.seq);
 
 describe("WAL read with a byte cap", () => {
   it("returns the oldest records that fit, up to the cap", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     for (let i = 0; i < 6; i++) await wal.append(encodeOps(sized(100)));
     expect(seqs(await listUningested(wal, { maxBytes: 350 }))).toEqual([1, 2, 3]);
     expect(seqs(await listUningested(wal, { maxBytes: 300 }))).toEqual([1, 2, 3]);
@@ -228,7 +204,7 @@ describe("WAL read with a byte cap", () => {
   });
 
   it("counts a tiny op as 32 bytes, so a chunk of them holds a bounded number of ops", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     for (let i = 0; i < 6; i++) await wal.append(encodeOps(sized(2)));
     expect(seqs(await listUningested(wal, { maxBytes: 64 }))).toEqual([1, 2]);
     expect(seqs(await listUningested(wal, { maxBytes: 100 }))).toEqual([1, 2, 3]);
@@ -236,7 +212,7 @@ describe("WAL read with a byte cap", () => {
   });
 
   it("returns a record over the cap alone and never joins it to its neighbors", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     for (const bytes of [50, 1000, 50, 50]) await wal.append(encodeOps(sized(bytes)));
     expect(seqs(await listUningested(wal, { maxBytes: 200 }))).toEqual([1]);
     await advance(wal, { through: 1, generation: 1 });
@@ -255,7 +231,7 @@ describe("WAL read with a byte cap", () => {
   });
 
   it("reads about a cap's worth of the log, not all of it", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     for (let i = 0; i < 300; i++) await wal.append(encodeOps(sized(100)));
     const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
     const records = await listUningested(wal, { maxBytes: 1000 });

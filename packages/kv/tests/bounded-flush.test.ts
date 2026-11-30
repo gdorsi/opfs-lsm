@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkDbName, checkKey, checkValue, type CheckedOp } from "../src/check.js";
 import { ingestChunk } from "../src/host/ingest.js";
-import { TabWal, encodeOps } from "../src/idb/wal.js";
+import { openTabWal, encodeOps } from "../src/idb/wal.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
 import { decodeGeneration } from "../src/store/generation.js";
 import {
@@ -99,7 +99,7 @@ async function l0Runs(published: readonly Published[]) {
 }
 
 async function walMeta() {
-  const wal = await TabWal.open(checkDbName(NAME));
+  const wal = await openTabWal(checkDbName(NAME));
   try {
     return await wal.meta();
   } finally {
@@ -322,7 +322,7 @@ describe("a flush with L0 full", () => {
 
   it("ingestChunk stops with records waiting, and is empty with none", async () => {
     const fs = new MemoryFs();
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     try {
       const put = (i: number): CheckedOp[] => [
         { type: "put", key: checkKey(key(i)), value: checkValue(value(i, 100)) },

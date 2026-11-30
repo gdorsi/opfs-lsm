@@ -1,3 +1,11 @@
+/** Node's `Blob.slice` reads an infinite end as empty. Browsers clamp it to the end, and `BrowserFs.read` relies on that. */
+export class BrowserFile extends File {
+  // fallow-ignore-next-line unused-class-member -- `BrowserFs.read` calls it on the file a handle gives
+  override slice(start?: number, end?: number, type?: string): Blob {
+    return super.slice(start, end === undefined ? undefined : Math.min(end, this.size), type);
+  }
+}
+
 type Handles = "writable" | "sync" | "none" | "throws";
 
 /** What one fake origin shares across its directories. */
@@ -107,7 +115,7 @@ function fakeDir(origin: FakeOrigin) {
       if (!children.has(name) && opts?.create) children.set(name, { kind: "file", bytes: new Uint8Array(0), locked: false });
       fileAt(name);
       const handle = {
-        getFile: async () => new File([fileAt(name).bytes], name),
+        getFile: async () => new BrowserFile([fileAt(name).bytes], name),
         move: async (to: FakeDir, newName: string) => {
           const moved = fileAt(name);
           const old = to.children.get(newName);

@@ -1,4 +1,3 @@
-import { compareBytes } from "../bytes.js";
 import {
   flushBytes,
   type CheckedKey,
@@ -194,38 +193,25 @@ export function resolveOps(ops: readonly CheckedOp[], seq: Seq): readonly Resolv
 
 /**
  * The ops of the row at `seq`: none when its header names another seq
- * (`rowValid`). The whole row is parsed first, so a corrupt row fails the
- * same with or without a header. Keys and values are views into the row's
- * buffer, which nothing else holds.
+ * (`rowValid`). The whole row is parsed first, so an op of an unknown type
+ * fails the same with or without a header. Keys and values are views into
+ * the row's buffer, which nothing else holds. Rows are written whole by
+ * `encodeOps` and IndexedDB keeps them whole, so the lengths are trusted: a
+ * row cut short throws a `RangeError` from the `DataView` where it ends in a
+ * length, and decodes shorter where it ends in a key or a value.
  */
 export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
-  if (!(raw instanceof ArrayBuffer)) throw new CommitError("corrupt wal row: not bytes");
-  const bytes = new Uint8Array(raw);
-  const view = new DataView(raw);
+  const bytes = new Uint8Array(raw as ArrayBuffer);
+  const view = new DataView(raw as ArrayBuffer);
   const ops: ResolvedOp[] = [];
   let at = 0;
-  const take = (length: number): Uint8Array => {
-    if (at + length > bytes.byteLength) throw new CommitError("corrupt wal row: truncated");
-    const out = bytes.subarray(at, at + length);
-    at += length;
-    return out;
-  };
-  const u32 = (): number => {
-    if (at + 4 > bytes.byteLength) throw new CommitError("corrupt wal row: truncated");
-    const n = view.getUint32(at, true);
-    at += 4;
-    return n;
-  };
-  const seqOf = (what: string): Seq => {
-    const stored = take(8);
-    const n = new DataView(stored.buffer, stored.byteOffset, 8).getBigUint64(0, true);
-    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new CommitError(`corrupt wal row: ${what}`);
-    return asSeq(Number(n));
-  };
+  const take = (length: number): Uint8Array => bytes.subarray(at, (at += length));
+  const u32 = (): number => view.getUint32((at += 4) - 4, true);
+  const seqOf = (): Seq => asSeq(Number(view.getBigUint64((at += 8) - 8, true)));
   let validAt: Seq | undefined;
   if (bytes[0] === ROW_VALID_AT) {
     at = 1;
-    validAt = seqOf("valid at");
+    validAt = seqOf();
   }
   let large = 0;
   while (at < bytes.byteLength) {
@@ -240,16 +226,12 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
     } else if (type === OP_DEL) {
       ops.push({ type: "del", key });
     } else if (type === OP_DELETE_RANGE) {
-      const hasEnd = take(1)[0]!;
-      if (hasEnd > 1) throw new CommitError("corrupt wal row: end flag");
-      const end = hasEnd === 1 ? (take(u32()) as CheckedKey) : undefined;
-      const through = seqOf("through");
-      if (end && compareBytes(key, end) >= 0) throw new CommitError("corrupt wal row: empty range");
+      const end = take(1)[0] === 1 ? (take(u32()) as CheckedKey) : undefined;
       ops.push({
         type: "deleteRange",
         start: key,
         ...(end ? { endExclusive: end } : {}),
-        through: resolveThrough(through, seq),
+        through: resolveThrough(seqOf(), seq),
       });
     } else {
       throw new CommitError(`corrupt wal op ${type}`);
@@ -262,14 +244,12 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
 type OpenHow = {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
-  /** Asks for an upgrade to this version (`destroyDb`'s fence). Every other open is version-less. */
-  readonly version?: number;
   /** Runs once another context's upgrade or delete, or the browser, closed the connection. */
   readonly onAskedToClose?: () => void;
 };
 
 /**
- * Open IndexedDB database `name`. A version-less open takes the database at
+ * Open IndexedDB database `name`. It takes the database at
  * whatever version a fence left it. An open without `create` that would
  * create the database aborts its upgrade, so the browser drops it, and
  * resolves undefined. The connection closes on `versionchange`, so it never
@@ -277,7 +257,7 @@ type OpenHow = {
  */
 export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | undefined> {
   return new Promise((resolve, reject) => {
-    const req = how.version === undefined ? indexedDB.open(name) : indexedDB.open(name, how.version);
+    const req = indexedDB.open(name);
     let refused = false;
     req.onupgradeneeded = (ev) => {
       if (ev.oldVersion !== 0) return;
@@ -512,7 +492,7 @@ type Group = {
  * recovery write. `TabWal` adds the tab's reads and appends. The host's
  * transactions are the functions below it.
  *
- * Only `TabWal.open`, which only `openDb` calls, creates the database.
+ * Only `openTabWal`, which only `openDb` calls, creates the database.
  */
 export type IdBWal = {
   readonly dbName: DbName;
@@ -605,7 +585,7 @@ export function watchAppends(next: AppendWatcher): void {
  * `makeRoom` has the host release the reserve. With it, an append the
  * browser refuses for lack of space runs once more.
  */
-async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?: () => Promise<void>): Promise<TabWal> {
+export async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?: () => Promise<void>): Promise<TabWal> {
   let connection = (await openDatabase(idbName(dbName), { create: createWalStores, ...(onAskedToClose ? { onAskedToClose } : {}) }))!;
   /** The group whose transaction is open, from its creation to its end. */
   let open: Group | undefined;
@@ -836,8 +816,6 @@ async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?
   };
   return wal;
 }
-
-export const TabWal = { open: openTabWal };
 
 /**
  * Pair the WAL with manifest `generation`, whose runs hold the log

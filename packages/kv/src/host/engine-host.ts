@@ -1,6 +1,6 @@
-import { checkDbName, type DbName } from "../check.js";
+import { checkDbName, flushBytes, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
+import { decodeOps, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, recordEmpty, type Trusted } from "../recover.js";
@@ -231,7 +231,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   let valuesDue: ReturnType<typeof setTimeout> | undefined;
   let valuesDueAt = 0;
   /** Settles with the first pass that starts after the call and does not stop at the step limit. */
-  const compact = coalesced(() => withLock(compactLock(name), compactPass));
+  const compact = coalesced(() => withLock(compactLock(name), compactPass, "exclusive"));
 
   function failed(what: string, err: unknown): void {
     console.error(`opfs-lsm: ${what} of ${name} failed`, err);
@@ -273,10 +273,14 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       }
       await compaction;
     } else if (waitForCompaction) {
-      await withLock(compactLock(name), async () => {
-        const fs = await folder();
-        if (fs) await exclusive(() => withWal((wal) => reclaim(fs, wal), () => undefined));
-      });
+      await withLock(
+        compactLock(name),
+        async () => {
+          const fs = await folder();
+          if (fs) await exclusive(() => withWal((wal) => reclaim(fs, wal), () => undefined));
+        },
+        "exclusive",
+      );
     }
     return {
       generation: (await walMetaOrDestroyed()).generation ?? GENERATION_NONE,
@@ -443,7 +447,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       watch.bus.onmessage = (ev: MessageEvent<BusMessage>) => {
         const msg = ev.data;
         if (msg.kind === "rows") {
-          watch.pendingBytes += msg.bytes;
+          for (const row of msg.rows) watch.pendingBytes += flushBytes(decodeOps(row.record, row.seq));
           maybeIngest(watch);
           quiet(watch);
         } else if (msg.kind === "full-pull") {
@@ -525,18 +529,19 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function destroy(): Promise<void> {
     destroying = true;
     try {
-      await withLock(compactLock(name), () =>
-        exclusive(() =>
-          withStores(
-            async ({ wal, fs }) => {
+      await withLock(
+        compactLock(name),
+        () =>
+          exclusive(() =>
+            withStores(async ({ wal, fs }) => {
               await recordEmpty(wal, fs, undefined);
               trusted = GENERATION_NONE;
               if (watching) watching.pendingBytes = 0;
               await unlessHeld(name, () => reclaimManifests(fs, asGeneration(Number.POSITIVE_INFINITY)));
               await reclaim(fs, wal);
-            },
+            }),
           ),
-        ),
+        "exclusive",
       );
     } finally {
       destroying = false;
@@ -560,7 +565,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   function exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    return publishTurn(() => withLock(ingestLock(name), fn));
+    return publishTurn(() => withLock(ingestLock(name), fn, "exclusive"));
   }
 
   /** `fn` on the WAL database for one operation, or `gone()` when it does not exist. */

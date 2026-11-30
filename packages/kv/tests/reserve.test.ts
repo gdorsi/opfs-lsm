@@ -218,7 +218,7 @@ describe("a full origin", () => {
     await open(RESERVE);
     const rows = await fillToRefusal(a);
     await until(() => warn.mock.calls.length === 2, "a warning from each handle");
-    expect(String(warn.mock.calls[0]![0])).toMatch(`no tab has an onStorageFull handler to free ${RESERVE} bytes`);
+    expect(String(warn.mock.calls[0]![0])).toMatch("add onStorageFull");
 
     // The origin stays full: the next pass cannot write the reserve, and offers again.
     budget.limit = budget.used + 64 * 1024;
@@ -355,7 +355,7 @@ describe("an offer", () => {
     await until(() => calls === 1, "the offer");
     await turns(200);
     expect(calls).toBe(1);
-    expect(error).toHaveBeenCalledWith(expect.stringMatching(/onStorageFull handler/), expect.any(Error));
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/onStorageFull failed/), expect.any(Error));
 
     await flushOne(db, 1);
     await until(() => calls === 2, "a second offer after the next pass");

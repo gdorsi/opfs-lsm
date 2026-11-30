@@ -12,19 +12,20 @@
  *   npx tsx formal/implicit/formats/sst-lengths.ts
  */
 import "../../../src/testing.js";
+import { bloomHash } from "../../../src/store/bloom.js";
 import { compareBytes } from "../../../src/bytes.js";
 import { untilHit } from "../../../src/store/cursor.js";
 import { encodeRun } from "../../../src/store/engine.js";
-import { PageCache } from "../../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { blockBytes, decodeIndex, RecordWalker, type SstEntry } from "../../../src/store/sst.js";
 import { SstReader } from "../../../src/store/sst-reader.js";
-import type { Seq } from "../../../src/seq.js";
+import { asSeq, type Seq } from "../../../src/seq.js";
 import { bytesFile, ownedEntry } from "../../../tests/runs.js";
 import { fail, pass } from "./lib.ts";
 
 const KEY_LIMIT = 8 * 1024;
 const VALUE_MAX = 20_000;
-const cache = new PageCache();
+const cache = new PageCache(DEFAULT_CACHE_BYTES);
 
 async function check(entries: SstEntry[], what: string): Promise<void> {
   const run = await encodeRun(entries);
@@ -41,10 +42,10 @@ async function check(entries: SstEntry[], what: string): Promise<void> {
       read.push(w.isPut() ? { kind: "put", key, value: w.valueInPlace().slice(), seq: w.seq() } : { kind: "del", key, seq: w.seq() });
     }
   }
-  const reader = new SstReader(bytesFile(body), cache, run.end);
+  const reader = new SstReader(bytesFile(body), cache, run.end, asSeq(Number.POSITIVE_INFINITY));
   for (let i = 0; i < entries.length; i++) {
     const want = entries[i]!;
-    for (const got of [read[i], await untilHit(() => ownedEntry(reader.get(want.key), want.key))]) {
+    for (const got of [read[i], await untilHit(() => ownedEntry(reader.get(want.key, bloomHash(want.key)), want.key))]) {
       const same =
         got !== undefined &&
         got.kind === want.kind &&

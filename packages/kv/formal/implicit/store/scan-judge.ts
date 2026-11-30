@@ -31,9 +31,10 @@
  *   {01..05, none} x through {1, 2}.
  */
 import { compareBytes, sharedPrefix } from "../../../src/bytes.js";
+import { bloomHash } from "../../../src/store/bloom.js";
 import { Miss, untilHit, type LayerCursor, type ScanBounds } from "../../../src/store/cursor.js";
 import { coversRun, throughAt, type Mark, type Marks } from "../../../src/store/marks.js";
-import { PageCache } from "../../../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { liveStep, RunLevel } from "../../../src/store/read.js";
 import type { MemRow } from "../../../src/store/memtable.js";
 import { SstReader } from "../../../src/store/sst-reader.js";
@@ -176,7 +177,7 @@ async function sj4(): Promise<{ layouts: number; scans: number }> {
     for (let mtCode = 0; mtCode < 2 ** runIds.length; mtCode++) {
       layouts++;
       const runs = runIds.map((id, j) => ({ id, mt: (mtCode >> j) & 1 ? 2 : 1, keys: KEYS.filter((_, i) => owner[i] === id) }));
-      const cache = new PageCache();
+      const cache = new PageCache(DEFAULT_CACHE_BYTES);
       const readers = runs.map((r) => {
         const entries: SstEntry[] = r.keys.map((key) => ({ kind: "put", key: k(key), value: k(key), seq: asSeq(r.mt) }));
         const buf = encodeSstRef(entries, key8(r.keys.length));
@@ -187,7 +188,7 @@ async function sj4(): Promise<{ layouts: number; scans: number }> {
       const held = new Map<number, number>();
       for (const r of runs) for (const key of r.keys) held.set(key, r.mt);
       for (const p of probes) {
-        const hit = await untilHit(() => level.get(p));
+        const hit = await untilHit(() => level.get(p, bloomHash(p)));
         if ((hit !== undefined) !== held.has(p[0]!)) fail(`SJ4 Level: get ${show(p)} over ${JSON.stringify(runs)} found ${hit !== undefined}`);
       }
       for (const start of ends) {

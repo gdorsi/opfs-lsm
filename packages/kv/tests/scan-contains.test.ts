@@ -1,10 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { asSeq } from "../src/seq.js";
 import { containsAll } from "../src/bytes.js";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { encodeRun, ensureEngine } from "../src/store/engine.js";
 import { RunLevel } from "../src/store/read.js";
 import type { SstEntry } from "../src/store/sst.js";
-import { PageCache } from "../src/store/page-cache.js";
+import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import type { LayerCursor } from "../src/store/cursor.js";
 import { bytesFile, drain, readerOfBytes } from "./runs.js";
@@ -72,7 +73,7 @@ describe("SstReader.scanContains", () => {
     const head = new DataView(body.buffer, body.byteOffset);
     head.setUint32(0, head.getUint32(0, true) + 1, true);
     // The run's manifest entry is its encoder's: only the file changed.
-    const reader = new SstReader(bytesFile(body), new PageCache(), end);
+    const reader = new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), end, asSeq(Number.POSITIVE_INFINITY));
     await expect(drain(reader.scanContains(pats(" w3")))).rejects.toThrow(CorruptDatabaseError);
   });
 

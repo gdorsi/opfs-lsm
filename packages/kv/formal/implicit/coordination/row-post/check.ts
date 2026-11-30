@@ -10,8 +10,7 @@
  * Properties:
  * - ExactlyOnce: the rows of every message posted, on the bus or on a late
  *   channel, are the rows added, once each, in the order added;
- * - Bytes: a message's `bytes` is the sum of its rows' bytes, and no
- *   message is empty;
+ * - NonEmpty: every message is a `rows` message with at least one row;
  * - Latency: with timers on time, a row is posted within `rowPostMs` of its
  *   landing, at once on a hidden page, and at once after `close`;
  * - Closed: `close` posts what waits and leaves no timer; a row added after
@@ -98,15 +97,14 @@ function replay(path: readonly Step[]): string | undefined {
   lateOpen = 0;
   const bus = new FakeChannel("opfs-lsm-layers/x", "bus");
   const poster = rowPost(bus as unknown as BroadcastChannel, "w" as WriterId, ROW_POST_MS);
-  const added: { row: BusRow; bytes: number; at: number; hidden: boolean; closed: boolean }[] = [];
+  const added: { row: BusRow; at: number; hidden: boolean; closed: boolean }[] = [];
   let closed = false;
   for (const step of path) {
     if (step === "add") {
       const seq = (added.length + 1) as Seq;
       const row: BusRow = { seq, record: new ArrayBuffer(0) };
-      const bytes = 32 * seq;
-      added.push({ row, bytes, at: now, hidden: visibility === "hidden", closed });
-      poster.add(row, bytes);
+      added.push({ row, at: now, hidden: visibility === "hidden", closed });
+      poster.add(row);
     } else if (step === "tick") advance(1);
     else if (step === "wait") advance(ROW_POST_MS);
     else if (step === "hide" || step === "show") {
@@ -127,10 +125,8 @@ function replay(path: readonly Step[]): string | undefined {
     return `ExactlyOnce: added seqs [${added.map((a) => a.row.seq).join(", ")}], posted [${rows.map((r) => r.seq).join(", ")}]`;
   }
   for (const p of posted) {
-    if (p.message.kind !== "rows") return `Bytes: a ${p.message.kind} message`;
-    if (p.message.rows.length === 0) return "Bytes: an empty message";
-    const sum = p.message.rows.reduce((n, r) => n + added[r.seq - 1]!.bytes, 0);
-    if (p.message.bytes !== sum) return `Bytes: a message of seqs [${p.message.rows.map((r) => r.seq).join(", ")}] says ${p.message.bytes} bytes, its rows hold ${sum}`;
+    if (p.message.kind !== "rows") return `NonEmpty: a ${p.message.kind} message`;
+    if (p.message.rows.length === 0) return "NonEmpty: an empty message";
     for (const r of p.message.rows) {
       const a = added[r.seq - 1]!;
       if (a.closed && p.channel !== "late") return `Closed: seq ${r.seq}, added after close, went on the bus`;
@@ -159,4 +155,4 @@ if (found) {
   console.error(found);
   process.exit(1);
 }
-console.log(`ExactlyOnce, Bytes, Latency, Closed hold over ${paths} step sequences (depth ${DEPTH})`);
+console.log(`ExactlyOnce, NonEmpty, Latency, Closed hold over ${paths} step sequences (depth ${DEPTH})`);

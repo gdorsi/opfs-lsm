@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClosedError, destroyDb, openDb } from "../src/index.js";
 import { attachEngineHostPort, EngineHost, findBrowserFs } from "../src/testing.js";
+import { BrowserFile } from "./fake-opfs.js";
 
 let n = 0;
 let NAME = "";
@@ -26,7 +27,7 @@ class FakeDir {
       getFile: async () => {
         const bytes = this.children.get(name);
         if (!(bytes instanceof Uint8Array)) throw new DOMException(name, "NotFoundError");
-        return new File([bytes], name);
+        return new BrowserFile([bytes], name);
       },
       createWritable: async () => {
         const chunks: Uint8Array[] = [];

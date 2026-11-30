@@ -275,8 +275,8 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
     await db.put(utf("k"), utf("v"));
     await db.close();
-    // A row that is not an ArrayBuffer: the host's flush cannot decode it.
-    await walStore("port-db", "readwrite", (wal) => wal.put("not a row", 1));
+    // A row with an op no encoder writes: the host's flush cannot decode it.
+    await walStore("port-db", "readwrite", (wal) => wal.put(new Uint8Array([9, 0, 0, 0, 0]).buffer, 1));
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, new EngineHost(() => fs));
     const client = createPortIngestClient(port2);

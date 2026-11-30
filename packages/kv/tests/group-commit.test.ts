@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ingest, MemoryFs, openHarnessDb, __resetMemoryFsForTests } from "../src/testing.js";
 import { checkDbName, checkKey, checkValue, type CheckedOp } from "../src/check.js";
-import { adopt, TabWal, encodeOps } from "../src/idb/wal.js";
+import { adopt, openTabWal, encodeOps } from "../src/idb/wal.js";
 import { watchWalGroups } from "./wal-groups.js";
 
 const NAME = "group-commit";
@@ -27,7 +27,7 @@ function wipe(): Promise<void> {
 
 /** Move the head `by` seqs past the records, as a recovery that found those seqs in a manifest does. */
 async function raiseHead(by: number): Promise<number> {
-  const wal = await TabWal.open(checkDbName(NAME));
+  const wal = await openTabWal(checkDbName(NAME));
   const meta = await wal.meta();
   expect(await adopt(wal, { expect: meta, generation: meta.generation ?? 0, through: meta.ingestedThrough, floor: meta.head + by, top: meta.generation ?? 0 })).toBe(true);
   wal.close();
@@ -45,7 +45,7 @@ afterEach(() => {
 
 describe("WAL group commit", () => {
   it("writes appends issued in one turn as one transaction, one seq each, in call order", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const groups = watchWalGroups();
     const seqs = await Promise.all([1, 2, 3, 4, 5].map((i) => wal.append(encodeOps(put(i)))));
     expect(seqs).toEqual([1, 2, 3, 4, 5]);
@@ -56,7 +56,7 @@ describe("WAL group commit", () => {
   });
 
   it("starts the commit before the adds' results reach the tab", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const commit = vi.spyOn(IDBTransaction.prototype, "commit");
     const first = wal.append(encodeOps(put(1)));
     await Promise.resolve();
@@ -66,7 +66,7 @@ describe("WAL group commit", () => {
   });
 
   it("groups the appends that arrive while a group commits into the next one", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const groups = watchWalGroups();
     const first = wal.append(encodeOps(put(1)));
     await Promise.resolve();
@@ -79,7 +79,7 @@ describe("WAL group commit", () => {
   });
 
   it("rejects every caller of an aborted group and consumes no seq", async () => {
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const proto = IDBDatabase.prototype;
     const real = proto.transaction;
     let armed = true;
@@ -101,7 +101,7 @@ describe("WAL group commit", () => {
 
   it("gives the appends after a raised head the seqs past it", async () => {
     const head = await raiseHead(10);
-    const wal = await TabWal.open(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME));
     const seqs = await Promise.all([1, 2, 3].map((i) => wal.append(encodeOps(put(i)))));
     expect(seqs).toEqual([head + 1, head + 2, head + 3]);
     const tail = await wal.tail(0);

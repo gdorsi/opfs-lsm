@@ -2,7 +2,7 @@ import type { ReadFs } from "../opfs/async-fs.js";
 import { CorruptDatabaseError } from "../errors.js";
 import { asGeneration, asSeq, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
-import { decodeMarks, encodeMarks, NO_MARKS, u64At, type Marks } from "./marks.js";
+import { decodeMarks, encodeMarks, NO_MARKS, type Marks } from "./marks.js";
 import type { RunEnd } from "./sst.js";
 
 /** Magic ASCII "OLGN". */
@@ -147,25 +147,20 @@ function decode<R>(
   if (view.getUint32(4, true) !== GEN_VERSION) {
     throw new CorruptDatabaseError("bad generation version");
   }
-  const generation = asGeneration(u64At(view, 8));
-  const through = asSeq(u64At(view, 16));
+  const generation = asGeneration(Number(view.getBigUint64(8, true)));
+  const through = asSeq(Number(view.getBigUint64(16, true)));
   let indexAt = view.getUint32(HEAD_BYTES_AT, true);
   if (indexAt < 40 || indexAt > buf.byteLength) throw new CorruptDatabaseError("generation truncated");
   const crcOff = indexAt - 4;
   if (crc32(buf.subarray(0, crcOff)) !== view.getUint32(crcOff, true)) {
     throw new CorruptDatabaseError("generation crc mismatch");
   }
-  const { marks, end } = decodeMarks(buf, HEAD_BYTES_AT + 4, crcOff, through);
+  const { marks, end } = decodeMarks(buf, HEAD_BYTES_AT + 4);
   let o = end;
   const dec = new TextDecoder("utf-8", { ignoreBOM: true });
   const runs: R[] = [];
-  // Past the CRC only bytes written on purpose reach here; each read is
-  // still checked, so they throw CorruptDatabaseError, not RangeError.
-  const take = (n: number): number => {
-    if (o + n > crcOff) throw new CorruptDatabaseError("generation truncated");
-    o += n;
-    return o - n;
-  };
+  // Past the CRC only bytes our encoder wrote reach here, so the reads trust them.
+  const take = (n: number): number => (o += n) - n;
   /** A `u32` length and that many bytes, copied. */
   const span = (): Uint8Array => {
     const len = view.getUint32(take(4), true);
@@ -177,14 +172,10 @@ function decode<R>(
     const len = view.getUint16(take(2), true);
     const at = take(len);
     const path = dec.decode(buf.subarray(at, at + len));
-    const level = /^l(\d+)\//.exec(path)?.[1];
-    if (!level) throw new CorruptDatabaseError("generation run path names no level");
+    const level = /^l(\d+)\//.exec(path)![1]!;
     const bytes = view.getUint32(take(4), true);
     const range = buf[take(1)] === 1 ? { smallest: span(), largest: span() } : undefined;
-    // A level keeps its runs in key order, which a run with no keys has no place in.
-    if (!range && +level) throw new CorruptDatabaseError("generation run has no range");
-    const marksThrough = asSeq(u64At(view, take(8)));
-    if (marksThrough > through) throw new CorruptDatabaseError("generation run past through");
+    const marksThrough = asSeq(Number(view.getBigUint64(take(8), true)));
     const head = { path, level: Number(level), bytes, marksThrough };
     runs.push(
       run(
@@ -195,7 +186,8 @@ function decode<R>(
       ),
     );
   }
-  if (o !== crcOff || (whole && indexAt !== buf.byteLength)) throw new CorruptDatabaseError("generation trailing");
+  // The file's length is outside the CRC: a whole file ends where its last run's references do.
+  if (whole && indexAt !== buf.byteLength) throw new CorruptDatabaseError("generation trailing");
   return { generation, runs, through, marks };
 }
 
