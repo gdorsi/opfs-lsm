@@ -68,7 +68,7 @@ describe("manifest", () => {
       generation: 3,
       runs: [
         { path: "l0/1-2.sst", level: 0, ...sstRunEnd(blocks), marksThrough: 9 },
-        { path: "l1/c2.0.sst", level: 1, bytes: 2 ** 32 - 1, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS },
+        { path: "l0/3-3.sst", level: 0, bytes: 2 ** 32 - 1, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS },
         {
           path: "l2/c9.1.sst",
           level: 2,
@@ -112,6 +112,19 @@ describe("manifest", () => {
     const file = encodeGeneration(meta);
     expect(() => decodeGeneration(file)).toThrow("generation run path names no level");
     expect(() => decodeManifestHead(manifestHead(file))).toThrow(CorruptDatabaseError);
+  });
+
+  it("refuses a run below L0 with no key range, which a level cannot place in key order", () => {
+    const run = { path: "l1/c1.0.sst", level: 1, bytes: 90, marksThrough: 7, index: NO_BLOCKS, refs: NO_REFS };
+    const file = encodeGeneration({ generation: 2, runs: [run], through: 7, marks: NO_MARKS });
+    expect(() => decodeGeneration(file)).toThrow("generation run has no range");
+    expect(() => decodeManifestHead(manifestHead(file))).toThrow(CorruptDatabaseError);
+  });
+
+  it.each([8, 16])("refuses a u64 at offset %i past 2^53 - 1 rather than round it", (at) => {
+    const meta = { generation: 2, runs: [], through: 7, marks: NO_MARKS };
+    const buf = rewritten(encodeGeneration(meta), (view) => view.setBigUint64(at, 2n ** 53n + 1n, true));
+    expect(() => decodeGeneration(buf)).toThrow("u64 out of range");
   });
 
   it.each([1, 2, 3, 4, 5, 6])("refuses a version %i manifest rather than read it as version 7", (version) => {

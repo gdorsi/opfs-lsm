@@ -127,6 +127,7 @@ export async function pumpMerge(
   let at = 0;
   let size = 0;
   let bytes: Promise<Uint8Array>;
+  // The engine never demands 0 bytes, which would pass the read-ahead test with none started.
   const read = (d: Demand): Promise<Uint8Array> => {
     const file = inputs[d.source]![d.run]!;
     if (d.source < inputs.length - 1) return file.read(d.offset, d.length);
