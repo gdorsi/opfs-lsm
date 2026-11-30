@@ -116,7 +116,6 @@ const store = await openDocStore({ name: "app", version: 1, collections }).catch
 ## Start here
 
 - [How it works](docs/how-it-works.md): one write, from a tab to the disk and to the other tabs
-- [Use it well](docs/use-it-well.md): batches, one-step updates, indexes, and a full disk
 - [Benchmarks](docs/benchmarks.md): against IndexedDB, SQLite, and Dexie, with the bundle size
 - [Browser support](docs/browser-support.md): the minimum version in each browser
 
