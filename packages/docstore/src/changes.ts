@@ -189,7 +189,6 @@ export function followCollection<T extends JsonDoc, Ix>(
   };
   /** A write of this collection waits for `reading` while the record at `seq` is behind it. */
   const behind = (of: string, seq: number) => (of === name && shown < seq ? reading : undefined);
-  store.feeds.add(behind);
 
   const emit = (change: CollectionChange<T, Ix>) => {
     if (!live) return;
@@ -311,6 +310,7 @@ export function followCollection<T extends JsonDoc, Ix>(
       case "closed":
         emit({ kind: "closed", reason: event.reason });
         live = false;
+        store.feeds.delete(behind);
         return;
     }
   };
@@ -358,6 +358,7 @@ export function followCollection<T extends JsonDoc, Ix>(
   };
 
   const off = kv.changes(deliver);
+  store.feeds.add(behind);
   resync();
   return () => {
     live = false;
