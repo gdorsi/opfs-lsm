@@ -712,13 +712,13 @@ class Run {
     this.browser = undefined;
   }
 
-  /** After a kill that left Chrome up: every opfs-lsm lock must come free. */
-  async locksReleased(page: Page): Promise<string[]> {
+  /** After a kill that left Chrome up: every opfs-lsm lock must come free, except those `kept` names. */
+  async locksReleased(page: Page, kept: (lock: { name: string; mode: string }) => boolean = () => false): Promise<string[]> {
     const deadline = Date.now() + 20_000;
     let held: { name: string; mode: string }[] = [];
     while (Date.now() < deadline) {
       const snap = await page.call<{ held: { name: string; mode: string }[] }>("locks", []);
-      held = snap.held.filter((l) => l.name.startsWith("opfs-lsm"));
+      held = snap.held.filter((l) => l.name.startsWith("opfs-lsm") && !kept(l));
       if (held.length === 0) return [];
       await sleep(100);
     }
@@ -854,7 +854,13 @@ class Run {
       if (dead.length > 0) what += ` dead tabs [${dead.join(",")}]`;
       for (const s of stops) if ("err" in s && s.err) fail("a surviving tab did not stop", [`tab ${s.tab}: ${s.err}`]);
       const probe = await this.page();
-      const held = await this.locksReleased(probe);
+      // A SharedWorker is never told that a tab crashed (Chrome fires no MessagePort close), so it keeps that tab's
+      // watch, and the watch and reserve locks with it, until the worker ends (docs/reserve.md, "Several hosts").
+      const watchKept = !this.opts.dedicated && dead.length > 0;
+      const held = await this.locksReleased(
+        probe,
+        (l) => watchKept && l.mode === "shared" && (l.name === `opfs-lsm-watch/${db.name}` || l.name.startsWith(`opfs-lsm-reserve/${db.name}/`)),
+      );
       if (held.length > 0) fail("Web Locks still held after the killed context was gone", held);
       // Before any relaunch: a new tab in the same browser must get a
       // SharedWorker that ingests.

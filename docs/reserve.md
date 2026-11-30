@@ -94,3 +94,6 @@ two builds run SharedWorkers whose URLs differ. They share the reserve this way:
   the host starts a session: it sets the saved state to unknown, since the hosts of an earlier
   session may have left the file and the state apart. Of hosts that start at once, one finds the
   lock free.
+- **A crashed tab.** No browser tells a SharedWorker that a tab of it crashed, so its host counts
+  that tab as open, and holds both locks for it, until the worker ends. The tab's `reserveBytes`
+  stays in the target meanwhile. A dedicated Worker ends with its tab.
