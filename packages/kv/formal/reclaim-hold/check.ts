@@ -91,8 +91,8 @@ function sourceSync(): string[] {
   );
   need(
     "db.ts",
-    /const \{ head \} = this;\s*this\.head = undefined;[\s\S]*?this\.openRun\(paths\[i\]!, i, manifest, head\?\.files\)/,
-    "only the first load of an open takes the runs opened ahead, so a retry under the reclaim lock opens its own",
+    /const \{ head \} = this;\s*this\.head = undefined;[\s\S]*?const early = head\?\.generation === generation \? head : undefined;[\s\S]*?this\.openRun\(paths\[i\]!, i, manifest, early\?\.files\)/,
+    "only the first load of an open takes the runs opened ahead, and only for their generation, so a retry under the reclaim lock opens its own",
   );
   need("db.ts", /const file = fs\.open\(path\);\s*file\.catch\(\(\) => undefined\);\s*head\.files\.set\(path, file\);/, "a run opened ahead of IndexedDB is opened as any other, under its shared lock");
   need(
