@@ -188,10 +188,10 @@ class EagerRun {
     switch (event.kind) {
       case "append":
         if (this.phase.kind === "loading") this.phase.buffer.push(event);
-        else if (this.phase.kind === "live" && event.seq > this.syncedThrough) this.commit(undefined, [event]);
+        else if (event.seq > this.syncedThrough) this.commit(undefined, [event]);
         return;
       case "gap":
-        if (this.phase.kind !== "stopped") this.load();
+        this.load();
         return;
       case "closed":
         this.fail(new ClosedError("database is closed"));
@@ -230,11 +230,9 @@ class EagerRun {
       for (const event of events) {
         for (const c of event.changes) writes.push(c.deleted ? { type: "delete", key: c.id } : { type: "update", value: c.doc! });
       }
-      if (snapshot || writes.length > 0) {
-        this.p.begin(snapshot ? { snapshot: true } : undefined);
-        for (const write of writes) this.p.write(write);
-        this.p.commit();
-      }
+      this.p.begin(snapshot ? { snapshot: true } : undefined);
+      for (const write of writes) this.p.write(write);
+      this.p.commit();
     } catch (err) {
       this.fail(err);
       return;

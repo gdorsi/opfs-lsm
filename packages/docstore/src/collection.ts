@@ -426,7 +426,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     });
     this.watchers.add(listener);
     return () => {
-      if (!this.watchers.delete(listener) || this.watchers.size > 0) return;
+      this.watchers.delete(listener);
+      if (this.watchers.size > 0) return;
       this.unfollow!();
       this.unfollow = undefined;
     };
