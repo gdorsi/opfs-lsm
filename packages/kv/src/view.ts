@@ -9,6 +9,7 @@ import {
   liveStep,
   matchingStep,
   keysReader,
+  type Decode,
   type RunLevel,
   type ScanStep,
 } from "./store/read.js";
@@ -18,13 +19,6 @@ interface Joined<T> {
   /** Undefined when `keyOf` returned no key or the key has no value. */
   readonly joined: T | undefined;
 }
-
-/**
- * What a read makes of a value in place of a copy. It gets the bytes where
- * they are stored, so it must neither change them nor keep them past its
- * return.
- */
-export type Decode<T> = (value: Uint8Array) => T;
 
 export interface ViewSnapshot {
   /** The seq of the last record the snapshot includes, as write acks and `changes` count it. */
@@ -223,7 +217,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     if (this.closed) throw new ClosedError("view snapshot is closed");
   }
 
-  /** Release after the view callback settles. */
+  /** Called once the view callback settles: later reads throw `ClosedError`. */
   close(): void {
     this.closed = true;
   }

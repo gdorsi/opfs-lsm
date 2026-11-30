@@ -173,6 +173,8 @@ export interface LayerCursor {
   next(): void;
 }
 
+export const NO_ENTRIES: LayerCursor = { peek: () => undefined, next() {} };
+
 /**
  * The first of the sorted `entries` whose key is not below `key`. Every entry
  * between two bounds shares with `key` the bytes both bounds share with it,

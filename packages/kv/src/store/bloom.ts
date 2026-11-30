@@ -11,7 +11,7 @@ const FNV_PRIME = 16777619;
 export function bloomHash(data: Uint8Array): number {
   let h = FNV_OFFSET;
   for (let i = 0; i < data.byteLength; i++) {
-    h ^= data[i] ?? 0;
+    h ^= data[i]!;
     h = Math.imul(h, FNV_PRIME);
   }
   return h >>> 0;
@@ -44,7 +44,7 @@ export function bloomMightContain(filter: BloomFilter, hash: number): boolean {
   const h2 = mix(h) | 1;
   for (let i = 0; i < filter.hashCount; i++) {
     const bit = h % m;
-    if (((bits[bit >>> 3] ?? 0) & (1 << (bit & 7))) === 0) return false;
+    if ((bits[bit >>> 3]! & (1 << (bit & 7))) === 0) return false;
     h = (h + h2) >>> 0;
   }
   return true;
