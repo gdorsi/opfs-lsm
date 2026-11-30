@@ -9,9 +9,9 @@ type Issues = Store["issues"];
 /** The issues `filter` lets through. A search keeps the titles where each word of the query lies inside a word. */
 const matching = (issues: Issues, { status, priority, q }: Filter) =>
   issues.where({
-    ...(status.length > 0 && { status }),
-    ...(priority.length > 0 && { priority }),
-    ...(q !== "" && { title: { match: q } }),
+    status: status.length > 0 ? status : undefined,
+    priority: priority.length > 0 ? priority : undefined,
+    title: { match: q },
   });
 
 /** Page `page` of the list under `filter`: `PAGE` rows, fewer at its end. */

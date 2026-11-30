@@ -41,11 +41,12 @@ function boundOf(cond: Record<string, unknown>, open: "gt" | "lt", closed: "gte"
   return { value: checkQueryValue(value), inclusive };
 }
 
-/** The clauses of a `where` object. A `match` with no words holds for every document, so it gives none. */
+/** The clauses of a `where` object. An undefined field, and a `match` with no words, hold for every document, so they give none. */
 export function parseWhere(where: unknown): Clause[] {
   if (!isObject(where)) badQuery("where takes an object of conditions by field");
   const out: Clause[] = [];
   for (const [path, cond] of Object.entries(where)) {
+    if (cond === undefined) continue;
     if (!isObject(cond)) {
       const values = (Array.isArray(cond) ? cond : [cond]).map(checkQueryValue).sort(compareValues);
       out.push({ kind: "in", path, values: values.filter((v, i) => i === 0 || compareValues(v, values[i - 1]) !== 0) });

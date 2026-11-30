@@ -16,16 +16,16 @@ type Equal<V> = V | null | readonly (V | null)[];
 export type Cond<V extends Scalar> =
   | Equal<V>
   | {
-      readonly gt?: Exclude<V, null>;
-      readonly gte?: Exclude<V, null>;
-      readonly lt?: Exclude<V, null>;
-      readonly lte?: Exclude<V, null>;
+      readonly gt?: Exclude<V, null> | undefined;
+      readonly gte?: Exclude<V, null> | undefined;
+      readonly lt?: Exclude<V, null> | undefined;
+      readonly lte?: Exclude<V, null> | undefined;
     }
   | (V extends string ? { readonly match: string } : never);
 
-/** One condition per field or dot path. On an array field, the values one of its elements can have. */
+/** One condition per field or dot path, none when undefined. On an array field, the values one of its elements can have. */
 export type Where<T> = {
-  readonly [P in Field<T>]?: At<T, P> extends readonly (infer E)[] ? Equal<E> : Cond<Extract<At<T, P>, Scalar>>;
+  readonly [P in Field<T>]?: (At<T, P> extends readonly (infer E)[] ? Equal<E> : Cond<Extract<At<T, P>, Scalar>>) | undefined;
 };
 
 /**

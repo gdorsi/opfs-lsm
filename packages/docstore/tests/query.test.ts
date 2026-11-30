@@ -412,7 +412,6 @@ describe("a query that cannot be built", () => {
       ["gt and gte together", () => c.where({ due: { gt: 1, gte: 1 } })],
       ["bounds of two types", () => c.where({ due: { gt: 1, lt: "2" } as never })],
       ["a null bound", () => c.where({ due: { gt: null } as never })],
-      ["an undefined value", () => c.where({ due: undefined } as never)],
       ["NaN", () => c.where({ due: Number.NaN })],
       ["Infinity in a list", () => c.where({ due: [1, Number.POSITIVE_INFINITY] })],
       ["a lone surrogate", () => c.where({ title: "\uD800" })],
@@ -426,10 +425,12 @@ describe("a query that cannot be built", () => {
     expect(mistakes.map(([what, build]) => [what, code(build)])).toEqual(mistakes.map(([what]) => [what, "query"]));
   });
 
-  it("takes -0 as 0 and an undefined bound as no bound", async () => {
+  it("takes -0 as 0, an undefined bound as no bound, and an undefined field as no condition", async () => {
     const c = await todos([{ id: "a", due: 0 }, { id: "b", due: 5 }]);
     expect(ids(await c.where({ due: -0 }).docs())).toEqual(["a"]);
-    expect(ids(await c.where({ due: { gte: 1, lt: undefined } as never }).docs())).toEqual(["b"]);
+    expect(ids(await c.where({ due: { gte: 1, lt: undefined } }).docs())).toEqual(["b"]);
+    expect(ids(await c.where({ due: undefined }).docs())).toEqual(["a", "b"]);
+    expect(c.where({ due: undefined }).explain()).toEqual(c.where({}).explain());
   });
 });
 

@@ -338,6 +338,16 @@ await todos.where({ title: { match: " - " } }).count();
 // a field that is not a string matches no word
 ```
 
+A field set to `undefined` has no condition, so a filter the user left empty needs no spread. An empty list is a condition that no document fits.
+
+```ts
+const tags: string[] = [];
+await todos.where({ tags: tags.length > 0 ? tags : undefined, title: { match: "" } }).count();
+// => 3, neither field filters
+await todos.where({ tags }).count();
+// => 0, no value to match
+```
+
 The types refuse a field the document lacks and a value of another type. A mistake they cannot see throws from the call that got it.
 
 ```ts
