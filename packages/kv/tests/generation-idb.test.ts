@@ -314,6 +314,26 @@ describe("generation recorded in IndexedDB", () => {
     expect(o.closed).toEqual(["l0/copy.sst", run.path]);
   });
 
+  it("a reopen opens the recorded run again when an unrecorded manifest listed the same path", async () => {
+    const inner = await oneRunAndTail();
+    const [file] = await inner.list("m");
+    const recorded = decodeGeneration((await inner.read(`m/${file}`, 0, Number.POSITIVE_INFINITY))!);
+    // A host wrote a manifest and died before its commit. Another host folds the same records again and
+    // writes their run file again under the same name, so a handle opened before that reads a replaced file.
+    await publishGeneration(inner, { ...recorded, generation: asGeneration(recorded.generation + 5) });
+    const run = recorded.runs[0]!;
+    const o = observedFs(inner);
+    const release = heldWalOpen();
+    const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes });
+    await vi.waitFor(() => expect(o.opened).toEqual([run.path]));
+    release();
+    const db = await reopening;
+    expect(text(await db.get(utf("k7")))).toBe("v7");
+    expect(o.opened).toEqual([run.path, run.path]);
+    await vi.waitFor(() => expect(o.closed).toEqual([run.path]));
+    await db.close();
+  });
+
   it("a reopen whose early read met a manifest still being written reads it again", async () => {
     const inner = await oneRunAndTail();
     let early = true;

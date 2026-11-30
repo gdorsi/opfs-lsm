@@ -767,8 +767,10 @@ class DbImpl implements Db {
     const { head } = this;
     this.head = undefined;
     if (head) head.taken = true;
-    const early = head?.generation === generation ? head.manifest : undefined;
-    const manifest = early ?? loadGeneration(this.fs, generation);
+    // A head start of another generation is not taken: a manifest no flush recorded can list a run path that a
+    // later flush of the same records writes again, and a file opened before that reads the replaced file.
+    const early = head?.generation === generation ? head : undefined;
+    const manifest = early?.manifest ?? loadGeneration(this.fs, generation);
     const paths = runsOfCopy(copy, generation) ?? (await manifest)?.runs.map((r) => r.path);
     if (!paths) return false;
     const unpin = holdPin(this.name, `${generation}.${ingestedThrough}`);
@@ -778,7 +780,7 @@ class DbImpl implements Db {
     const openNext = async (): Promise<void> => {
       while (next < paths.length && !gone) {
         const i = next++;
-        runs[i] = await this.openRun(paths[i]!, i, manifest, head?.files);
+        runs[i] = await this.openRun(paths[i]!, i, manifest, early?.files);
         if (!runs[i]) gone = true;
       }
     };
