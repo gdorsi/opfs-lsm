@@ -1,7 +1,7 @@
 import type { Entry } from "@opfs-lsm/kv";
 import type { BoundCollection } from "./catalog.js";
 import { followCollection, type CollectionChange } from "./changes.js";
-import { decodeDocs, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc } from "./derive.js";
+import { decodeDocs, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { bytesEqual, concat, idBytes, idOf, indexIdOf, keyString, parseId, rowKey, type DocId } from "./keys.js";
 import type { EntryPageOf, IdPage, IndexInfo, JsonDoc, Page, Query } from "./schema.js";
@@ -113,7 +113,7 @@ type Slot = EncodedDoc | null | undefined;
 type Change = {
   readonly next: readonly Slot[];
   /** The entries of each stored row, from a write that parsed the rows itself. */
-  readonly before?: readonly (readonly Entry[])[];
+  readonly before?: readonly (readonly StoredEntry[])[];
 };
 
 type ChangeRows = (rows: readonly (Uint8Array | undefined)[], idbs: readonly Uint8Array[]) => Change;

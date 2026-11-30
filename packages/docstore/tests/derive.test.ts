@@ -23,9 +23,9 @@ const entry = (c: BoundCollection, index: string, values: Scalar[], id = "1") =>
   value: EMPTY,
 });
 
-function entries(c: BoundCollection, doc: JsonDoc, side: "next" | "stored" = "next") {
+function entries(c: BoundCollection, doc: JsonDoc) {
   const { id, doc: stored } = encodeDoc(doc);
-  return entriesOf(c, utf8.encode(id), stored, side);
+  return entriesOf(c, utf8.encode(id), stored, "next");
 }
 
 function codeOf(f: () => unknown): string {
@@ -151,7 +151,7 @@ describe("values an index cannot hold", () => {
 
   it.each(cases)("gives no entry for %s already stored", (_, index, doc) => {
     const c = coll({ x: index, byId: { by: "id" } });
-    expect(entries(c, doc, "stored")).toEqual([entry(c, "byId", ["1"])]);
+    expect(entriesOf(c, utf8.encode("1"), encodeDoc(doc).doc, "stored")).toEqual([entry(c, "byId", ["1"])]);
   });
 });
 
@@ -177,6 +177,15 @@ describe("diffEntries", () => {
     const { remove, write } = diffEntries(derive(c, { id, at: 1, title: "old" }), derive(c, { id, at: 1, title: "new" }));
     expect(remove).toEqual([]);
     expect(write.map((e) => new TextDecoder().decode(e.value))).toEqual(["new"]);
+  });
+
+  it("rewrites an included field that changed under the same key, and only that one, from the stored side", () => {
+    const c = coll({ x: { by: "a", include: ["t"] }, y: { by: "b", include: ["t"] } });
+    const stored = entriesOf(c, utf8.encode(id), encodeDoc({ id, a: 1, b: 1, t: "é" }).doc, "stored");
+    expect(diffEntries(stored, derive(c, { id, a: 1, b: 1, t: "é" }))).toEqual({ remove: [], write: [] });
+    const { remove, write } = diffEntries(stored, derive(c, { id, a: 1, b: 2, t: "ü" }));
+    expect(remove).toEqual([entry(c, "y", [1]).key]);
+    expect(write.map((e) => new TextDecoder().decode(e.value))).toEqual(['{"t":"ü"}', '{"t":"ü"}']);
   });
 
   it("writes every entry of a new document and removes none, and the reverse for a deleted one", () => {
