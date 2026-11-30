@@ -193,8 +193,9 @@ export class RunLevel {
     const start = bounds?.start;
     const end = bounds?.endExclusive;
     const step = reverse ? -1 : 1;
-    // Backward from the first run that reaches `end`: when it starts at or past `end`, its cursor is empty.
     let r = reverse ? Math.min(end ? lowerBoundKeys(this.largest, end) : runs.length, runs.length - 1) : start ? lowerBoundKeys(this.largest, start) : 0;
+    // Backward, the first run that reaches `end` may start at or past it: it is not opened, so a cold scan reads none of its blocks.
+    if (reverse && end && r >= 0 && compareBytes(runs[r]!.range.smallest, end) >= 0) r--;
     const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NOTHING : cursorOf(run));
     const open = reverse
       ? () => (r >= 0 && !(start && compareBytes(runs[r]!.range.largest, start) < 0) ? cursorAt(runs[r]!) : undefined)

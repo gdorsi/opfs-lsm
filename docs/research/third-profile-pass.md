@@ -35,7 +35,7 @@ a write or a warm read measurably faster in Chrome for a few bytes?
 
 | change | measured | bytes |
 |---|---|---|
-| A level finds a get's run with `lowerBoundKeys` over the runs' largest keys, and the run no longer checks the key against its range again | Node gets over 1M keys 5.0 and 5.5% faster (25 rounds × 2). Chrome `readrandom` 614k → 617k ops/s, not separated | kv −50 gzip at import, −17 brotli after open |
+| A level finds a get's run with `lowerBoundKeys` over the runs' largest keys, and the run no longer checks the key against its range again | Node gets over 1M keys 5.0 and 5.5% faster (25 rounds × 2). Chrome `readrandom` 614k → 617k ops/s, not separated | kv −37 gzip at import, +54 brotli after open |
 | The stored row's included fields stay JSON text, and a diff encodes one only when both sides hold its key | Chrome docstore write CPU 495.7 → 478.7 ms, median of 9, 9 of 9 pairs faster | docstore +39 gzip at import, +21 brotli after open |
 
 ## Rejected
@@ -57,7 +57,7 @@ a write or a warm read measurably faster in Chrome for a few bytes?
 ## Not built
 
 - **A tag per memtable row**, 3 key bytes after the chunk's shared prefix in a number array. It
-  could halve the search, at several hundred gzip bytes, against kv's 75 gzip bytes of headroom at
+  could halve the search, at several hundred gzip bytes, against kv's 69 gzip bytes of headroom at
   import.
 - **One WAL record per commit group.** It would cut the IndexedDB `add` calls of a burst of single
   puts, and it changes the WAL format.
