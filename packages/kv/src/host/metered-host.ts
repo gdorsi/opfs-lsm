@@ -90,7 +90,7 @@ export class MeteredHost extends EngineHost {
     const fs = await this.fsFactory(dbName);
     if (!fs) throw destroyed();
     const latest = await loadGeneration(fs, recorded);
-    const byLevel = new Map<number, { level: number; runs: number; bytes: number }>();
+    const byLevel = new Map<number, HostStats["layout"][number]>();
     for (const run of latest?.runs ?? []) {
       const level = run.level;
       const entry = byLevel.get(level) ?? { level, runs: 0, bytes: 0 };

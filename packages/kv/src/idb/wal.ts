@@ -182,8 +182,7 @@ export function resolveOps(ops: readonly CheckedOp[], seq: Seq): readonly Resolv
  * The ops of the row at `seq`: none when its header names another seq
  * (`rowValid`). The whole row is parsed first, so a corrupt row fails the
  * same with or without a header. Keys and values are views into the row's
- * buffer, which nothing else holds. Exported for the decoder fuzz tests
- * (`packages/kv/fuzz/`).
+ * buffer, which nothing else holds.
  */
 export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
   if (!(raw instanceof ArrayBuffer)) throw new CommitError("corrupt wal row: not bytes");

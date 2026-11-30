@@ -3,8 +3,6 @@ import type { HostStats } from "./host/protocol.js";
 import { watchAppends, type TabWal } from "./idb/wal.js";
 import { CountingFs, type IoCounters } from "./opfs/counting-fs.js";
 
-export type { IoCount, IoCounters } from "./opfs/counting-fs.js";
-
 /** Counters are monotonic since the tab Db opened / the host started; callers diff snapshots. */
 export type KvStats = {
   tab: {

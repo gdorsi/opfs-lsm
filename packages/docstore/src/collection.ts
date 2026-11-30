@@ -110,13 +110,14 @@ export interface Collection<T extends JsonDoc, Ix, In = T> {
 /** What a write makes of one row: a document to store, null for no row, undefined to leave the row as it is. */
 type Slot = EncodedDoc | null | undefined;
 
-type Change = {
+type ChangeRows = (
+  rows: readonly (Uint8Array | undefined)[],
+  idbs: readonly Uint8Array[],
+) => {
   readonly next: readonly Slot[];
   /** The entries of each stored row, from a write that parsed the rows itself. */
   readonly before?: readonly (readonly StoredEntry[])[];
 };
-
-type ChangeRows = (rows: readonly (Uint8Array | undefined)[], idbs: readonly Uint8Array[]) => Change;
 
 /** What each row became, and how many of the rows existed. */
 type Written = { readonly next: readonly Slot[]; readonly existed: number };

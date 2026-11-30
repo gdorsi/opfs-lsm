@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { ClosedError, ConstraintError } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
-import { decodeKey, encodeKey, kvStorage } from "../src/index.ts";
+import { kvStorage } from "../src/index.ts";
+import { decodeKey, encodeKey } from "../src/key.ts";
 
 const SEED = 0x5eed;
 const ITERATIONS = 5_000;

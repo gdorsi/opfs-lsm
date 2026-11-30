@@ -14,10 +14,11 @@ import {
   type DeclaredSchema,
   type Edit,
   type IndexPlan,
+  type IndexState,
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
-import { decodeDoc, docEncoder, indexEntries, uniqueConflict, type Claim, type Unindexable } from "./derive.js";
+import { decodeDoc, docEncoder, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
@@ -67,7 +68,7 @@ export type WritePlan<R> = {
   readonly apply: (values: readonly (Uint8Array | undefined)[], tx: UpdateTx) => R;
 };
 
-/** What the body of an `update` returns when the stored catalog is not the one it was planned against. It leaves `tx` empty. */
+/** What the body of an `update` returns to plan again, after the stored catalog or a row it read changed. The body writes nothing else into `tx`, except a catalog it recreates. */
 const RETRY: unique symbol = Symbol("retry");
 
 export interface StoreCore {
@@ -88,9 +89,6 @@ const BACKFILL_BYTES = 4 * 1024 * 1024;
 const OP_BYTES = 256;
 /** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
 const KV_BATCH_BYTES = 8 * 1024 * 1024;
-const TOO_LARGE: Unindexable = { path: "", why: "entries-too-large" };
-
-type Violation = { readonly reason: "unique" | "value"; readonly ids: readonly string[] };
 
 function collectionOf(bound: Bound, name: string): BoundCollection {
   const coll = bound.collections.get(name);
@@ -313,24 +311,25 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const { coll, plan } = now;
       const rowPrefix = coll.rows.prefix;
       const rows: Entry[] = [];
-      const derived: (Entry[] | Unindexable)[] = [];
+      const derived: (Entry[] | undefined)[] = [];
       let ops = 0;
       let bytes = 0;
       const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };
       for await (const row of this.kv.range(range)) {
-        let entries = indexEntries(plan, row.key.subarray(rowPrefix.length), decodeDoc(row.value));
+        const got = indexEntries(plan, row.key.subarray(rowPrefix.length), decodeDoc(row.value));
+        let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
-        if (Array.isArray(entries)) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
+        if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
         // One kv batch cannot hold these entries, so no backfill step can write them.
         if (size > KV_BATCH_BYTES) {
-          entries = TOO_LARGE;
+          entries = undefined;
           size = 0;
         }
         // Stop before the row that passes the bound: with it, the step could pass kv's batch limit.
         if (rows.length > 0 && bytes + size > BACKFILL_BYTES) break;
         rows.push(row);
         derived.push(entries);
-        if (!Array.isArray(entries)) continue;
+        if (!entries) continue;
         ops += entries.length;
         bytes += size;
         if (ops >= BACKFILL_OPS) break;
@@ -341,34 +340,34 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       }
 
       // The first row the index cannot hold fails it, unless a row before it shares a unique value.
-      const bad = derived.findIndex((d) => !Array.isArray(d));
+      const bad = derived.indexOf(undefined);
       const ids = rows.map((r) => r.key.subarray(rowPrefix.length));
       const puts: Entry[] = [];
       const claims: Claim[] = [];
       for (let i = 0; i < (bad < 0 ? rows.length : bad); i++) {
-        for (const e of derived[i] as Entry[]) {
+        for (const e of derived[i]!) {
           puts.push(e);
           if (plan.target.unique) claims.push({ key: e.key, id: ids[i]! });
         }
       }
       const out = await this.kv.update(
         [CATALOG_KEY, ...rows.map((r) => r.key), ...claims.map((c) => c.key)],
-        ([catalog, ...values], tx): Violation | typeof RETRY | undefined => {
+        ([catalog, ...values], tx): Extract<IndexState, { kind: "failed" }> | typeof RETRY | undefined => {
           if (!sameCatalog(catalog, bound.bytes)) {
             this.adopt(catalog);
             return RETRY;
           }
           if (rows.some((r, i) => !bytesEqual(values[i], r.value))) return RETRY;
           const clash = uniqueConflict(claims, values.slice(rows.length));
-          if (clash) return { reason: "unique", ids: clash.map((id) => idOf(id)) };
-          if (bad >= 0) return { reason: "value", ids: [idOf(ids[bad]!)] };
+          if (clash) return { kind: "failed", reason: "unique", ids: clash.map((id) => idOf(id)) };
+          if (bad >= 0) return { kind: "failed", reason: "value", ids: [idOf(ids[bad]!)] };
           for (const e of puts) tx.put(e.key, e.value);
           return undefined;
         },
       );
       if (out === RETRY) continue;
       if (out) {
-        await this.editCatalog((c) => settleIndex(c, collection, index, { kind: "failed", reason: out.reason, ids: out.ids }));
+        await this.editCatalog((c) => settleIndex(c, collection, index, out));
         return;
       }
       from = rows.at(-1)!.key;

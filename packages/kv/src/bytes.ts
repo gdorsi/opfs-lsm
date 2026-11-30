@@ -2,7 +2,7 @@
 export function compareBytes(a: Uint8Array, b: Uint8Array): number {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
-    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    const d = a[i]! - b[i]!;
     if (d !== 0) return d;
   }
   return a.length - b.length;

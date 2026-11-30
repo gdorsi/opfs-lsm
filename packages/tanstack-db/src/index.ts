@@ -7,6 +7,7 @@ import type {
   CollectionConfig,
   LoadSubsetOptions,
   PendingMutation,
+  SyncAppliedReceipt,
   SyncConfig,
   UtilsRecord,
 } from "@tanstack/db";
@@ -67,25 +68,32 @@ type Options<T extends JsonDoc> = CollectionConfig<T, string, never, DocstoreCol
   schema?: never;
 };
 
+type Docs = Collection<JsonDoc, unknown>;
+
 export function docstoreCollectionOptions<T extends JsonDoc, Ix>(config: DocstoreCollectionConfig<T, Ix>): Options<T> {
   const { collection, syncMode = "eager", ...base } = config;
-  const docs = collection as unknown as Collection<JsonDoc, unknown>;
+  const docs = collection as unknown as Docs;
   const id = base.id ?? `opfs-lsm:${collection.name}`;
   // Every collection created from these options shares their handlers and utils.
   const owners = new Set<unknown>();
-  const runs = new Set<Run | DemandRun>();
+  // An on-demand run applies every change as it arrives, so only an eager
+  // run can hold a write back while it loads.
+  const runs = new Set<EagerRun>();
 
   const sync: SyncConfig<JsonDoc, string>["sync"] = (params) => {
     owners.add(params.collection);
-    const run = syncMode === "on-demand" ? new DemandRun(docs, params) : new Run(docs, params);
+    if (syncMode === "on-demand") {
+      const run = new DemandRun(docs, params);
+      run.start();
+      return { cleanup: () => run.stop(), loadSubset: (options) => run.load(options), unloadSubset: (options) => run.unload(options) };
+    }
+    const run = new EagerRun(docs, params);
     runs.add(run);
     run.start();
-    const cleanup = () => {
+    return () => {
       run.stop();
       runs.delete(run);
     };
-    if (run instanceof Run) return cleanup;
-    return { cleanup, loadSubset: (options) => run.load(options), unloadSubset: (options) => run.unload(options) };
   };
 
   const settled = () => Promise.all([...runs].map((run) => run.settled()));
@@ -128,7 +136,6 @@ export function docstoreCollectionOptions<T extends JsonDoc, Ix>(config: Docstor
   return withCollectionConfigFactory(options, () => docstoreCollectionOptions({ ...config, id }));
 }
 
-type Docs = Collection<JsonDoc, unknown>;
 type SyncParams = Parameters<SyncConfig<JsonDoc, string>["sync"]>[0];
 type Append = Extract<CollectionChange<JsonDoc>, { kind: "append" }>;
 type Message = ChangeMessageOrDeleteKeyMessage<JsonDoc, string>;
@@ -140,7 +147,7 @@ type Loading = { readonly kind: "loading" } & Load;
 type Phase = Loading | { readonly kind: "live" } | { readonly kind: "stopped" };
 
 /** Eager: every document, read from one snapshot, then the change feed. */
-class Run {
+class EagerRun {
   private phase: Phase = { kind: "stopped" };
   private syncedThrough = 0;
   private unsubscribe: (() => void) | undefined;
@@ -266,6 +273,7 @@ type DemandPhase =
       readonly loads: Set<Load>;
     }
   | { readonly kind: "stopped" };
+type Live = Extract<DemandPhase, { kind: "live" }>;
 
 /** The sync writes of one TanStack transaction, applied to `synced` as they are made. */
 class Batch {
@@ -324,11 +332,6 @@ class DemandRun {
     this.p.fail(err);
   }
 
-  /** Every change is applied as it arrives, so a write shows without waiting for a load. */
-  settled(): Promise<void> {
-    return Promise.resolve();
-  }
-
   load(options: LoadSubsetOptions): Promise<void> {
     if (this.phase.kind === "stopped") return Promise.reject(new Error("the sync run has stopped"));
     let demand: Demand;
@@ -362,11 +365,11 @@ class DemandRun {
     if (this.phase.kind === "stopped") return;
     switch (event.kind) {
       case "append": {
-        for (const load of this.phase.loads) load.buffer.push(event);
-        const { synced } = this.phase;
-        const batch = new Batch(synced);
-        for (const change of event.changes) this.decide(batch, change, event.seq);
-        const bounded = this.bound();
+        const live = this.phase;
+        for (const load of live.loads) load.buffer.push(event);
+        const batch = new Batch(live.synced);
+        for (const change of event.changes) this.decide(live, batch, change, event.seq);
+        const bounded = this.bound(live);
         this.apply(batch);
         if (bounded) this.evict();
         return;
@@ -393,9 +396,8 @@ class DemandRun {
    * returned. For a row TanStack does not hold, `seq` skips the demands
    * whose snapshot already decided on it.
    */
-  private wants(doc: JsonDoc, seq?: number): boolean {
-    if (this.phase.kind === "stopped") return false;
-    for (const d of this.phase.demands.values()) {
+  private wants(live: Live, doc: JsonDoc, seq?: number): boolean {
+    for (const d of live.demands.values()) {
       if (d.state.kind === "released" || !d.match(doc)) continue;
       if (d.state.kind === "loading") return true;
       if (seq !== undefined && seq <= d.state.at) continue;
@@ -410,14 +412,13 @@ class DemandRun {
    * written since. Once those reach its limit, it takes the boundary a load
    * would set now, and the rows past it can go. Returns whether one did.
    */
-  private bound(): boolean {
-    if (this.phase.kind === "stopped") return false;
+  private bound(live: Live): boolean {
     let bounded = false;
-    for (const d of this.phase.demands.values()) {
+    for (const d of live.demands.values()) {
       const first = d.reads[0];
       if (d.state.kind !== "loaded" || d.state.boundary || first?.plan.kind !== "ranges" || !first.plan.first) continue;
       const held: JsonDoc[] = [];
-      for (const row of this.phase.synced.values()) if (first.match(row.doc)) held.push(row.doc);
+      for (const row of live.synced.values()) if (first.match(row.doc)) held.push(row.doc);
       const boundary = boundaryOf(held, first.plan.first);
       if (!boundary) continue;
       d.state = { ...d.state, boundary };
@@ -426,13 +427,12 @@ class DemandRun {
     return bounded;
   }
 
-  private decide(batch: Batch, change: DocChange<JsonDoc>, seq: number): void {
-    if (this.phase.kind === "stopped") return;
-    const row = this.phase.synced.get(change.id);
-    if (row ? row.seq >= seq : this.phase.demands.size === 0) return;
+  private decide(live: Live, batch: Batch, change: DocChange<JsonDoc>, seq: number): void {
+    const row = live.synced.get(change.id);
+    if (row ? row.seq >= seq : live.demands.size === 0) return;
     if (change.deleted) return batch.remove(change.id);
     const doc = change.doc!;
-    if (this.wants(doc, row ? undefined : seq)) batch.put(doc, seq);
+    if (this.wants(live, doc, row ? undefined : seq)) batch.put(doc, seq);
     else batch.remove(change.id);
   }
 
@@ -453,14 +453,14 @@ class DemandRun {
     for (const d of demands) d.state = { kind: "loading", load };
     const held = resync ? [...synced.keys()] : [];
     void this.docs
-      .view(async (raw) => {
-        const snap: Snapshot = raw;
+      .view(async (snap) => {
         const found = await Promise.all(demands.map((d) => readDemand(snap, d)));
-        return { at: raw.seq, found, current: resync ? await snap.getMany(held) : [] };
+        return { at: snap.seq, found, current: resync ? await snap.getMany(held) : [] };
       })
       .then(({ at, found, current }) => {
         loads.delete(load);
         if (this.phase.kind === "stopped") return;
+        const live = this.phase;
         const mine = demands.flatMap((d, i) => (d.state.kind === "loading" && d.state.load === load ? [i] : []));
         const later = demands.flatMap((d) => (d.state.kind === "loading" && d.state.load !== load ? [d.state.load.done.promise] : []));
         const batch = new Batch(synced);
@@ -475,8 +475,8 @@ class DemandRun {
           else batch.remove(id);
         });
         const loaded = batch.messages.length;
-        for (const event of load.buffer) for (const change of event.changes) this.decide(batch, change, event.seq);
-        this.bound();
+        for (const event of load.buffer) for (const change of event.changes) this.decide(live, batch, change, event.seq);
+        this.bound(live);
         this.evictOwed = true;
         if (batch.messages.length > loaded) this.changedMidLoad = true;
         const receipt = this.commit(batch);
@@ -526,7 +526,7 @@ class DemandRun {
     }
     this.evictOwed = false;
     const batch = new Batch(this.phase.synced);
-    for (const [id, row] of this.phase.synced) if (!this.wants(row.doc)) batch.remove(id);
+    for (const [id, row] of this.phase.synced) if (!this.wants(this.phase, row.doc)) batch.remove(id);
     this.apply(batch);
   }
 
@@ -539,7 +539,7 @@ class DemandRun {
     }
   }
 
-  private commit(batch: Batch): true | Promise<void> {
+  private commit(batch: Batch): SyncAppliedReceipt {
     if (batch.messages.length === 0) return true;
     this.p.begin();
     for (const message of batch.messages) this.p.write(message);

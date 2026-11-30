@@ -2,7 +2,7 @@ import { compareBytes } from "../bytes.js";
 import { CorruptDatabaseError } from "../errors.js";
 import { asSeq } from "../seq.js";
 import { bloomHash, bloomMightContain, type BloomFilter } from "./bloom.js";
-import { Miss, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
+import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
 import { metaKey, pageKey, type Admit, type PageCache, type Sized } from "./page-cache.js";
 import {
@@ -135,7 +135,7 @@ export class SstReader {
     open: (block: BlockBytes, seek: Uint8Array | undefined, stop: Uint8Array | undefined) => () => BlockEntry | undefined,
   ): LayerCursor {
     const { range, index } = this;
-    if (!range) return { peek: () => undefined, next() {} };
+    if (!range) return NO_ENTRIES;
     const blockCount = index.sepEnd.length;
     const start = bounds?.start;
     const end = bounds?.endExclusive;

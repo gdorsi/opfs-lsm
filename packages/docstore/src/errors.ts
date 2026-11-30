@@ -3,7 +3,8 @@ import type { StandardIssue } from "./standard-schema.js";
 /**
  * Every error this package throws on purpose. Callers branch on `code`.
  * kv's own errors (ConstraintError over kv's batch limits, ClosedError,
- * CommitError, CorruptDatabaseError) pass through unchanged.
+ * CommitError, CorruptDatabaseError) pass through unchanged, and stored
+ * bytes this package cannot read throw kv's CorruptDatabaseError too.
  */
 export type DocStoreErrorCode =
   /** The stored catalog and this schema disagree in a way this handle cannot work with. */

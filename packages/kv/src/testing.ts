@@ -16,10 +16,9 @@ export {
   ingest,
   readStats,
   settle,
-  type IoCount,
-  type IoCounters,
   type KvStats,
 } from "./stats.js";
+export type { IoCount, IoCounters } from "./opfs/counting-fs.js";
 export type { AsyncFs, RemovableFs } from "./opfs/async-fs.js";
 export { MemoryFs } from "./opfs/memory-fs.js";
 export { findBrowserFs, openBrowserFs } from "./opfs/browser-fs.js";

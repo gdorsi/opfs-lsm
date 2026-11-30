@@ -6,6 +6,7 @@ import {
   filterCursor,
   lowerBoundKeys,
   Miss,
+  NO_ENTRIES,
   untilHit,
   type LayerCursor,
   type LayerEntry,
@@ -53,8 +54,15 @@ function isLiveEntry(e: LayerEntry, inside: Marks): boolean {
   return e.kind === "put" && (inside.length === 0 || e.seq > throughAt(inside, e.block ? e : e.key));
 }
 
+/**
+ * What a read makes of a value in place of a copy. It gets the bytes where
+ * they are stored, so it must neither change them nor keep them past its
+ * return.
+ */
+export type Decode<T> = (value: Uint8Array) => T;
+
 /** A found put's value: a copy `copyOut` made, or what `decode` makes of the bytes where they are stored. */
-function valueOfPut<T>(put: MemRow | RecordWalker, decode: ((value: Uint8Array) => T) | undefined): T {
+function valueOfPut<T>(put: MemRow | RecordWalker, decode: Decode<T> | undefined): T {
   const bytes = put instanceof RecordWalker ? put.valueInPlace() : put.value!;
   return decode ? decode(bytes) : (copyOut(bytes) as T);
 }
@@ -83,7 +91,7 @@ export function keysReader<T = Uint8Array>(
   mems: readonly (MemRow | undefined)[],
   keys: readonly Uint8Array[],
   at: Marks,
-  decode?: (value: Uint8Array) => T,
+  decode?: Decode<T>,
 ): (levels: readonly RunLevel[]) => Maybe<(T | undefined)[]> {
   const found = new Array<MemRow | RecordWalker | undefined>(keys.length);
   let missed: number[] | undefined;
@@ -140,9 +148,6 @@ export function latestSstEntry(
 
 type Ranged = SstReader & { readonly range: NonNullable<SstReader["range"]> };
 
-/** The cursor of a run a scan passes over. */
-const NOTHING: LayerCursor = { peek: () => undefined, next() {} };
-
 /**
  * Runs whose key ranges never overlap, in key order: one level from L1
  * down, or a single L0 run. Routes by the key range each run's manifest
@@ -196,7 +201,7 @@ export class RunLevel {
     let r = reverse ? Math.min(end ? lowerBoundKeys(this.largest, end) : runs.length, runs.length - 1) : start ? lowerBoundKeys(this.largest, start) : 0;
     // Backward, the first run that reaches `end` may start at or past it: it is not opened, so a cold scan reads none of its blocks.
     if (reverse && end && r >= 0 && compareBytes(runs[r]!.range.smallest, end) >= 0) r--;
-    const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NOTHING : cursorOf(run));
+    const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NO_ENTRIES : cursorOf(run));
     const open = reverse
       ? () => (r >= 0 && !(start && compareBytes(runs[r]!.range.largest, start) < 0) ? cursorAt(runs[r]!) : undefined)
       : () => (r < runs.length && !(end && compareBytes(runs[r]!.range.smallest, end) >= 0) ? cursorAt(runs[r]!) : undefined);
