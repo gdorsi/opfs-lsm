@@ -155,6 +155,12 @@ function collectionIdIn(bytes: Uint8Array | undefined, name: string): Collection
  * follows the id from then on, since the catalog write that changes it is an
  * event too, and reads it again after a kv `gap`, which may have skipped such
  * a write.
+ *
+ * kv's event carries no byte of a value over 1 MiB (`putLarge`). The feed
+ * reads the documents of such an event from a snapshot before it sends the
+ * event on, and holds the events behind it meanwhile. The snapshot is that
+ * of the event only while no later record has landed: otherwise the feed
+ * cannot tell what the documents were then, and sends a gap.
  */
 export function followCollection<T extends JsonDoc, Ix>(
   store: StoreCore,
@@ -205,6 +211,16 @@ export function followCollection<T extends JsonDoc, Ix>(
     };
     for (const op of ops) {
       switch (op.type) {
+        case "putLarge":
+          // `apply` loaded the documents of the collection it knew. A catalog this large, or a document of a
+          // collection that this record's own catalog write bound, is read again by the listener.
+          if (bytesEqual(op.key, CATALOG_KEY)) {
+            gap();
+            return resync();
+          }
+          if (prefix && hasPrefix(op.key, prefix)) gap();
+          else if (prefix) run.entries.push(op);
+          break;
         case "put":
         case "del":
           if (prefix && hasPrefix(op.key, prefix)) {
@@ -238,12 +254,38 @@ export function followCollection<T extends JsonDoc, Ix>(
     if (changes.length > 0) emit({ kind: "append", seq, changes });
   };
 
+  /**
+   * Send on an event whose record put documents over 1 MiB, which it does not
+   * carry. They are read from a snapshot taken now, in the turn the event
+   * came in, and the events behind it are held until the read ends.
+   */
+  const load = (seq: number, ops: readonly ChangeOp[], keys: readonly Uint8Array[]) => {
+    held = [];
+    kv.view((snap) => (snap.seq === seq ? snap.getMany(keys) : undefined))
+      .catch(() => undefined)
+      .then((values) => {
+        const after = held!;
+        held = undefined;
+        if (!values || values.includes(undefined)) {
+          // A later record landed first, or the read failed: what the documents were at `seq` is not known.
+          emit({ kind: "gap" });
+          return resync(after);
+        }
+        let next = 0;
+        const isRow = (op: ChangeOp) => op.type === "putLarge" && keys.includes(op.key);
+        append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: (op as { key: Uint8Array }).key, value: values[next++]! } : op)));
+        for (const event of after) deliver(event);
+      });
+  };
+
   const apply = (event: ChangeEvent) => {
     switch (event.kind) {
-      case "append":
+      case "append": {
         if (event.seq <= through) return;
         through = event.seq;
-        return append(event.seq, event.ops);
+        const rows = prefix && event.ops.flatMap((op) => (op.type === "putLarge" && hasPrefix(op.key, prefix!) ? [op.key] : []));
+        return rows && rows.length > 0 ? load(event.seq, event.ops, rows) : append(event.seq, event.ops);
+      }
       case "gap":
         if (event.through <= through) return;
         emit({ kind: "gap" });

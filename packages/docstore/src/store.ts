@@ -168,6 +168,11 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         continue;
       }
       if (!bytesEqual(op.key, CATALOG_KEY)) continue;
+      // The event carries no byte of a value over 1 MiB: the next read finds the catalog in its snapshot.
+      if (op.type === "putLarge") {
+        next = undefined;
+        continue;
+      }
       try {
         // Copied: the bytes are a view of a memtable chunk, which `bound` would keep alive.
         next = this.boundIn(op.type === "put" ? op.value.slice() : undefined);
