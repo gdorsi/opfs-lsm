@@ -18,7 +18,7 @@ import {
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
-import { decodeDoc, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
+import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, KV_BATCH_BYTES, OP_BYTES, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
@@ -110,10 +110,6 @@ export interface StoreCore {
 const BACKFILL_ROWS = 500;
 const BACKFILL_OPS = 8_000;
 const BACKFILL_BYTES = 4 * 1024 * 1024;
-/** What kv's batch limit counts for an op besides its key and value. */
-const OP_BYTES = 256;
-/** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
-const KV_BATCH_BYTES = 8 * 1024 * 1024;
 
 function collectionOf(bound: Bound, name: string): BoundCollection {
   const coll = bound.collections.get(name);
@@ -378,14 +374,9 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         const got = indexEntries(plan, id, doc);
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
-        // The delete of the document: its row, and its entries in every maintained index, this one's included.
-        let del = OP_BYTES + row.key.length;
-        if (entries) {
-          for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
-          for (const e of entriesOf(coll, id, doc, "stored")) del += OP_BYTES + e.key.length;
-        }
-        // One kv batch cannot hold these entries, or the delete with them, so no step may write them.
-        if (size > KV_BATCH_BYTES || del > KV_BATCH_BYTES) {
+        if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
+        // One kv batch cannot hold these entries, or the delete of the document with them, so no step may write them.
+        if (size > KV_BATCH_BYTES || (entries && !deletable(row.key, entriesOf(coll, id, doc, "stored")))) {
           entries = undefined;
           size = 0;
         }

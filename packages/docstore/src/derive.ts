@@ -202,6 +202,22 @@ export type Unindexable = {
 
 export const NONE: Entry[] = [];
 
+/** What kv's batch limit counts for an op besides its key and value. */
+export const OP_BYTES = 256;
+/** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
+export const KV_BATCH_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Whether one kv batch holds the delete of row `key` and of `entries`, the
+ * document's entries in every maintained index. Past it, no write but
+ * `clear` removes the document, so no write or backfill stores one.
+ */
+export function deletable(key: Uint8Array, entries: readonly StoredEntry[]): boolean {
+  let bytes = OP_BYTES + key.length;
+  for (const e of entries) bytes += OP_BYTES + e.key.length;
+  return bytes <= KV_BATCH_BYTES;
+}
+
 /** An entry as the stored row has it. Its included fields stay JSON text, encoded only if a compare needs them: most are never compared. */
 export type StoredEntry = { readonly key: Uint8Array; readonly value: Uint8Array | string };
 

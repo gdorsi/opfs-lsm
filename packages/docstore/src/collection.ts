@@ -1,7 +1,7 @@
 import type { Entry } from "@opfs-lsm/kv";
 import type { BoundCollection } from "./catalog.js";
 import { followCollection, type CollectionChange } from "./changes.js";
-import { decodeDocs, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
+import { decodeDocs, deletable, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { bytesEqual, concat, idBytes, idOf, indexIdOf, keyString, parseId, rowKey, type DocId } from "./keys.js";
 import { QueryImpl, type Query, type Source, type Where } from "./query.js";
@@ -206,6 +206,7 @@ function planRows(
           const old = olds?.[c];
           const was = before ? before[i]! : old ? entriesOf(coll, id, old, "stored") : NONE;
           const now = !doc ? NONE : after ? after[i]! : entriesOf(coll, id, doc.doc, "next");
+          if (!deletable(rowKeys[i]!, now)) throw new DocStoreError("document", `"${ids[i]}" would be too large to delete`);
           const diff = diffEntries(was, now);
           for (const key of diff.remove) {
             if (uniqueOf(key)?.state.kind === "building") kept.push({ key, id });

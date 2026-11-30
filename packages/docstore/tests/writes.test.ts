@@ -456,6 +456,17 @@ describe("delete", () => {
     expect(await c.deleteMany(["1", "1", "2", "3"])).toBe(2);
     expect(await c.count({})).toBe(0);
   });
+
+  it("throws document for a write that would leave a document no delete fits in one kv batch, and keeps it deletable", async () => {
+    const { notes: c } = await notes();
+    // Over 1 MiB, the row costs a batch only its key: each write fits, and the delete of the grown one would not.
+    const tags = (n: number) => Array.from({ length: n }, (_, i) => `${String(i).padStart(4, "0")}${"t".repeat(8130)}`);
+    await c.put({ id: "y", tags: tags(500) });
+    await expect(c.modify("y", (doc) => ({ ...doc, tags: tags(1000) }))).rejects.toMatchObject({ code: "document" });
+    expect((await c.get("y"))?.tags).toHaveLength(500);
+    expect(await c.delete("y")).toBe(true);
+    expect(await c.count({ index: "byTag" })).toBe(0);
+  });
 });
 
 describe("ids", () => {
