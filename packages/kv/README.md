@@ -489,7 +489,7 @@ dec(await tabB.get(key)); // => "world"
 | `compactionMemoryBytes` | 32 MiB, at least 8 MiB | Memory the SharedWorker spends to flush and compact ([Memory budget](../../docs/design.md#memory-budget)). |
 | `reserveBytes` | 24 MiB | Bytes the SharedWorker keeps in a file and gives back when the browser refuses a write. 0 keeps none. See [Storage quota](#storage-quota). |
 
-When tabs pass different values, the SharedWorker uses the smallest `compactionMemoryBytes` until the last tab closes the database, and the reserve keeps the largest `reserveBytes` of the tabs open.
+When tabs pass different values, each host uses the smallest `compactionMemoryBytes` of its tabs until the last of them closes the database, and the reserve grows to the largest `reserveBytes` of the tabs open.
 
 ## Errors
 
