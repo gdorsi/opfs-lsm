@@ -7,7 +7,7 @@ been flushed out of the log.
 
 Every tab of an origin can open the same database. Each tab appends to the shared log, keeps its
 own memtable of the writes that are not yet in an SST, and answers reads on its main thread. The
-host turns the log into SST files and compacts them, in a SharedWorker or one dedicated Worker per handle.
+host turns the log into SST files and compacts them, in a SharedWorker, or in one dedicated Worker per handle where the page has no SharedWorker or OPFS no `createWritable()`.
 
 The design ranks its goals in this order:
 1. Read and write latency.
@@ -676,11 +676,13 @@ of OPFS, independently.
 | Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 
-A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required: `openDb` rejects with
-`StorageUnavailableError` when it does not load. The host writes each file through `createWritable()`. Where OPFS has none, it
-writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, provided a scratch file in `opfs-lsm/`
-written that way when the worker starts reads back. A host that can do neither writes no file. It answers a flush with the recorded
+A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required:
+`openDb` rejects with `StorageUnavailableError` when it does not load. The host writes each file through
+`createWritable()`. Where OPFS has none, the host runs in a dedicated Worker and writes `<name>.crswap` through a
+sync access handle, flushes it and renames it into place, provided a scratch file in `opfs-lsm/` written that way
+when the worker starts reads back. A host that can do neither writes no file. It answers a flush with the recorded
 generation and never compacts, keeps a reserve or frees a large value, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)).
+A tab ends its dedicated Worker host at a `pagehide` into the back/forward cache, and at `pageshow` starts another, which gets the tab's watches and unanswered calls.
 
 ## Assumptions about the platform
 

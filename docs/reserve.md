@@ -74,7 +74,7 @@ posts `full-done`, so the file comes back when space frees elsewhere.
 
 ## Several hosts
 
-Several hosts serve one database where the page has no SharedWorker, one per handle, and where
+Several hosts serve one database where the page has no SharedWorker or OPFS no `createWritable()`, one per handle, and where
 two builds run SharedWorkers whose URLs differ. They share the reserve this way:
 
 - **State.** A host reads and moves the saved state only in the exclusive section, under the Web

@@ -38,8 +38,9 @@ await openDb({ name: "my notes" });
 // throws ConstraintError. Names match /^[A-Za-z0-9_-]{1,64}$/.
 
 // Where there is no SharedWorker, as in Samsung Internet or inside
-// a dedicated WebWorker, each handle runs this work in a dedicated
-// Worker of its own. Where the worker cannot write OPFS files,
+// a dedicated WebWorker, or no createWritable(), as in Safari before
+// 26, each handle runs this work in a dedicated Worker of its own.
+// Where the worker cannot write OPFS files,
 // nothing is flushed: rows stay in the WAL and in each tab's memory
 // (see Browser support).
 
