@@ -5,8 +5,8 @@ import "./lsm.css";
 
 // A generic LSM storage engine, as a system story with no cursor. Each write is appended to the log and placed in
 // key order in the table in memory. The full table is saved as a new sorted file, and the log and the table start
-// empty. Compaction merges two sorted files into a new, bigger one, and the old files go. Two more writes leave the
-// log out of order and the table in order, which is the still. Plays once.
+// empty. Compaction merges two sorted files into a new, bigger one, and the old files go. Three more writes leave
+// the log out of order and the table in order, which is the still. Plays once.
 
 type Props = { readonly theme: SceneTheme };
 
@@ -49,14 +49,15 @@ const START: Frame = {
 
 /** The story in order: each beat is one event and how long its frame holds. */
 const BEATS: readonly { readonly event: Event; readonly hold: number; readonly mark?: string }[] = [
-  { event: { kind: "write", key: "kiwi" }, hold: 1400, mark: "write" },
-  { event: { kind: "write", key: "cherry" }, hold: 1500, mark: "full" },
-  { event: { kind: "save", file: "file 2" }, hold: 1100, mark: "save" },
-  { event: { kind: "empty" }, hold: 1500 },
+  { event: { kind: "write", key: "kiwi" }, hold: 1300, mark: "write" },
+  { event: { kind: "write", key: "cherry" }, hold: 1400, mark: "full" },
+  { event: { kind: "save", file: "file 2" }, hold: 1000, mark: "save" },
+  { event: { kind: "empty" }, hold: 1300 },
   { event: { kind: "merge", from: ["file 2", "file 1"], into: "file 3" }, hold: 1100, mark: "compaction" },
-  { event: { kind: "drop", files: ["file 2", "file 1"] }, hold: 1500 },
-  { event: { kind: "write", key: "plum" }, hold: 1000, mark: "again" },
-  { event: { kind: "write", key: "banana" }, hold: 1600 },
+  { event: { kind: "drop", files: ["file 2", "file 1"] }, hold: 1300 },
+  { event: { kind: "write", key: "plum" }, hold: 900, mark: "again" },
+  { event: { kind: "write", key: "banana" }, hold: 900 },
+  { event: { kind: "write", key: "date" }, hold: 1600 },
 ];
 
 function apply(f: Frame, e: Event): Frame {
