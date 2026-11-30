@@ -117,7 +117,7 @@ function sourceSync(): string[] {
     "apply turns a large put into a put row of the record's seq that loads its value by the record's seq and the op's at",
   );
   need("db.ts", /this\.unannounced\.push\(\{ kind: "append", seq: record\.seq, ops: record\.ops \}\);/, "an append event carries the ops the memtable applied, a large put among them");
-  need("turns.ts", /if \(running\) \{\s*again = true;\s*return running;/, "a sync called while one runs makes it run once more");
+  need("turns.ts", /running \? \(queued \?\?= running\.then\(start, start\)\) : start\(\)/, "a sync called while one runs waits for the one pass queued after it");
   need(
     "idb/wal.ts",
     /if \(through > existing\) \{\s*tx\.objectStore\(WAL_STORE\)\.delete\(IDBKeyRange\.upperBound\(existing\)\);\s*meta\.put\(through, META_INGESTED\);\s*if \(generation >= prevGen\) \{\s*meta\.put\(generation, META_GENERATION\);/,

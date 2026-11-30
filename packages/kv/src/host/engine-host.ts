@@ -228,7 +228,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /** Starts the pass that frees the first of them to have waited long enough, at `valuesDueAt` (`performance.now`). */
   let valuesDue: ReturnType<typeof setTimeout> | undefined;
   let valuesDueAt = 0;
-  /** Run compaction passes until no request arrives during one. */
+  /** Settles with the first pass that starts after the call and does not stop at the step limit. */
   const compact = coalesced(() => withLock(compactLock(name), compactPass));
 
   function failed(what: string, err: unknown): void {
@@ -576,23 +576,28 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * Resolves the folder once: the pass holds the compaction lock throughout,
    * and `destroyDb` takes it before it removes the folder. Each step opens
    * the WAL database again, and the pass stops quietly once it is gone.
+   * "more" when it stopped at the step limit: the next pass goes on, behind
+   * the lock's waiters.
    */
-  async function compactPass(): Promise<void> {
+  async function compactPass(): Promise<"done" | "more"> {
     const fs = await folder();
-    if (!fs) return;
+    if (!fs) return "done";
     let installed = false;
     let steps = 0;
     try {
       for (let i = 0; i < MAX_COMPACTION_STEPS && !destroying; i++) {
         const meta = await walMeta();
-        if (!meta) return;
+        if (!meta) return "done";
         const base = await loadGeneration(fs, meta.generation ?? GENERATION_NONE);
         // Gone when a flush installed a newer generation since: plan again.
         if (!base) continue;
         const budget = currentBudget();
         const merged = await withRoom(() => mergeNextStep(fs, budget, base, meta.top, () => stopped));
         recycleEngine(budget.wasmRecycleBytes);
-        if (!merged) return await settle(meta);
+        if (!merged) {
+          await settle(meta);
+          return "done";
+        }
         const landed = await withRoom(() =>
           exclusive(() =>
             withWal(
@@ -605,17 +610,15 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
             ),
           ),
         );
-        if (!landed) return;
+        if (!landed) return "done";
         installed = true;
         steps += 1;
         meter.compacted(name);
         installLanded();
         announceGeneration(name);
       }
+      return steps === MAX_COMPACTION_STEPS && !destroying ? "more" : "done";
     } finally {
-      // A pass cut off at the step limit asks for another, which queues behind
-      // the lock's waiters; a step that threw never reached the limit.
-      if (steps === MAX_COMPACTION_STEPS && !destroying) compact().catch(() => undefined);
       // A pass that installed nothing sweeps once, for the files an earlier
       // pass had to leave. Last, so it never delays a merge that a full L0
       // waits for, and best-effort: the next pass sweeps again.
