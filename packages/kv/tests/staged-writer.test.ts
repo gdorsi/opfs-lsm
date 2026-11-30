@@ -72,7 +72,6 @@ describe("a file written where OPFS has no createWritable", () => {
     await writer.abort();
     expect(dir.files()).toEqual({});
     expect(dir.origin.open).toBe(0);
-    await expect(writer.write(utf("more"))).rejects.toThrow("write after finish/abort");
   });
 
   it("replaces the file published under the name, whole", async () => {

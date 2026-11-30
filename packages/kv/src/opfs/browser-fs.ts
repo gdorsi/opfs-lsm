@@ -186,12 +186,8 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     const file = await (this.writes === "staged" ? this.stage(path) : this.writable(path));
     let done = false;
     return {
-      write: async (bytes: Uint8Array) => {
-        if (done) throw new Error("write after finish/abort");
-        await file.write(bytes);
-      },
+      write: (bytes: Uint8Array) => file.write(bytes),
       finish: async () => {
-        if (done) throw new Error("second finish");
         done = true;
         await file.close();
       },

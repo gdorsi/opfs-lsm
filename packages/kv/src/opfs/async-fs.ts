@@ -1,7 +1,7 @@
 /** Published file bytes. Stages are not readable until finish. */
 export interface FileWriter {
   write(bytes: Uint8Array): Promise<void>;
-  /** Publish. Second finish throws. */
+  /** Publish. Call once, and write nothing after it or after abort. */
   finish(): Promise<void>;
   abort(): Promise<void>;
 }

@@ -661,7 +661,7 @@ class DbImpl implements Db {
 
   private onMessage(data: BusMessage): void {
     if (this.closed) return;
-    if (data?.kind === "rows") {
+    if (data.kind === "rows") {
       if (data.writerId === this.writerId) return;
       for (const row of data.rows) {
         // The catch-up reads the rest of the message's rows too.
@@ -672,7 +672,7 @@ class DbImpl implements Db {
       }
       return this.announce();
     }
-    if (data?.kind === "full") return void this.full.answer(data.full).catch(() => undefined);
+    if (data.kind === "full") return void this.full.answer(data.full).catch(() => undefined);
     // An `ingest`, or a message this build does not know: catch up from the WAL.
     void this.sync().catch(() => undefined);
   }
