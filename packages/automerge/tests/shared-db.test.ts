@@ -6,11 +6,9 @@ import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { kvStorage } from "../src/index.ts";
 
 // Keys exactly as the other packages write them: yjs `79 <u16 len> <name> <session> <seq>`,
-// tanstack-query `71 <storage key>`, docstore catalog `64 00 00`.
-const enc = new TextEncoder();
+// docstore catalog `64 00 00`.
 const foreign = [
   Uint8Array.of(0x79, 0x00, 0x01, 0x61, 1, 2, 3, 4, 0, 0, 0, 0),
-  Uint8Array.of(0x71, ...enc.encode('tanstack-query-["todos"]')),
   Uint8Array.of(0x64, 0x00, 0x00),
 ];
 

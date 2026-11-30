@@ -45,15 +45,13 @@ The framework adapters, each against the IndexedDB option its framework ships, a
 | Yjs | One keystroke typed at 60 Hz, main-thread time | 0.116 ms | 0.146 ms | 0.79× |
 | Automerge | Cold load of 500 notes, store open and check included | 250 ms | 180 ms | 1.4× |
 | Automerge | Write 500 notes | 947 notes/s | 1.01k notes/s | 1.1× |
-| TanStack Query | Cold restore of 644 queries, open / restore | 7.26 ms / 6.28 ms | 11.9 ms / 5.02 ms | 0.61× / 1.3× |
-| TanStack Query | Refetch of 10 queries, each persisted | 1.46 ms | 1.03 ms | 1.4× |
 
 Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.0 to 2.2, commit 36e2977a. Full results: [2026-11-27T09-06-08-apple-m5-max](results/2026-11-27T09-06-08-apple-m5-max.md).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
-The IndexedDB options are TanStack DB's `indexedDBCollectionOptions`, y-indexeddb, automerge-repo's `IndexedDBStorageAdapter` and, for TanStack Query, idb-keyval under its per-query persister. Both TanStack DB collections run in eager mode, the default `syncMode`: a collection loads every row when it opens. `indexedDBCollectionOptions` has no on-demand mode. Opening a collection loads its 91,000 rows, so that row is a time and the others are rates. The Yjs editing trace is a burst: 25,700 updates written with no yield between keystrokes, so kv's group commit folds them into few writes while y-indexeddb commits one transaction per update. The paced row below it is one keystroke typed at 60 Hz, which is what an editor feels. The TanStack Query rows restore a cache of 644 queries in a fresh tab, as the store's open then the restore, and then refetch 10 queries at a time, timed until their writes are stored.
+The IndexedDB options are TanStack DB's `indexedDBCollectionOptions`, y-indexeddb and automerge-repo's `IndexedDBStorageAdapter`. Both TanStack DB collections run in eager mode, the default `syncMode`: a collection loads every row when it opens. `indexedDBCollectionOptions` has no on-demand mode. Opening a collection loads its 91,000 rows, so that row is a time and the others are rates. The Yjs editing trace is a burst: 25,700 updates written with no yield between keystrokes, so kv's group commit folds them into few writes while y-indexeddb commits one transaction per update. The paced row below it is one keystroke typed at 60 Hz, which is what an editor feels.
 
 ### Typing, then reopening
 

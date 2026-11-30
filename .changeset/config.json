@@ -11,8 +11,7 @@
       "@opfs-lsm/docstore",
       "@opfs-lsm/tanstack-db",
       "@opfs-lsm/yjs",
-      "@opfs-lsm/automerge",
-      "@opfs-lsm/tanstack-query"
+      "@opfs-lsm/automerge"
     ]
   ],
   "linked": [],
