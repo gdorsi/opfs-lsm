@@ -965,7 +965,7 @@ async function readWorker(): Promise<void> {
   await db.put(enc.encode("k"), enc.encode("v"));
   await testing.ingest(db);
   must(text(await db.get(enc.encode("k"))) === "v", "the read worker lost a write");
-  const run = (await opfsFiles(name)).find((f) => !f.startsWith("m/") && !f.endsWith(".crswap"));
+  const run = (await opfsFiles(name)).find((f) => /^l\d+\//.test(f) && !f.endsWith(".crswap"));
   must(run, `opfs-lsm/${name}/ holds no run file`);
   const parts = run.split("/");
   const file = parts.pop()!;
