@@ -2,7 +2,8 @@
  * The differential check of differential.test.ts over shapes its generator
  * does not make: ids that sort apart by code point, UTF-16 unit and locale,
  * a nested indexed path, a boolean order field, an index whose order field
- * follows a pinned field, and manual transactions through acceptMutations.
+ * follows a pinned field, a unique index that lacks the documents without its
+ * field, and manual transactions through acceptMutations.
  *
  * TSDB_SHAPES_RUNS (default 200) and TSDB_SHAPES_SEED replay or widen it.
  */
@@ -30,12 +31,19 @@ import {
 import fc from "fast-check";
 import { docstoreCollectionOptions, type DocstoreCollectionUtils } from "../src/index.ts";
 
-type Doc = { id: string; g: number; k: boolean | null; m: { r: number | null }; s: string | null };
+/** `u` is missing or the id's place in IDS, so no two documents share a value of byGU. */
+type Doc = { id: string; g: number; k: boolean | null; m: { r: number | null }; s: string | null; u?: number | undefined };
 
 const schema = defineSchema({
   version: 1,
   collections: {
-    docs: collection<Doc>().index("byR", "m.r").index("byGR", ["g", "m.r"]).index("byK", ["k", "s"]).index("byGK", ["g", "k"]),
+    // Declared first, byGU wins the ties on `g` with byGR and byGK.
+    docs: collection<Doc>()
+      .unique("byGU", ["g", "u"])
+      .index("byR", "m.r")
+      .index("byGR", ["g", "m.r"])
+      .index("byK", ["k", "s"])
+      .index("byGK", ["g", "k"]),
   },
 });
 
@@ -49,14 +57,17 @@ const fieldsArb = fc.record({
   k: fc.option(fc.boolean(), { nil: null, freq: 5 }),
   m: fc.record({ r: fc.option(fc.constantFrom(...NUMBERS), { nil: null, freq: 5 }) }),
   s: fc.option(fc.constantFrom(...STRINGS), { nil: null, freq: 5 }),
+  u: fc.boolean(),
 });
+
+const docOf = (id: string, { u, ...f }: { u: boolean } & Omit<Doc, "id" | "u">): Doc => ({ id, ...f, u: u ? IDS.indexOf(id) : undefined });
 
 const docsArb = fc
   .uniqueArray(fc.constantFrom(...IDS), { minLength: 3, maxLength: IDS.length })
-  .chain((ids) => fc.tuple(...ids.map((id) => fieldsArb.map((f): Doc => ({ id, ...f })))));
+  .chain((ids) => fc.tuple(...ids.map((id) => fieldsArb.map((f) => docOf(id, f)))));
 
 type Cond =
-  | { readonly op: "eq" | "gt" | "gte" | "lt" | "lte"; readonly field: "g" | "m.r"; readonly value: number; readonly flip: boolean }
+  | { readonly op: "eq" | "gt" | "gte" | "lt" | "lte"; readonly field: "g" | "m.r" | "u"; readonly value: number; readonly flip: boolean }
   | { readonly op: "in"; readonly field: "g" | "m.r"; readonly values: readonly (number | null)[] }
   | { readonly op: "eq"; readonly field: "k"; readonly value: boolean }
   | { readonly op: "not"; readonly value: number };
@@ -64,7 +75,7 @@ type Cond =
 const condArb: fc.Arbitrary<Cond> = fc.oneof(
   fc.record({
     op: fc.constantFrom("eq", "gt", "gte", "lt", "lte"),
-    field: fc.constantFrom("g", "m.r"),
+    field: fc.constantFrom("g", "m.r", "u"),
     value: fc.constantFrom(...NUMBERS),
     flip: fc.boolean(),
   }),
@@ -77,7 +88,7 @@ const condArb: fc.Arbitrary<Cond> = fc.oneof(
   fc.record({ op: fc.constant("not"), value: fc.integer({ min: 0, max: 2 }) }),
 ) as fc.Arbitrary<Cond>;
 
-type Field = "m.r" | "k" | "s";
+type Field = "m.r" | "k" | "s" | "g" | "u";
 
 type Spec = {
   readonly conds: readonly Cond[];
@@ -98,7 +109,7 @@ const specArb: fc.Arbitrary<Spec> = fc
     conds: fc.array(condArb, { maxLength: 2 }),
     order: fc.option(
       fc.record({
-        field: fc.constantFrom<Field>("m.r", "k", "s"),
+        field: fc.constantFrom<Field>("m.r", "k", "s", "g", "u"),
         dir: fc.constantFrom("asc", "desc"),
         nulls: fc.constantFrom("first", "last"),
         then: fc.option(fc.record({ field: fc.constantFrom("g", "id"), dir: fc.constantFrom("asc", "desc") }), { nil: undefined }),
@@ -110,13 +121,15 @@ const specArb: fc.Arbitrary<Spec> = fc
   })
   .map((s) => (s.order ? s : { ...s, window: undefined, moves: [] }) as Spec);
 
-type Write = { readonly via: "transact" | "other" | "manual"; readonly id: string; readonly fields: Omit<Doc, "id"> | null };
+type Write = { readonly via: "transact" | "other" | "manual"; readonly id: string; readonly doc: Doc | null };
 
-const writeArb: fc.Arbitrary<Write> = fc.record({
-  via: fc.constantFrom("transact", "other", "manual"),
-  id: fc.constantFrom(...IDS),
-  fields: fc.option(fieldsArb, { nil: null, freq: 4 }),
-});
+const writeArb: fc.Arbitrary<Write> = fc.constantFrom(...IDS).chain((id) =>
+  fc.record({
+    via: fc.constantFrom("transact", "other", "manual"),
+    id: fc.constant(id),
+    doc: fc.option(fieldsArb.map((f) => docOf(id, f)), { nil: null, freq: 4 }),
+  }),
+);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const at = (d: any, field: string) => (field === "m.r" ? d.m.r : d[field]);
@@ -188,7 +201,7 @@ async function check(docs: readonly Doc[], specs: readonly Spec[], writes: reado
     await Promise.all(queries.flatMap((q) => [q.got.preload(), q.want.preload()]));
     await agree(queries, "at rest");
     for (const w of writes) {
-      const doc = w.fields && { id: w.id, ...w.fields };
+      const { doc } = w;
       await write(w, doc, target, other!, queries.length > 1);
       if (doc) {
         if (model.has(w.id)) reference.update(w.id, (draft) => Object.assign(draft, doc));
