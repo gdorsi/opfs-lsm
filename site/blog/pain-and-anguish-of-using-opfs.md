@@ -6,8 +6,6 @@ description: What surprised me while building a key-value store on OPFS and Inde
 
 30 November 2026 · Guido D'Orsi
 
-[opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps, built on OPFS.
-
 IndexedDB is the standard, but it's (almost always) slow, and [a pain to work with](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a).
 
 I needed something better and lighter than shipping SQLite as WASM, so I started looking for a way to build something that would let me pick a better tradeoff.
@@ -16,7 +14,7 @@ I went naturally for OPFS, which is the FS API that browsers provide, and starte
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
 
-While working on this, I've got the pre-jQuery vibes, where to get something working you had to take into account the different browsers' APIs.
+While working on this, I've got the pre-jQuery vibes, where to get something working you had to take into account the different browsers implementations.
 
 A bit of context first.
 
