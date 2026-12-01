@@ -80,23 +80,23 @@ export function coversWholeRun(marks: Marks, { range: { smallest, largest }, mar
   );
 }
 
-const NO_KEY = new Uint8Array(0);
-
 /**
  * `coversWholeRun` for a scan within `bounds`, which reads no key outside
- * them: a mark that reaches a bound covers every key past it too.
+ * them: a mark that reaches a bound covers every key past it too. It stays
+ * apart from `coversWholeRun` so a scan allocates nothing per run.
  */
 export function coversRun(marks: Marks, run: Required<RunMarkInfo>, bounds: ScanBounds | undefined): boolean {
+  const { smallest, largest } = run.range;
   const start = bounds?.start;
   const end = bounds?.endExclusive;
-  if (!start && !end) return coversWholeRun(marks, run);
-  const widened = marks.map((m): Mark => {
-    const from = start && compareBytes(m.start, start) <= 0 ? NO_KEY : m.start;
-    return end && m.endExclusive && compareBytes(end, m.endExclusive) <= 0
-      ? { start: from, through: m.through, at: m.at }
-      : { ...m, start: from };
-  });
-  return coversWholeRun(widened, run);
+  return marks.some(
+    (m) =>
+      m.through >= run.marksThrough &&
+      (compareBytes(m.start, smallest) <= 0 || (start !== undefined && compareBytes(m.start, start) <= 0)) &&
+      (!m.endExclusive ||
+        compareBytes(largest, m.endExclusive) < 0 ||
+        (end !== undefined && compareBytes(end, m.endExclusive) <= 0)),
+  );
 }
 
 /**
