@@ -210,4 +210,27 @@ describe("a context where the wasm module does not load", () => {
     await db.close();
     vi.resetModules();
   });
+
+  it("rejects preloadEngine with StorageUnavailableError, reports no unhandled rejection for a dropped call, and loads on a later try", async () => {
+    vi.resetModules();
+    const { readEngineWith } = await import("../src/store/engine.js");
+    const { preloadEngine, StorageUnavailableError } = await import("../src/index.js");
+    const { readFile } = await import("node:fs/promises");
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      readEngineWith(() => Promise.reject(new Error("no such engine")));
+      void preloadEngine();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+      await expect(preloadEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
+      readEngineWith((url) => readFile(url));
+      await expect(preloadEngine()).resolves.toBeUndefined();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      readEngineWith((url) => readFile(url));
+      vi.resetModules();
+    }
+  });
 });

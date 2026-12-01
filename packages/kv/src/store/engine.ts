@@ -460,6 +460,19 @@ export function ensureEngine(): Promise<void> {
   return initOnce;
 }
 
+/**
+ * Start loading the wasm engine, so `openDb` does not wait for it. Every call
+ * shares one load, and `openDb` reuses it. Rejects with
+ * `StorageUnavailableError` when it does not load, and the next call tries
+ * again. A dropped promise reports no unhandled rejection: `openDb` rejects
+ * in its place.
+ */
+export function preloadEngine(): Promise<void> {
+  const loading = ensureEngine();
+  loading.catch(() => undefined);
+  return loading;
+}
+
 /** The hits of `patterns` in one block, on whichever instance is current. */
 export function scanBlock(block: Uint8Array, patterns: Uint8Array): Uint8Array {
   return onEngine("sst block corrupt", () => scanBlockContainsIn(engine!, block, patterns));

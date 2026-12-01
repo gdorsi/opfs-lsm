@@ -58,6 +58,15 @@ const again = await openDb({ name: "notes" });
 
 `db.name` is the name passed to `openDb`. `db.writerId` is a random UUID that tells this handle's writes from other handles' on the BroadcastChannel.
 
+```ts
+import { preloadEngine } from "@opfs-lsm/kv";
+
+// At startup: the wasm engine downloads and compiles while the page
+// renders, and openDb reuses it. Calls share one load. A dropped
+// promise reports no unhandled rejection: openDb rejects instead.
+preloadEngine();
+```
+
 **Note.** Bundlers that need an explicit worker URL can import `@opfs-lsm/kv/shared-worker`.
 
 ## Reads and writes

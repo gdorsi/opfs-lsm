@@ -9,6 +9,7 @@ const dec = new TextDecoder();
 
 type Api = {
   openDb: typeof import("@opfs-lsm/kv").openDb;
+  preloadEngine: typeof import("@opfs-lsm/kv").preloadEngine;
   ClosedError: typeof import("@opfs-lsm/kv").ClosedError;
 };
 
@@ -73,6 +74,10 @@ describe("public API", () => {
 
   it("resolves the tuple codec from the package exports map", () => {
     expect(exportFile("@opfs-lsm/kv/tuple").endsWith("/dist/tuple.js")).toBe(true);
+  });
+
+  it("preloads the wasm engine from the package entry", async () => {
+    await expect(api.preloadEngine()).resolves.toBeUndefined();
   });
 
   it("runs put, get, batch, update, view, changes, ingest, and close", async () => {
