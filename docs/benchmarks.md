@@ -94,29 +94,29 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 
 ## Goal benchmarks
 
-The tables above time storage calls. These time the questions an app's screens ask. A task tracker with 20,000 issues (about 19,500 left after deletes), 42,000 comments, 120 people, 24 projects and 30 labels is built from its history: an import, then sync batches that move issues between statuses and people, then a settle, then a sprint close and single edits on top. Each library replays the history through its own write API. It then answers each goal with its own query API and indexes, and every answer is checked against an oracle. [bench/README.md](../bench/README.md#goal-workloads) lists the goals, and [the research note](research/goal-driven-benchmarks.md) explains the method.
+The tables above time storage calls. These time the questions an app's screens ask. A task tracker with 20,000 issues (about 19,600 left after deletes), 24,000 comments, 120 people, 24 projects and 30 labels is built from its history: an import, then sync batches that move issues between statuses and people, then a settle, then a bulk cancel of one project's backlog and single edits on top. The history leaves a workspace in use: two thirds of the issues are closed, a quarter sit in the backlog, and each person has about two in progress. Each library replays the history through its own write API. It then answers each goal with its own query API and indexes, and every answer is checked against an oracle. [bench/README.md](../bench/README.md#goal-workloads) lists the goals, and [the research note](research/goal-driven-benchmarks.md) explains the method.
 
 Each cell is cold / warm in ms: cold is the first call after opening the store in a fresh tab, warm repeats it. The last column is SQLite's time over docstore's, cold / warm: above 1×, docstore is faster. The two board rows time the 6 reads a project's board asks for as it opens: the issues per status, a page of each of the 4 open statuses and the open issues per person. The first row starts the 6 in one task and times to the last answer, and the second awaits each before it starts the next.
 
 <!-- bench:table goals -->
 | Goal | Dexie | SQLite on OPFS | docstore | docstore vs SQLite |
 | --- | ---: | ---: | ---: | ---: |
-| Issues per status in a project | 4.04 / 2.01 | 4.09 / 0.147 | 2.64 / 0.118 | 1.6× / 1.2× |
-| First 50 todo issues, with assignee and label names | 2.22 / 0.808 | 5.18 / 0.415 | 2.78 / 0.180 | 1.9× / 2.3× |
-| The column a sprint close just emptied | 7.78 / 4.40 | 4.57 / 0.178 | 4.30 / 0.634 | 1.1× / 0.28× |
-| Rows at 90% of a project's list | 10.4 / 5.95 | 4.67 / 0.289 | 7.37 / 0.257 | 0.63× / 1.1× |
-| An issue with its comments and their authors | 2.02 / 0.360 | 4.61 / 0.229 | 4.02 / 0.0890 | 1.1× / 2.6× |
-| First 50 open issues by priority, with comment counts | 4.77 / 1.98 | 5.38 / 0.325 | 8.69 / 0.347 | 0.62× / 0.94× ‡ |
-| First 50 open issues with a label | 21.0 / 15.6 | 9.49 / 2.60 | 6.91 / 0.305 | 1.4× / 8.5× |
-| First 50 open issues assigned to a person | 2.80 / 1.24 | 5.74 / 0.425 | 3.24 / 0.252 | 1.8× / 1.7× |
-| The 50 most recently updated issues | 1.99 / 0.902 | 5.11 / 0.601 | 2.65 / 0.477 | 1.9× / 1.3× ‡ |
-| Open issues per person, top 10 | 5.90 / 2.68 | 5.22 / 0.291 | 3.47 / 0.330 | 1.5× / 0.88× |
-| First 20 issues whose title contains a word | 7.18 / 3.44 | 4.47 / 0.213 | 5.89 / 0.171 | 0.76× / 1.2× |
-| A project's board, 6 reads started together | 9.73 / 6.35 | 8.76 / 1.57 | 5.81 / 0.759 | 1.5× / 2.1× |
-| The same 6 reads, one after the other | 11.7 / 7.07 | 9.13 / 1.66 | 6.50 / 0.770 | 1.4× / 2.2× |
-| Opening the store in a fresh tab, before the todo issues goal | 19.8 | 24.2 | 16.9 | 1.4× |
+| Issues per status in a project | 4.57 / 2.61 | 4.17 / 0.139 | 2.78 / 0.112 | 1.5× / 1.2× |
+| First 50 backlog issues, with assignee and label names | 2.35 / 0.804 | 5.36 / 0.378 | 3.46 / 0.165 | 1.6× / 2.3× |
+| The backlog a bulk cancel just emptied | 12.4 / 6.96 | 4.73 / 0.273 | 6.16 / 0.654 | 0.77× / 0.42× |
+| Rows at 90% of a project's list | 11.1 / 6.19 | 4.77 / 0.291 | 7.11 / 0.285 | 0.67× / 1.0× ‡ |
+| An issue with its comments and their authors | 1.77 / 0.361 | 4.73 / 0.242 | 4.25 / 0.0813 | 1.1× / 3.0× |
+| First 50 open issues by priority, with comment counts | 4.36 / 1.61 | 5.64 / 0.333 | 8.55 / 0.397 | 0.66× / 0.84× |
+| First 50 open issues with a label | 15.1 / 9.06 | 7.81 / 1.21 | 7.15 / 0.268 | 1.1× / 4.5× |
+| First 50 open issues assigned to a person | 4.12 / 1.67 | 6.21 / 0.424 | 4.27 / 0.238 | 1.5× / 1.8× |
+| The 50 most recently updated issues | 2.05 / 0.946 | 5.41 / 0.623 | 3.43 / 0.357 | 1.6× / 1.7× |
+| Open issues per person, top 10 | 6.50 / 2.90 | 5.40 / 0.257 | 4.23 / 0.293 | 1.3× / 0.88× |
+| First 20 issues whose title contains a word | 9.09 / 4.37 | 4.68 / 0.256 | 5.71 / 0.215 | 0.82× / 1.2× |
+| A project's board, 6 reads started together | 10.6 / 6.13 | 7.15 / 0.992 | 5.61 / 0.564 | 1.3× / 1.8× |
+| The same 6 reads, one after the other | 13.0 / 6.75 | 7.58 / 1.09 | 6.51 / 0.523 | 1.2× / 2.1× |
+| Opening the store in a fresh tab, before the backlog issues goal | 10.3 | 27.2 | 14.0 | 1.9× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 0.9 to 1.6, commit 36e2977a. Full results: [2026-11-27T09-21-52-apple-m5-max](results/2026-11-27T09-21-52-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.8 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-03-23-apple-m5-max](results/2026-12-01T08-03-23-apple-m5-max.md).
 
 ‡ These runs do not separate the two contenders (rank-sum test, 5% level).
 
@@ -126,13 +126,13 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 <!-- bench:table writes -->
 | Writes | Dexie | SQLite on OPFS | docstore | docstore vs SQLite |
 | --- | ---: | ---: | ---: | ---: |
-| Import, mean of 47 batches of up to 1,000 rows | 39.4 ms | 15.4 ms | 8.66 ms | 1.8× |
-| Sync, mean of 851 batches of about 50 changes | 4.05 ms | 10.2 ms | 1.57 ms | 6.5× |
-| One edit | 0.296 ms | 2.54 ms | 0.204 ms | 12× |
-| Sprint close, 1,054 issues in one batch | 88.9 ms | 51.5 ms | 25.3 ms | 2.0× |
-| The 50 latest issues, read again after every 10th sync batch | 0.915 ms | 0.402 ms | 0.405 ms | 0.99× ‡ |
+| Import, mean of 34 batches of up to 1,000 rows | 41.6 ms | 16.0 ms | 11.1 ms | 1.4× |
+| Sync, mean of 751 batches of about 50 changes | 4.30 ms | 10.3 ms | 1.68 ms | 6.1× |
+| One edit | 0.254 ms | 2.90 ms | 0.173 ms | 17× |
+| Backlog canceled, 1,381 issues in one batch | 106 ms | 54.4 ms | 33.5 ms | 1.6× |
+| The 50 latest issues, read again after every 10th sync batch | 0.868 ms | 0.398 ms | 0.405 ms | 0.98× ‡ |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 0.9 to 1.6, commit 36e2977a. Full results: [2026-11-27T09-21-52-apple-m5-max](results/2026-11-27T09-21-52-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.8 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-03-23-apple-m5-max](results/2026-12-01T08-03-23-apple-m5-max.md).
 
 ‡ These runs do not separate the two contenders (rank-sum test, 5% level).
 
@@ -141,77 +141,81 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 
 The last row is a read: after every 10th sync batch, the 50 most recently updated issues are read again, as a list on screen would be.
 
-Warm, docstore is faster than SQLite on 7 of the 11 goals, because a tab reads on its own main thread from its cache. SQLite is faster on 2, the column a sprint close emptied and the open issues per person, and the runs do not separate the two on the open issues by priority and the recent issues. Cold, docstore is faster than SQLite on 8 of the 11 goals and slower on 3, the deep window, the open issues by priority and the title search. Three of the 8 are the todo issues, a person's issues and the recent issues: their index entries hold the fields of an issue card, so a fresh tab reads no issue document for them. On the other lists a fresh tab loads from OPFS each 32 KiB block its rows sit in, and the rows of one list are scattered over many blocks. docstore has the highest cold median of the three stores on one goal, the open issues by priority. The emptied column costs docstore the most: the deletes of the sprint close still sit above the settled runs, and the scan steps over each deleted entry until a compaction drops it. A deep window walks every index entry up to the window on docstore, whose index has no count to jump by: `offset` passes over them without copying a key or reading a document. IndexedDB keeps its cache in the browser process, which outlives the tab, so Dexie's cold column is a reload, not a browser restart. SQLite's open runs no statement once the schema exists, so its first query in a fresh tab also reads the schema. On writes, SQLite commits wait for the disk (`synchronous=FULL`, its default) where Dexie and docstore commit with Chrome's relaxed durability, and docstore commits a batch as one transaction per collection where Dexie and SQLite commit it whole.
+Warm, docstore is faster than SQLite on 7 of the 11 goals, because a tab reads on its own main thread from its cache. SQLite is faster on 3, the emptied backlog, the open issues by priority and the open issues per person, and the runs do not separate the two on the deep window. Cold, docstore is faster than SQLite on 7 of the 11 goals and slower on 4, the emptied backlog, the deep window, the open issues by priority and the title search. Three of the 7 are the backlog issues, a person's issues and the recent issues: their index entries hold the fields of an issue card, so a fresh tab reads no issue document for them. On the other lists a fresh tab loads from OPFS each 32 KiB block its rows sit in, and the rows of one list are scattered over many blocks. docstore has the highest cold median of the three stores on one goal, the open issues by priority. The emptied backlog costs docstore the most: the deletes of the bulk cancel still sit above the settled runs, and the scan steps over each deleted entry until a compaction drops it. A deep window walks every index entry up to the window on docstore, whose index has no count to jump by: `offset` passes over them without copying a key or reading a document. IndexedDB keeps its cache in the browser process, which outlives the tab, so Dexie's cold column is a reload, not a browser restart. SQLite's open runs no statement once the schema exists, so its first query in a fresh tab also reads the schema. On writes, SQLite commits wait for the disk (`synchronous=FULL`, its default) where Dexie and docstore commit with Chrome's relaxed durability, and docstore commits a batch as one transaction per collection where Dexie and SQLite commit it whole.
 
-A board's 6 reads end sooner started together than one after the other on Dexie, cold and warm, by 1.2× and 1.1×. On docstore they end 1.1× sooner cold (5.81 ms against 6.50 ms), and warm the runs do not separate the two, since a warm read is work on the tab's main thread with nothing to wait for. On SQLite the warm board takes 1.57 ms together against 1.66 ms in turn, and cold the runs do not separate the two.
+A board's 6 reads end sooner started together than one after the other on Dexie, cold and warm, by 1.2× and 1.1×. On docstore they end 1.2× sooner cold (5.61 ms against 6.51 ms), and warm the two medians are 8% apart, since a warm read is work on the tab's main thread with nothing to wait for. On SQLite the board takes 7.15 ms together against 7.58 ms in turn cold, and 0.992 ms against 1.09 ms warm.
 
 ### At 200,000 issues
 
-A larger workspace from the same simulation, against Dexie: 200,000 issues, 600 people, 120 projects and 60 labels. Its sprint close holds about 7,500 issues, which docstore writes in batches of 1,000 events, and those writes sit above the stored data when the goals run. Each cell is cold / warm in ms, as above. The last column is Dexie's time over docstore's: above 1×, docstore is faster.
+A larger workspace from the same simulation, against Dexie: 200,000 issues, 600 people, 120 projects and 60 labels. Its canceled backlog holds about 10,400 issues, which docstore writes in batches of 1,000 events, and those writes sit above the stored data when the goals run. Each cell is cold / warm in ms, as above. The last column is Dexie's time over docstore's: above 1×, docstore is faster.
 
 <!-- bench:table goals-large -->
 | Goal | Dexie | docstore | docstore vs Dexie |
 | --- | ---: | ---: | ---: |
-| Issues per status in a project | 9.23 / 7.46 | 2.42 / 0.115 | 3.8× / 65× |
-| First 50 todo issues, with assignee and label names | 3.05 / 1.03 | 3.42 / 0.212 | 0.89× / 4.9× |
-| The column a sprint close just emptied | 59.2 / 60.0 | 8.98 / 1.60 | 6.6× / 38× |
-| Rows at 90% of a project's list | 21.5 / 17.6 | 11.7 / 0.311 | 1.8× / 57× |
-| An issue with its comments and their authors | 2.25 / 0.414 | 4.83 / 0.0973 | 0.47× / 4.3× |
-| First 50 open issues by priority, with comment counts | 9.49 / 6.24 | 15.9 / 0.368 | 0.60× / 17× |
-| First 50 open issues with a label | 14.1 / 9.20 | 11.5 / 0.302 | 1.2× / 30× |
-| First 50 open issues assigned to a person | 4.35 / 1.52 | 3.83 / 0.263 | 1.1× / 5.8× |
-| The 50 most recently updated issues | 2.24 / 1.07 | 3.59 / 0.459 | 0.63× / 2.3× |
-| Open issues per person, top 10 | 9.70 / 5.49 | 4.92 / 0.523 | 2.0× / 11× |
-| First 20 issues whose title contains a word | 8.99 / 3.88 | 7.68 / 0.187 | 1.2× / 21× |
-| A project's board, 6 reads started together | 16.1 / 11.6 | 6.99 / 1.02 | 2.3× / 11× |
-| The same 6 reads, one after the other | 17.8 / 12.4 | 7.70 / 1.00 | 2.3× / 12× |
+| Issues per status in a project | 8.67 / 7.04 | 2.98 / 0.137 | 2.9× / 51× |
+| First 50 backlog issues, with assignee and label names | 2.92 / 0.864 | 3.30 / 0.180 | 0.89× ‡ / 4.8× |
+| The backlog a bulk cancel just emptied | 83.5 / 78.7 | 9.82 / 1.89 | 8.5× / 42× |
+| Rows at 90% of a project's list | 23.6 / 19.9 | 13.7 / 0.339 | 1.7× / 59× |
+| An issue with its comments and their authors | 1.89 / 0.352 | 4.48 / 0.0817 | 0.42× / 4.3× |
+| First 50 open issues by priority, with comment counts | 7.23 / 3.34 | 15.2 / 0.375 | 0.48× / 8.9× |
+| First 50 open issues with a label | 33.7 / 28.6 | 12.2 / 0.260 | 2.8× / 110× |
+| First 50 open issues assigned to a person | 5.92 / 2.13 | 4.25 / 0.236 | 1.4× / 9.0× |
+| The 50 most recently updated issues | 2.17 / 0.982 | 3.32 / 0.373 | 0.65× / 2.6× |
+| Open issues per person, top 10 | 9.51 / 5.79 | 4.40 / 0.371 | 2.2× / 16× |
+| First 20 issues whose title contains a word | 9.81 / 4.70 | 8.59 / 0.187 | 1.1× ‡ / 25× |
+| A project's board, 6 reads started together | 15.7 / 11.5 | 5.90 / 0.638 | 2.7× / 18× |
+| The same 6 reads, one after the other | 17.4 / 11.4 | 6.79 / 0.587 | 2.6× / 19× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.0 to 2.1, commit 36e2977a. Full results: [2026-11-27T10-21-01-apple-m5-max](results/2026-11-27T10-21-01-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.4 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-51-16-apple-m5-max](results/2026-12-01T08-51-16-apple-m5-max.md).
+
+‡ These runs do not separate the two contenders (rank-sum test, 5% level).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
-Warm, docstore is faster than Dexie on all 11 goals, from 2.3× to 65×. Cold, it is faster on 7 and slower on 4, the todo issues, the issue with its comments, the open issues by priority and the recent issues. IndexedDB cannot put an array field, the issue's labels, in one index with other fields. So Dexie walks the project's issues newest first, tests each one's labels and status, and stops after 50 matches, which reads more issues the rarer the label is. docstore's index holds the label, the project, the status and the update time, so it walks the entries of each open status newest first, together, and stops after 50 issues. Started together, the board's 6 reads end sooner than in turn on both stores when cold, by 1.1× on each. Warm, the runs do not separate the two on either store.
+Warm, docstore is faster than Dexie on all 11 goals, from 2.6× to 110×. Cold, it is faster on 6 and slower on 3, the issue with its comments, the open issues by priority and the recent issues, and the runs do not separate the two on the backlog issues and the title search. IndexedDB cannot put an array field, the issue's labels, in one index with other fields. So Dexie walks each open column of the project newest first, tests each issue's labels, and stops a walk after 50 matches, which reads more issues the rarer the label is. docstore's index holds the label, the project, the status and the update time, so it walks the entries of each open status newest first, together, and stops after 50 issues. Started together, the board's 6 reads end sooner than in turn on both stores when cold, by 1.1× on Dexie and 1.2× on docstore. Warm, the two medians are within 9% on both stores.
 
-The writes that build this workspace: the import of the first 70% of the history, then 8,729 sync batches with no pause between them.
+The writes that build this workspace: the import of the first 70% of the history, then 7,536 sync batches with no pause between them.
 
 <!-- bench:table writes-large -->
 | Writes | Dexie | docstore | docstore vs Dexie |
 | --- | ---: | ---: | ---: |
-| Import, mean of 442 batches of up to 1,000 rows | 51.4 ms | 14.2 ms | 3.6× |
-| Sync, mean of 8,729 batches of about 50 changes | 9.79 ms | 2.61 ms | 3.8× |
-| One edit | 0.672 ms | 0.286 ms | 2.4× |
-| The 50 latest issues, read again after every 10th sync batch | 1.30 ms | 0.516 ms | 2.5× |
+| Import, mean of 310 batches of up to 1,000 rows | 56.4 ms | 15.4 ms | 3.7× |
+| Sync, mean of 7,536 batches of about 50 changes | 9.33 ms | 2.86 ms | 3.3× |
+| One edit | 0.644 ms | 0.223 ms | 2.9× |
+| The 50 latest issues, read again after every 10th sync batch | 1.27 ms | 0.441 ms | 2.9× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.0 to 2.1, commit 36e2977a. Full results: [2026-11-27T10-21-01-apple-m5-max](results/2026-11-27T10-21-01-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.4 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-51-16-apple-m5-max](results/2026-12-01T08-51-16-apple-m5-max.md).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
-The whole replay runs at 28.8k changes a second on docstore against 7,961 on Dexie. It writes faster than kv compacts, so a few batches wait for a compaction step: the slowest 0.1% of docstore's sync batches take 303 ms or more, and its slowest took 501 ms, against 52.2 ms and 101 ms on Dexie. [The research note](research/compaction-file-waits.md) has what such a batch waits for.
+The whole replay runs at 24.9k changes a second on docstore against 7,619 on Dexie. It writes faster than kv compacts, so a few batches wait for a compaction step: the slowest 0.1% of docstore's sync batches take 303 ms or more, and its slowest took 572 ms, against 39.9 ms and 81.1 ms on Dexie. [The research note](research/compaction-file-waits.md) has what such a batch waits for.
 
 ### TanStack DB live queries
 
-The same workspace, written through TanStack DB collections of users, projects, labels and issues, with four screens as live queries: a project's todo column, a project's open issues with a label, a person's open issues, and the 50 most recently updated issues. Each card has its assignee and label names. In a fresh tab the screens open one after another, as an app's would, each timed to its first answer; only the first starts cold. Then 851 sync batches of about 34 changes land, the first half with no screen open and the second half with all four open. Each batch is timed until it is stored and every open screen shows it. [bench/README.md](../bench/README.md#live-queries) describes the workload. Each cell is the mean per call or batch. The last column is SQLite's time over docstore's, both on demand.
+The same workspace, written through TanStack DB collections of users, projects, labels and issues, with four screens as live queries: a project's backlog column, a project's open issues with a label, a person's open issues, and the 50 most recently updated issues. Each card has its assignee and label names. In a fresh tab the screens open one after another, as an app's would, each timed to its first answer; only the first starts cold. Then 751 sync batches of about 39 changes land, the first half with no screen open and the second half with all four open. Each batch is timed until it is stored and every open screen shows it. [bench/README.md](../bench/README.md#live-queries) describes the workload. Each cell is the mean per call or batch. The last column is SQLite's time over docstore's, both on demand.
 
 <!-- bench:table live-queries -->
 | | IndexedDB, eager | docstore, eager | docstore, on demand | SQLite, on demand | on demand, docstore vs SQLite |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Opening the collections in a fresh tab | 157 ms | 52.5 ms | 7.99 ms | 48.1 ms | 6.0× |
-| First answer: a project's todo column | 15.5 ms | 17.2 ms | 16.9 ms | 21.1 ms | 1.2× |
-| First answer: open issues with a label | 12.3 ms | 11.7 ms | 16.3 ms | 24.6 ms | 1.5× |
-| First answer: a person's open issues | 10.6 ms | 8.65 ms | 4.05 ms | 6.05 ms | 1.5× |
-| First answer: the 50 latest issues | 2.29 ms | 2.27 ms | 6.55 ms | 7.21 ms | 1.1× |
-| A sync batch, no screen open | 2.39 ms | 0.683 ms | 0.645 ms | 12.3 ms | 19× |
-| A sync batch, four screens open | 4.08 ms | 2.53 ms | 3.71 ms | 30.2 ms | 8.1× |
-| Frames dropped over 426 batches, screens open | 0 | 0 | 9 | 7 † | |
+| Opening the collections in a fresh tab | 163 ms | 54.7 ms | 8.22 ms | 50.3 ms | 6.1× |
+| First answer: a project's backlog column | 15.4 ms | 18.4 ms | 16.9 ms | 21.2 ms | 1.3× |
+| First answer: open issues with a label | 10.5 ms | 9.58 ms | 9.92 ms | 10.2 ms | 1.0× ‡ |
+| First answer: a person's open issues | 6.36 ms | 6.27 ms | 4.33 ms | 7.51 ms | 1.7× |
+| First answer: the 50 latest issues | 2.50 ms | 2.49 ms | 6.43 ms | 6.42 ms | 1.0× ‡ |
+| A sync batch, no screen open | 2.79 ms | 0.773 ms | 0.759 ms | 13.5 ms | 18× |
+| A sync batch, four screens open | 5.00 ms | 3.08 ms | 3.51 ms | 32.6 ms | 9.3× |
+| Frames dropped over 376 batches, screens open | 0.5 | 1 | 0 | 20 | |
 
-Medians of 5 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.3 to 5.5, commit 6d745547. Full results: [2026-11-27T05-43-39-apple-m5-max](results/2026-11-27T05-43-39-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 2.7 to 4.0, commit 0e356f3f. Full results: [2026-12-01T08-47-23-apple-m5-max](results/2026-12-01T08-47-23-apple-m5-max.md).
 
-† The runs of a marked cell form two clusters, so its median hides two states.
+‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+
+No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
-The todo column opens first, so it also starts the label list every screen shares, and the later screens find rows earlier joins loaded. Keeping four screens current adds about 2 ms to a batch on IndexedDB, 2 ms on eager docstore and 3 ms on docstore on demand. On SQLite it adds 18 ms. With no screen open, no contender dropped a frame.
+The backlog column opens first, so it also starts the label list every screen shares, and the later screens find rows earlier joins loaded. Keeping four screens current adds about 2 ms to a batch on IndexedDB, 2 ms on eager docstore and 3 ms on docstore on demand. On SQLite it adds 19 ms. With no screen open, no contender dropped a frame.
 
 ## Bundle size
 
