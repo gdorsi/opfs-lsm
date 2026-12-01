@@ -38,7 +38,12 @@ type Open = {
 const files = new Map<number, Promise<Open | undefined>>();
 /** Settles once every answer and every close started so far did. */
 let work = Promise.resolve();
-/** Directory handles by path, so opening a file costs one call to the browser process. */
+/**
+ * Directory handles by read fs and path, so opening a file costs one call to
+ * the browser process. Kept per fs: a folder `destroyDb` removed and a later
+ * `openDb` made again is another folder, which a handle of the old one may
+ * not reach.
+ */
 const folders = new Map<string, Promise<FileSystemDirectoryHandle>>();
 const syncReads = "mode" in (scope.FileSystemSyncAccessHandle?.prototype ?? {});
 
@@ -46,13 +51,14 @@ function track(task: Promise<unknown> | undefined): void {
   work = Promise.all([work, task]).then(() => undefined);
 }
 
-function folder(path: string): Promise<FileSystemDirectoryHandle> {
-  let found = folders.get(path);
+function folder(fs: number, path: string): Promise<FileSystemDirectoryHandle> {
+  const key = `${fs}/${path}`;
+  let found = folders.get(key);
   if (!found) {
     found = path.split("/").reduce((parent, name) => parent.then((dir) => dir.getDirectoryHandle(name)), navigator.storage.getDirectory());
-    folders.set(path, found);
-    // A folder removed and made again since: the next open looks it up.
-    found.catch(() => folders.delete(path));
+    folders.set(key, found);
+    // A folder not made yet: the next open looks it up.
+    found.catch(() => folders.delete(key));
   }
   return found;
 }
@@ -64,7 +70,7 @@ function folder(path: string): Promise<FileSystemDirectoryHandle> {
 async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | undefined> {
   const parts = m.path.split("/").filter((part) => part && part !== ".");
   const name = parts.pop()!;
-  const handle = folder(["opfs-lsm", m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
+  const handle = folder(m.fs, ["opfs-lsm", m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
   handle.catch(() => undefined);
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));

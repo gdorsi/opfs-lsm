@@ -208,6 +208,21 @@ describe("a read fs over the read worker", () => {
     await root.removeEntry("opfs-lsm", { recursive: true });
   });
 
+  it("opens the files of a folder removed and made again, as destroyDb and a later openDb do, while another fs keeps the worker", async () => {
+    await put("r/1.run", bytes(1));
+    const other = readFs(checkDbName(`${DB}-other`));
+    const before = readFs();
+    (await opened(before, "r/1.run")).close();
+    await before.quiesce?.();
+    await (await root.getDirectoryHandle("opfs-lsm")).removeEntry(DB, { recursive: true });
+
+    await put("r/1.run", bytes(2));
+    const after = readFs();
+    expect(await (await opened(after, "r/1.run")).read(0, 1)).toEqual(bytes(2));
+    expect(worker().running).toBe(true);
+    other.quiesce?.();
+  });
+
   it("does not message the worker when a fs that opened nothing quiesces", async () => {
     const fs = readFs();
     expect(fs.quiesce?.()).toBeUndefined();
