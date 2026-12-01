@@ -88,6 +88,7 @@ export const HOST_CALLS: { readonly [M in HostCall]: ReturnType<HostCalls[M]> ex
   unwatch: false,
   makeRoom: true,
   repair: true,
+  sweep: true,
   destroy: true,
   stats: true,
 };
@@ -138,6 +139,13 @@ export type IngestClient = {
    * recorded one does not. Resolves once it is recorded.
    */
   repair(name: string): Promise<void>;
+  /**
+   * Have the host remove the run files of `name` that no generation lists,
+   * for a tab that closed some: the sweep after the compaction that replaced
+   * them found them open, and a quiet database starts no other. Resolves
+   * with the first sweep that starts after the call.
+   */
+  sweep(name: string): Promise<void>;
   /** Delete every file and WAL record of `name`. See `Db.dangerousDestroy`. */
   destroy(name: string): Promise<void>;
   /** Host counters for `name`. Test and bench only. */

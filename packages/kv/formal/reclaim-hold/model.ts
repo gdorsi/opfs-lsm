@@ -27,7 +27,8 @@
  *   every run outside the recorded generation;
  * - a destroy records generation 0, which has no file, removes every
  *   manifest, then sweeps;
- * - a pass that installed nothing sweeps (`sweepIdle`).
+ * - a pass that installed nothing sweeps (`sweepIdle`), and so does the host
+ *   for a tab that closed a run, after each generation the tab installs.
  * Every removal runs under `unlessHeld`: the reclaim lock taken exclusively
  * when no tab holds it, else skipped, never waited for. A run goes only
  * through `removeUnlessOpen` (src/opfs/browser-fs.ts, src/host/reclaim.ts

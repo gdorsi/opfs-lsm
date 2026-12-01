@@ -181,6 +181,12 @@ export class EngineHost implements HostCalls {
     await this.db(name).repair();
   }
 
+  /** Remove the run files of `name` that no generation lists. See `IngestClient.sweep`. */
+  // fallow-ignore-next-line unused-class-member -- the clients call every host method through HOST_CALLS, which fallow cannot follow
+  async sweep(name: string): Promise<void> {
+    await this.db(name).sweep();
+  }
+
   /** Delete every record and file of `name`. See `Db.dangerousDestroy`. */
   async destroy(name: string): Promise<void> {
     await this.db(name).destroy();
@@ -235,6 +241,17 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   let valuesDueAt = 0;
   /** Settles with the first pass that starts after the call and does not stop at the step limit. */
   const compact = coalesced(() => withLock(compactLock(name), compactPass, "exclusive"));
+  const sweepAsked = coalesced(async () => {
+    await withLock(
+      compactLock(name),
+      async () => {
+        const fs = await folder();
+        if (fs) await exclusive(() => withWal((wal) => reclaim(fs, wal), () => undefined));
+      },
+      "exclusive",
+    );
+    return "done";
+  });
 
   function failed(what: string, err: unknown): void {
     console.error(`opfs-lsm: ${what} of ${name} failed`, err);
@@ -276,14 +293,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       }
       await compaction;
     } else if (waitForCompaction) {
-      await withLock(
-        compactLock(name),
-        async () => {
-          const fs = await folder();
-          if (fs) await exclusive(() => withWal((wal) => reclaim(fs, wal), () => undefined));
-        },
-        "exclusive",
-      );
+      await sweepAsked();
     }
     return {
       generation: (await walMetaOrDestroyed()).generation ?? GENERATION_NONE,
@@ -909,6 +919,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     unwatch: removeWatcher,
     refused,
     repair,
+    sweep: sweepAsked,
     destroy,
     // Reached by tests: compact-host.ts and the idle step of io-error-crash.test.ts.
     compactOnly,

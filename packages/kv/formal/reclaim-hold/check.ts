@@ -27,7 +27,7 @@ import { copy, enabled, encode, initial, step, violation, type Action, type Boun
 
 const BOUNDS: Bounds = {
   installs: Number(process.env.FORMAL_RECLAIM_INSTALLS ?? 3),
-  idleSweeps: 1,
+  idleSweeps: 3,
   syncs: Number(process.env.FORMAL_RECLAIM_SYNCS ?? 3),
   views: 2,
 };
@@ -139,7 +139,7 @@ if (drift.length > 0) {
   process.exit(1);
 }
 
-console.log(`bound: ${BOUNDS.installs} installs (flush, compaction or destroy), ${BOUNDS.idleSweeps} idle sweep, ${BOUNDS.syncs} syncs, ${BOUNDS.views} views`);
+console.log(`bound: ${BOUNDS.installs} installs (flush, compaction or destroy), ${BOUNDS.idleSweeps} idle sweeps, ${BOUNDS.syncs} syncs, ${BOUNDS.views} views`);
 const broken: [string, Variant][] = [
   ["a retry takes no reclaim lock", { retryUnlocked: true }],
   ["a retry takes the reclaim lock after its tail read", { lockAfterTail: true }],

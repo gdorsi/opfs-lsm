@@ -39,7 +39,7 @@ export async function readStats(db: Db): Promise<KvStats> {
   };
 }
 
-/** Flush the memtable now and wait for the compaction it starts. */
+/** Flush the memtable now, and wait for the compaction it starts and for the sweep of the runs it replaced. */
 export function ingest(db: Db): Promise<{ generation: number }> {
   return dbInternals(db).flush(true);
 }

@@ -468,8 +468,8 @@ under the exclusive section, the host:
 2. Writes manifest `top + 1`, with the inputs replaced by the outputs, and the `through` and
    marks of `G`, retired against the new runs.
 3. Raises `meta.generation` to `top + 1`.
-4. Sweeps (see [Crash behavior](#crash-behavior)): deletes the older manifests, and every run outside `top + 1` that no tab holds open.
-   While a tab holds the reclaim lock, it deletes nothing and tries again on the next pass.
+4. Sweeps (see [Crash behavior](#crash-behavior)): deletes the older manifests, and every run outside `top + 1` that no tab [holds open](#loading-a-generation-under-churn).
+   Every tab holds the inputs at this sweep, and a quiet database starts no pass, so a tab that closes a run asks its host to sweep again.
 
 A pass runs up to 8 steps, sweeps if it installs none, and starts another if it used all 8. A
 request settles with the first pass that starts after it, which the requests during a pass share,
