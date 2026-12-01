@@ -3,8 +3,9 @@ import { record, report, type Kpi } from "./telemetry.ts";
 
 /**
  * What the app and the page that frames it post to each other. Every time is in milliseconds. `opened` and
- * `first-rows` start at the call that opens the database, so they count the download of the kv wasm module with the
- * storage work. `first-rows` and `filter` end when the store returns the rows, before they are drawn.
+ * `first-rows` start when the app's module loads. The HTML has already started the kv wasm download, so they count the
+ * rest of it, the wasm compile and the storage work. `first-rows` and `filter` end when the store returns the rows,
+ * before they are drawn.
  */
 export const SOURCE = "linearlite-demo";
 

@@ -23,6 +23,7 @@ const params = new URLSearchParams(location.search);
 const NAME = params.get("db") ?? `linearlite-docstore-v${DATA_VERSION}`;
 const COUNT = Number(params.get("count")) || 100_000;
 
+// The open starts at module load, so the wasm loads and the database opens while the page renders.
 const from = performance.now();
 const opening = openStore({ name: NAME });
 

@@ -208,7 +208,6 @@ describe("a context where the wasm module does not load", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(unhandled).toEqual([]);
       readEngineWith((url) => readFile(url));
-      await ensureEngine();
       const db = await openHarnessDb({ name: "no-wasm", forceMemory: true });
       await db.close();
     } finally {
