@@ -246,20 +246,24 @@ type Match = (doc: JsonDoc) => boolean;
 /** A read that owes only the first `limit` rows in `order` among those `match` keeps. */
 type First = { readonly order: Order; readonly limit: number; readonly match: Match };
 
-/** A loaded demand keeps the `first` of the first read its last load planned. */
 type DemandState =
   | { readonly kind: "loading"; readonly load: Load }
-  | { readonly kind: "loaded"; readonly at: number; readonly first: First | undefined; readonly boundary: Boundary | undefined }
+  | { readonly kind: "loaded"; readonly at: number; readonly boundary: Boundary | undefined }
   | { readonly kind: "released" };
 
 /**
  * One `loadSubset` request. While it lives, it keeps the rows that pass
  * `match` in memory, following writes. A loaded ordered demand with a
  * boundary keeps only the rows at or before it.
+ *
+ * `first` is the window of the request as planned over the declared indexes.
+ * A load may read another index, or every document, when the one serving
+ * the order is not ready, and the window still trims what the load held.
  */
 type Demand = {
   readonly options: LoadSubsetOptions;
   readonly match: Match;
+  readonly first: First | undefined;
   state: DemandState;
 };
 
@@ -337,7 +341,9 @@ class DemandRun {
     if (this.phase.kind === "stopped") return Promise.reject(new Error("the sync run has stopped"));
     let demand: Demand;
     try {
-      demand = { options, match: compile(options.where), state: { kind: "released" } };
+      const { where, plan } = planLoad(options, this.docs.indexes)[0]!;
+      const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match: compile(where) } : undefined;
+      demand = { options, match: compile(options.where), first, state: { kind: "released" } };
     } catch (err) {
       return Promise.reject(err);
     }
@@ -413,8 +419,8 @@ class DemandRun {
   private bound(live: Live): boolean {
     let bounded = false;
     for (const d of live.demands.values()) {
-      if (d.state.kind !== "loaded" || d.state.boundary || !d.state.first) continue;
-      const { first } = d.state;
+      const { first } = d;
+      if (d.state.kind !== "loaded" || d.state.boundary || !first) continue;
       const held: JsonDoc[] = [];
       for (const row of live.synced.values()) if (first.match(row.doc)) held.push(row.doc);
       const boundary = boundaryOf(held, first);
@@ -461,8 +467,7 @@ class DemandRun {
         const later = demands.flatMap((d) => (d.state.kind === "loading" && d.state.load !== load ? [d.state.load.done.promise] : []));
         const batch = new Batch(synced);
         for (const i of mine) {
-          const { first, boundary } = found[i]!;
-          demands[i]!.state = { kind: "loaded", at, first, boundary };
+          demands[i]!.state = { kind: "loaded", at, boundary: found[i]!.boundary };
           for (const doc of found[i]!.docs) if ((synced.get(doc.id)?.seq ?? -1) < at) batch.put(doc, at);
         }
         held.forEach((id, i) => {
@@ -548,14 +553,11 @@ class DemandRun {
  * Every read of a demand from one snapshot, planned over the indexes that
  * snapshot can read, so it never names one that is building, failed, or
  * redefined by a newer schema. Only the first read can be limited, so it
- * alone sets `first` and the boundary.
+ * alone sets the boundary.
  */
-async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; first: First | undefined; boundary: Boundary | undefined }> {
-  const reads = planLoad(demand.options, snap.indexes).map((r) => ({ plan: r.plan, match: compile(r.where) }));
-  const found = await Promise.all(reads.map((r) => read(snap, r.plan, r.match)));
+async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; boundary: Boundary | undefined }> {
+  const found = await Promise.all(planLoad(demand.options, snap.indexes).map((r) => read(snap, r.plan, compile(r.where))));
   const byId = new Map<string, JsonDoc>();
   for (const f of found) for (const doc of f.docs) byId.set(doc.id, doc);
-  const { plan, match } = reads[0]!;
-  const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match } : undefined;
-  return { docs: [...byId.values()], first, boundary: found[0]!.boundary };
+  return { docs: [...byId.values()], boundary: found[0]!.boundary };
 }

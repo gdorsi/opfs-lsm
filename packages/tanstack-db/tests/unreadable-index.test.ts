@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { collection, defineSchema, openDocStore, type Collection } from "@opfs-lsm/docstore";
+import { collection, defineSchema, openDocStore, type Collection, type CollectionChange } from "@opfs-lsm/docstore";
 import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { createCollection, createLiveQueryCollection, eq, type Collection as Tasks } from "@tanstack/db";
@@ -22,13 +22,34 @@ const MILK: Todo[] = [
   { id: "c", title: "eggs", done: false },
 ];
 
+type Item = { id: string; n: number };
+
+const ITEMS: Item[] = Array.from({ length: 200 }, (_, i) => ({ id: `i${i}`, n: i }));
+// An object `n` fails byN's backfill.
+const UNORDERED: Item = { id: "bad", n: { not: "scalar" } as never };
+const unindexed = defineSchema({ version: 1, collections: { items: collection<Item>() } });
+const items = (version: number) => defineSchema({ version, collections: { items: collection<Item>().index("byN", "n") } });
+
 const openKv = (name: string) => openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 });
 
-/** `todos`, recording the index each of its snapshots' queries names: undefined reads every document. */
+/**
+ * `todos`, recording the index each of its snapshots' queries names: undefined reads every document.
+ * While muted, its change feed drops appends; `gap` unmutes it and sends a gap.
+ */
 function recorded(todos: Collection<Todo, unknown>) {
   const read: (string | undefined)[] = [];
+  const listeners = new Set<(event: CollectionChange<Todo>) => void>();
+  let muted = false;
   const docs = new Proxy(todos, {
     get(target, prop) {
+      if (prop === "changes") {
+        return (listener: (event: CollectionChange<Todo>) => void) => {
+          listeners.add(listener);
+          return target.changes((event) => {
+            if (!muted || event.kind !== "append") listener(event);
+          });
+        };
+      }
       if (prop === "view") {
         return (body: (snap: unknown) => Promise<unknown>) =>
           target.view((snap) =>
@@ -46,7 +67,17 @@ function recorded(todos: Collection<Todo, unknown>) {
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  return { docs, read };
+  return {
+    docs,
+    read,
+    mute: () => {
+      muted = true;
+    },
+    gap: () => {
+      muted = false;
+      for (const listener of listeners) listener({ kind: "gap" });
+    },
+  };
 }
 
 /** `kv` whose reads of a range wait until `release`: a backfill through it stops before its first chunk. */
@@ -141,6 +172,94 @@ test("on-demand: while another tab builds an index, loads read another index, an
   } finally {
     other.release();
     await other.db.close();
+    await kv.close();
+  }
+});
+
+/** Polls `done`: a subscription to an on-demand collection would load every row. */
+async function polled(done: () => boolean, what: string) {
+  for (let i = 0; i < 250 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(done(), `timed out waiting for ${what}`);
+}
+
+/** Shows the 3 items with the lowest `n` from `coll`, puts one more, and waits for the TanStack collection to hold only those 3. */
+async function holdsOnlyTheWindow(coll: Collection<Item, unknown>) {
+  const tasks = createCollection(docstoreCollectionOptions({ collection: coll, syncMode: "on-demand" }));
+  const top = createLiveQueryCollection((q) => q.from({ i: tasks }).orderBy(({ i }) => i.n).limit(3));
+  await top.preload();
+  assert.deepEqual(top.toArray.map((r) => r.id), ["i0", "i1", "i2"]);
+  await coll.put({ id: "late", n: 1000 });
+  await polled(() => tasks.size === 3, "the window to drop the rows past it");
+  assert.deepEqual([...tasks.keys()].sort(), ["i0", "i1", "i2"]);
+  await top.cleanup();
+  await tasks.cleanup();
+}
+
+test("on-demand: a window whose order index failed its backfill holds only its rows", async () => {
+  const kv = await openKv(`db${randomUUID().slice(0, 8)}`);
+  try {
+    await (await openDocStore({ db: kv, ...unindexed })).collection("items").putMany([...ITEMS, UNORDERED]);
+    const coll = (await openDocStore({ db: kv, ...items(2) })).collection("items");
+    await assert.rejects(coll.query({ index: "byN" }), { code: "index-failed" });
+    await holdsOnlyTheWindow(coll);
+  } finally {
+    await kv.close();
+  }
+});
+
+test("on-demand: a window whose order index another tab builds holds only its rows", async () => {
+  const name = `db${randomUUID().slice(0, 8)}`;
+  const kv = await openKv(name);
+  const other = gated(await openKv(name));
+  try {
+    await (await openDocStore({ db: kv, ...unindexed })).collection("items").putMany([...ITEMS, UNORDERED]);
+    const coll = (await openDocStore({ db: kv, ...items(2) })).collection("items");
+    await coll.delete("bad");
+    // A newer schema declares byN as stored, so it rebuilds the failed index.
+    const opening = openDocStore({ db: other.db, ...items(3) });
+    await other.reached;
+    await kv.sync();
+    await assert.rejects(coll.query({ index: "byN" }), { code: "schema" });
+    await holdsOnlyTheWindow(coll);
+    other.release();
+    await opening;
+  } finally {
+    other.release();
+    await other.db.close();
+    await kv.close();
+  }
+});
+
+test("on-demand: after another tab redefines a demand's index, a gap rereads the demand through an index it can read", async () => {
+  const name = `db${randomUUID().slice(0, 8)}`;
+  const kv = await openKv(name);
+  const other = await openKv(name);
+  try {
+    const todos = (await openDocStore({ db: kv, ...defineSchema({ version: 1, collections: { todos: both } }) })).collection("todos");
+    await todos.putMany([MILK[0]!, MILK[2]!]);
+    const { docs, read, mute, gap } = recorded(todos);
+    const tasks = createCollection(docstoreCollectionOptions({ collection: docs, syncMode: "on-demand" }));
+    const milk = createLiveQueryCollection((q) => q.from({ t: tasks }).where(({ t }) => eq(t.title, "milk")));
+    await milk.preload();
+    assert.deepEqual(read, ["byTitle"]);
+
+    const redefined = collection<Todo>().index("byTitle", "done").index("byTitleDone", ["title", "done"]);
+    const newer = (await openDocStore({ db: other, ...defineSchema({ version: 2, collections: { todos: redefined } }) })).collection("todos");
+    mute();
+    await newer.put({ id: "d", title: "milk", done: true });
+    await kv.sync();
+    await assert.rejects(todos.query({ index: "byTitle" }), { code: "schema" });
+    assert.deepEqual(milk.toArray.map((r) => r.id), ["a"]);
+
+    gap();
+    await polled(() => milk.size === 2, "the reread after the gap");
+    assert.deepEqual(milk.toArray.map((r) => r.id).sort(), ["a", "d"]);
+    assert.deepEqual(read.slice(1), ["byTitleDone"]);
+    assert.equal(tasks.status, "ready");
+    await milk.cleanup();
+    await tasks.cleanup();
+  } finally {
+    await other.close();
     await kv.close();
   }
 });

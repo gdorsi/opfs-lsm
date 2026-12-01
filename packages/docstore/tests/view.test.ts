@@ -47,7 +47,7 @@ describe("indexes", () => {
     expect([...old.indexes.keys()]).toEqual(["byA"]);
   });
 
-  it("lists in a snapshot only the declared indexes it can read: not a failed one, nor one a newer schema builds", async () => {
+  it("lists in a snapshot only the declared indexes it can read: not a failed one, one a newer schema builds, or one it redefines", async () => {
     const name = freshName();
     type Row = { id: string; a?: number; b?: number };
     const rows = collection<Row>().index("byA", "a").index("byB", "b");
@@ -74,6 +74,12 @@ describe("indexes", () => {
     await opening;
     await kv.sync();
     expect(await readable()).toEqual(["byA", "byB"]);
+
+    const redefined = collection<Row>().index("byA", "a").index("byB", ["b", "a"]);
+    await openDocStore({ db: other, ...defineSchema({ version: 4, collections: { rows: redefined } }) });
+    await kv.sync();
+    expect(await codeOf(c.queryIds({ index: "byB" }))).toBe("schema");
+    expect(await readable()).toEqual(["byA"]);
   });
 });
 
