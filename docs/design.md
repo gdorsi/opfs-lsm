@@ -260,8 +260,7 @@ grows with their number until compaction retires them.
 A version is judged in the layer that holds it:
 
 * The memtable removes covered rows when it applies the record, so its rows need no check.
-* A flush drops the ops its own records' range deletes cover, then joins those marks into the
-  manifest's.
+* A flush drops the ops its records' range deletes cover, then joins those marks into the manifest's.
 * A merge drops a winning version that a mark of its base manifest covers, tombstones included,
   at any level: every older version of the key has a smaller seq, so the mark covers it too.
 * A run records `marksThrough`: it holds no version past it, nor one that a range delete from a
@@ -396,14 +395,16 @@ Levels are created as they fill, with no maximum depth. Budgets count bytes on d
 
 ### Planning
 
-The planner reads only the manifest. It first drops the runs that one mark covers whole: a scan with no bounds would skip such a run for that mark (see [Reads](#reads)). The drop step reads and writes no run, and its install lists the manifest without those runs. With no run to drop, the planner scores each level and serves the highest score. On a tie the shallower level wins.
+The planner reads only the manifest. It first drops the runs that one mark covers whole, which a
+scan with no bounds would skip (see [Reads](#reads)). That step reads and writes no run. Otherwise
+the planner scores each level and serves the highest score. On a tie the shallower level wins.
 
 * L0 scores its run count over 4, and reports at 4 runs. Its step merges the oldest L0 runs, at
   most `l0StopRuns`, with the L1 runs whose ranges overlap them.
 * A deeper level scores its bytes over its budget, and reports past 1. Its step picks the run
   whose overlapping bytes in the next level are the smallest fraction of its own size, and merges
   it with those runs into the next level.
-* When no level reports, a mark step takes the first run that still keeps a range delete from retiring: the
+* When no level reports, a mark step takes the first run that keeps a range delete from retiring: the
   L0 step for an L0 run, otherwise that run alone, rewritten into its own level.
 
 Scoring lets L0 pass 4 runs while a deeper level is further over budget. If L0 always went
@@ -413,9 +414,8 @@ A plan is `bottom` when no run below the output level overlaps the inputs. Only 
 
 ### Merging
 
-A step reads its inputs as sources, newest first. Each L0 run is one source. The overlapped runs
-of the next level, which are disjoint, are one source together. A step has at most `maxSources`
-sources.
+A merge step reads its inputs as sources, newest first. Each L0 run is one source. The disjoint
+overlapped runs of the next level are one source together. A step has at most `maxSources` sources.
 
 The merge is a session that the host pumps. The host opens it with each input run's size and block index, as the manifest
 records them, and the session owns every offset. Each pump stops between two keys and asks the host for one thing:

@@ -1,6 +1,6 @@
 import { compareBytes } from "../bytes.js";
 import type { GenerationMeta, RunMeta } from "./generation.js";
-import { coversRun, retireMarks } from "./marks.js";
+import { coversWholeRun, retireMarks } from "./marks.js";
 import type { KeyRange } from "./sst.js";
 
 /**
@@ -34,7 +34,7 @@ export type MergePlan = {
 };
 
 /**
- * A range delete covers every version each input holds (`coversRun`), so
+ * A range delete covers every version each input holds (`coversWholeRun`), so
  * the step reads none of them and writes no run. The mark stays in the
  * manifest while an older run can hold a version it covers, so no read
  * changes.
@@ -97,7 +97,7 @@ export function planCompaction(
   { runs, marks }: Pick<GenerationMeta, "runs" | "marks">,
   maxSources: number,
 ): CompactionPlan | undefined {
-  const covered = runs.filter(({ range, marksThrough }) => range !== undefined && coversRun(marks, { range, marksThrough }, undefined));
+  const covered = runs.filter(({ range, marksThrough }) => range !== undefined && coversWholeRun(marks, { range, marksThrough }));
   if (covered.length > 0) return { kind: "drop", inputs: covered };
 
   const inLevel = (level: number) => runs.filter((r) => r.level === level);
