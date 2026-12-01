@@ -28,6 +28,8 @@ export type KvStore = Common & {
   deleteMany(keys: readonly Bytes[]): Promise<void>;
   /** Deletes every key in [start, endExclusive) in one write. */
   deleteRange(start: Bytes, endExclusive: Bytes): Promise<void>;
+  /** Deletes every key in one write. */
+  deleteAll(): Promise<void>;
   get(key: Bytes): Promise<Bytes | undefined>;
   /** One read for every key, in the order asked. */
   getMany(keys: readonly Bytes[]): Promise<(Bytes | undefined)[]>;
