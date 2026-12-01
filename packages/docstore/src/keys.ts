@@ -16,7 +16,8 @@
  * multi index lays out its entries as a sorted one does, one per element.
  */
 import type { ChangeOp, Range } from "@opfs-lsm/kv";
-import { asciiAt, decodeTuple, encodeTuple, skipTuple, stringPrefixBounds, tupleBounds } from "@opfs-lsm/kv/tuple";
+import { asciiAt, skipTuple, stringPrefixBounds } from "@opfs-lsm/kv/internal";
+import { decodeTuple, encodeTuple, tupleBounds } from "@opfs-lsm/kv/tuple";
 import { DocStoreError } from "./errors.js";
 import type { Cursor, IndexInfo, QueryInput, Scalar } from "./schema.js";
 

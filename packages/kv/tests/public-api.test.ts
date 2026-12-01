@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 const NAME = "public-api";
@@ -72,8 +73,25 @@ describe("public API", () => {
     expect(typeof api.openDb).toBe("function");
   });
 
-  it("resolves the tuple codec from the package exports map", () => {
-    expect(exportFile("@opfs-lsm/kv/tuple").endsWith("/dist/tuple.js")).toBe(true);
+  it("exports only the tuple codec an app uses from @opfs-lsm/kv/tuple", async () => {
+    const tuple = await import(exportFile("@opfs-lsm/kv/tuple"));
+    expect(Object.keys(tuple).sort()).toEqual(["decodeTuple", "encodeTuple", "tupleBounds"]);
+  });
+
+  it("exports the helpers kv's own packages use from @opfs-lsm/kv/internal", async () => {
+    const internal = await import(exportFile("@opfs-lsm/kv/internal"));
+    expect(Object.keys(internal).sort()).toEqual(["asciiAt", "skipTuple", "stringPrefixBounds"]);
+  });
+
+  it("leaves writerId off the Db type", () => {
+    const types = exportFile("@opfs-lsm/kv").replace(/\.js$/, ".d.ts");
+    const program = ts.createProgram([types], { noEmit: true });
+    const checker = program.getTypeChecker();
+    const entry = checker.getSymbolAtLocation(program.getSourceFile(types)!)!;
+    const db = checker.getExportsOfModule(entry).find((s) => s.name === "Db")!;
+    const props = checker.getDeclaredTypeOfSymbol(checker.getAliasedSymbol(db)).getProperties().map((p) => p.name);
+    expect(props).toContain("name");
+    expect(props).not.toContain("writerId");
   });
 
   it("preloads the wasm engine from the package entry", async () => {

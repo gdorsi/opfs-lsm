@@ -29,9 +29,9 @@ export const BUDGETS: readonly Budget[] = [
   { workload: "kv/ycsb-a", contender: "kv/kv", size: "tiny", phase: "settle-after", metric: "amp:spaceAmp", max: 1.8 },
   { workload: "tanstack/todos", contender: "tanstack/kv", size: "tiny", phase: "check-inserts", metric: "amp:wampTotal", max: 2.5 },
   { workload: "tanstack/todos", contender: "tanstack/kv", size: "tiny", phase: "check-after", metric: "amp:spaceAmp", max: 1.5 },
-  // The history's 3.8 MiB of WAL is flushed 3 or 4 times, as the flushes fall. The fourth L0 run starts a compaction: 7.4, against 5.6 without.
-  { workload: "tracker/goals", contender: "tracker/docstore", size: "tiny", phase: "settle", metric: "amp:wampTotal", max: 7.7 },
-  { workload: "tracker/goals", contender: "tracker/docstore", size: "tiny", phase: "settle", metric: "amp:spaceAmp", max: 3.5 },
+  // The history's 3.8 MiB of WAL is flushed 3 times, and some runs then compact: W-Amp 8.6, against 6.8 without, and Space-Amp 2.5, against 3.9 without.
+  { workload: "tracker/goals", contender: "tracker/docstore", size: "tiny", phase: "settle", metric: "amp:wampTotal", max: 8.9 },
+  { workload: "tracker/goals", contender: "tracker/docstore", size: "tiny", phase: "settle", metric: "amp:spaceAmp", max: 4.0 },
   { workload: "kv/fillrandom", contender: "kv/kv", size: "small", phase: "settle", metric: "amp:wampTotal", max: 3.9 },
   { workload: "kv/fillrandom", contender: "kv/kv", size: "small", phase: "settle", metric: "amp:spaceAmp", max: 1.05 },
 ];

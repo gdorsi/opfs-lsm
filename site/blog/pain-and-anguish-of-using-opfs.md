@@ -8,9 +8,15 @@ description: What surprised me while building a key-value store on OPFS and Inde
 
 [opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps, built on OPFS.
 
-I started it because I wanted something better than IndexedDB and lighter than shipping SQLite as WASM.
+IndexedDB is the standard, but it's (almost always) slow, and [a pain to work with](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a).
+
+I needed something better and lighter than shipping SQLite as WASM, so I started looking for a way to build something that would let me pick a better tradeoff.
+
+I went naturally for OPFS, which is the FS API that browsers provide, and started hacking a storage engine.
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
+
+While working on this, I've got the pre-jQuery vibes, where to get something working you had to take into account the different browsers' APIs.
 
 A bit of context first.
 
@@ -120,21 +126,7 @@ For now I'm still on the async API. Moving to sync handles isn't simple, because
 
 In the end this makes me wonder, why the hell is the async API so nerfed!?!?
 
-## The storage quota API is useless
-
-My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
-
-It can't work. In Chrome the `quota` it returns is just the current `usage` plus 10 GiB, whatever the real limit is. Chrome does it on purpose. The number used to give away incognito mode and helped fingerprinting, so they announced the fake value for version 133 ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). A check like "we are at 90% of the quota" never fires.
-
-Safari isn't much better. On Safari 26 `usage` hadn't dropped two seconds after I deleted a 64 MiB file.
-
-So I've switched to use a [reserve file](../../docs/research/storage-estimate.md), that keeps a slot of 24 MiB booked so when QuotaExceeded comes I know I have at least 24 MiB more to use before actually exhausting the space.
-
-I don't know why the API is still there, they should just mark it deprecated.
-
 ## Navigating away from a page can still hold locks
-
-This has been very surprising to me!
 
 SharedWorker has baseline 2026, and `createWritable` is supported on Safari only since 2025.
 
@@ -149,6 +141,18 @@ Well, not in Safari.
 If a navigation triggers the back/forward cache, Safari might hold the Web Lock and OPFS file handles for as long as the page stays cached!
 
 The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
+
+## The storage quota API is useless
+
+My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
+
+It can't work. In Chrome the `quota` it returns is just the current `usage` plus 10 GiB, whatever the real limit is. Chrome does it on purpose. The number used to give away incognito mode and helped fingerprinting, so they announced the fake value for version 133 ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). A check like "we are at 90% of the quota" never fires.
+
+Safari isn't much better. On Safari 26 `usage` hadn't dropped two seconds after I deleted a 64 MiB file.
+
+So I've switched to use a [reserve file](../../docs/research/storage-estimate.md), that keeps a slot of 24 MiB booked so when QuotaExceeded comes I know I have at least 24 MiB more to use before actually exhausting the space.
+
+I don't know why the API is still there, they should just mark it deprecated.
 
 ## OPFS files aren't crash-safe on Chrome
 

@@ -14,8 +14,8 @@ const FRAMEWORKS = {
 
 const GOALS = [
   { label: "Issues per status in a project", phase: "statusCounts" },
-  { label: "First 50 todo issues, with assignee and label names", phase: "statusPage" },
-  { label: "The column a sprint close just emptied", phase: "drainedPage" },
+  { label: "First 50 backlog issues, with assignee and label names", phase: "statusPage" },
+  { label: "The backlog a bulk cancel just emptied", phase: "drainedPage" },
   { label: "Rows at 90% of a project's list", phase: "deepWindow" },
   { label: "An issue with its comments and their authors", phase: "issueThread" },
   { label: "First 50 open issues by priority, with comment counts", phase: "triagePage" },
@@ -134,7 +134,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "goals",
-    file: "2026-12-01T19-49-33-apple-m2-pro",
+    file: "2026-12-01T08-03-23-apple-m5-max",
     workload: "tracker/goals",
     unit: null,
     columns: [
@@ -146,12 +146,12 @@ export const TABLES: readonly Table[] = [
     ],
     rows: [
       ...SCREENS,
-      { label: "Opening the store in a fresh tab, before the todo issues goal", phase: "statusPage", metric: "mean:open" },
+      { label: "Opening the store in a fresh tab, before the backlog issues goal", phase: "statusPage", metric: "mean:open" },
     ],
   },
   {
     id: "goals-large",
-    file: "2026-12-01T20-42-48-apple-m2-pro",
+    file: "2026-12-01T08-51-16-apple-m5-max",
     size: "large",
     workload: "tracker/goals",
     unit: null,
@@ -165,7 +165,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "writes-large",
-    file: "2026-12-01T20-42-48-apple-m2-pro",
+    file: "2026-12-01T08-51-16-apple-m5-max",
     size: "large",
     workload: "tracker/goals",
     columns: [
@@ -175,15 +175,15 @@ export const TABLES: readonly Table[] = [
       { head: "docstore vs Dexie", ratio: { of: "docstore", over: "Dexie" } },
     ],
     rows: [
-      { label: "Import, mean of 442 batches of up to 1,000 rows", phase: "replay", metric: "mean:import" },
-      { label: "Sync, mean of 8,729 batches of about 50 changes", phase: "replay", metric: "mean:sync" },
+      { label: "Import, mean of 310 batches of up to 1,000 rows", phase: "replay", metric: "mean:import" },
+      { label: "Sync, mean of 7,536 batches of about 50 changes", phase: "replay", metric: "mean:sync" },
       { label: "One edit", phase: "recent", metric: "mean:edit" },
       { label: "The 50 latest issues, read again after every 10th sync batch", phase: "replay", metric: "mean:read" },
     ],
   },
   {
     id: "writes",
-    file: "2026-12-01T19-49-33-apple-m2-pro",
+    file: "2026-12-01T08-03-23-apple-m5-max",
     workload: "tracker/goals",
     columns: [
       { head: "Writes" },
@@ -193,16 +193,16 @@ export const TABLES: readonly Table[] = [
       { head: "docstore vs SQLite", ratio: { of: "docstore", over: "SQLite on OPFS" } },
     ],
     rows: [
-      { label: "Import, mean of 47 batches of up to 1,000 rows", phase: "replay", metric: "mean:import" },
-      { label: "Sync, mean of 851 batches of about 50 changes", phase: "replay", metric: "mean:sync" },
+      { label: "Import, mean of 34 batches of up to 1,000 rows", phase: "replay", metric: "mean:import" },
+      { label: "Sync, mean of 751 batches of about 50 changes", phase: "replay", metric: "mean:sync" },
       { label: "One edit", phase: "recent", metric: "mean:edit" },
-      { label: "Sprint close, 1,054 issues in one batch", phase: "recent", metric: "mean:bulk" },
+      { label: "Backlog canceled, 1,381 issues in one batch", phase: "recent", metric: "mean:bulk" },
       { label: "The 50 latest issues, read again after every 10th sync batch", phase: "replay", metric: "mean:read" },
     ],
   },
   {
     id: "live-queries",
-    file: "2026-12-01T20-36-06-apple-m2-pro",
+    file: "2026-12-01T08-47-23-apple-m5-max",
     workload: "tanstack-live/screens",
     columns: [
       { head: "" },
@@ -214,13 +214,13 @@ export const TABLES: readonly Table[] = [
     ],
     rows: [
       { label: "Opening the collections in a fresh tab", phase: "open", metric: "mean:open" },
-      { label: "First answer: a project's todo column", phase: "open", metric: "mean:statusPage" },
+      { label: "First answer: a project's backlog column", phase: "open", metric: "mean:statusPage" },
       { label: "First answer: open issues with a label", phase: "open", metric: "mean:labelPage" },
       { label: "First answer: a person's open issues", phase: "open", metric: "mean:myIssues" },
       { label: "First answer: the 50 latest issues", phase: "open", metric: "mean:recentActivity" },
       { label: "A sync batch, no screen open", phase: "sync", metric: "mean:sync" },
       { label: "A sync batch, four screens open", phase: "sync-live", metric: "mean:sync" },
-      { label: "Frames dropped over 426 batches, screens open", phase: "sync-live", metric: "main:droppedFrames" },
+      { label: "Frames dropped over 376 batches, screens open", phase: "sync-live", metric: "main:droppedFrames" },
     ],
   },
 ];

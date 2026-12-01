@@ -179,7 +179,6 @@ export interface UpdateTx extends BatchTx {
 export interface Db {
   /** The name passed to `openDb`. */
   readonly name: string;
-  readonly writerId: WriterId;
   /**
    * A copy of the value. Every read hands out copies of keys and values, and
    * a copy of 65 bytes to 1 KiB is a view of a buffer shared with other copies, as Node's
