@@ -35,9 +35,14 @@
       "import": "./dist/index.js"
     },
     "./tuple": {
-      "opfs-lsm-source": "./src/tuple.ts",
-      "types": "./dist/tuple.d.ts",
-      "import": "./dist/tuple.js"
+      "opfs-lsm-source": "./src/tuple-public.ts",
+      "types": "./dist/tuple-public.d.ts",
+      "import": "./dist/tuple-public.js"
+    },
+    "./internal": {
+      "opfs-lsm-source": "./src/internal.ts",
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js"
     },
     "./testing": {
       "opfs-lsm-source": "./src/testing.ts",

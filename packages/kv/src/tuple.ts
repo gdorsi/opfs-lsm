@@ -4,7 +4,7 @@ import { CorruptDatabaseError } from "./errors.js";
 
 export type TupleValue = null | boolean | number | string;
 
-/** `KeyBounds` with an upper bound, which `tupleBounds` and `stringPrefixBounds` always set. */
+/** `KeyBounds` with an upper bound, as `tupleBounds` returns. */
 export type TupleBounds = Required<KeyBounds>;
 
 const TAG_NULL = 0x01;
