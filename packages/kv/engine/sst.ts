@@ -13,7 +13,7 @@ import { crc32, crcUpdate } from "./crc32";
 const MAGIC: u32 = 0x4f4c5354; // OLST
 const VERSION: u32 = 4;
 export const FOOTER_BYTES: usize = 24;
-export const TAG_PUT: u8 = 1;
+const TAG_PUT: u8 = 1;
 export const TAG_DEL: u8 = 2;
 /** A put whose value is stored apart: the record's value is the u32 `at` of its reference. */
 export const TAG_LARGE: u8 = 3;
@@ -39,8 +39,8 @@ const BAD_MAGIC: i32 = -2;
 const BAD_VERSION: i32 = -3;
 export const CRC_MISMATCH: i32 = -4;
 export const TRUNCATED: i32 = -5;
-export const BAD_TAG: i32 = -6;
-export const TRAILING_GARBAGE: i32 = -7;
+const BAD_TAG: i32 = -6;
+const TRAILING_GARBAGE: i32 = -7;
 export const COUNT_MISMATCH: i32 = -8;
 const BAD_BLOCK: i32 = -9;
 export const OUT_OF_ORDER: i32 = -13;

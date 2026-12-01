@@ -17,7 +17,7 @@ const GEN_VERSION = 7;
 export type RunMeta = RunEnd & {
   /** Relative to the db root: `l<n>/<name>.sst`. */
   readonly path: string;
-  /** The `n` of the path's `l<n>/` directory; a manifest whose path names none does not decode. */
+  /** The `n` of the path's `l<n>/` directory; where the encoder writes every run. */
   readonly level: number;
   /**
    * Every range delete whose record is at or below this seq was applied

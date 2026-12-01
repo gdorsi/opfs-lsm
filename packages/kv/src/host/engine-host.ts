@@ -211,6 +211,8 @@ export class EngineHost implements HostCalls {
  */
 function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, meter: Meter) {
   const writes = options.writes !== false;
+  const valueGraceMs = options.valueGraceMs ?? VALUE_GRACE_MS;
+  const now = options.now ?? (() => performance.now());
   const publishTurn = serial();
   const foldTurn = serial();
   /** A flush waits on a full L0 for the next compaction install. */
@@ -404,7 +406,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         maybeIngest(watch);
         quiet(watch);
         // A tab that only reads starts no flush: the values an earlier host left unreferenced start their wait here.
-        freeAfter(options.valueGraceMs ?? VALUE_GRACE_MS);
+        freeAfter(valueGraceMs);
       },
       (err: unknown) => {
         // The WAL database closed under the read.
@@ -831,7 +833,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    */
   async function freeValues(fs: AsyncFs, wal: IdBWal): Promise<void> {
     if (!writes) return;
-    const wait = await collectValues(wal, fs, doomed, (options.now ?? (() => performance.now()))(), options.valueGraceMs ?? VALUE_GRACE_MS);
+    const wait = await collectValues(wal, fs, doomed, now(), valueGraceMs);
     if (wait !== undefined) freeAfter(wait);
   }
 
@@ -862,7 +864,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       const fs = await folder();
       if (!fs) return;
       const ran = await exclusive(() => withWal((wal) => unlessHeld(name, () => freeValues(fs, wal)), () => true));
-      if (!ran) freeAfter(options.valueGraceMs ?? VALUE_GRACE_MS);
+      if (!ran) freeAfter(valueGraceMs);
     })().catch(() => undefined);
   }
 

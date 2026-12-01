@@ -43,15 +43,15 @@ import {
   Writer,
 } from "./sst";
 
-export const OUT_OF_MEMORY: i32 = -10;
-export const UNFED: i32 = -15;
+const OUT_OF_MEMORY: i32 = -10;
+const UNFED: i32 = -15;
 
 // Where a pump stops (abi.md, "Merge session").
 export const NEED: i32 = 1;
 export const WRITE: i32 = 2;
 export const RUN_END: i32 = 3;
-export const YIELD: i32 = 4;
-export const DONE: i32 = 5;
+const YIELD: i32 = 4;
+const DONE: i32 = 5;
 
 /** Room for what `finish` appends past `chunkBytes`: the last block and the footer. A run's bloom can pass it and grow `out`. */
 const OUT_SLACK: usize = 2 * BLOCK_TARGET;

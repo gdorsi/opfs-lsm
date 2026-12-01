@@ -9,7 +9,7 @@ const LIMITS = {
   keyBytes: 8 * 1024,
   /** Keys, values up to `LARGE_VALUE_BYTES`, range bounds, and `ROW_OVERHEAD` per op. */
   batchBytes: 8 * 1024 * 1024,
-  /** The values over `LARGE_VALUE_BYTES` of one batch, together: the most one value holds. Fewer than 64 fit (`largeKey`). */
+  /** The values over `LARGE_VALUE_BYTES` of one batch, together: the most one value holds. */
   largeBytes: 64 * 1024 * 1024,
 } as const;
 

@@ -259,8 +259,7 @@ export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | 
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name);
     let refused = false;
-    req.onupgradeneeded = (ev) => {
-      if (ev.oldVersion !== 0) return;
+    req.onupgradeneeded = () => {
       if (how.create) return how.create(req.result);
       refused = true;
       req.transaction?.abort();
@@ -421,7 +420,7 @@ async function readRecordsUpTo(
 }
 
 /** Told a tail's generation, its `ingestedThrough` and its `manifest` copy (see `WalTail`) before its records are read. */
-export type TailStart = (generation: Generation, ingestedThrough: Seq, manifest: Promise<Uint8Array | undefined> | undefined) => void;
+type TailStart = (generation: Generation, ingestedThrough: Seq, manifest: Promise<Uint8Array | undefined> | undefined) => void;
 
 async function readTail(tx: IDBTransaction, since: Seq, held?: Generation, started?: TailStart): Promise<WalTail> {
   const meta = tx.objectStore(META_STORE);

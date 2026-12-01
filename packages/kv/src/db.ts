@@ -576,14 +576,14 @@ function finished<T>(step: T | Retry): step is T {
 }
 const GENERATION_GONE = "the recorded generation's runs are missing";
 
+let handles = 0;
+
 /**
  * Reads come from this tab's memtable over the installed SST generation and
  * touch no IndexedDB. The memtable is always an exact WAL prefix, and the
  * installed generation never holds seqs past it, so every read sees the
  * state after one WAL prefix. Other tabs' writes arrive over BroadcastChannel.
  */
-let handles = 0;
-
 class DbImpl implements Db {
   private closed = false;
   /**

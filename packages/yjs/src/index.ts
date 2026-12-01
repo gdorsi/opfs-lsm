@@ -132,7 +132,6 @@ export class KvPersistence {
    * everything in the keys it replaces.
    */
   private async trim(): Promise<void> {
-    this.trimTimer = undefined;
     // The range delete stops at the read's seq. An own update still in flight
     // would stay stored, keyed before the merged state, and a later load would
     // replay it without the updates it builds on: Yjs then holds it as pending,
@@ -233,8 +232,11 @@ export class KvPersistence {
   }
 }
 
+/** The first byte of every key this package writes. */
+const ROOT = 0x79;
+
 /** The next session to claim, as a u64. No doc prefix is one byte long, so no load reads it. */
-const SESSIONS = Uint8Array.of(0x79);
+const SESSIONS = Uint8Array.of(ROOT);
 
 function setU64(view: DataView, at: number, n: number): void {
   view.setUint32(at, Math.floor(n / 0x1_0000_0000));
@@ -257,7 +259,7 @@ function docPrefix(name: string): Uint8Array {
   if (!name.isWellFormed()) throw new Error("document name has a lone surrogate");
   const bytes = textEncoder.encode(name);
   const out = new Uint8Array(3 + bytes.byteLength);
-  out[0] = 0x79;
+  out[0] = ROOT;
   out[1] = bytes.byteLength >> 8;
   out[2] = bytes.byteLength & 0xff;
   out.set(bytes, 3);

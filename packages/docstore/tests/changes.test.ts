@@ -205,7 +205,7 @@ describe("changes", () => {
     const row = (id: number, doc: Doc) => [concat(rowPrefix(id as CollectionId), utf8.encode(doc.id)), utf8.encode(JSON.stringify(doc))] as const;
     await kv.batch((tx) => {
       tx.put(...row(from.id, { id: "before", a: 1 }));
-      tx.put(CATALOG_KEY, encodeCatalog({ ...catalog, nextCollectionId: to + 1, collections: { docs: { ...from, id: to } } }));
+      tx.put(CATALOG_KEY, encodeCatalog({ ...catalog, nextCollectionId: to + 1, collections: { docs: { ...from, id: to as CollectionId } } }));
       tx.put(...row(to, { id: "after", a: 2 }));
     });
     await settled(() => expect(seen).toEqual([{ id: "before", a: 1 }, { id: "after", a: 2 }]));

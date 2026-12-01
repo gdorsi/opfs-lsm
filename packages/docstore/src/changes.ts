@@ -2,6 +2,7 @@ import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
 import { declaredPlan, parseCatalog, type BoundCollection, type IndexPlan } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
 import { DocStoreError } from "./errors.js";
+import { keyOnly } from "./plan.js";
 import {
   CATALOG_KEY,
   bytesEqual,
@@ -89,8 +90,7 @@ class Run {
   private plan(index: string): IndexPlan {
     // A building index is written like a ready one, so before reads it too.
     const plan = declaredPlan((this.coll ??= this.bound()), index);
-    const t = plan.target;
-    if (t.kind === "text" || t.unique || t.include) {
+    if (!keyOnly(plan.target)) {
       throw new DocStoreError("query", `before cannot read "${index}"`);
     }
     return plan;
@@ -139,7 +139,7 @@ class Change<T extends JsonDoc> implements DocChange<T, any> {
 function collectionIdIn(bytes: Uint8Array | undefined, name: string): CollectionId | undefined {
   if (!bytes) return undefined;
   try {
-    return parseCatalog(bytes).collections[name]?.id as CollectionId | undefined;
+    return parseCatalog(bytes).collections[name]?.id;
   } catch {
     return undefined;
   }

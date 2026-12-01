@@ -33,14 +33,14 @@ export type StoredCatalog = {
 };
 
 type StoredCollection = {
-  readonly id: number;
+  readonly id: CollectionId;
   /** Every new index of the collection takes the next id. Never reused. */
   readonly nextIndexId: number;
   readonly indexes: { readonly [name: string]: StoredIndex };
 };
 
 /** `spec` is the index as `indexes` describes it. */
-type StoredIndex = { readonly id: number; readonly spec: IndexInfo; readonly state: IndexState };
+type StoredIndex = { readonly id: IndexId; readonly spec: IndexInfo; readonly state: IndexState };
 
 /**
  * building: written by every writer, read by nobody, filled by backfill.
@@ -216,12 +216,12 @@ function upgrade(stored: StoredCatalog, declared: DeclaredSchema): Edit {
   const drop: Uint8Array[] = [];
   for (const name of declared.drop) {
     if (!Object.hasOwn(collections, name)) continue;
-    drop.push(collectionPrefix(collections[name]!.id as CollectionId));
+    drop.push(collectionPrefix(collections[name]!.id));
     delete collections[name];
   }
   for (const [name, specs] of declared.collections) {
     const old = collections[name];
-    const id = old?.id ?? nextCollectionId++;
+    const id = old?.id ?? (nextCollectionId++ as CollectionId);
     if (id > MAX_COLLECTION_ID) badSchema("no collection ids left");
     let nextIndexId = old?.nextIndexId ?? 1;
     const indexes: Record<string, StoredIndex> = {};
@@ -232,11 +232,11 @@ function upgrade(stored: StoredCatalog, declared: DeclaredSchema): Edit {
         continue;
       }
       if (nextIndexId > MAX_INDEX_ID) badSchema(`"${name}" has no index ids left`);
-      indexes[index] = { id: nextIndexId++, spec, state: old ? { kind: "building" } : { kind: "ready" } };
+      indexes[index] = { id: nextIndexId++ as IndexId, spec, state: old ? { kind: "building" } : { kind: "ready" } };
     }
     for (const [index, was] of Object.entries(old?.indexes ?? {})) {
       // A failed index lost its entries when it failed.
-      if (indexes[index] !== was && was.state.kind !== "failed") drop.push(indexPrefix(id as CollectionId, was.id as IndexId));
+      if (indexes[index] !== was && was.state.kind !== "failed") drop.push(indexPrefix(id, was.id));
     }
     collections[name] = { id, nextIndexId, indexes };
   }
@@ -280,7 +280,7 @@ export function clearCollection(c: StoredCatalog, collection: string): Edit {
   }
   return {
     catalog: { ...c, collections: { ...c.collections, [collection]: { ...coll, indexes } } },
-    drop: [collectionPrefix(coll.id as CollectionId)],
+    drop: [collectionPrefix(coll.id)],
   };
 }
 
@@ -347,7 +347,7 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
   for (const [name, specs] of declared.collections) {
     const stored = catalog.collections[name];
     if (!stored) continue;
-    const id = stored.id as CollectionId;
+    const id = stored.id;
     const rows = rowPrefix(id);
     const maintained = new Map<string, IndexPlan>();
     for (const [index, i] of Object.entries(stored.indexes)) {
@@ -368,6 +368,6 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
 function compile(collection: CollectionId, rows: Uint8Array, name: string, i: StoredIndex): IndexPlan {
   const { spec } = i;
   const paths = spec.by.map((f) => (f.endsWith(ARRAY_MARK) ? f.slice(0, -ARRAY_MARK.length) : f).split("."));
-  const target = { ...spec, prefix: indexPrefix(collection, i.id as IndexId), rowPrefix: rows };
-  return { name, id: i.id as IndexId, state: i.state, target, paths, text: spec.text?.split(".") };
+  const target = { ...spec, prefix: indexPrefix(collection, i.id), rowPrefix: rows };
+  return { name, id: i.id, state: i.state, target, paths, text: spec.text?.split(".") };
 }
