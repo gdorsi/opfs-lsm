@@ -1,5 +1,4 @@
-import { destroyDb } from "@opfs-lsm/kv";
-import { ensureEngine } from "@opfs-lsm/kv/testing";
+import { destroyDb, preloadEngine } from "@opfs-lsm/kv";
 import { render } from "@solidjs/web";
 import { createEffect, createSignal, Errored, isPending, latest, Loading, onSettled, Show } from "solid-js";
 import { createApp, type App, type Generating } from "./app.ts";
@@ -12,6 +11,10 @@ import type { Item } from "./menu.tsx";
 import { SOURCE, failed, type ToDemo } from "./protocol.ts";
 import { openStore } from "./store.ts";
 import { Toolbar } from "./toolbar.tsx";
+
+// The wasm engine loads while the page renders. `main` awaits it before the clock starts, so network time stays out
+// of the open time.
+const engine = preloadEngine();
 
 /**
  * The version of the data this app stores, in its database name. Raise it in any change that makes data written before
@@ -132,8 +135,7 @@ function Issues(props: { app: App }) {
 async function main() {
   const [opened, setOpened] = createSignal<App>();
   render(() => <Page app={opened()} />, document.getElementById("root")!);
-  // The wasm module is fetched and compiled before the clock starts, so network time stays out of the open time.
-  await ensureEngine();
+  await engine;
   const from = performance.now();
   const store = await openStore({ name: NAME });
   const app = createApp(store, { from, ms: performance.now() - from });
