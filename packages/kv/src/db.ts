@@ -635,7 +635,6 @@ class DbImpl implements Db {
   private beaten = false;
   /** The host counts this handle among its watchers. An open that failed or closed before `watch` must not take another tab's place. */
   private watched = false;
-  private swept: Promise<void> | undefined = undefined;
 
   constructor(
     readonly name: DbName,
@@ -848,15 +847,12 @@ class DbImpl implements Db {
   }
 
   private dropRuns(runs: readonly Run[]): void {
-    let closed = false;
     for (const run of runs) {
       if (--run.layers > 0) continue;
       this.runs.delete(run.path);
       run.reader.close();
       run.file.close();
-      closed = true;
     }
-    if (closed && !this.closed) this.swept = this.ingestClient.sweep(this.name).catch(() => undefined);
   }
 
   /** True when `tail` was read before the installed generation was recorded. */
@@ -1327,12 +1323,11 @@ class DbImpl implements Db {
     this.watched = true;
   }
 
-  /** Have the host flush the WAL, and load what it published. With `waitForCompaction`, also wait for the sweep of the runs that load closed. */
+  /** Have the host flush the WAL, and load what it published. */
   async flush(waitForCompaction: boolean): Promise<{ generation: number }> {
     this.ensureOpen();
     const result = await this.ingestClient.ingest(this.name, waitForCompaction);
     await this.sync();
-    if (waitForCompaction) await this.swept;
     return result;
   }
 

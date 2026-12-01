@@ -28,18 +28,21 @@ export async function reclaimManifests(
 
 /**
  * Remove each path in `drop` that `keep` does not retain and no tab holds
- * open. A file that stays, held or failing, goes at a later call.
+ * open. A file that stays, held or failing, goes at a later call: true when
+ * one did.
  */
 export async function reclaimRuns(
   fs: AsyncFs,
   drop: readonly string[],
   keep: readonly string[],
-): Promise<void> {
+): Promise<boolean> {
   const retained = new Set(keep);
+  let stayed = false;
   for (const path of drop) {
     if (retained.has(path)) continue;
-    await fs.removeUnlessOpen(path).catch(() => undefined);
+    if (!(await fs.removeUnlessOpen(path).catch(() => false))) stayed = true;
   }
+  return stayed;
 }
 
 /**

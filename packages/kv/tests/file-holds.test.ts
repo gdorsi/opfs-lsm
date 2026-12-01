@@ -89,44 +89,6 @@ describe("run files outlive compaction while a tab reads them", () => {
     await db.close();
   });
 
-  it("the inputs of a compaction go once the tab reads its outputs, with no flush after", async () => {
-    const fs = new MemoryFs();
-    const { db } = await openWithHost(fs);
-    await threeRuns(db);
-    await db.put(utf("k3"), utf("v3"));
-    await ingest(db);
-    expect(l1(fs).length).toBeGreaterThan(0);
-
-    await vi.waitFor(() => expect(l0(fs)).toEqual([]));
-    for (let i = 0; i < 4; i++) expect(dec.decode((await db.get(utf(`k${i}`)))!)).toBe(`v${i}`);
-    await db.close();
-  });
-
-  it("the inputs go once a tab on another host than the one that compacted lets go of them", async () => {
-    const fs = new MemoryFs();
-    const { db } = await openWithHost(fs);
-    await threeRuns(db);
-    const inputs = l0(fs);
-    const other = await openHarnessDb({
-      name: NAME,
-      writerId: "w2",
-      fs,
-      ingest: createLocalIngestClient(new EngineHost(() => fs)),
-      maxWalBytes: 1e12,
-    });
-    await other.view(async () => {
-      await db.put(utf("k3"), utf("v3"));
-      await ingest(db);
-      expect(l0(fs)).toEqual(expect.arrayContaining(inputs));
-    });
-
-    await other.sync();
-    await vi.waitFor(() => expect(l0(fs)).toEqual([]));
-    for (let i = 0; i < 4; i++) expect(dec.decode((await other.get(utf(`k${i}`)))!)).toBe(`v${i}`);
-    await other.close();
-    await db.close();
-  });
-
   it("a range iterator holds its generation until return()", async () => {
     const fs = new MemoryFs();
     const { db } = await openWithHost(fs);

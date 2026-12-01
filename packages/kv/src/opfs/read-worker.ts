@@ -1,4 +1,4 @@
-import { runLock } from "../locks.js";
+import { releasedChannel, runLock } from "../locks.js";
 import type { FromReader, ToReader } from "./read-protocol.js";
 
 /**
@@ -31,7 +31,8 @@ type Open = {
   readonly handle: FileHandle;
   sync: SyncHandle | undefined;
   file: Promise<File> | undefined;
-  readonly release: () => void;
+  /** Lets go of the run lock. Settles once the hosts were told it is free. */
+  readonly release: () => Promise<void>;
 };
 
 /** Files by number. A promise while the file opens, undefined when it is gone. */
@@ -64,6 +65,16 @@ function folder(fs: number, path: string): Promise<FileSystemDirectoryHandle> {
 }
 
 /**
+ * Tells the hosts of `db` that a run lock is free: a sweep that found the
+ * run open left it, and no host sees a lock go.
+ */
+function released(db: string): void {
+  const hosts = new BroadcastChannel(releasedChannel(db));
+  hosts.postMessage(0);
+  hosts.close();
+}
+
+/**
  * The lock is taken before the existence check, so a concurrent
  * `removeUnlessOpen` either removes first (the file is gone) or sees it.
  */
@@ -72,12 +83,15 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
   const name = parts.pop()!;
   const handle = folder(m.fs, ["opfs-lsm", m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
   handle.catch(() => undefined);
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
+  let free!: () => void;
+  const held = new Promise<void>((r) => (free = r));
+  let told!: Promise<void>;
+  const release = () => (free(), told);
   let size = -1;
   try {
     await new Promise<void>((granted, failed) => {
-      navigator.locks.request(runLock(m.db, m.path), { mode: "shared" }, () => (granted(), held)).catch(failed);
+      // The request settles once the lock is gone.
+      told = navigator.locks.request(runLock(m.db, m.path), { mode: "shared" }, () => (granted(), held)).then(() => released(m.db), failed);
     });
     const f: Open = { fs: m.fs, handle: await handle, sync: undefined, file: undefined, release };
     if (syncReads && m.sync) f.sync = await f.handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
@@ -86,7 +100,7 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
     post({ kind: "opened", id: m.id, size });
     return f;
   } catch (err) {
-    release();
+    void release();
     post({ kind: "opened", id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
     return undefined;
   }
@@ -123,7 +137,7 @@ function close(file: number): void {
   track(
     opening.then((f) => {
       f?.sync?.close();
-      f?.release();
+      return f?.release();
     }),
   );
 }

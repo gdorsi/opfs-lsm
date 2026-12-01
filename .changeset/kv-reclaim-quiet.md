@@ -2,4 +2,4 @@
 "@opfs-lsm/kv": patch
 ---
 
-The input files of a compaction now leave the disk once every tab reads its outputs. They used to stay until the next flush, so a database that went quiet after a compaction kept them, which can double its size on disk. A tab that closes a run file now asks its host to sweep, and the sweep removes the file once no other tab holds it.
+A quiet database now gives back the run files that its last compaction replaced. They used to stay until the next flush, which can double the size of the database on disk. The host sweeps again 2 s after the database goes quiet, whenever its last sweep left a file that a tab held open or found a tab loading a generation. A new host also sweeps once, so files that an earlier session left go without a write.
