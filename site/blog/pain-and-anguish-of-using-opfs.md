@@ -18,12 +18,6 @@ While working on this, I've got the pre-jQuery vibes, where to get something wor
 
 A bit of context first.
 
-### What an LSM storage engine is
-
-An LSM storage engine never changes a file in place. Every write goes to a log (the WAL) and to a sorted table in memory. When the table gets big it's saved as a sorted file that never changes, and in the background the files get merged into bigger ones, which is called compaction.
-
-<Illustration name="lsm" />
-
 ### What's OPFS
 
 OPFS is a private file system that the browser gives to every origin, and it comes with two APIs.
@@ -83,6 +77,32 @@ The async one is slower, but it has none of these limits. Every tab can read the
 Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end. That's bad for a database that updates its files in place, but an LSM engine never does that!
 
 So on paper the async API looked like the natural fit.
+
+## The first attempt
+
+My goal was to build something as simple as possible, and as fast as possible.
+
+So I went for the default that was obvious for me.
+
+A [B+Tree](https://en.wikipedia.org/wiki/B%2B_tree) storage engine, built with Rust using the OPFS sync API.
+
+It was a bit problematic.
+
+The sync API of OPFS forces you to use a WebWorker, and the file access is limited to 1 handle at a time.
+
+So to make the engine work multi-tab I've built a leader election system (the same way that OPFS sahpool does it).
+
+The problem here is, when the leader is on a non-active tab the browsers (Safari and Firefox) might decide to throttle or even freeze the WebWorker, along with their handle!
+
+## The second attempt
+
+So I decided to pivot to a different architecture, and to use an LSM engine which would let me work around the performance issues on writing files with the async API.
+
+### What an LSM storage engine is
+
+An LSM storage engine never changes a file in place. Every write goes to a log (the WAL) and to a sorted table in memory. When the table gets big it's saved as a sorted file that never changes, and in the background the files get merged into bigger ones, which is called compaction.
+
+<Illustration name="lsm" />
 
 ### The initial design
 
