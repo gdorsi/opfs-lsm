@@ -11,6 +11,7 @@ export const SIZES = {
   features: { wide: [600, 416], compact: [358, 608] },
   hood: { wide: [1152, 576], compact: [358, 864] },
   lsm: { wide: [640, 440], compact: [358, 560] },
+  reads: { wide: [640, 326], compact: [358, 578] },
   stack: { wide: [620, 400], compact: [358, 470] },
 } as const satisfies Record<string, { wide: readonly [number, number]; compact: readonly [number, number] }>;
 

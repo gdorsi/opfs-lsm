@@ -6,8 +6,6 @@ description: What surprised me while building a key-value store on OPFS and Inde
 
 30 November 2026 · Guido D'Orsi
 
-[opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps, built on OPFS.
-
 IndexedDB is the standard, but it's (almost always) slow, and [a pain to work with](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a).
 
 I needed something better and lighter than shipping SQLite as WASM, so I started looking for a way to build something that would let me pick a better tradeoff.
@@ -15,16 +13,6 @@ I needed something better and lighter than shipping SQLite as WASM, so I started
 I went naturally for OPFS, which is the FS API that browsers provide, and started hacking a storage engine.
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
-
-While working on this, I've got the pre-jQuery vibes, where to get something working you had to take into account the different browsers' APIs.
-
-A bit of context first.
-
-### What an LSM storage engine is
-
-An LSM storage engine never changes a file in place. Every write goes to a log (the WAL) and to a sorted table in memory. When the table gets big it's saved as a sorted file that never changes, and in the background the files get merged into bigger ones, which is called compaction.
-
-<Illustration name="lsm" />
 
 ### What's OPFS
 
@@ -73,34 +61,48 @@ access.close();
 
 The first thing to decide is which of the two APIs to use.
 
-Everybody knows that the sync one is the fast one. It's what SQLite uses when it runs on OPFS.
-
-But it has two big limits:
+The sync API has two big limits:
 
 - it works only inside a dedicated WebWorker, so a tab has to send a message and wait for the answer on every read
 - the handle locks the file, so two tabs can't have the same file open and must coordinate
 
 The async one is slower, but it has none of these limits. Every tab can read the files directly, with no lock and no worker in the middle.
 
-Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end. That's bad for a database that updates its files in place, but an LSM engine never does that!
+Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end.
 
-So on paper the async API looked like the natural fit.
+## The first attempt
 
-### The initial design
+A [B+Tree](https://en.wikipedia.org/wiki/B%2B_tree) storage engine, built with Rust using the OPFS sync API.
 
-This is the plan I started with:
+The B+Tree is one of the simplest kinds of storage engine, but still fast enough, Rust looked like a must, also because JavaScript is terrible at managing tree-like structures and everyone knows that Promises are slow, so I went directly for the sync API.
 
-- use IndexedDB for the WAL, because this way I don't need to coordinate writes across tabs
-- use an LSM storage, with a SharedWorker for compaction, this way the performance limitations around OPFS createWritable can be worked around and I don't need to deal with the locks that are on OPFS sync handle
-- use OPFS async for reads, so every tab can read directly the database files, without having to go through a WebWorker and also deal (again) with sync handles locks
-- JavaScript for most of the logic, Rust for the parts where JavaScript suffers the most
-- Use `navigator.storage.estimate` to let users manage the storage space, which is something hard to handle when it doesn't come from the DB
+Didn't work for me.
 
-The final design is a little different, but not too much, and I've been surprised many times along the way of building it!
+The sync API of OPFS forces you to use a WebWorker, and the file access is limited to 1 handle at a time.
 
-These are the main WOW moments for me:
+So to make the engine work multi-tab I've built a leader election system.
 
-## The async file API is about 30 times slower
+The problem here is, when the leader is on a non-active tab the browsers (Safari and Firefox) might decide to throttle or even freeze the WebWorker, along with their handle!
+
+Also, by building everything in Rust, the bundle size cost was non-trivial.
+
+So I dropped this design and changed direction.
+
+## The second attempt
+
+So I decided to pivot to a different architecture, and to use an LSM engine which would let me work around the performance issues on writing files with the async API.
+
+<Illustration name="lsm" caption="LSM engine: every write goes to a log (the WAL) and to a sorted table in memory. A full table is saved as a sorted file that never changes, and compaction merges the files into bigger ones." />
+
+When compacting, the LSM engine writes immutable files, so `createWritable()` rewriting the entire file every time is not a problem.
+
+Also, since the files never change, every tab can read them with the async API, with no lock to share.
+
+That was the plan, at least. Building it, I've been surprised many times, and these are the main WOW moments for me:
+
+## Surprise!
+
+### The async file API is about 30 times slower
 
 I knew that async OPFS is slower than the sync alternative.
 
@@ -112,37 +114,39 @@ Well, it turns out that I was very much wrong.
 
 Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 160 µs, the same slice with a sync access handle takes 5 µs (Chrome 157 on M5 Max).
 
-A sync access handle is a blocking `read` call inside the worker, and it comes back in 5 µs.
-
-A whole read through `postMessage` takes [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call, and can be optimized even further by communicating through SharedArrayBuffer ([around 7 µs](../../docs/research/sab-sync-read.md) in my tests).
+Reading the same bytes with the sync API takes 5 µs, adding the cost of using `postMessage` to communicate between WebWorker and main thread it takes around [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call.
 
 Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
 
-`file.slice().arrayBuffer()` reads through a `Blob`, and every read is a round trip to the browser process.
+I couldn't explain to myself such a big difference, so I [went checking in the Chromium source](../../docs/research/async-read-overhead.md) what happens during an async read.
 
-I [went through the Chromium source](../../docs/research/async-read-overhead.md) to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
+On every read, the browser opens the file again, reads the bytes and sends them back to the tab.
 
-For now I'm still on the async API. Moving to sync handles isn't simple, because each one takes [an exclusive lock](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle) on its file, but I'll probably do it in the future.
+A sync handle opens the file once, and from there a `read` is a plain read with no messages at all.
 
-In the end this makes me wonder, why the hell is the async API so nerfed!?!?
+<Illustration name="reads" caption="An async read asks the browser process, which opens the file again every time. A sync handle opens it once." />
 
-## Navigating away from a page can still hold locks
+### Navigating away from a page can still hold locks
 
-SharedWorker has baseline 2026, and `createWritable` is supported on Safari only since 2025.
+I'm using SharedWorker to run compaction to keep the scheduling of it simple.
 
-I want a higher browser support bar for opfs-lsm, so I've been working on a fallback mechanism on WebWorker and sync handle for compaction.
+Unfortunately SharedWorker has baseline 2026, and `createWritable` is supported on Safari only since 2025.
 
-For this I use Web Locks, which also turned out to behave differently across browsers.
+I want a decent browser support bar for opfs-lsm, so I've been working on a fallback mechanism on WebWorker and sync handle for compaction.
+
+For this I use Web Locks, which turned out to behave quite differently across browsers.
 
 A browser should release a page's Web Locks when the user navigates away right?
 
 Well, not in Safari.
 
-If a navigation triggers the back/forward cache, Safari might hold the Web Lock and OPFS file handles for as long as the page stays cached!
+If a navigation triggers the back/forward cache, Safari might hold the Web Lock for as long as the page stays cached!
 
-The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
+Ah, and this affects also the locks on the OPFS sync handles.
 
-## The storage quota API is useless
+The fix is to kill the dedicated WebWorker that runs flush and compaction on `pagehide` with `persisted` set when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
+
+### The storage quota API is useless
 
 My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
 
@@ -154,7 +158,7 @@ So I've switched to use a [reserve file](../../docs/research/storage-estimate.md
 
 I don't know why the API is still there, they should just mark it deprecated.
 
-## OPFS files aren't crash-safe on Chrome
+### OPFS files aren't crash-safe on Chrome
 
 This has been the hardest one to deal with!
 
@@ -168,17 +172,16 @@ After a crash, the OPFS files created by the next session can be gone one launch
 
 It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
-There is no API to prevent this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
+All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
 
 ## The current design
 
 After all these surprises, this is where opfs-lsm stands today:
 
-- IndexedDB for the WAL. This one survived as it was.
+- IndexedDB for the WAL. This way I can handle this part without having to coordinate the different tabs' writes.
 - An LSM storage on OPFS, with a SharedWorker doing flush and compaction. Where the page has no SharedWorker, each tab runs that work in a dedicated WebWorker of its own. Where OPFS has no `createWritable()`, that worker writes the files through a sync handle.
-- OPFS async for reads, straight from each tab. Slow, as seen above, so sync reads through a WebWorker are probably coming.
-- TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part.
-- No `navigator.storage.estimate()`. Moved to use a reserve file to catch QuotaExceeded errors before storage space is actually exhausted.
+- OPFS sync for reads in read-only mode for Chrome, OPFS async for the other browsers.
+- TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part (wins on the bundle size, and the complexity of the WASM modules isn't too high).
 
 I call it current because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
 
