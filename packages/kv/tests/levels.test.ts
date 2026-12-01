@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openHarnessDb, __resetMemoryFsForTests, ingest, MemoryFs } from "../src/testing.js";
 import type { RunMeta } from "../src/store/generation.js";
 import { loadLatestGeneration } from "./latest-generation.js";
-import { planCompaction, replaceRuns, type CompactionPlan } from "../src/store/levels.js";
-import { NO_MARKS } from "../src/store/marks.js";
+import { planCompaction, replaceRuns, type CompactionPlan, type MergePlan } from "../src/store/levels.js";
+import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import { decodeSst } from "./oracle/sst-ref.js";
 
 const enc = new TextEncoder();
@@ -13,8 +13,15 @@ const run = (path: string, bytes: number, smallest?: string, largest?: string): 
   const head = { path, level: Number(path[1]), bytes, marksThrough: 0, index: new Uint8Array(0) };
   return smallest === undefined ? head : { ...head, range: { smallest: enc.encode(smallest), largest: enc.encode(largest ?? smallest) } };
 };
-const manifest = (runs: readonly RunMeta[], marks = NO_MARKS) => ({ runs, marks });
+const manifest = (runs: readonly RunMeta[], marks: Marks = NO_MARKS) => ({ runs, marks });
 const paths = (plan: CompactionPlan | undefined) => plan?.inputs.map((r) => r.path);
+const at = (r: RunMeta, marksThrough: number): RunMeta => ({ ...r, marksThrough });
+/** The plan of a manifest whose next step is a merge. */
+function merge(runs: readonly RunMeta[], maxSources: number, marks: Marks = NO_MARKS): MergePlan | undefined {
+  const plan = planCompaction(manifest(runs, marks), maxSources);
+  expect(plan?.kind ?? "merge").toBe("merge");
+  return plan as MergePlan | undefined;
+}
 
 describe("planCompaction", () => {
   const l0 = (n: number) => Array.from({ length: n }, (_, i) => run(`l0/${10 - i}.sst`, 100, "c", "f"));
@@ -28,7 +35,7 @@ describe("planCompaction", () => {
 
   it("merges four L0 runs with only the L1 runs they overlap", () => {
     const l1 = [run("l1/a.sst", 100, "a", "b"), run("l1/b.sst", 100, "d", "e"), run("l1/c.sst", 100, "x", "z")];
-    const plan = planCompaction(manifest([...l0(4), ...l1]), maxSources);
+    const plan = merge([...l0(4), ...l1], maxSources);
     expect(paths(plan)).toEqual([...l0(4).map((r) => r.path), "l1/b.sst"]);
     expect(plan?.outputLevel).toBe(1);
     expect(plan?.bottom).toBe(true);
@@ -36,9 +43,9 @@ describe("planCompaction", () => {
 
   it("is a bottom merge only when no deeper run overlaps the inputs", () => {
     const l1 = run("l1/a.sst", 100, "c", "d");
-    expect(planCompaction(manifest([...l0(4), l1, run("l2/a.sst", 900, "x", "z")]), maxSources)?.bottom).toBe(true);
-    expect(planCompaction(manifest([...l0(4), l1, run("l2/a.sst", 900, "e", "g")]), maxSources)?.bottom).toBe(false);
-    expect(planCompaction(manifest([...l0(4), l1, run("l2/a.sst", 900)]), maxSources)?.bottom).toBe(false);
+    expect(merge([...l0(4), l1, run("l2/a.sst", 900, "x", "z")], maxSources)?.bottom).toBe(true);
+    expect(merge([...l0(4), l1, run("l2/a.sst", 900, "e", "g")], maxSources)?.bottom).toBe(false);
+    expect(merge([...l0(4), l1, run("l2/a.sst", 900)], maxSources)?.bottom).toBe(false);
   });
 
   it("pushes the oversized level's run with the least overlap below it", () => {
@@ -49,7 +56,7 @@ describe("planCompaction", () => {
       run("l2/b.sst", 4 * MiB, "h", "i"),
       run("l2/c.sst", 4 * MiB, "j", "k"),
     ];
-    const plan = planCompaction(manifest(runs), maxSources);
+    const plan = merge(runs, maxSources);
     expect(paths(plan)).toEqual(["l1/b.sst", "l2/b.sst", "l2/c.sst"]);
     expect(plan?.outputLevel).toBe(2);
     expect(planCompaction(manifest(runs.slice(1)), maxSources)).toBeUndefined();
@@ -57,7 +64,7 @@ describe("planCompaction", () => {
 
   it("reads each L0 run as a source of its own and the L1 runs it overlaps as one, newest first", () => {
     const l1 = [run("l1/a.sst", 100, "a", "b"), run("l1/b.sst", 100, "c", "d"), run("l1/c.sst", 100, "e", "z")];
-    const plan = planCompaction(manifest([...l0(4), ...l1]), maxSources);
+    const plan = merge([...l0(4), ...l1], maxSources);
     expect(plan?.sources.map((s) => s.map((r) => r.path))).toEqual([
       ...l0(4).map((r) => [r.path]),
       ["l1/b.sst", "l1/c.sst"],
@@ -67,7 +74,7 @@ describe("planCompaction", () => {
 
   it.each([49, 17])("takes the oldest L0 runs, so a step reads at most %i sources", (maxSources) => {
     const runs = [...l0(53), run("l1/a.sst", 100, "a", "z")];
-    const plan = planCompaction(manifest(runs), maxSources)!;
+    const plan = merge(runs, maxSources)!;
     const taken = maxSources - 1;
     expect(plan.sources).toHaveLength(maxSources);
     expect(plan.sources.slice(0, taken).map((s) => s.map((r) => r.path))).toEqual(l0(53).slice(53 - taken).map((r) => [r.path]));
@@ -79,21 +86,20 @@ describe("planCompaction", () => {
 
   it("reads the pushed run as one source and the runs it overlaps below as another", () => {
     const runs = [run("l1/a.sst", 60 * MiB, "a", "f"), run("l2/a.sst", 4 * MiB, "a", "c"), run("l2/b.sst", 4 * MiB, "d", "e"), run("l2/c.sst", 4 * MiB, "x", "z")];
-    expect(planCompaction(manifest(runs), maxSources)?.sources.map((s) => s.map((r) => r.path))).toEqual([["l1/a.sst"], ["l2/a.sst", "l2/b.sst"]]);
-    expect(planCompaction(manifest([run("l1/a.sst", 60 * MiB, "a", "f")]), maxSources)?.sources.map((s) => s.map((r) => r.path))).toEqual([["l1/a.sst"]]);
+    expect(merge(runs, maxSources)?.sources.map((s) => s.map((r) => r.path))).toEqual([["l1/a.sst"], ["l2/a.sst", "l2/b.sst"]]);
+    expect(merge([run("l1/a.sst", 60 * MiB, "a", "f")], maxSources)?.sources.map((s) => s.map((r) => r.path))).toEqual([["l1/a.sst"]]);
   });
 
   it("compacts the level furthest over its target first", () => {
     const l1 = [run("l1/a.sst", 60 * MiB, "a", "b"), run("l1/b.sst", 60 * MiB, "c", "f")];
-    expect(planCompaction(manifest([...l0(4), ...l1]), maxSources)?.outputLevel).toBe(2);
-    expect(planCompaction(manifest([...l0(16), ...l1]), maxSources)?.outputLevel).toBe(1);
+    expect(merge([...l0(4), ...l1], maxSources)?.outputLevel).toBe(2);
+    expect(merge([...l0(16), ...l1], maxSources)?.outputLevel).toBe(1);
   });
 
   describe("once the levels are in shape, rewrites a run that holds back a mark", () => {
     // A range delete over [m, n) in the record at seq 7.
     const marks = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: 6, at: 7 }];
-    const at = (r: RunMeta, marksThrough: number): RunMeta => ({ ...r, marksThrough });
-    const plan = (runs: RunMeta[]) => planCompaction(manifest(runs, marks), maxSources);
+    const plan = (runs: RunMeta[]) => merge(runs, maxSources, marks);
 
     it("rewrites a level's run alone, in its level", () => {
       const step = plan([at(run("l1/a.sst", 100, "a", "f"), 0), at(run("l2/a.sst", 100, "a", "c"), 0), at(run("l2/b.sst", 100, "k", "p"), 6)]);
@@ -107,7 +113,7 @@ describe("planCompaction", () => {
     });
 
     it("takes the L0 step for an L0 run, however few", () => {
-      const step = plan([at(run("l0/2.sst", 100, "x", "z"), 7), at(run("l0/1.sst", 100, "m", "m"), 5), at(run("l1/a.sst", 100, "a", "z"), 7)]);
+      const step = plan([at(run("l0/2.sst", 100, "x", "z"), 7), at(run("l0/1.sst", 100, "l", "m"), 5), at(run("l1/a.sst", 100, "a", "z"), 7)]);
       expect(paths(step)).toEqual(["l0/2.sst", "l0/1.sst", "l1/a.sst"]);
       expect(step?.outputLevel).toBe(1);
     });
@@ -117,14 +123,51 @@ describe("planCompaction", () => {
     });
 
     it("ends: each step's output absorbs every mark, so the next plan is undefined", () => {
-      let runs = [at(run("l0/1.sst", 100, "m", "m"), 0), at(run("l1/a.sst", 100, "a", "z"), 0), at(run("l2/a.sst", 100, "l", "q"), 0)];
+      let runs = [at(run("l0/1.sst", 100, "l", "m"), 0), at(run("l1/a.sst", 100, "a", "z"), 0), at(run("l2/a.sst", 100, "l", "q"), 0)];
       let steps = 0;
       for (let step = plan(runs); step; step = plan(runs)) {
-        const outputs = step.inputs.length > 0 ? [at(run(`l${step.outputLevel}/c${++steps}.sst`, 100, "a", "z"), 7)] : [];
-        runs = replaceRuns(runs, step.inputs.map((r) => r.path), outputs);
+        runs = replaceRuns(runs, step.inputs.map((r) => r.path), [at(run(`l${step.outputLevel}/c${++steps}.sst`, 100, "a", "z"), 7)]);
         expect(steps).toBeLessThan(10);
       }
       expect(steps).toBe(2);
+    });
+  });
+
+  describe("drops the runs a range delete covers, before any merge", () => {
+    // A range delete of every row, in the record at seq 9.
+    const all = [{ start: new Uint8Array(0), through: 8, at: 9 }];
+    // A range delete over [m, n) in the record at seq 7.
+    const some = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: 6, at: 7 }];
+    const plan = (runs: RunMeta[], marks: Marks) => planCompaction(manifest(runs, marks), maxSources);
+
+    it("drops the covered L0 runs where four L0 runs would merge, and leaves the run flushed after the delete", () => {
+      const [newest, ...older] = l0(4).map((r, i) => at(r, 9 - i));
+      const runs = [newest!, ...older, at(run("l1/a.sst", 100, "a", "z"), 5)];
+      expect(plan(runs, all)).toEqual({ kind: "drop", inputs: runs.slice(1) });
+      expect(plan(replaceRuns(runs, paths(plan(runs, all))!, []), all)).toBeUndefined();
+    });
+
+    it("drops a covered run of a deep level, where a mark step would rewrite it", () => {
+      const covered = at(run("l2/b.sst", 100, "m", "mz"), 6);
+      const runs = [at(run("l1/a.sst", 100, "a", "f"), 0), at(run("l2/a.sst", 100, "a", "c"), 0), covered, at(run("l2/c.sst", 100, "n", "p"), 0)];
+      expect(plan(runs, some)).toEqual({ kind: "drop", inputs: [covered] });
+    });
+
+    it("keeps a run whose marksThrough is past the mark's through: it may hold a version the delete does not cover", () => {
+      // The delete asked for `through` 3, so a version at seq 4 or 5 of this run outlives it.
+      const early = [{ ...some[0]!, through: 3 }];
+      const rewritten = plan([at(run("l1/a.sst", 100, "m", "mz"), 5)], early);
+      expect(rewritten?.kind).toBe("merge");
+      expect(paths(rewritten)).toEqual(["l1/a.sst"]);
+      // Written with the delete applied.
+      expect(plan([at(run("l1/a.sst", 100, "m", "mz"), 7)], some)).toBeUndefined();
+    });
+
+    it("keeps a run that reaches past the delete's range, and a run with no key range", () => {
+      for (const [smallest, largest] of [["l", "mz"], ["m", "n"]] as const) {
+        expect(plan([at(run("l1/a.sst", 100, smallest, largest), 6)], some)?.kind).toBe("merge");
+      }
+      expect(plan([at(run("l1/a.sst", 100), 0)], all)).toBeUndefined();
     });
   });
 });

@@ -21,10 +21,17 @@ async function pageDeleted(ctx: Ctx): Promise<void> {
   await scanAll(ctx, deleted.map((from): Scan => ({ from, limit: PAGE, op: "page", count: 1 })));
 }
 
-/** Ascending fill, then a full forward scan, random seeks of 10 and 100 keys, reverse seeks, bounded scans, counts, pages an offset deep in both directions, reads of many keys, then range deletes and reads across them. */
+/** Run file bytes the host read since it started, or undefined for a contender with no engine. */
+async function runBytesRead(ctx: Ctx): Promise<number | undefined> {
+  const stats = await (await ctx.store()).stats();
+  if (!stats) return undefined;
+  return Object.entries(stats.host.fs.read).reduce((sum, [dir, io]) => (/^l\d+$/.test(dir) ? sum + io.bytes : sum), 0);
+}
+
+/** Ascending fill, then a full forward scan, random seeks of 10 and 100 keys, reverse seeks, bounded scans, counts, pages an offset deep in both directions, reads of many keys, then range deletes and reads across them, then one delete of every key. */
 export default defineWorkload({
   family: "kv",
-  title: "ascending fill, full scan, random seeks of 10 and 100 keys, reverse seeks, bounded scans, counts, offsets, reads of many keys and range deletes",
+  title: "ascending fill, full scan, random seeks of 10 and 100 keys, reverse seeks, bounded scans, counts, offsets, reads of many keys, range deletes and a delete of every key",
   owns: ["kv-seq-fill", "kv-delete-range", "kv-scan", "kv-count", "kv-offset", "kv-multi-get"],
   params: (size) => kvParams(size),
   phases: [
@@ -150,6 +157,30 @@ export default defineWorkload({
     settlePhase("settle-deleted"),
     {
       name: "check-deleted",
+      page: "same",
+      timed: false,
+      async run(ctx) {
+        await getDeleted(ctx);
+        await pageDeleted(ctx);
+      },
+    },
+    {
+      name: "delete-all",
+      page: "same",
+      timed: true,
+      footprint: true,
+      async run(ctx) {
+        for (let id = 0; id < ctx.params.entries; id++) ctx.model.remove(id);
+        const store = await ctx.store();
+        const before = await runBytesRead(ctx);
+        await ctx.time("deleteAll", 0, () => store.deleteAll(), 1);
+        await ctx.time("settle", 0, () => store.settle(), 0);
+        const after = await runBytesRead(ctx);
+        if (before !== undefined && after !== undefined) ctx.progress(`delete-all: the host read ${after - before} run bytes to settle`);
+      },
+    },
+    {
+      name: "check-deleted-all",
       page: "same",
       timed: false,
       async run(ctx) {

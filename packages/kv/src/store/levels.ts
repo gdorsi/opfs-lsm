@@ -1,6 +1,6 @@
 import { compareBytes } from "../bytes.js";
 import type { GenerationMeta, RunMeta } from "./generation.js";
-import { retireMarks } from "./marks.js";
+import { coversWholeRun, retireMarks } from "./marks.js";
 import type { KeyRange } from "./sst.js";
 
 /**
@@ -15,7 +15,11 @@ const LEVEL_RATIO = 10;
 export const TARGET_RUN_BYTES = 4 * 1024 * 1024;
 const L1_TARGET_BYTES = 10 * TARGET_RUN_BYTES;
 
-export type CompactionPlan = {
+/** One step. It takes `inputs` out of the manifest, and a merge puts its output in their place. */
+export type CompactionPlan = MergePlan | DropPlan;
+
+export type MergePlan = {
+  readonly kind: "merge";
   /**
    * Newest first. A source is runs a merge reads back to back as one
    * key-ordered stream: each L0 run alone, and the overlapped runs of the
@@ -27,6 +31,18 @@ export type CompactionPlan = {
   readonly outputLevel: number;
   /** No run below the output level overlaps the inputs, so tombstones have nothing left to hide. */
   readonly bottom: boolean;
+};
+
+/**
+ * A range delete covers every version each input holds (`coversWholeRun`), so
+ * the step reads none of them and writes no run. The mark stays in the
+ * manifest while an older run can hold a version it covers, so no read
+ * changes.
+ */
+type DropPlan = {
+  readonly kind: "drop";
+  /** In manifest order. */
+  readonly inputs: readonly RunMeta[];
 };
 
 /** n for an `l<n>` directory name, undefined for any other name. */
@@ -65,9 +81,11 @@ function bytesOf(runs: readonly RunMeta[]): number {
 
 /**
  * The next compaction step, or undefined when the layout is in shape and no
- * run holds back a mark. Once no level is over its target, a mark step
- * rewrites a run that keeps a mark from retiring. Its output absorbs every
- * mark of the manifest, so the steps end.
+ * run holds back a mark. The runs a range delete covers go first, in one
+ * drop step: it costs no read, and leaves the merges after it less to read.
+ * Once no level is over its target, a mark step rewrites a run that keeps a
+ * mark from retiring. Its output absorbs every mark of the manifest, so the
+ * steps end.
  *
  * `maxSources` is the most sources a step reads. A step holds a window of
  * each, so its memory grows with the source count and not with the inputs'
@@ -79,13 +97,17 @@ export function planCompaction(
   { runs, marks }: Pick<GenerationMeta, "runs" | "marks">,
   maxSources: number,
 ): CompactionPlan | undefined {
+  const covered = runs.filter(({ range, marksThrough }) => range !== undefined && coversWholeRun(marks, { range, marksThrough }));
+  if (covered.length > 0) return { kind: "drop", inputs: covered };
+
   const inLevel = (level: number) => runs.filter((r) => r.level === level);
-  const plan = (sources: RunMeta[][], outputLevel: number): CompactionPlan => {
+  const plan = (sources: RunMeta[][], outputLevel: number): MergePlan => {
     const taken = sources.filter((s) => s.length > 0);
     const inputs = taken.flat();
     const range = span(inputs);
     const below = runs.filter((r) => r.level > outputLevel && !inputs.includes(r));
     return {
+      kind: "merge",
       sources: taken,
       inputs,
       outputLevel,

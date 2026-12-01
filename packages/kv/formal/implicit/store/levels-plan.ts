@@ -4,13 +4,14 @@
  *
  * Each flush folds its waiting records with the real `foldRecords` into one
  * L0 run, as `ingestChunk` does (the L0 stop included). Each compaction step
- * asks the real `planCompaction`, merges its sources newest first as the
- * merge session does (the newest version of a key wins, a winner a mark of
- * the base covers is dropped, a winning tombstone is dropped only in a bottom
- * plan), cuts the output into runs of `cut` keys, and installs it as
- * `installStep` does: real `replaceRuns`, `marksThrough` of the base's
- * `through`, real `retireMarks` against the new runs. In race mode the next
- * flush lands between a step's plan and its install.
+ * asks the real `planCompaction`. A merge plan merges its sources newest
+ * first as the merge session does (the newest version of a key wins, a winner
+ * a mark of the base covers is dropped, a winning tombstone is dropped only
+ * in a bottom plan) and cuts the output into runs of `cut` keys. A drop plan
+ * has no output. The step installs as `installStep` does: real `replaceRuns`,
+ * `marksThrough` of the base's `through`, real `retireMarks` against the new
+ * runs. In race mode the next flush lands between a step's plan and its
+ * install.
  *
  * After every flush and every step:
  *   LV1 Shape: L0 first, then each level from L1 in order, its runs sorted by
@@ -21,10 +22,11 @@
  *       it, judged by the manifest's marks) gives the fold of the log up to
  *       `through`.
  * For every plan:
- *   LV4 Plan: at most `maxSources` sources, inputs are the sources in
- *       manifest order, no run of the output level outside the inputs
- *       overlaps the inputs' span, and a bottom plan has no deeper run that
- *       holds a key of its inputs.
+ *   LV4 Plan: a merge has at most `maxSources` sources, its inputs are the
+ *       sources in manifest order, no run of the output level outside the
+ *       inputs overlaps the inputs' span, and a bottom plan has no deeper run
+ *       that holds a key of its inputs. A drop takes only runs of the
+ *       manifest whose every version a mark of the manifest covers.
  * And from every state:
  *   LV5 Ends: steps reach a layout with no plan within 64 steps, and then L0
  *       is below the L0 stop, so a flush the stop held goes through.
@@ -42,9 +44,10 @@
  * can L0 hold more runs than one step takes, so only the property reaches
  * the case where taking the oldest L0 runs matters.
  *
- * Must also catch 4 broken variants: a plan always bottom, an install that
+ * Must also catch 5 broken variants: a plan always bottom, an install that
  * appends outputs unsorted, outputs that claim the install's `through`
- * instead of the base's, and an L0 step that takes the newest runs.
+ * instead of the base's, an L0 step that takes the newest runs, and a drop
+ * of every run that holds a mark back, covered whole or not.
  * FORMAL_LEVELS_SHOW=1 prints what catches each.
  *
  *   npx tsx formal/implicit/store/levels-plan.ts
@@ -54,7 +57,7 @@ import { compareBytes } from "../../../src/bytes.js";
 import type { ResolvedOp } from "../../../src/check.js";
 import { foldRecords } from "../../../src/store/fold.js";
 import type { GenerationMeta, RunMeta } from "../../../src/store/generation.js";
-import { planCompaction, replaceRuns, type CompactionPlan } from "../../../src/store/levels.js";
+import { planCompaction, replaceRuns, type CompactionPlan, type MergePlan } from "../../../src/store/levels.js";
 import { NO_MARKS, retireMarks, throughAt } from "../../../src/store/marks.js";
 import type { WalRecord } from "../../../src/store/memtable.js";
 import { asGeneration, asSeq, SEQ_ZERO } from "../../../src/seq.js";
@@ -190,13 +193,21 @@ function spanOf(runs: readonly RunMeta[]) {
 }
 
 function checkPlan(s: State, plan: CompactionPlan, cfg: Config): void {
-  const { runs } = s.meta;
-  if (plan.sources.length > cfg.maxSources) fail(`LV4 Plan: ${plan.sources.length} sources over maxSources ${cfg.maxSources}`, s);
-  const flat = plan.sources.flat();
-  if (flat.length !== plan.inputs.length || flat.some((r, i) => r !== plan.inputs[i])) fail("LV4 Plan: inputs are not the sources", s);
+  const { runs, marks } = s.meta;
   const order = plan.inputs.map((r) => runs.indexOf(r));
   if (order.some((i) => i < 0)) fail("LV4 Plan: an input is not in the manifest", s);
   if (order.some((i, j) => j > 0 && i <= order[j - 1]!)) fail("LV4 Plan: inputs out of manifest order", s);
+  if (plan.kind === "drop") {
+    for (const r of plan.inputs) {
+      for (const [k, v] of contentOf(r)) {
+        if (v.seq > throughAt(marks, keyOf(k))) fail(`LV4 Plan: drops ${r.path}, which holds key ${k} at seq ${v.seq} that no mark covers`, s);
+      }
+    }
+    return;
+  }
+  if (plan.sources.length > cfg.maxSources) fail(`LV4 Plan: ${plan.sources.length} sources over maxSources ${cfg.maxSources}`, s);
+  const flat = plan.sources.flat();
+  if (flat.length !== plan.inputs.length || flat.some((r, i) => r !== plan.inputs[i])) fail("LV4 Plan: inputs are not the sources", s);
   if (plan.inputs.some((r) => r.level > plan.outputLevel)) fail("LV4 Plan: an input sits below the output level", s);
   const span = spanOf(plan.inputs);
   for (const r of runs) {
@@ -215,7 +226,7 @@ function checkPlan(s: State, plan: CompactionPlan, cfg: Config): void {
 }
 
 /** The merge session's output for `plan` on `base`, cut into runs of `cfg.cut` keys. */
-function merge(base: GenerationMeta, plan: CompactionPlan, cfg: Config): RunMeta[] {
+function merge(base: GenerationMeta, plan: MergePlan, cfg: Config): RunMeta[] {
   const won = new Map<number, Version>();
   for (const source of plan.sources) {
     for (const run of source) {
@@ -276,24 +287,29 @@ function check(s: State, cfg: Config): void {
 
 let maxSteps = 0;
 let plans = 0;
+let drops = 0;
 let states = 0;
 /** Plans made while L0 held more runs than one step takes: only then does taking the oldest matter. */
 let l0Over = 0;
 let deepest = 0;
 
 /** A broken product variant the checks must catch, or none. */
-type Variant = "bottom-always" | "no-sort" | "claim-install" | "newest-l0";
+type Variant = "bottom-always" | "no-sort" | "claim-install" | "newest-l0" | "drop-held";
 let variant: Variant | undefined;
 
 function planOf(meta: GenerationMeta, maxSources: number): CompactionPlan | undefined {
+  if (variant === "drop-held") {
+    const held = meta.runs.filter((r) => retireMarks(meta.marks, [r]).length > 0);
+    if (held.length > 0) return { kind: "drop", inputs: held };
+  }
   if (variant !== "newest-l0") {
     const plan = planCompaction(meta, maxSources);
-    return plan && variant === "bottom-always" ? { ...plan, bottom: true } : plan;
+    return plan?.kind === "merge" && variant === "bottom-always" ? { ...plan, bottom: true } : plan;
   }
   // The planner as if L0 were listed oldest first: an L0 step then takes the newest runs.
   const l0 = meta.runs.filter((r) => r.level === 0);
   const plan = planCompaction({ ...meta, runs: [...l0.reverse(), ...meta.runs.filter((r) => r.level > 0)] }, maxSources);
-  if (!plan) return plan;
+  if (plan?.kind !== "merge") return plan;
   const inputs = meta.runs.filter((r) => plan.inputs.includes(r));
   const l0Sources = inputs.filter((r) => r.level === 0).map((r) => [r]);
   return { ...plan, sources: [...l0Sources, ...plan.sources.filter((s) => s[0]!.level > 0)], inputs };
@@ -304,9 +320,10 @@ function step(s: State, cfg: Config, between?: (s: State) => State): State | und
   const plan = planOf(s.meta, cfg.maxSources);
   if (!plan) return undefined;
   plans++;
+  if (plan.kind === "drop") drops++;
   if (s.meta.runs.filter((r) => r.level === 0).length > cfg.maxSources - 1) l0Over++;
   checkPlan(s, plan, cfg);
-  const outputs = merge(s.meta, plan, cfg);
+  const outputs = plan.kind === "drop" ? [] : merge(s.meta, plan, cfg);
   const landed = between ? between(s) : s;
   if (between) check(landed, cfg);
   const claimed = variant === "claim-install" ? outputs.map((r) => withContent({ ...r, marksThrough: landed.meta.through }, r)) : outputs;
@@ -395,7 +412,7 @@ function race(cfg: Config, depth: number): void {
 }
 
 function exhaustive(depth: number): void {
-  states = plans = maxSteps = deepest = 0;
+  states = plans = drops = maxSteps = deepest = 0;
   const say = (line: string) => variant === undefined && console.log(line);
   for (const maxSources of [5, 18]) {
     for (const cut of [1, 2]) {
@@ -405,12 +422,12 @@ function exhaustive(depth: number): void {
       }
     }
   }
-  say(`plain: ${states} states, ${plans} plans, at most ${maxSteps} steps to settle, runs down to L${deepest}`);
-  states = plans = maxSteps = 0;
+  say(`plain: ${states} states, ${plans} plans, ${drops} of them drops, at most ${maxSteps} steps to settle, runs down to L${deepest}`);
+  states = plans = drops = maxSteps = 0;
   for (const maxSources of [5, 18]) {
     for (const entryBytes of [16 * MiB, 200 * MiB]) race({ keys: 2, maxSources, cut: 1, entryBytes }, depth);
   }
-  say(`race: ${states} states, ${plans} plans, at most ${maxSteps} steps to settle`);
+  say(`race: ${states} states, ${plans} plans, ${drops} of them drops, at most ${maxSteps} steps to settle`);
 }
 
 function property(): void {
@@ -469,7 +486,7 @@ function main(): void {
     console.error(found ? `VIOLATION ${found.message}` : err);
     process.exit(1);
   }
-  for (const v of ["bottom-always", "no-sort", "claim-install", "newest-l0"] as const) {
+  for (const v of ["bottom-always", "no-sort", "claim-install", "newest-l0", "drop-held"] as const) {
     variant = v;
     try {
       exhaustive(depth);
@@ -484,7 +501,7 @@ function main(): void {
     process.exit(1);
   }
   variant = undefined;
-  console.log(`levels-plan: LV1-LV5 hold, 4 broken variants caught (${((Date.now() - started) / 1000).toFixed(1)} s)`);
+  console.log(`levels-plan: LV1-LV5 hold, 5 broken variants caught (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 }
 
 main();

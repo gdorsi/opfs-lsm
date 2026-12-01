@@ -65,11 +65,25 @@ type RunMarkInfo = {
 };
 
 /**
- * Whether one of `marks` covers every version `run` holds within `bounds`:
- * the mark's range holds every key the run can have there, and the run's
- * versions, none past `marksThrough`, are all at or below the mark's
- * `through`. Every older version of those keys has a smaller seq, so the
- * mark covers it too, and a scan may pass over the run unread.
+ * Whether one of `marks` covers every version `run` holds: the mark's range
+ * holds the run's range, and the run's versions, none past `marksThrough`,
+ * are all at or below the mark's `through`. Every older version of those
+ * keys has a smaller seq, so the mark covers it too, and the run can go
+ * unread.
+ */
+export function coversWholeRun(marks: Marks, { range: { smallest, largest }, marksThrough }: Required<RunMarkInfo>): boolean {
+  return marks.some(
+    (m) =>
+      m.through >= marksThrough &&
+      compareBytes(m.start, smallest) <= 0 &&
+      (!m.endExclusive || compareBytes(largest, m.endExclusive) < 0),
+  );
+}
+
+/**
+ * `coversWholeRun` for a scan within `bounds`, which reads no key outside
+ * them: a mark that reaches a bound covers every key past it too. It stays
+ * apart from `coversWholeRun` so a scan allocates nothing per run.
  */
 export function coversRun(marks: Marks, run: Required<RunMarkInfo>, bounds: ScanBounds | undefined): boolean {
   const { smallest, largest } = run.range;
