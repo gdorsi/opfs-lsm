@@ -62,10 +62,6 @@ export class BrowserReadFs implements FolderFs {
     return dir.getFileHandle(name, { create });
   }
 
-  protected lockName(path: string): string {
-    return runLock(this.dbName, path);
-  }
-
   async read(
     path: string,
     offset: number,
@@ -136,6 +132,10 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     private readonly writes?: FileWrites,
   ) {
     super(root, dbName);
+  }
+
+  private lockName(path: string): string {
+    return runLock(this.dbName, path);
   }
 
   /**
