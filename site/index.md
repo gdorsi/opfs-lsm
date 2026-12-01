@@ -75,23 +75,23 @@ bench:
         versus: against each library's IndexedDB storage
         stores: [opfs-lsm, the IndexedDB option]
         setup: TanStack DB, y-indexeddb and automerge-repo's IndexedDB storage
-        note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.153 ms of the main thread on kv against 0.118 ms on y-indexeddb, and the runs do not separate the two stores on Yjs or on Automerge.
+        note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.229 ms of the main thread on kv against 0.164 ms on y-indexeddb, and the runs do not separate the two stores on Yjs or on Automerge.
         rows:
-          - { measure: "TanStack DB: cold load of 91,000 rows", ours: 108 ms, theirs: 591 ms, ratio: 5.5× }
-          - { measure: "TanStack DB: bulk insert, 100,000 rows", ours: 195k rows/s, theirs: 20.3k rows/s, ratio: 9.6× }
-          - { measure: "Yjs: cold load of 500 notes", ours: 72.3 ms, theirs: 142 ms, ratio: 2.0× }
-          - { measure: "Yjs: reopening right after typing", ours: 20.0 ms, theirs: 10.9 ms, ratio: 0.55× }
-          - { measure: "Automerge: cold load of 500 notes", ours: 180 ms, theirs: 250 ms, ratio: 1.4× }
-          - { measure: "Automerge: reopening right after typing", ours: 41.1 ms, theirs: 48.5 ms, ratio: 1.2× ‡ }
+          - { measure: "TanStack DB: cold load of 91,000 rows", ours: 147 ms, theirs: 966 ms, ratio: 6.6× }
+          - { measure: "TanStack DB: bulk insert, 100,000 rows", ours: 144k rows/s, theirs: 11.8k rows/s, ratio: 12× }
+          - { measure: "Yjs: cold load of 500 notes", ours: 103 ms, theirs: 222 ms, ratio: 2.2× }
+          - { measure: "Yjs: reopening right after typing", ours: 26.4 ms, theirs: 13.4 ms, ratio: 0.51× }
+          - { measure: "Automerge: cold load of 500 notes", ours: 249 ms, theirs: 358 ms, ratio: 1.4× }
+          - { measure: "Automerge: reopening right after typing", ours: 67.7 ms, theirs: 63.1 ms, ratio: 0.93× }
       - title: Your own adapter on kv
         versus: kv against IndexedDB
         stores: [kv, IndexedDB]
         setup: Medians of 4 runs, 100,000 entries
         rows:
-          - { measure: "Random writes, batches of 1,000", ours: 718k ops/s, theirs: 42.9k ops/s, ratio: 17× }
-          - { measure: "Random point reads", ours: 907k ops/s, theirs: 20.0k ops/s, ratio: 45× }
-          - { measure: "Single put, awaited one at a time", ours: 13.1k ops/s, theirs: 14.6k ops/s, ratio: 0.90× }
-          - { measure: "Opening the database in a fresh tab", ours: 7.72 ms, theirs: 23.7 ms, ratio: 3.1× }
+          - { measure: "Random writes, batches of 1,000", ours: 451k ops/s, theirs: 23.7k ops/s, ratio: 19× }
+          - { measure: "Random point reads", ours: 548k ops/s, theirs: 14.2k ops/s, ratio: 39× }
+          - { measure: "Single put, awaited one at a time", ours: 8.41k ops/s, theirs: 7.61k ops/s, ratio: 1.1× ‡ }
+          - { measure: "Opening the database in a fresh tab", ours: 15.5 ms, theirs: 17.5 ms, ratio: 1.1× ‡ }
   - title: Against SQLite on OPFS
     theirs: SQLite
     groups:
@@ -217,7 +217,7 @@ for await (const { key, value } of db.range({ limit: 50 })) {
 The wasm engine loads in parallel with the open, outside your main bundle
 
 ```ts
-// 20.5 kB gzip in your main bundle
+// 20.1 kB gzip in your main bundle
 import { openDb } from "@opfs-lsm/kv";
 // the SharedWorker loads here, but you
 // can already do everything without it
@@ -283,7 +283,7 @@ These benchmarks show our work in this direction.
 
 <div class="bench-foot">
 
-Runs in headless Chrome 158 on an Apple M5 Max.
+Runs in headless Chrome 158 on an Apple M2 Pro and an Apple M5 Max, as each group says.
 
 [Every table](../docs/benchmarks.md) · [How we measure](../bench/README.md)
 

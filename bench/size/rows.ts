@@ -24,7 +24,7 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
-    budget: 37_280,
+    budget: 38_480,
     // The main chunk stays under 20 kB gzip: 19,999 plus this row's 62-byte entry. Raise it only as a decision.
     importBudget: 20_061,
   },
@@ -33,7 +33,7 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
     note: "collection, defineSchema and openDocStore, which opens kv",
-    budget: 52_910,
+    budget: 54_110,
   },
   { id: "dexie", source: `export { default } from "dexie";`, note: "Dexie" },
   { id: "yjs", source: `export * as Y from "yjs";`, note: "yjs alone, to subtract from the two rows below" },

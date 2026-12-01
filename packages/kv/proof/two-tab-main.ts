@@ -950,6 +950,39 @@ async function shippedWorker(): Promise<void> {
 }
 
 /**
+ * A tab reads run files through the page's read worker, which holds each
+ * open run with a read-only sync access handle in Chrome. Chrome refuses to
+ * remove a file such a handle holds, and a `getFile()` holds nothing, so the
+ * refused removal shows the handle is there. Closing the handle lets the
+ * file go, as `destroyDb` needs.
+ */
+async function readWorker(): Promise<void> {
+  const mod = await import("../dist/index.js");
+  const testing = await import("../dist/testing.js");
+  const name = `${DB_NAME}-reads`;
+  await mod.destroyDb(name);
+  const db = await mod.openDb({ name });
+  await db.put(enc.encode("k"), enc.encode("v"));
+  await testing.ingest(db);
+  must(text(await db.get(enc.encode("k"))) === "v", "the read worker lost a write");
+  const run = (await opfsFiles(name)).find((f) => /^l\d+\//.test(f) && !f.endsWith(".crswap"));
+  must(run, `opfs-lsm/${name}/ holds no run file`);
+  const parts = run.split("/");
+  const file = parts.pop()!;
+  let dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm")).getDirectoryHandle(name);
+  for (const part of parts) dir = await dir.getDirectoryHandle(part);
+  const held = await dir.removeEntry(file).then(
+    () => "removed",
+    (err: Error) => err.name,
+  );
+  must(held === "NoModificationAllowedError", `removing ${run} while the tab reads it: ${held}`);
+  await db.close();
+  await dir.removeEntry(file);
+  await mod.destroyDb(name);
+  log(`read worker ok: ${run} held by a read-only handle while open, free after close`);
+}
+
+/**
  * How this tab's host wrote its files, from the host itself: the mode the
  * page asked for must be the one that ran. The other tab's host flushed too,
  * or its ingests above would have raised no generation.
@@ -1080,6 +1113,7 @@ async function scenario(self: Handle, other: OtherTab, open: (name: string) => P
   await twoDatabases(open, self, other);
   if (!LOCAL) {
     await shippedWorker();
+    await readWorker();
     await hostWrites(self);
   }
 

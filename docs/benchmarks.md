@@ -1,6 +1,6 @@
 # Benchmarks
 
-These tables compare opfs-lsm with the storage a web app would otherwise use: IndexedDB, the IndexedDB option of each framework, and SQLite on OPFS. [bench/README.md](../bench/README.md) describes each workload and how to run it. Under each table is the machine and the commit of its run. Every table here ran on an Apple M5 Max. Runs differ in load, so compare numbers inside one table, not across two.
+These tables compare opfs-lsm with the storage a web app would otherwise use: IndexedDB, the IndexedDB option of each framework, and SQLite on OPFS. [bench/README.md](../bench/README.md) describes each workload and how to run it. Under each table is the machine and the commit of its run. The storage-call and framework tables ran on an Apple M2 Pro, and the goal and live-query tables on an Apple M5 Max. Each table names its machine and commit below it. Runs differ in load, so compare numbers inside one table, not across two.
 
 ## Storage calls
 
@@ -9,26 +9,28 @@ Each workload holds 100,000 entries with 16-byte keys and 100-byte values, excep
 <!-- bench:table storage-calls -->
 | Workload | IndexedDB | kv | |
 | --- | ---: | ---: | ---: |
-| Random writes, batches of 1,000 | 42.9k ops/s | 718k ops/s | 17× |
-| Random point reads | 20.0k ops/s | 907k ops/s | 45× |
-| Reads of missing keys | 23.7k ops/s | 1.97M ops/s | 83× |
-| Full ordered scan | 636k ops/s | 4.82M ops/s | 7.6× |
-| Seeks of 100 keys | 4.93k ops/s | 44.7k ops/s | 9.1× |
-| Single put, awaited one at a time | 14.6k ops/s | 13.1k ops/s | 0.90× |
-| Read-modify-write in one transaction | 0.115 ms | 0.0875 ms | 1.3× |
-| Every 8 KiB value in a fresh tab, 500 neighbouring keys a read | 90.4k ops/s | 181k ops/s | 2.0× |
-| Every 8 KiB value in a fresh tab, 500 scattered keys a read | 102k ops/s | 66.0k ops/s | 0.65× |
-| Opening the database in a fresh tab | 23.7 ms | 7.72 ms | 3.1× |
-| The first read after that open | 0.243 ms | 1.22 ms | 0.20× |
+| Random writes, batches of 1,000 | 23.7k ops/s | 451k ops/s | 19× |
+| Random point reads | 14.2k ops/s | 548k ops/s | 39× |
+| Reads of missing keys | 15.7k ops/s | 1.06M ops/s | 67× |
+| Full ordered scan | 388k ops/s | 3.16M ops/s | 8.2× |
+| Seeks of 100 keys | 3.26k ops/s | 28.4k ops/s | 8.7× |
+| Single put, awaited one at a time | 7.61k ops/s | 8.41k ops/s | 1.1× ‡ |
+| Read-modify-write in one transaction | 0.223 ms | 0.136 ms | 1.6× |
+| Every 8 KiB value in a fresh tab, 500 neighbouring keys a read | 55.4k ops/s | 139k ops/s | 2.5× |
+| Every 8 KiB value in a fresh tab, 500 scattered keys a read | 59.1k ops/s | 130k ops/s | 2.2× |
+| Opening the database in a fresh tab | 17.5 ms | 15.5 ms | 1.1× ‡ |
+| The first read after that open | 0.240 ms | 1.18 ms | 0.20× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.0 to 3.0, commit 36e2977a. Full results: [2026-11-27T08-53-38-apple-m5-max](results/2026-11-27T08-53-38-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 2.6 to 5.2, commit 33fc66ec. Full results: [2026-12-01T19-05-25-apple-m2-pro](results/2026-12-01T19-05-25-apple-m2-pro.md).
+
+‡ These runs do not separate the two contenders (rank-sum test, 5% level).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
 The open of the last two rows reads the newest manifest and opens the runs while IndexedDB opens ([research note](research/open-path-round-trips.md#ahead-of-indexeddb-2026-11-26)).
 
-The read-modify-writes are the YCSB F half of `kv/ycsb-a`, zipfian, timed one at a time. Over the whole mix, half of it reads, kv is ahead, at 23.2k against 16.4k ops/s. The two 8 KiB rows are `kv/large-values`: kv is faster when a read asks for neighbouring keys, and slower when its keys are scattered over the store. The bench also measures YCSB A's blind updates, seeks of 10 keys and batched deletes. This table has no row for them.
+The read-modify-writes are the YCSB F half of `kv/ycsb-a`, zipfian, timed one at a time. Over the whole mix, half of it reads, kv is ahead, at 14.3k against 6,497 ops/s. The two 8 KiB rows are `kv/large-values`: kv is faster whether a read asks for neighbouring keys or for keys scattered over the store. The bench also measures YCSB A's blind updates, seeks of 10 keys and batched deletes. This table has no row for them.
 
 ## Framework adapters
 
@@ -37,15 +39,15 @@ The framework adapters, each against the IndexedDB option its framework ships, a
 <!-- bench:table framework-adapters -->
 | Framework | Workload | IndexedDB option | opfs-lsm | |
 | --- | --- | ---: | ---: | ---: |
-| TanStack DB | Open and load 91,000 rows | 591 ms | 108 ms | 5.5× |
-| TanStack DB | Bulk insert, 100,000 rows in transactions of 1,000 | 20.3k rows/s | 195k rows/s | 9.6× |
-| TanStack DB | Serial insert, one row per transaction | 7.23k rows/s | 10.2k rows/s | 1.4× |
-| Yjs | Cold load of 500 notes, store open and check included | 142 ms | 72.3 ms | 2.0× |
-| Yjs | Editing trace written in one burst, 25,700 updates with no yield between keystrokes | 2.24k edits/s | 34.5k edits/s | 15× |
-| Automerge | Cold load of 500 notes, store open and check included | 250 ms | 180 ms | 1.4× |
-| Automerge | Write 500 notes | 947 notes/s | 1.01k notes/s | 1.1× |
+| TanStack DB | Open and load 91,000 rows | 966 ms | 147 ms | 6.6× |
+| TanStack DB | Bulk insert, 100,000 rows in transactions of 1,000 | 11.8k rows/s | 144k rows/s | 12× |
+| TanStack DB | Serial insert, one row per transaction | 4.86k rows/s | 7.27k rows/s | 1.5× |
+| Yjs | Cold load of 500 notes, store open and check included | 222 ms | 103 ms | 2.2× |
+| Yjs | Editing trace written in one burst, 25,700 updates with no yield between keystrokes | 2.16k edits/s | 21.8k edits/s | 10× |
+| Automerge | Cold load of 500 notes, store open and check included | 358 ms | 249 ms | 1.4× |
+| Automerge | Write 500 notes | 630 notes/s | 672 notes/s | 1.1× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.0 to 2.2, commit 36e2977a. Full results: [2026-11-27T09-06-08-apple-m5-max](results/2026-11-27T09-06-08-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.9 to 5.0, commit 33fc66ec. Full results: [2026-12-01T19-21-59-apple-m2-pro](results/2026-12-01T19-21-59-apple-m2-pro.md).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -59,19 +61,19 @@ The editing-trace workloads write the trace's first 25,700 keystrokes, then type
 <!-- bench:table typing-reopening -->
 | | y-indexeddb | Yjs on kv | automerge-repo IndexedDB | Automerge on kv | Yjs, kv vs y-indexeddb | Automerge, kv vs IndexedDB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| One keystroke, main-thread time | 0.118 ms | 0.153 ms | 0.294 ms | 0.302 ms | 0.77× ‡ | 0.98× ‡ |
+| One keystroke, main-thread time | 0.164 ms † | 0.229 ms † | 0.376 ms | 0.480 ms | 0.72× ‡ | 0.78× ‡ |
 | Frames dropped over 300 keystrokes | 0 | 0 | 0 | 0 | | |
-| Cold open before the settle | 10.9 ms | 20.0 ms | 48.5 ms † | 41.1 ms † | 0.55× | 1.2× ‡ |
-| Cold open after the settle | 10.1 ms | 29.3 ms | 48.8 ms † | 40.7 ms † | 0.34× | 1.2× ‡ |
+| Cold open before the settle | 13.4 ms | 26.4 ms | 63.1 ms | 67.7 ms | 0.51× | 0.93× |
+| Cold open after the settle | 12.4 ms | 43.9 ms | 61.7 ms | 68.2 ms | 0.28× | 0.91× |
 
-Medians of 5 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.2 to 2.5, commit f96c5229. Full results: [2026-11-27T11-11-09-apple-m5-max](results/2026-11-27T11-11-09-apple-m5-max.md).
+Medians of 5 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 2.0 to 10.9, commit 33fc66ec. Full results: [2026-12-01T19-36-28-apple-m2-pro](results/2026-12-01T19-36-28-apple-m2-pro.md).
 
 ‡ These runs do not separate the two contenders (rank-sum test, 5% level).
 
 † The runs of a marked cell form two clusters, so its median hides two states.
 <!-- /bench:table -->
 
-Yjs stores each update as it happens. automerge-repo saves a document at most every 100 ms (`saveDebounceRate`), so most Automerge keystrokes write nothing, and Automerge's own load of the document takes most of its cold open on both stores. On kv a cold open includes opening the database in the new tab: 13.9 ms before the settle and 22.3 ms after for Yjs, 6.6 ms and 5.6 ms for Automerge.
+Yjs stores each update as it happens. automerge-repo saves a document at most every 100 ms (`saveDebounceRate`), so most Automerge keystrokes write nothing, and Automerge's own load of the document takes most of its cold open on both stores. On kv a cold open includes opening the database in the new tab: 18.3 ms before the settle and 35.3 ms after for Yjs, 8.7 ms and 7.6 ms for Automerge.
 
 ### On demand, against SQLite
 
@@ -80,12 +82,12 @@ In on-demand mode the comparison is TanStack DB's SQLite persistence, `@tanstack
 <!-- bench:table on-demand-sqlite -->
 | Workload | SQLite | opfs-lsm | |
 | --- | ---: | ---: | ---: |
-| Cold open | 40.0 ms | 9.14 ms | 4.4× |
-| First query after a cold open, 6,250 rows | 56.5 ms | 53.3 ms | 1.1× |
-| Warm query of one owner, 6,250 rows | 148k rows/s | 295k rows/s | 2.0× |
-| 10 rows by id | 2.41k queries/s | 6.12k queries/s | 2.5× |
+| Cold open | 48.2 ms | 11.7 ms | 4.1× |
+| First query after a cold open, 6,250 rows | 86.2 ms | 72.3 ms | 1.2× |
+| Warm query of one owner, 6,250 rows | 96.5k rows/s | 210k rows/s | 2.2× |
+| 10 rows by id | 1.68k queries/s | 5.37k queries/s | 3.2× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.9 to 2.6, commit 36e2977a. Full results: [2026-11-27T09-16-26-apple-m5-max](results/2026-11-27T09-16-26-apple-m5-max.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 2.4 to 3.5, commit 33fc66ec. Full results: [2026-12-01T19-42-49-apple-m2-pro](results/2026-12-01T19-42-49-apple-m2-pro.md).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -219,13 +221,14 @@ The backlog column opens first, so it also starts the label list every screen sh
 
 ## Bundle size
 
-Importing `@opfs-lsm/kv` adds **20.5 kB** of JavaScript to your main bundle (gzip, 59.0 kB raw). The SharedWorker and the wasm engine are not in it. Both load lazily, on the first `openDb`, and only when a page opens a database:
+Importing `@opfs-lsm/kv` adds **20.1 kB** of JavaScript to your main bundle (gzip, 57.3 kB raw). The SharedWorker, the read worker and the wasm engine are not in it. They load lazily, on the first `openDb`, and only when a page opens a database:
 
 | | gzip | raw | loaded |
 | --- | ---: | ---: | --- |
-| Main-thread JS | 20.5 kB | 59.0 kB | at import |
+| Main-thread JS | 20.1 kB | 57.3 kB | at import |
 | SharedWorker chunk | 14.5 kB | 42.4 kB | on the first `openDb` |
-| wasm engine | 6.7 kB | 16.4 kB | on the first `openDb`, one file for the tab and the SharedWorker |
-| **Total after open** | **41.7 kB** | **117.9 kB** | |
+| Read worker chunk | 1.1 kB | 2.1 kB | on the first `openDb`, one worker per page |
+| wasm engine | 6.7 kB | 16.3 kB | on the first `openDb`, one file for the tab and the SharedWorker |
+| **Total after open** | **42.3 kB** | **118.2 kB** | |
 
-For comparison, Dexie is 31.3 kB gzip and `y-indexeddb` adds 1.1 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 21.2 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 20.5 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).
+For comparison, Dexie is 31.3 kB gzip and `y-indexeddb` adds 1.1 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 22.2 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 20.1 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).

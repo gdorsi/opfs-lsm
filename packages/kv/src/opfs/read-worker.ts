@@ -1,0 +1,154 @@
+import { runLock } from "../locks.js";
+import type { FromReader, ToReader } from "./read-protocol.js";
+
+/**
+ * Dedicated worker entry: the page's read worker. It opens every run file
+ * the page's tabs read: it holds the file's shared run lock, and a read-only
+ * sync access handle where the browser has one (Chromium), else the file's
+ * `File`, read with the async API. It answers each batch of reads with one
+ * message whose buffers it transfers. It reads its globals off `globalThis`
+ * so the main tsc build needs no webworker lib.
+ */
+type SyncHandle = {
+  read(into: Uint8Array, options: { at: number }): number;
+  getSize(): number;
+  close(): void;
+};
+type FileHandle = FileSystemFileHandle & { createSyncAccessHandle(options: { mode: "read-only" }): Promise<SyncHandle> };
+
+const scope = globalThis as unknown as {
+  onmessage: ((ev: MessageEvent<ToReader>) => void) | null;
+  postMessage(message: FromReader, transfer?: Transferable[]): void;
+  close(): void;
+  FileSystemSyncAccessHandle?: { prototype: object };
+};
+const post = scope.postMessage.bind(scope);
+const exit = scope.close.bind(scope);
+
+type Open = {
+  /** The read fs the file is open for. */
+  readonly fs: number;
+  readonly handle: FileHandle;
+  sync: SyncHandle | undefined;
+  file: Promise<File> | undefined;
+  readonly release: () => void;
+};
+
+/** Files by number. A promise while the file opens, undefined when it is gone. */
+const files = new Map<number, Promise<Open | undefined>>();
+/** Settles once every answer and every close started so far did. */
+let work = Promise.resolve();
+/**
+ * Directory handles by read fs and path, so opening a file costs one call to
+ * the browser process. Kept per fs: a folder `destroyDb` removed and a later
+ * `openDb` made again is another folder, which a handle of the old one may
+ * not reach.
+ */
+const folders = new Map<string, Promise<FileSystemDirectoryHandle>>();
+const syncReads = "mode" in (scope.FileSystemSyncAccessHandle?.prototype ?? {});
+
+function track(task: Promise<unknown> | undefined): void {
+  work = Promise.all([work, task]).then(() => undefined);
+}
+
+function folder(fs: number, path: string): Promise<FileSystemDirectoryHandle> {
+  const key = `${fs}/${path}`;
+  let found = folders.get(key);
+  if (!found) {
+    found = path.split("/").reduce((parent, name) => parent.then((dir) => dir.getDirectoryHandle(name)), navigator.storage.getDirectory());
+    folders.set(key, found);
+    // A folder not made yet: the next open looks it up.
+    found.catch(() => folders.delete(key));
+  }
+  return found;
+}
+
+/**
+ * The lock is taken before the existence check, so a concurrent
+ * `removeUnlessOpen` either removes first (the file is gone) or sees it.
+ */
+async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | undefined> {
+  const parts = m.path.split("/").filter((part) => part && part !== ".");
+  const name = parts.pop()!;
+  const handle = folder(m.fs, ["opfs-lsm", m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
+  handle.catch(() => undefined);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let size = -1;
+  try {
+    await new Promise<void>((granted, failed) => {
+      navigator.locks.request(runLock(m.db, m.path), { mode: "shared" }, () => (granted(), held)).catch(failed);
+    });
+    const f: Open = { fs: m.fs, handle: await handle, sync: undefined, file: undefined, release };
+    if (syncReads && m.sync) f.sync = await f.handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
+    if (f.sync) size = f.sync.getSize();
+    else size = (await (f.file = f.handle.getFile())).size;
+    post({ kind: "opened", id: m.id, size });
+    return f;
+  } catch (err) {
+    release();
+    post({ kind: "opened", id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
+    return undefined;
+  }
+}
+
+/** `length` bytes at `offset`: from the handle in this task, else through the file. */
+async function readOne(f: Open | undefined, offset: number, length: number): Promise<Uint8Array> {
+  if (!f) throw new DOMException("file is not open", "InvalidStateError");
+  if (f.sync) {
+    const buf = new Uint8Array(length);
+    return buf.subarray(0, f.sync.read(buf, { at: offset }));
+  }
+  const file = await (f.file ??= f.handle.getFile());
+  return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+}
+
+async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<void> {
+  const bytes: Promise<unknown>[] = [];
+  for (let i = 0; i < at.length; i += 3) {
+    bytes.push(
+      Promise.resolve(files.get(at[i]!))
+        .then((f) => readOne(f, at[i + 1]!, at[i + 2]!))
+        .catch((err: unknown) => err),
+    );
+  }
+  const answers = await Promise.all(bytes);
+  post({ kind: "read", id, bytes: answers }, answers.flatMap((b) => (b instanceof Uint8Array ? [b.buffer as ArrayBuffer] : [])));
+}
+
+/** The handle closes before the lock goes: a file with a handle open cannot be removed. */
+function close(file: number): void {
+  const opening = files.get(file);
+  files.delete(file);
+  track(
+    opening?.then((f) => {
+      f?.sync?.close();
+      f?.release();
+    }),
+  );
+}
+
+function quiesce({ id, fs }: Extract<ToReader, { kind: "quiesce" }>): Promise<void> {
+  return Promise.all(
+    [...files.values()].map((opening) =>
+      opening.then((f) => {
+        if (f?.fs !== fs) return;
+        f.sync?.close();
+        f.sync = undefined;
+      }),
+    ),
+  ).then(() => post({ kind: "done", id }));
+}
+
+scope.onmessage = ({ data: m }) => {
+  if (m.kind === "open") files.set(m.id, open(m));
+  else if (m.kind === "read") {
+    // Its reads look their files up first, so a read sent before a close runs before it.
+    track(read(m));
+    m.close.forEach(close);
+  } else if (m.kind === "quiesce") track(quiesce(m));
+  else {
+    for (const file of files.keys()) close(file);
+    void work.then(exit);
+  }
+};

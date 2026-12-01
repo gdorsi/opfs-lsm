@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClosedError, destroyDb, openDb } from "../src/index.js";
 import { attachEngineHostPort, EngineHost, findBrowserFs } from "../src/testing.js";
 import { BrowserFile } from "./fake-opfs.js";
+import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 
 let n = 0;
 let NAME = "";
@@ -55,9 +56,10 @@ class FakeDir {
 const ports: MessagePort[] = [];
 
 /**
- * What a page has in a browser, so `openDb` itself runs: OPFS, and a
- * SharedWorker that serves the database as `host/shared-worker.ts` does. The
- * handle then owns its port to the worker, as it does in a tab.
+ * What a page has in a browser, so `openDb` itself runs: OPFS, a
+ * SharedWorker that serves the database as `host/shared-worker.ts` does, and
+ * the read worker. The handle then owns its port to the worker, as it does
+ * in a tab.
  */
 function installBrowser(): void {
   const root = new FakeDir();
@@ -74,7 +76,7 @@ function installBrowser(): void {
       }
     },
   );
-  vi.stubGlobal("Worker", class {});
+  vi.stubGlobal("Worker", workerGlobal());
   Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
 }
 
@@ -94,6 +96,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  endReadWorkers();
   for (const port of ports.splice(0)) port.close();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, "storage");

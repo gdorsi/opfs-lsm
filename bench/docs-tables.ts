@@ -36,7 +36,7 @@ const SCREENS = [...GOALS, ...BOARD].map(({ label, phase }) => ({ label, phase, 
 export const TABLES: readonly Table[] = [
   {
     id: "storage-calls",
-    file: "2026-11-27T08-53-38-apple-m5-max",
+    file: "2026-12-01T19-05-25-apple-m2-pro",
     columns: [
       { head: "Workload" },
       { head: "IndexedDB", at: "kv/idb" },
@@ -59,7 +59,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "framework-adapters",
-    file: "2026-11-27T09-06-08-apple-m5-max",
+    file: "2026-12-01T19-21-59-apple-m2-pro",
     columns: [
       { head: "Framework" },
       { head: "Workload" },
@@ -98,7 +98,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "typing-reopening",
-    file: "2026-11-27T11-11-09-apple-m5-max",
+    file: "2026-12-01T19-36-28-apple-m2-pro",
     columns: [
       { head: "" },
       { head: "y-indexeddb", at: { workload: "yjs/trace", contender: "yjs/y-indexeddb" } },
@@ -117,7 +117,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "on-demand-sqlite",
-    file: "2026-11-27T09-16-26-apple-m5-max",
+    file: "2026-12-01T19-42-49-apple-m2-pro",
     workload: "tanstack-ondemand/queries",
     columns: [
       { head: "Workload" },

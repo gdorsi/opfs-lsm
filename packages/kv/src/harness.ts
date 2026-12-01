@@ -20,7 +20,8 @@ import { MeteredHost } from "./host/metered-host.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { IngestClient } from "./host/protocol.js";
 import type { AsyncFs, ReadFs, RemovableFs } from "./opfs/async-fs.js";
-import { openBrowserReadFs, openParent } from "./opfs/browser-fs.js";
+import { openParent } from "./opfs/browser-fs.js";
+import { openWorkerReadFs } from "./opfs/worker-reads.js";
 import { CountingFs } from "./opfs/counting-fs.js";
 import { MemoryFs } from "./opfs/memory-fs.js";
 
@@ -62,10 +63,12 @@ export async function openDbWith(options: OpenWithOptions): Promise<Db> {
     const parent = options.fs ? undefined : openParent();
     parent?.catch(() => undefined);
     return (name) => {
-      const fs = options.fs ?? openBrowserReadFs(name, parent!);
+      const ingest = options.ingest ? keepOpen(options.ingest) : meteredWorker(name);
+      // After the host's worker, as in `openDb`.
+      const fs = options.fs ?? openWorkerReadFs(name, parent!);
       return {
         fs: options.wrapFs?.(fs) ?? fs,
-        ingest: options.ingest ? keepOpen(options.ingest) : meteredWorker(name),
+        ingest,
         writerId: (options.writerId ?? newWriterId()) as WriterId,
         rowPostMs: options.rowPostMs ?? ROW_POST_MS,
         maxWalBytes: options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES,

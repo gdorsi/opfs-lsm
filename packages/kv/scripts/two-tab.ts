@@ -714,6 +714,9 @@ async function runOnce(options: RunOptions): Promise<number> {
     } else if (!options.local && !options.quota && !options.destroy && !options.freeze && !parsed.log.includes("shipped-worker ok")) {
       console.error("missing the shipped-worker ok line");
       exitCode = 1;
+    } else if (!options.local && !options.quota && !options.destroy && !options.freeze && !parsed.log.includes("read worker ok")) {
+      console.error("missing the read worker ok line");
+      exitCode = 1;
     } else if (!parsed.log.split("\n").some((line) => line === mode.label || line === `${mode.label} nobc`)) {
       console.error(`missing the line ${mode.label}`);
       exitCode = 1;

@@ -1,4 +1,4 @@
-import type { AsyncFs, FileWrites, FileWriter, OpenFile, ReadFs, RemovableFolder } from "./async-fs.js";
+import type { AsyncFs, FileWrites, FileWriter, FolderFs, OpenFile, RemovableFolder } from "./async-fs.js";
 import { checkDbName, type DbName } from "../check.js";
 import { hasErrorName } from "../errors.js";
 import { runLock } from "../locks.js";
@@ -9,12 +9,11 @@ function splitPath(path: string): string[] {
 }
 
 /**
- * The read side of the async OPFS adapter rooted at `opfs-lsm/<dbName>/`,
- * which is all a tab uses. An open file is a shared Web Lock per path, held
- * across tabs and workers of the origin, so the host deletes a run only when
- * no reader holds it.
+ * Manifest reads and listings of the OPFS folder `opfs-lsm/<dbName>/`. A
+ * tab opens run files through its read worker (worker-reads.ts), the host
+ * through `BrowserFs.open`.
  */
-class BrowserReadFs implements ReadFs {
+export class BrowserReadFs implements FolderFs {
   /** `root` can be a lookup still running: every call waits for it. */
   constructor(
     protected readonly root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>,
@@ -61,36 +60,6 @@ class BrowserReadFs implements ReadFs {
   protected async fileHandle(path: string, create: boolean): Promise<FileSystemFileHandle> {
     const [dir, name] = await this.entry(path, create);
     return dir.getFileHandle(name, { create });
-  }
-
-  protected lockName(path: string): string {
-    return runLock(this.dbName, path);
-  }
-
-  async open(path: string): Promise<OpenFile | undefined> {
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    // Looked up while the lock is requested. `getFile` below is the
-    // existence check, and it runs once the lock is held.
-    const handle = this.fileHandle(path, false);
-    handle.catch(() => undefined);
-    await new Promise<void>((granted, failed) => {
-      navigator.locks
-        .request(this.lockName(path), { mode: "shared" }, () => {
-          granted();
-          return held;
-        })
-        .catch(failed);
-    });
-    let file: File;
-    try {
-      file = await (await handle).getFile();
-    } catch (err) {
-      release();
-      if (hasErrorName(err, "NotFoundError")) return undefined;
-      throw err;
-    }
-    return { size: file.size, read: coalesceReads((offset, length) => file.slice(offset, offset + length).arrayBuffer()), close: release };
   }
 
   async read(
@@ -163,6 +132,41 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     private readonly writes?: FileWrites,
   ) {
     super(root, dbName);
+  }
+
+  private lockName(path: string): string {
+    return runLock(this.dbName, path);
+  }
+
+  /**
+   * An open file is a shared Web Lock per path, held across tabs and
+   * workers of the origin, so the host deletes a run only when no reader
+   * holds it.
+   */
+  async open(path: string): Promise<OpenFile | undefined> {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    // Looked up while the lock is requested. `getFile` below is the
+    // existence check, and it runs once the lock is held.
+    const handle = this.fileHandle(path, false);
+    handle.catch(() => undefined);
+    await new Promise<void>((granted, failed) => {
+      navigator.locks
+        .request(this.lockName(path), { mode: "shared" }, () => {
+          granted();
+          return held;
+        })
+        .catch(failed);
+    });
+    let file: File;
+    try {
+      file = await (await handle).getFile();
+    } catch (err) {
+      release();
+      if (hasErrorName(err, "NotFoundError")) return undefined;
+      throw err;
+    }
+    return { size: file.size, read: coalesceReads((offset, length) => file.slice(offset, offset + length).arrayBuffer()), close: release };
   }
 
   async removeUnlessOpen(path: string): Promise<boolean> {
@@ -295,17 +299,6 @@ export async function fileWrites(): Promise<FileWrites> {
 /** `opfs-lsm/`, the folder that holds every database's folder, created when missing. It names no database. */
 export async function openParent(): Promise<FileSystemDirectoryHandle> {
   return (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm", { create: true });
-}
-
-/**
- * What a tab opens: the read side of `opfs-lsm/<name>/` under `parent`
- * (`openParent`), created when missing. Only `openDb` creates it. Returns
- * at once: the lookup runs behind the first call.
- */
-export function openBrowserReadFs(name: DbName, parent: Promise<FileSystemDirectoryHandle>): BrowserReadFs {
-  const root = parent.then((lsm) => lsm.getDirectoryHandle(name, { create: true }));
-  root.catch(() => undefined);
-  return new BrowserReadFs(root, name);
 }
 
 /** The full adapter, creating the folder as `openDb` does. Tests and proofs only: the host finds the folder with `findBrowserFs`. */

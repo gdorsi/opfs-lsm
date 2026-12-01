@@ -19,3 +19,44 @@ export async function turns(n: number): Promise<void> {
 
 export const bytes = (s: string) => new TextEncoder().encode(s);
 export const text = (b: Uint8Array) => new TextDecoder().decode(b);
+
+type WorkerScope = {
+  postMessage?: (message: unknown) => void;
+  close?: () => void;
+  onmessage?: ((ev: { data: unknown }) => void) | null;
+};
+
+/**
+ * Makes `Worker` start the page's read worker in this process: one copy of
+ * src/opfs/read-worker.ts serves every read worker the page starts, and
+ * answers reach each of them. Message and file numbers are unique in the
+ * page, so a worker takes only its own answers. Each message is handled a
+ * task later in the async context it was posted from, so a lock the worker
+ * takes for a tab counts as one that tab waits for.
+ */
+export async function installReadWorker(): Promise<void> {
+  const scope = globalThis as WorkerScope;
+  const pages = new Set<{ onmessage: ((ev: { data: unknown }) => void) | null }>();
+  scope.postMessage = (message) => {
+    const data = structuredClone(message);
+    setImmediate(() => {
+      for (const page of pages) page.onmessage?.({ data });
+    });
+  };
+  scope.close = () => undefined;
+  await import("../../../../src/opfs/read-worker.js");
+  const handle = scope.onmessage!;
+  (globalThis as { Worker?: unknown }).Worker = class {
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    constructor() {
+      pages.add(this);
+    }
+    postMessage(message: unknown): void {
+      const data = structuredClone(message);
+      setImmediate(() => handle({ data }));
+    }
+    terminate(): void {
+      pages.delete(this);
+    }
+  };
+}
