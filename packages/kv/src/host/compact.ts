@@ -10,7 +10,7 @@ import {
   planCompaction,
   replaceRuns,
   TARGET_RUN_BYTES,
-  type CompactionPlan,
+  type MergePlan,
 } from "../store/levels.js";
 import { publishGeneration } from "./publish.js";
 import { retireMarks } from "../store/marks.js";
@@ -20,7 +20,7 @@ import { inMergeSlot } from "./merge-slot.js";
 /** A run the merge wrote, before it is given its level and a `marksThrough`. */
 type MergedRun = Omit<RunMeta, "level" | "marksThrough">;
 
-/** Merged runs written to OPFS and not yet in any generation. */
+/** A step to install: `inputs` leave the recorded generation, and `outputs`, merged runs written to OPFS and not yet in any generation, take their place. */
 type CompactionOutput = {
   readonly inputs: readonly string[];
   readonly outputs: readonly RunMeta[];
@@ -28,9 +28,10 @@ type CompactionOutput = {
 
 /**
  * Plan one step on `base`, the recorded generation, merge its inputs, and
- * write the output runs. Needs no ingest lock: a flush meanwhile only adds
- * L0 runs in front of the inputs, which stay contiguous and keep their
- * bottom status. Outputs are named
+ * write the output runs. A drop step opens no file and has no output. Needs
+ * no ingest lock: a flush meanwhile only adds L0 runs in front of the
+ * inputs, which stay contiguous and keep their bottom status, and a mark
+ * stays in the manifest while a run it covers does. Outputs are named
  * past every manifest number in use (`base.generation`, `knownTop`, which
  * is IndexedDB's `topGeneration`, and `m/`), so they never overwrite a run one may list.
  * The merge waits for its turn in the context's one merge slot, so another
@@ -46,13 +47,15 @@ export async function mergeNextStep(
 ): Promise<CompactionOutput | undefined> {
   const plan = planCompaction(base, budget.maxSources);
   if (!plan) return undefined;
+  const inputs = plan.inputs.map((r) => r.path);
+  if (plan.kind === "drop") return { inputs, outputs: [] };
   const top = Math.max(base.generation, knownTop, (await manifestNumbers(fs))[0] ?? 0);
   const name = (i: number) => levelRunPath(plan.outputLevel, `c${top + 1}.${i}`);
   // Only an L0 step has more than two sources. One that starts with half the runs of the stop ends after L0 is full.
   const ahead = () => (plan.sources.length > budget.maxSources / 2 || awaited() ? budget.chunkBytes : 0);
   const merged = await inMergeSlot(() => writeStep(fs, plan, name, budget, base, ahead));
   return {
-    inputs: plan.inputs.map((r) => r.path),
+    inputs,
     // The merge applied every mark of `base`. One the manifest gains before
     // the install is past `base.through`, so the output claims none of it.
     outputs: merged.map((run) => ({ ...run, level: plan.outputLevel, marksThrough: base.through })),
@@ -61,7 +64,7 @@ export async function mergeNextStep(
 
 async function writeStep(
   fs: AsyncFs,
-  plan: CompactionPlan,
+  plan: MergePlan,
   name: (i: number) => string,
   budget: HostBudget,
   base: GenerationMeta,

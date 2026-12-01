@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { prefixBound, type Db } from "../src/index.js";
+import type { Db } from "../src/index.js";
 import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, settle, type AsyncFs } from "../src/testing.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 
 const enc = new TextEncoder();
 const b = (s: string) => enc.encode(s);
+const key = (g: number) => b(`g/${String(g).padStart(2, "0")}`);
 const opened: Db[] = [];
 
 afterEach(async () => {
@@ -41,14 +42,16 @@ describe("dangerousDestroy during a compaction pass", () => {
 
     // Forty disjoint groups, four per flush merge: ten L1 runs.
     for (let g = 0; g < 40; g++) {
-      await db.put(b(`g/${String(g).padStart(2, "0")}`), b("x".repeat(100)));
+      await db.put(key(g), b("x".repeat(100)));
       await ingest(db);
     }
     await settle(db);
     expect((await loadLatestGeneration(fs))!.runs.length, "more runs than one pass rewrites").toBeGreaterThan(8);
 
-    // One range delete over all ten runs: the next pass has a mark step for each.
-    await db.batch((tx) => tx.deleteRange(prefixBound(b("g/"))));
+    // A range delete inside each of the ten runs: the next pass has a mark step for each.
+    await db.batch((tx) => {
+      for (let g = 1; g < 40; g += 4) tx.deleteRange({ start: key(g), endExclusive: key(g + 1) });
+    });
     armed = true;
     await host.ingest(name, false);
     await inStep;

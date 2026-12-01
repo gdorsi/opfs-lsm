@@ -269,8 +269,8 @@ A version is judged in the layer that holds it:
 
 A mark retires when every run that overlaps it has `marksThrough` at or past its `at`: no run
 left can hold a version it covers. Each flush and each compaction install retires the manifest's
-marks against its new runs, and a mark step (see [Planning](#planning)) rewrites the runs that
-hold a mark back, so its rows leave the disk.
+marks against its new runs, and compaction drops or rewrites the runs that hold a mark back (see
+[Planning](#planning)), so its rows leave the disk.
 
 ## Large values
 
@@ -396,14 +396,14 @@ Levels are created as they fill, with no maximum depth. Budgets count bytes on d
 
 ### Planning
 
-The planner reads only the manifest. It scores each level and serves the highest score. On a tie the shallower level wins.
+The planner reads only the manifest. It first drops the runs that one mark covers whole: a scan with no bounds would skip such a run for that mark (see [Reads](#reads)). The drop step reads and writes no run, and its install lists the manifest without those runs. With no run to drop, the planner scores each level and serves the highest score. On a tie the shallower level wins.
 
 * L0 scores its run count over 4, and reports at 4 runs. Its step merges the oldest L0 runs, at
   most `l0StopRuns`, with the L1 runs whose ranges overlap them.
 * A deeper level scores its bytes over its budget, and reports past 1. Its step picks the run
   whose overlapping bytes in the next level are the smallest fraction of its own size, and merges
   it with those runs into the next level.
-* When no level reports, a mark step takes the first run that keeps a range delete from retiring: the
+* When no level reports, a mark step takes the first run that still keeps a range delete from retiring: the
   L0 step for an L0 run, otherwise that run alone, rewritten into its own level.
 
 Scoring lets L0 pass 4 runs while a deeper level is further over budget. If L0 always went
