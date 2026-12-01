@@ -35,7 +35,8 @@ import { Memtable, type LargeOf, type MemRow, type WalRecord } from "./store/mem
 import { Miss, ReadSet, type Entry, type Maybe } from "./store/cursor.js";
 import { coalesced, serial } from "./turns.js";
 import type { OpenFile, ReadFs, RemovableFolder } from "./opfs/async-fs.js";
-import { findRemovableBrowserFs, openBrowserReadFs, openParent } from "./opfs/browser-fs.js";
+import { findRemovableBrowserFs, openParent } from "./opfs/browser-fs.js";
+import { openWorkerReadFs } from "./opfs/worker-reads.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
 import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
@@ -309,7 +310,7 @@ export async function openDb(options: OpenOptions): Promise<Db> {
     const parent = openParent();
     parent.catch(() => undefined);
     return (name) => ({
-      fs: openBrowserReadFs(name, parent),
+      fs: openWorkerReadFs(name, parent),
       ingest: workerIngest(name),
       writerId: newWriterId(),
       rowPostMs: ROW_POST_MS,
@@ -405,7 +406,7 @@ async function openStores(
   try {
     const wal = await openTabWal(
       name,
-      () => void heldDb?.closeFor("destroyed"),
+      { beforeClose: () => tabFs.quiesce?.(), onAskedToClose: () => void heldDb?.closeFor("destroyed") },
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -1358,6 +1359,9 @@ class DbImpl implements Db {
     this.bus?.close();
     if (this.watched) this.ingestClient.unwatch(this.name);
     this.ingestClient.close();
+    // Before the connection closes: `destroyDb` removes the folder once every connection has.
+    const quiesced = this.fs.quiesce?.();
+    if (quiesced) await quiesced;
     this.wal.close();
     this.release(this.installed);
     if (this.loaded) this.release(this.loaded);

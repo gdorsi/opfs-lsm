@@ -240,12 +240,18 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
   return rowValid(validAt, seq) ? ops : [];
 }
 
+/** What a connection does when another context's upgrade or delete asks it to close, or the browser closes it. */
+type AskedToClose = {
+  /** Runs first. The connection closes once what it returns settles, so the upgrade or delete waits for it. */
+  readonly beforeClose?: () => Promise<void> | undefined;
+  /** Runs once the connection closed. */
+  readonly onAskedToClose?: () => void;
+};
+
 /** How an open treats a database that does not exist. */
-type OpenHow = {
+type OpenHow = AskedToClose & {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
-  /** Runs once another context's upgrade or delete, or the browser, closed the connection. */
-  readonly onAskedToClose?: () => void;
 };
 
 /**
@@ -268,8 +274,13 @@ export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | 
       const db = req.result;
       // `close` fires only when the browser closed the connection by force, as clearing site data does.
       db.onversionchange = db.onclose = () => {
-        db.close();
-        how.onAskedToClose?.();
+        const close = () => {
+          db.close();
+          how.onAskedToClose?.();
+        };
+        const before = how.beforeClose?.();
+        if (before) void before.then(close, close);
+        else close();
       };
       resolve(db);
     };
@@ -584,8 +595,8 @@ export function watchAppends(next: AppendWatcher): void {
  * `makeRoom` has the host release the reserve. With it, an append the
  * browser refuses for lack of space runs once more.
  */
-export async function openTabWal(dbName: DbName, onAskedToClose?: () => void, makeRoom?: () => Promise<void>): Promise<TabWal> {
-  let connection = (await openDatabase(idbName(dbName), { create: createWalStores, ...(onAskedToClose ? { onAskedToClose } : {}) }))!;
+export async function openTabWal(dbName: DbName, asked: AskedToClose = {}, makeRoom?: () => Promise<void>): Promise<TabWal> {
+  let connection = (await openDatabase(idbName(dbName), { create: createWalStores, ...asked }))!;
   /** The group whose transaction is open, from its creation to its end. */
   let open: Group | undefined;
   /** Appends that arrived after `open` went inactive: the next group. */
@@ -626,7 +637,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: () => void, ma
   }
 
   async function reconnect(): Promise<void> {
-    const fresh = await openDatabase(idbName(dbName), onAskedToClose ? { onAskedToClose } : {});
+    const fresh = await openDatabase(idbName(dbName), asked);
     if (!fresh) throw new ClosedError("database was destroyed");
     const spent = connection;
     connection = fresh;

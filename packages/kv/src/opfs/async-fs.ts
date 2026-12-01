@@ -37,6 +37,12 @@ export interface ReadFs {
    */
   open(path: string): Promise<OpenFile | undefined>;
   list(dir: string): Promise<readonly string[]>;
+  /**
+   * Let go of everything that would stop `destroyDb` from removing the
+   * folder, whatever still holds a file open: files keep reading. Undefined
+   * when the fs holds nothing of the kind. Idempotent, and never rejects.
+   */
+  quiesce?(): Promise<void> | undefined;
 }
 
 /**
