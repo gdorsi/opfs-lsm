@@ -14,7 +14,8 @@
  *   requests nothing (next part).
  * - WaitOrder (dynamic, property): real handles on a fake OPFS (BrowserFs,
  *   with its run locks) and fake-indexeddb, with the host called in-process
- *   so a tab's wait on the host shares its async context. `navigator.locks`
+ *   and the read worker run in-process, so a tab's wait on either shares its
+ *   async context. `navigator.locks`
  *   is wrapped to record, for every request that waits, the locks its
  *   context holds. The workloads open two handles, write, flush, compact,
  *   view across a flush, subscribe `onStorageFull`, `dangerousDestroy`,
@@ -23,9 +24,10 @@
  *   database so the open asks for a repair. The graph of held-to-waited lock
  *   kinds must be acyclic, no context may wait while holding an exclusive
  *   reclaim or run lock, and every request site of src/ must have run.
- * A run lock is held past its callback (`BrowserReadFs.open` returns a
- * promise the file's close resolves), so its holder's later waits are not
- * seen by the wrapper; NeverWaits covers it: no exclusive run request waits.
+ * A run lock is held past its callback (the read worker's open, and the
+ * host's `BrowserFs.open`, return a promise the file's close resolves), so
+ * its holder's later waits are not seen by the wrapper; NeverWaits covers
+ * it: no exclusive run request waits.
  *
  * Found order: open < compact < reclaim < ingest < run, and a pin, which is
  * a leaf: a tab asks for it under open or reclaim, holds nothing in it, and
@@ -41,7 +43,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bytes, deleteWal } from "../support/env.js";
+import { bytes, deleteWal, installReadWorker } from "../support/env.js";
 import { fakeOpfs, type FakeDir } from "../../../../tests/fake-opfs.js";
 import { destroyDb, type Db } from "../../../../src/index.js";
 import { dbInternals } from "../../../../src/db.js";
@@ -75,7 +77,7 @@ for (const s of sites) {
   if (/reclaimLock|lockName\(path\)/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:4", "locks.ts:41", "locks.ts:117", "locks.ts:127", "locks.ts:129", "host/storage-full.ts:43", "host/storage-full.ts:78", "opfs/browser-fs.ts:79", "opfs/browser-fs.ts:169"]);
+const knownSites = new Set(["locks.ts:4", "locks.ts:41", "locks.ts:117", "locks.ts:127", "locks.ts:129", "host/storage-full.ts:43", "host/storage-full.ts:78", "opfs/browser-fs.ts:155", "opfs/browser-fs.ts:173", "opfs/read-worker.ts:80"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "host/storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?navigator\.locks\s*\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {
@@ -166,7 +168,7 @@ Object.defineProperty(navigator, "locks", { value: wrapped, configurable: true }
 
 let root: FakeDir = fakeOpfs();
 Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
-(globalThis as { Worker?: unknown }).Worker = class {};
+await installReadWorker();
 
 const host = new EngineHost((name) => findBrowserFs(name));
 let n = 0;

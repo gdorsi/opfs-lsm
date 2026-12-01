@@ -2,7 +2,7 @@ import { CorruptDatabaseError } from "./errors.js";
 import { forgetDestroyed, hasDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
 import type { IdBWal, WalMeta } from "./idb/wal.js";
 import { adopt, emptyWal, hasValues, recordNew } from "./idb/wal.js";
-import type { ReadFs } from "./opfs/async-fs.js";
+import type { FolderFs } from "./opfs/async-fs.js";
 import { asGeneration, asSeq, GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
 import {
   GENERATION_ZERO,
@@ -87,7 +87,7 @@ export type Trusted = Generation | undefined;
  */
 export async function reconcile(
   wal: IdBWal,
-  fs: ReadFs,
+  fs: FolderFs,
   trusted: Trusted,
 ): Promise<Reconciled> {
   return untilAdopted(wal, fs, async ({ meta, numbers, top }) => {
@@ -125,7 +125,7 @@ export async function reconcile(
  * may be recording: the open waits for the host then, and after a crash that
  * left one, until a later flush reclaims it.
  */
-export async function reconcileOpen(wal: IdBWal, fs: ReadFs, repair: () => Promise<void>): Promise<boolean> {
+export async function reconcileOpen(wal: IdBWal, fs: FolderFs, repair: () => Promise<void>): Promise<boolean> {
   const [meta, numbers] = await Promise.all([wal.meta(), manifestNumbers(fs)]);
   if (meta.generation !== undefined) {
     // The host reads the manifest and checks its runs and large values: the tab only asks.
@@ -152,7 +152,7 @@ export async function reconcileOpen(wal: IdBWal, fs: ReadFs, repair: () => Promi
  */
 export async function recordEmpty(
   wal: IdBWal,
-  fs: ReadFs | undefined,
+  fs: FolderFs | undefined,
   known: DestroyedFloor | undefined,
 ): Promise<DestroyedFloor> {
   return untilAdopted(wal, fs, async ({ meta, numbers, top }) => {
@@ -168,7 +168,7 @@ export async function recordEmpty(
  * least `known`'s. Undefined when no manifest is on disk: then no file can
  * be adopted.
  */
-export async function floorOfFiles(fs: ReadFs, known: DestroyedFloor | undefined): Promise<DestroyedFloor | undefined> {
+export async function floorOfFiles(fs: FolderFs, known: DestroyedFloor | undefined): Promise<DestroyedFloor | undefined> {
   const numbers = await manifestNumbers(fs);
   if (numbers.length === 0) return undefined;
   return atLeast(known, { head: nextSeq(await highestThrough(fs, numbers, SEQ_ZERO)), top: numbers[0]! });
@@ -190,7 +190,7 @@ type Seen = { readonly meta: WalMeta; readonly numbers: readonly Generation[]; r
  */
 async function untilAdopted<T>(
   wal: IdBWal,
-  fs: ReadFs | undefined,
+  fs: FolderFs | undefined,
   record: (seen: Seen) => Promise<T | undefined>,
 ): Promise<T> {
   for (let attempt = 0; attempt < RECONCILE_TRIES; attempt++) {
@@ -203,7 +203,7 @@ async function untilAdopted<T>(
 }
 
 /** The highest `through` of the manifests `numbers`, and at least `from`. */
-async function highestThrough(fs: ReadFs | undefined, numbers: readonly Generation[], from: Seq): Promise<Seq> {
+async function highestThrough(fs: FolderFs | undefined, numbers: readonly Generation[], from: Seq): Promise<Seq> {
   let floor = from;
   if (!fs) return floor;
   for (const n of numbers) {
@@ -215,7 +215,7 @@ async function highestThrough(fs: ReadFs | undefined, numbers: readonly Generati
 
 /** Rule 1: the newest manifest past the recorded one whose `through` is past the WAL head and that `intact` accepts. */
 async function longerPrefix(
-  fs: ReadFs,
+  fs: FolderFs,
   meta: WalMeta,
   numbers: readonly Generation[],
   intact: (m: GenerationMeta) => Promise<boolean>,
@@ -231,7 +231,7 @@ async function longerPrefix(
 /** The manifest to record instead of the recorded one, or undefined to keep it. */
 async function choose(
   wal: IdBWal,
-  fs: ReadFs,
+  fs: FolderFs,
   meta: WalMeta,
   numbers: readonly Generation[],
   trusted: Trusted,

@@ -20,7 +20,7 @@
  * A lost run with its manifest kept is corruption by design (recover.ts):
  * the sync throws `CorruptDatabaseError` and nothing is announced.
  */
-import { bytes, deleteWal, turns } from "../support/env.js";
+import { bytes, deleteWal, installReadWorker, turns } from "../support/env.js";
 import { fakeOpfs, type FakeDir } from "../../../../tests/fake-opfs.js";
 import type { ChangeEvent, Db } from "../../../../src/index.js";
 import { createLocalIngestClient, EngineHost } from "../../../../src/host/engine-host.js";
@@ -30,7 +30,7 @@ import { ingest } from "../../../../src/testing.js";
 
 const root: FakeDir = fakeOpfs();
 Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
-(globalThis as { Worker?: unknown }).Worker = class {};
+await installReadWorker();
 
 const host = new EngineHost((name) => findBrowserFs(name));
 const name = "repair-gap";

@@ -181,14 +181,12 @@ A run is one SST file: sorted data blocks, a bloom filter and a footer. Its byte
 
 ### Reading a run
 
-A tab holds each run of its installed generation open and reads it on demand. The manifest holds
-each run's block index, so a read loads only the blocks it needs. A get with no bloom filter cached
-starts reading the filter and does not wait for it. Reads of one run issued in one turn share
-one file read, unless they are over 128 KiB apart or the read would pass 1 MiB. Blocks that fill
-three quarters of a file read share its buffer, so the cache can hold a third more than it counts. A
-scan past its first block reads ahead toward its bound: when at most half a window is asked past the
-block it enters, it doubles the window, from 1 block to 32, and asks for every block up to a window
-past it. One cache per tab holds them, capped by `openDb({ cacheBytes })`, 256 MiB by default.
+A tab holds each run of its installed generation open, through the page's read worker ([Where code runs](#where-code-runs)), and
+reads it on demand. The manifest holds each run's block index, so a read loads only the blocks it needs. A get with no bloom
+filter cached starts reading the filter and does not wait for it. The reads a tab issues in one turn cross to the read worker as
+one message, and the blocks come back as one message with a buffer each. A scan past its first block reads ahead toward its
+bound: when at most half a window is asked past the block it enters, it doubles the window, from 1 block to 32, and asks for
+every block up to a window past it. One cache per tab holds them, capped by `openDb({ cacheBytes })`, 256 MiB by default.
 
 A read is synchronous while its bytes are cached. Otherwise the caller awaits the load and reads
 again, keeping what it read outside the cap. A value over the cap is never cached. A point get:
@@ -315,11 +313,10 @@ After a flush or a compaction step, the host posts `{ kind: "ingest" }` on the c
 
 ### Loading a generation under churn
 
-The host removes the runs of a replaced generation once no tab holds them open. A tab holds a
-run open by taking a shared Web Lock `opfs-lsm:<name>:run:<path>` before it checks that the file
-exists, and releases it on close; the host removes a run only under that lock, taken exclusively
-with `ifAvailable`. A slow tab could therefore lose every load to a newer generation. The tab and
-the host share the Web Lock `opfs-lsm-reclaim/<name>` to prevent this:
+The host removes the runs of a replaced generation once no tab holds them open. The read worker holds a run open for a tab by
+taking a shared Web Lock `opfs-lsm:<name>:run:<path>` before it checks that the file exists. On close it closes its handle, then
+releases the lock. The host removes a run only under that lock, taken exclusively with `ifAvailable`. A slow tab could therefore
+lose every load to a newer generation. The tab and the host share the Web Lock `opfs-lsm-reclaim/<name>` to prevent this:
 
 * The first try of a tab takes no reclaim lock. After a try that must run again (a file was missing, or the
   tail named a generation the tab had not loaded), every later try holds it **shared**, from the tail read to the last run open.
@@ -516,10 +513,10 @@ power loss keeps a remove and loses the commit.
 1. Takes the Web Lock `opfs-lsm-open/<name>` exclusively, then the compaction and ingest locks.
    `openDb` holds the open lock shared until it resolves, so no open is half done, and an open
    that starts meanwhile waits, then opens an empty database.
-2. Opens `opfs-lsm-wal/<name>` one version up, which closes every other connection first
-   (assumption 7). Each handle closes, with a `closed` event whose `reason` is `"destroyed"`, and
-   no write by an earlier connection commits after this step. No other open names a version.
-   If neither store of the database exists, it stops here and creates nothing.
+2. Opens `opfs-lsm-wal/<name>` one version up, which closes every other connection first (assumption 7). Each handle closes, with
+   a `closed` event whose `reason` is `"destroyed"`, and no write by an earlier connection commits after this step. Before its
+   connection closes, a handle has the read worker close its sync access handles, which would stop step 5. No other open names a
+   version. If neither store of the database exists, it stops here and creates nothing.
 3. Commits as in [Emptying](#emptying), step 2.
 4. Writes that `ingestedThrough` and `destroyedTop` under `<name>` in `opfs-lsm-destroyed`, as
    `head` and `top`, at durability `"strict"`, never below a row already there.
@@ -670,11 +667,14 @@ of OPFS, independently.
 | Work | Thread | Language |
 |---|---|---|
 | Append, memtable, point get, range merge, bloom checks | Tab main thread | TypeScript |
+| Open and read run files for every tab of a page | Read worker | TypeScript |
 | Filter a scan inside a block | Tab main thread | wasm |
 | Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 
-A tab reads in TypeScript so that a `get` never posts a message. The wasm module is required: `openDb` rejects with
+A `get` whose blocks are cached posts no message. The read worker is one dedicated Worker per page, started by the page's
+first open and ended once its last handle closed. It reads through a sync access handle opened with `mode: "read-only"` where the
+browser takes that option (Chromium), so several tabs can hold one run, and through `getFile()` elsewhere. The wasm module is required: `openDb` rejects with
 `StorageUnavailableError` when it does not load. The host writes each file through `createWritable()`. Where OPFS has none, the host
 runs in a dedicated Worker and writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a
 scratch file in `opfs-lsm/` written that way at worker start reads back. A host that can do neither writes no file. It answers a

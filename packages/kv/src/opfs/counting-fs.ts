@@ -72,6 +72,10 @@ export class CountingFs implements AsyncFs {
     return this.inner.list(dir);
   }
 
+  quiesce(): Promise<unknown> | undefined {
+    return this.inner.quiesce?.();
+  }
+
   async remove(path: string): Promise<void> {
     await this.inner.remove(path);
     this.countRemoved(path);

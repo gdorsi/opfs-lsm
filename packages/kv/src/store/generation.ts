@@ -1,4 +1,4 @@
-import type { ReadFs } from "../opfs/async-fs.js";
+import type { FolderFs } from "../opfs/async-fs.js";
 import { CorruptDatabaseError } from "../errors.js";
 import { asGeneration, asSeq, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
@@ -225,7 +225,7 @@ export function runsOfCopy(copy: Uint8Array | undefined, generation: Generation)
 }
 
 /** The numbers of the manifest files in `m/`, newest first. */
-export async function manifestNumbers(fs: ReadFs): Promise<Generation[]> {
+export async function manifestNumbers(fs: FolderFs): Promise<Generation[]> {
   const gens: Generation[] = [];
   for (const name of await fs.list("m")) {
     const n = Number(name.replace(/\.mft$/, ""));
@@ -241,7 +241,7 @@ export async function manifestNumbers(fs: ReadFs): Promise<Generation[]> {
  * file whole).
  */
 export async function readManifest(
-  fs: ReadFs,
+  fs: FolderFs,
   generation: Generation,
 ): Promise<GenerationMeta | "missing" | "corrupt"> {
   try {
@@ -254,7 +254,7 @@ export async function readManifest(
 
 /** The manifest of `generation`, or undefined when a newer publish removed it. One that does not decode throws. */
 export async function loadGeneration(
-  fs: ReadFs,
+  fs: FolderFs,
   generation: Generation,
 ): Promise<GenerationMeta | undefined> {
   if (generation === GENERATION_NONE) return GENERATION_ZERO;
@@ -263,7 +263,7 @@ export async function loadGeneration(
 }
 
 /** `loadGeneration` of a recorded generation, which nothing may remove: a manifest that is gone throws. */
-export async function loadRecorded(fs: ReadFs, recorded: Generation): Promise<GenerationMeta> {
+export async function loadRecorded(fs: FolderFs, recorded: Generation): Promise<GenerationMeta> {
   const meta = await loadGeneration(fs, recorded);
   if (!meta) throw new CorruptDatabaseError(`manifest ${recorded} is gone`);
   return meta;
@@ -284,7 +284,7 @@ export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): [seq: number, at
  * other than the recorded one is intact only when the large values it lists
  * are stored too, which the host checks (`reconcile`).
  */
-export async function isIntact(fs: ReadFs, meta: GenerationMeta): Promise<boolean> {
+export async function isIntact(fs: FolderFs, meta: GenerationMeta): Promise<boolean> {
   for (const run of meta.runs) {
     const head = await fs.read(run.path, 0, 1);
     if (!head?.byteLength) return false;
