@@ -406,7 +406,7 @@ async function openStores(
   try {
     const wal = await openTabWal(
       name,
-      { beforeClose: () => tabFs.quiesce?.(), onAskedToClose: () => void heldDb?.closeFor("destroyed") },
+      () => (heldDb ? heldDb.closeFor("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -1360,8 +1360,7 @@ class DbImpl implements Db {
     if (this.watched) this.ingestClient.unwatch(this.name);
     this.ingestClient.close();
     // Before the connection closes: `destroyDb` removes the folder once every connection has.
-    const quiesced = this.fs.quiesce?.();
-    if (quiesced) await quiesced;
+    await this.fs.quiesce?.();
     this.wal.close();
     this.release(this.installed);
     if (this.loaded) this.release(this.loaded);

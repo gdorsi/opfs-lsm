@@ -240,18 +240,14 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
   return rowValid(validAt, seq) ? ops : [];
 }
 
-/** What a connection does when another context's upgrade or delete asks it to close, or the browser closes it. */
-type AskedToClose = {
-  /** Runs first. The connection closes once what it returns settles, so the upgrade or delete waits for it. */
-  readonly beforeClose?: () => Promise<void> | undefined;
-  /** Runs once the connection closed. */
-  readonly onAskedToClose?: () => void;
-};
+/** Runs when another context's upgrade or delete, or the browser, closes the connection. The connection closes once what it returns settles, so the upgrade or delete waits for it. */
+type AskedToClose = () => Promise<unknown> | undefined;
 
 /** How an open treats a database that does not exist. */
-type OpenHow = AskedToClose & {
+type OpenHow = {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
+  readonly onAskedToClose?: AskedToClose | undefined;
 };
 
 /**
@@ -274,11 +270,8 @@ export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | 
       const db = req.result;
       // `close` fires only when the browser closed the connection by force, as clearing site data does.
       db.onversionchange = db.onclose = () => {
-        const close = () => {
-          db.close();
-          how.onAskedToClose?.();
-        };
-        const before = how.beforeClose?.();
+        const close = () => db.close();
+        const before = how.onAskedToClose?.();
         if (before) void before.then(close, close);
         else close();
       };
@@ -589,14 +582,15 @@ export function watchAppends(next: AppendWatcher): void {
 }
 
 /**
- * The tab's open, the one open that creates the database. The connection
- * closes when another context upgrades or deletes the database
- * (`destroyDb`), then `onAskedToClose` runs, so the handle closes itself.
+ * The tab's open, the one open that creates the database. When another
+ * context upgrades or deletes the database (`destroyDb`), `onAskedToClose`
+ * runs, so the handle closes itself, and the connection closes once what it
+ * returns settles.
  * `makeRoom` has the host release the reserve. With it, an append the
  * browser refuses for lack of space runs once more.
  */
-export async function openTabWal(dbName: DbName, asked: AskedToClose = {}, makeRoom?: () => Promise<void>): Promise<TabWal> {
-  let connection = (await openDatabase(idbName(dbName), { create: createWalStores, ...asked }))!;
+export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, makeRoom?: () => Promise<void>): Promise<TabWal> {
+  let connection = (await openDatabase(idbName(dbName), { create: createWalStores, onAskedToClose }))!;
   /** The group whose transaction is open, from its creation to its end. */
   let open: Group | undefined;
   /** Appends that arrived after `open` went inactive: the next group. */
@@ -637,7 +631,7 @@ export async function openTabWal(dbName: DbName, asked: AskedToClose = {}, makeR
   }
 
   async function reconnect(): Promise<void> {
-    const fresh = await openDatabase(idbName(dbName), asked);
+    const fresh = await openDatabase(idbName(dbName), { onAskedToClose });
     if (!fresh) throw new ClosedError("database was destroyed");
     const spent = connection;
     connection = fresh;
