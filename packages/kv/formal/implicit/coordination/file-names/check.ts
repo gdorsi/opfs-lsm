@@ -4,14 +4,16 @@
  * from the L0 names `<first>-<last>` of src/host/ingest.ts and the merged
  * names `c<gen>.<i>` of src/host/compact.ts), the path the sweep lists
  * (`listRuns`, src/host/reclaim.ts: `<dir>/<name>` for each `levelOfDir`
- * directory), and the Web Lock a reader holds (`runLock(db, path)` through
- * `BrowserReadFs.open`, src/opfs/browser-fs.ts). `reclaimRuns` keeps a run by
+ * directory), and the Web Lock a reader holds (`runLock(db, path)`, taken by
+ * the read worker's open in src/opfs/read-worker.ts and by the host's
+ * `BrowserFs.open` in src/opfs/browser-fs.ts). `reclaimRuns` keeps a run by
  * string equality with the manifest's path, and `removeUnlessOpen` tests the
  * lock named by the listed path, while the tab locks the manifest's.
  *
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/file-names/check.ts
  *
- * On BrowserFs over a fake OPFS (tests/fake-opfs.ts) with Node's Web Locks:
+ * On BrowserFs over a fake OPFS (tests/fake-opfs.ts) with Node's Web Locks,
+ * and a tab's read fs over the read worker run in-process:
  * - SameSpelling: every run the host writes is listed by `listRuns` with
  *   exactly the path the manifest records, and the manifest decodes it at
  *   the level it was written to;
@@ -29,7 +31,9 @@
  */
 import { fakeOpfs } from "../../../../tests/fake-opfs.js";
 import { BrowserFs } from "../../../../src/opfs/browser-fs.js";
+import { openWorkerReadFs } from "../../../../src/opfs/worker-reads.js";
 import { checkDbName } from "../../../../src/check.js";
+import { installReadWorker, turns } from "../support/env.js";
 import { listRuns, reclaimManifests, reclaimRuns } from "../../../../src/host/reclaim.js";
 import { levelOfDir, levelRunPath } from "../../../../src/store/levels.js";
 import { decodeGeneration, encodeGeneration, manifestPath, type RunMeta } from "../../../../src/store/generation.js";
@@ -38,9 +42,23 @@ import { asGeneration, asSeq } from "../../../../src/seq.js";
 const problems: string[] = [];
 const fail = (p: string) => problems.push(p);
 
-function folder(): BrowserFs {
-  const root = fakeOpfs() as unknown as FileSystemDirectoryHandle;
-  return new BrowserFs(root, checkDbName("file-names"));
+const name = checkDbName("file-names");
+const origin = fakeOpfs() as unknown as FileSystemDirectoryHandle;
+Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => origin }, configurable: true });
+await installReadWorker();
+const parent = origin.getDirectoryHandle("opfs-lsm", { create: true });
+
+async function folder(): Promise<BrowserFs> {
+  return new BrowserFs(await (await parent).getDirectoryHandle(name, { create: true }), name);
+}
+
+/** Whether `removeUnlessOpen` removes `path` within a few turns: a tab's close reaches the read worker a message later. */
+async function removedSoon(fs: BrowserFs, path: string): Promise<boolean> {
+  for (let i = 0; i < 20; i++) {
+    if (await fs.removeUnlessOpen(path)) return true;
+    await turns(1);
+  }
+  return false;
 }
 
 async function write(fs: BrowserFs, path: string): Promise<void> {
@@ -64,7 +82,8 @@ const runMeta = (path: string, level: number, i: number): RunMeta => {
 
 let runChecks = 0;
 {
-  const fs = folder();
+  const fs = await folder();
+  const tab = openWorkerReadFs(name, parent);
   const written: { path: string; level: number }[] = [];
   for (const name of l0Names) written.push({ path: levelRunPath(0, name), level: 0 });
   for (let level = 1; level <= 7; level++) for (const name of mergedNames) written.push({ path: levelRunPath(level, name), level });
@@ -85,15 +104,14 @@ let runChecks = 0;
   });
 
   for (const w of written) {
-    const held = await fs.open(w.path);
+    const held = await tab.open(w.path);
     if (!held) {
       fail(`LockedStays: the tab could not open ${w.path}`);
       continue;
     }
     if (await fs.removeUnlessOpen(listed.find((p) => p === w.path)!)) fail(`LockedStays: the sweep removed ${w.path} while a tab held it`);
     held.close();
-    await new Promise((r) => setImmediate(r));
-    if (!(await fs.removeUnlessOpen(w.path))) fail(`LockedStays: the sweep could not remove ${w.path} once the tab closed it`);
+    if (!(await removedSoon(fs, w.path))) fail(`LockedStays: the sweep could not remove ${w.path} once the tab closed it`);
     await write(fs, w.path);
     runChecks++;
   }
@@ -110,7 +128,7 @@ let manifestChecks = 0;
 const N = 6;
 for (let mask = 0; mask < 1 << (2 * N); mask++) {
   for (let keep = 0; keep <= N; keep++) {
-    const fs = folder();
+    const fs = new BrowserFs(fakeOpfs() as unknown as FileSystemDirectoryHandle, name);
     const files: { name: string; n: number; swap: boolean }[] = [];
     for (let n = 0; n < N; n++) {
       if (mask & (1 << n)) files.push({ name: manifestPath(asGeneration(n)), n, swap: false });

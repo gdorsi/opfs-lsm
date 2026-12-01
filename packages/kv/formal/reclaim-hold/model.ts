@@ -12,9 +12,9 @@
  *   recorded generation from the tail, read its manifest, open each run,
  *   then install it and release the layers it replaces.
  * - `openRun` reuses a run the tab holds open, with no lock and no check.
- *   Otherwise `BrowserReadFs.open` (src/opfs/browser-fs.ts) takes the shared
- *   run lock, then checks that the file exists (`getFile`), and keeps the
- *   lock until the run closes.
+ *   Otherwise the read worker's open (src/opfs/read-worker.ts) takes the
+ *   shared run lock, then checks that the file exists, and keeps the lock
+ *   until the run closes.
  * - a `view` retains the installed layers until its callback ends. A run
  *   closes when no layers hold it (`release`, `dropRuns`).
  *
