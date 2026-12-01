@@ -88,7 +88,7 @@ Didn't work for me.
 
 The sync API of OPFS forces you to use a WebWorker, and the file access is limited to 1 handle at a time.
 
-So to make the engine work multi-tab I've built a leader election system (the same way that OPFS sahpool does it).
+So to make the engine work multi-tab I've built a leader election system.
 
 The problem here is, when the leader is on a non-active tab the browsers (Safari and Firefox) might decide to throttle or even freeze the WebWorker, along with their handle!
 
@@ -111,15 +111,6 @@ An LSM storage engine never changes a file in place. Every write goes to a log (
 When compacting, the LSM engine writes immutable files, so `createWritable()` rewriting the entire file every time is not a problem.
 
 Also, since the files never change, every tab can read them with the async API, with no lock to share.
-
-### The plan
-
-On top of the LSM engine, this is what I picked:
-
-- IndexedDB for the WAL, so I don't need to coordinate writes across tabs
-- a SharedWorker for compaction
-- JavaScript for most of the logic, Rust for the parts where JavaScript suffers the most
-- `navigator.storage.estimate()` to let users manage the storage space, which is hard to handle when it doesn't come from the DB
 
 The current design is a little different, but not too much, and I've been surprised many times along the way!
 
@@ -147,7 +138,13 @@ Promises are well known to be slow, so an async API must be slower than the sync
 
 I [went through the Chromium source](../../docs/research/async-read-overhead.md) to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
 
-For now I'm still on the async API. Moving to sync handles isn't simple, because each one takes [an exclusive lock](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle) on its file, but I'll probably do it in the future.
+So I've moved the reads to sync handles, but only on Chrome.
+
+Chrome supports the `read-only` mode, which lets many tabs open the same file without the locks.
+
+Dealing with file locks adds too much complexity, and I can't guarantee correctness if I use them for reads (see below!).
+
+Safari and Firefox fall back to async handles, which are slower, but still faster than IndexedDB under most workloads.
 
 In the end this makes me wonder, why the hell is the async API so nerfed!?!?
 
@@ -193,17 +190,16 @@ After a crash, the OPFS files created by the next session can be gone one launch
 
 It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
-There is no API to prevent this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
+All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
 
 ## The current design
 
 After all these surprises, this is where opfs-lsm stands today:
 
-- IndexedDB for the WAL. This one survived as it was.
+- IndexedDB for the WAL. This way I can handle this part without having to coordinate the different tabs' writes.
 - An LSM storage on OPFS, with a SharedWorker doing flush and compaction. Where the page has no SharedWorker, each tab runs that work in a dedicated WebWorker of its own. Where OPFS has no `createWritable()`, that worker writes the files through a sync handle.
-- OPFS async for reads, straight from each tab. Slow, as seen above, so sync reads through a WebWorker are probably coming.
-- TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part.
-- No `navigator.storage.estimate()`. Moved to use a reserve file to catch QuotaExceeded errors before storage space is actually exhausted.
+- OPFS sync for reads in read-only mode for Chrome, OPFS async for the other browsers.
+- TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part (wins on the bundle size, and the complexity of the WASM modules isn't too high).
 
 I call it current because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
 
