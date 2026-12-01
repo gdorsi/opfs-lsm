@@ -39,6 +39,7 @@ type ReadLog = { index: string; eq: unknown[]; docs: number }[];
 function counting(issues: Collection<Issue, any>, log: ReadLog): Collection<Issue, any> {
   const wrap = (snap: CollectionSnapshot<Issue, any>): CollectionSnapshot<Issue, any> => ({
     seq: snap.seq,
+    indexes: snap.indexes,
     get: (id) => snap.get(id),
     getMany: async (ids) => {
       const docs = await snap.getMany(ids);

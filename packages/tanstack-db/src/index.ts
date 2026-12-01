@@ -1,4 +1,4 @@
-import { DocStoreError, type Collection, type CollectionChange, type DocChange, type JsonDoc } from "@opfs-lsm/docstore";
+import type { Collection, CollectionChange, DocChange, JsonDoc } from "@opfs-lsm/docstore";
 import { ClosedError } from "@opfs-lsm/kv";
 import { withCollectionConfigFactory } from "@tanstack/db";
 import type {
@@ -11,7 +11,7 @@ import type {
   SyncConfig,
   UtilsRecord,
 } from "@tanstack/db";
-import { compile, planLoad, type Plan } from "./plan.js";
+import { compile, planLoad, type Order } from "./plan.js";
 import { atOrBefore, boundaryOf, read, type Boundary, type Snapshot } from "./read.js";
 
 /**
@@ -243,9 +243,13 @@ class EagerRun {
 
 type Match = (doc: JsonDoc) => boolean;
 
+/** A read that owes only the first `limit` rows in `order` among those `match` keeps. */
+type First = { readonly order: Order; readonly limit: number; readonly match: Match };
+
+/** A loaded demand keeps the `first` of the first read its last load planned. */
 type DemandState =
   | { readonly kind: "loading"; readonly load: Load }
-  | { readonly kind: "loaded"; readonly at: number; readonly boundary: Boundary | undefined }
+  | { readonly kind: "loaded"; readonly at: number; readonly first: First | undefined; readonly boundary: Boundary | undefined }
   | { readonly kind: "released" };
 
 /**
@@ -256,7 +260,6 @@ type DemandState =
 type Demand = {
   readonly options: LoadSubsetOptions;
   readonly match: Match;
-  readonly reads: readonly { readonly plan: Plan; readonly match: Match }[];
   state: DemandState;
 };
 
@@ -334,12 +337,7 @@ class DemandRun {
     if (this.phase.kind === "stopped") return Promise.reject(new Error("the sync run has stopped"));
     let demand: Demand;
     try {
-      demand = {
-        options,
-        match: compile(options.where),
-        reads: planLoad(options, this.docs.indexes).map((r) => ({ plan: r.plan, match: compile(r.where) })),
-        state: { kind: "released" },
-      };
+      demand = { options, match: compile(options.where), state: { kind: "released" } };
     } catch (err) {
       return Promise.reject(err);
     }
@@ -415,11 +413,11 @@ class DemandRun {
   private bound(live: Live): boolean {
     let bounded = false;
     for (const d of live.demands.values()) {
-      const first = d.reads[0]!;
-      if (d.state.kind !== "loaded" || d.state.boundary || first.plan.kind !== "ranges" || !first.plan.first) continue;
+      if (d.state.kind !== "loaded" || d.state.boundary || !d.state.first) continue;
+      const { first } = d.state;
       const held: JsonDoc[] = [];
       for (const row of live.synced.values()) if (first.match(row.doc)) held.push(row.doc);
-      const boundary = boundaryOf(held, first.plan.first);
+      const boundary = boundaryOf(held, first);
       if (!boundary) continue;
       d.state = { ...d.state, boundary };
       bounded = true;
@@ -463,7 +461,8 @@ class DemandRun {
         const later = demands.flatMap((d) => (d.state.kind === "loading" && d.state.load !== load ? [d.state.load.done.promise] : []));
         const batch = new Batch(synced);
         for (const i of mine) {
-          demands[i]!.state = { kind: "loaded", at, boundary: found[i]!.boundary };
+          const { first, boundary } = found[i]!;
+          demands[i]!.state = { kind: "loaded", at, first, boundary };
           for (const doc of found[i]!.docs) if ((synced.get(doc.id)?.seq ?? -1) < at) batch.put(doc, at);
         }
         held.forEach((id, i) => {
@@ -546,22 +545,17 @@ class DemandRun {
 }
 
 /**
- * The planner sees declared indexes, not their state, so a ranges plan can
- * name one whose backfill failed or still runs. A scan reaches the same rows.
+ * Every read of a demand from one snapshot, planned over the indexes that
+ * snapshot can read, so it never names one that is building, failed, or
+ * redefined by a newer schema. Only the first read can be limited, so it
+ * alone sets `first` and the boundary.
  */
-async function readOrScan(snap: Snapshot, plan: Plan, match: (doc: JsonDoc) => boolean): ReturnType<typeof read> {
-  try {
-    return await read(snap, plan, match);
-  } catch (err) {
-    if (plan.kind !== "ranges" || !(err instanceof DocStoreError) || (err.code !== "index-failed" && err.code !== "schema")) throw err;
-    return read(snap, { kind: "scan" }, match);
-  }
-}
-
-/** Every read of a demand from one snapshot. Only the first read can be limited, so it alone sets the boundary. */
-async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; boundary: Boundary | undefined }> {
-  const found = await Promise.all(demand.reads.map((r) => readOrScan(snap, r.plan, r.match)));
+async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; first: First | undefined; boundary: Boundary | undefined }> {
+  const reads = planLoad(demand.options, snap.indexes).map((r) => ({ plan: r.plan, match: compile(r.where) }));
+  const found = await Promise.all(reads.map((r) => read(snap, r.plan, r.match)));
   const byId = new Map<string, JsonDoc>();
   for (const f of found) for (const doc of f.docs) byId.set(doc.id, doc);
-  return { docs: [...byId.values()], boundary: found[0]!.boundary };
+  const { plan, match } = reads[0]!;
+  const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match } : undefined;
+  return { docs: [...byId.values()], first, boundary: found[0]!.boundary };
 }

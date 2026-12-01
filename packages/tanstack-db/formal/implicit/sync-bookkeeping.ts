@@ -93,7 +93,7 @@ const demandOf = new WeakMap<object, Demand>();
 const shortAt = new WeakMap<Demand, number>();
 let synced: Map<string, Row> | undefined;
 const isRow = (v: unknown): v is Row => typeof v === "object" && v !== null && Object.keys(v).join() === "seq,doc";
-const isDemand = (v: unknown): v is Demand => typeof v === "object" && v !== null && "options" in v && "reads" in v && "state" in v;
+const isDemand = (v: unknown): v is Demand => typeof v === "object" && v !== null && "options" in v && "match" in v && "state" in v;
 Map.prototype.set = function (this: Map<unknown, unknown>, k: unknown, v: unknown) {
   if (typeof k === "object" && k !== null && asked.has(k) && isDemand(v)) demandOf.set(k, v);
   else if (synced === undefined && typeof k === "string" && isRow(v)) synced = this as Map<string, Row>;
