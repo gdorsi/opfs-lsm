@@ -8,9 +8,15 @@ description: What surprised me while building a key-value store on OPFS and Inde
 
 [opfs-lsm](https://github.com/gdorsi/opfs-lsm) is a key-value store for web apps, built on OPFS.
 
-I started it because I wanted something better than IndexedDB and lighter than shipping SQLite as WASM.
+IndexedDB is the standard, but it's (almost always) slow, and [a pain to work with](https://gist.github.com/pesterhazy/4de96193af89a6dd5ce682ce2adff49a).
+
+I needed something better and lighter than shipping SQLite as WASM, so I started looking for a way to build something that would let me pick a better tradeoff.
+
+I went naturally for OPFS, which is the FS API that browsers provide, and started hacking a storage engine.
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
+
+While working on this, I've got the pre-jQuery vibes, where to get something working you had to take into account the different browsers' APIs.
 
 A bit of context first.
 
@@ -163,14 +169,6 @@ After a crash, the OPFS files created by the next session can be gone one launch
 It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
 There is no API to prevent this, so all I can do is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
-
-## So why am I even using OPFS to build a new storage engine?
-
-The answer is that it's hard to juggle all these constraints, and that's what makes a usable abstraction quite useful.
-
-Think of it as the jQuery for DB storage.
-
-And OPFS still lets you build something [way faster](../../docs/benchmarks.md) and more scalable compared to the other persistence APIs.
 
 ## The current design
 
