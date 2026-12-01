@@ -61,7 +61,7 @@ export type Event =
 /**
  * import: the first sync, rows of one entity in batches of 1,000, oldest change first.
  * sync:   remote changes, 50 events per batch.
- * bulk:   one action over many rows (a sprint closes).
+ * bulk:   one action over many rows (a backlog is canceled).
  * edit:   one local action, awaited alone.
  */
 export type TxKind = "import" | "sync" | "bulk" | "edit";
@@ -109,7 +109,7 @@ export type TrackerSpec = {
   statusCounts: { params: { projectId: string }; answer: number[] };
   /** The first LIMITS.page issues of `projectId` with `status`, updatedAt descending, as cards. */
   statusPage: { params: { projectId: string; status: Status }; answer: IssueCard[] };
-  /** statusPage's spec, on the list a bulk edit just emptied (the sprint that closed). */
+  /** statusPage's spec, on the list a bulk edit just emptied (the backlog that was canceled). */
   drainedPage: { params: { projectId: string; status: Status }; answer: IssueCard[] };
   /** Issues of `projectId` by number descending, positions [offset, offset + LIMITS.page), as refs. */
   deepWindow: { params: { projectId: string; offset: number }; answer: IssueRef[] };

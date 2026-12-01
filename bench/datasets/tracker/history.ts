@@ -64,7 +64,7 @@ type Stage = (typeof STAGES)[number];
 /**
  * How hard each stage in flight is pulled: a status action advances it with
  * weight (its issues) / (people × this), against 1 for the backlog. The
- * levels settle near 4 todo, 1.5 in progress and 0.75 in review per person.
+ * levels settle near 4.6 todo, 2 in progress and 1 in review per person.
  */
 const PULL: Record<Exclude<Stage, "backlog">, number> = { todo: 1.2, in_progress: 0.45, in_review: 0.375 };
 /** Shares of the status actions that do not advance a stage. */

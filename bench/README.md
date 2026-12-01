@@ -89,7 +89,7 @@ A goal workload is a dataset plus questions a screen asks of it, the shape of TP
 
 `tracker/goals` runs on a task-tracker workspace: users, projects, labels, issues (status, priority, assignee, 0 to 3 labels) and comments. Sizes are 1,000 issues at `tiny`, 20,000 at `small` and 200,000 at `large`. The history is a seeded simulation of the workspace. Projects, people and labels are zipfian, and actions favor recently created issues. Ids are random, so no index order follows key order.
 
-The workflow is a pull system, so the state it leaves reads like a workspace in use, at `small`:
+The workflow is a pull system, so the replay leaves a workspace in use. At `small`, before the bulk cancel of `recent`:
 
 | | share of the issues |
 |---|---|

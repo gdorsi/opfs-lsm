@@ -16,7 +16,7 @@ export class TrackerOracle implements Oracle<TrackerSpec, Tx> {
   readonly labels = new Map<string, Label>();
   readonly issues = new Map<string, Issue>();
   readonly comments = new Map<string, Comment>();
-  /** The project whose in-progress issues the last `bulk` batch moved. */
+  /** The project whose issues the last `bulk` batch moved. */
   drained: string | undefined;
 
   apply(tx: Tx): void {
