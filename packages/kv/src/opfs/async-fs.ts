@@ -19,24 +19,28 @@ export interface OpenFile {
   close(): void;
 }
 
-/**
- * What a tab uses of the run directory: it reads manifests and run files and
- * never writes them. Only the host does (`AsyncFs`).
- */
-export interface ReadFs {
+/** Whole-file reads and listings, as of manifests: what reading a folder takes without opening its run files. */
+export interface FolderFs {
   /** At most `length` bytes from `offset`. Pass Infinity to read to the end. */
   read(
     path: string,
     offset: number,
     length: number,
   ): Promise<Uint8Array | undefined>;
+  list(dir: string): Promise<readonly string[]>;
+}
+
+/**
+ * What a tab uses of the run directory: it reads manifests and run files and
+ * never writes them. Only the host does (`AsyncFs`).
+ */
+export interface ReadFs extends FolderFs {
   /**
    * Hold `path` open. Undefined when the file is gone. The hold is taken
    * before the existence check, so a concurrent `removeUnlessOpen` either
    * removes first (this returns undefined) or sees the hold.
    */
   open(path: string): Promise<OpenFile | undefined>;
-  list(dir: string): Promise<readonly string[]>;
   /**
    * Let go of everything that would stop `destroyDb` from removing the
    * folder, whatever still holds a file open: files keep reading. Undefined
@@ -65,7 +69,7 @@ export interface AsyncFs extends ReadFs {
  * no file, so the page carries no file writer. Kept off `AsyncFs`, so the fs
  * of `openDb` and of the SharedWorker carries no removal.
  */
-export interface RemovableFolder extends ReadFs {
+export interface RemovableFolder extends FolderFs {
   /**
    * Remove every file and the database folder: `m/` first, so a crash part
    * way leaves no manifest to adopt. Ignores open holds: `destroyDb` calls it

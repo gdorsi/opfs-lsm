@@ -1,22 +1,24 @@
 /**
  * What a tab and its read worker say to each other. Messages arrive in the
- * order they were sent, so a read sent after the `open` of its file finds
- * the handle open, or being opened, and waits for it in the worker.
+ * order they were sent, so a read sent after the `open` of its file waits
+ * for that open in the worker.
  */
 export type ToReader =
-  /** Open `name` of `folder`, a path from the OPFS root, as file number `file`. */
-  | { readonly kind: "open"; readonly file: number; readonly folder: string; readonly name: string }
-  /** Close file `file`, then answer `closed` with `id`. */
-  | { readonly kind: "close"; readonly id: number; readonly file: number }
+  /** Open `path` of database `db` as file number `file`, and answer `opened`. */
+  | { readonly kind: "open"; readonly id: number; readonly file: number; readonly db: string; readonly path: string }
+  /** Let go of file `file`: its handle, then its run lock. */
+  | { readonly kind: "close"; readonly file: number }
   /**
    * Read a batch: `at` holds a triple per read, file number, offset and
    * length. Answered by one `read` with the same `id`.
    */
-  | { readonly kind: "read"; readonly id: number; readonly at: Float64Array };
+  | { readonly kind: "read"; readonly id: number; readonly at: Float64Array }
+  /** Close every sync handle of database `db`, whose files keep reading the async way, then answer `done`. */
+  | { readonly kind: "quiesce"; readonly id: number; readonly db: string };
 
 export type FromReader =
-  /** Sent once, first: whether the worker can open a sync access handle read-only. */
-  | { readonly kind: "ready"; readonly supported: boolean }
-  | { readonly kind: "closed"; readonly id: number }
-  /** A buffer per read of the batch, or null where that read failed and has to go the async way. */
-  | { readonly kind: "read"; readonly id: number; readonly bytes: readonly (ArrayBuffer | null)[] };
+  /** The file's size, -1 when the file is gone, or why the open failed. */
+  | { readonly kind: "opened"; readonly id: number; readonly size: number; readonly error?: unknown }
+  /** A buffer per read of the batch, or the error that read failed with: errors survive structured clone. */
+  | { readonly kind: "read"; readonly id: number; readonly bytes: readonly unknown[] }
+  | { readonly kind: "done"; readonly id: number };
