@@ -80,19 +80,21 @@ So on paper the async API looked like the natural fit.
 
 ## The first attempt
 
-My goal was to build something as simple as possible, and as fast as possible.
-
-So I went for the default that was obvious for me.
-
 A [B+Tree](https://en.wikipedia.org/wiki/B%2B_tree) storage engine, built with Rust using the OPFS sync API.
 
-It was a bit problematic.
+The B+Tree is one of the simplest kinds of storage engine, but still fast enough, Rust looked like a must, also because JavaScript is terrible at managing tree-like structures and everyone knows that Promises are slow, so I went directly for the sync API.
+
+Didn't work for me.
 
 The sync API of OPFS forces you to use a WebWorker, and the file access is limited to 1 handle at a time.
 
 So to make the engine work multi-tab I've built a leader election system (the same way that OPFS sahpool does it).
 
 The problem here is, when the leader is on a non-active tab the browsers (Safari and Firefox) might decide to throttle or even freeze the WebWorker, along with their handle!
+
+Also, by building everything in Rust, the bundle size cost was non-trivial.
+
+So I dropped this design and changed direction.
 
 ## The second attempt
 
@@ -104,17 +106,22 @@ An LSM storage engine never changes a file in place. Every write goes to a log (
 
 <Illustration name="lsm" />
 
-### The initial design
+## Why it fits the async API
 
-This is the plan I started with:
+When compacting, the LSM engine writes immutable files, so `createWritable()` rewriting the entire file every time is not a problem.
 
-- use IndexedDB for the WAL, because this way I don't need to coordinate writes across tabs
-- use an LSM storage, with a SharedWorker for compaction, this way the performance limitations around OPFS createWritable can be worked around and I don't need to deal with the locks that are on OPFS sync handle
-- use OPFS async for reads, so every tab can read directly the database files, without having to go through a WebWorker and also deal (again) with sync handles locks
+Also, since the files never change, every tab can read them with the async API, with no lock to share.
+
+### The plan
+
+On top of the LSM engine, this is what I picked:
+
+- IndexedDB for the WAL, so I don't need to coordinate writes across tabs
+- a SharedWorker for compaction
 - JavaScript for most of the logic, Rust for the parts where JavaScript suffers the most
-- Use `navigator.storage.estimate` to let users manage the storage space, which is something hard to handle when it doesn't come from the DB
+- `navigator.storage.estimate()` to let users manage the storage space, which is hard to handle when it doesn't come from the DB
 
-The final design is a little different, but not too much, and I've been surprised many times along the way of building it!
+The current design is a little different, but not too much, and I've been surprised many times along the way!
 
 These are the main WOW moments for me:
 
