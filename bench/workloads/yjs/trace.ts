@@ -56,7 +56,17 @@ export default defineWorkload({
       },
     },
     // The writer stops for longer than either library's idle delay (1 s) before it merges stored updates, as a real history has.
-    { name: "pause", page: "same", timed: false, run: () => new Promise<void>((resolve) => setTimeout(resolve, 2000)) },
+    // Then it waits for that merge, so a merge of a long trace does not run into the typing on one contender only.
+    {
+      name: "pause",
+      page: "same",
+      timed: false,
+      async run() {
+        if (!session) throw new Error("no document: persist did not run on this page");
+        await new Promise<void>((resolve) => setTimeout(resolve, 2000));
+        await session.binding.idle();
+      },
+    },
     {
       name: "type",
       page: "same",
