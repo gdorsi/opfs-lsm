@@ -14,6 +14,8 @@ Four APIs set the minimum version at which the host writes through `createWritab
 
 SharedWorker sets no minimum. The host runs in one where the page has it, and in a dedicated Worker, which writes its files the same way, where the page has none.
 
+A page's tabs read run files through one dedicated Worker per page, which sets no minimum either. It reads through a sync access handle opened with `mode: "read-only"` where `createSyncAccessHandle()` takes that option: MDN lists it from Chrome and Edge 121, and in no version of Firefox or Safari. Elsewhere it reads through `getFile()`, as a tab did before. In Chrome, that read costs about the same in a worker as on the main thread ([worker-read-only-handles.md](research/worker-read-only-handles.md#probe-one-read-costs-160-µs-today-and-about-20-µs-through-a-dedicated-webworker)).
+
 Where OPFS has no `createWritable()`, the host runs in a dedicated Worker and [stages its files](#without-createwritable) through a sync access handle. MDN lists that handle in a dedicated Worker from Chrome 102, Firefox 111 and Safari 15.2. By that data a host writes files from Baseline 2023, set by module Workers in Firefox 114 on June 6, 2023. Only Chrome has run that path, so the tested floor stays Baseline 2025. Each minimum is the highest version in its column.
 
 kv with a host that writes this way is Baseline 2025. [Baseline](https://web.dev/baseline) names the year a feature works in every core browser: Chrome, Edge, Firefox, and Safari, on desktop and on mobile. The last minimums in the table, Safari 26 and Safari iOS 26, shipped on September 15, 2025.
