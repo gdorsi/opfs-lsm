@@ -14,7 +14,7 @@ export default defineContender({
       async attach(docName, doc) {
         const persistence = new KvPersistence(db, docName, doc);
         await persistence.whenSynced;
-        return { flush: () => persistence.flush(), detach: () => persistence.destroy(), clear: () => persistence.clearData() };
+        return { flush: () => persistence.flush(), idle: () => persistence.flush(), detach: () => persistence.destroy(), clear: () => persistence.clearData() };
       },
     };
   },

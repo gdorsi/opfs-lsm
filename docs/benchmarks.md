@@ -42,7 +42,6 @@ The framework adapters, each against the IndexedDB option its framework ships, a
 | TanStack DB | Serial insert, one row per transaction | 7.23k rows/s | 10.2k rows/s | 1.4× |
 | Yjs | Cold load of 500 notes, store open and check included | 142 ms | 72.3 ms | 2.0× |
 | Yjs | Editing trace written in one burst, 25,700 updates with no yield between keystrokes | 2.24k edits/s | 34.5k edits/s | 15× |
-| Yjs | One keystroke typed at 60 Hz, main-thread time | 0.116 ms | 0.146 ms | 0.79× |
 | Automerge | Cold load of 500 notes, store open and check included | 250 ms | 180 ms | 1.4× |
 | Automerge | Write 500 notes | 947 notes/s | 1.01k notes/s | 1.1× |
 
@@ -51,7 +50,7 @@ Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load av
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
-The IndexedDB options are TanStack DB's `indexedDBCollectionOptions`, y-indexeddb and automerge-repo's `IndexedDBStorageAdapter`. Both TanStack DB collections run in eager mode, the default `syncMode`: a collection loads every row when it opens. `indexedDBCollectionOptions` has no on-demand mode. Opening a collection loads its 91,000 rows, so that row is a time and the others are rates. The Yjs editing trace is a burst: 25,700 updates written with no yield between keystrokes, so kv's group commit folds them into few writes while y-indexeddb commits one transaction per update. The paced row below it is one keystroke typed at 60 Hz, which is what an editor feels.
+The IndexedDB options are TanStack DB's `indexedDBCollectionOptions`, y-indexeddb and automerge-repo's `IndexedDBStorageAdapter`. Both TanStack DB collections run in eager mode, the default `syncMode`: a collection loads every row when it opens. `indexedDBCollectionOptions` has no on-demand mode. Opening a collection loads its 91,000 rows, so that row is a time and the others are rates. The Yjs editing trace is a burst: 25,700 updates written with no yield between keystrokes, so kv's group commit folds them into few writes while y-indexeddb commits one transaction per update. What an editor feels is one keystroke typed at 60 Hz, in the next table.
 
 ### Typing, then reopening
 
