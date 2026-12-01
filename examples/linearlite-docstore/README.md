@@ -98,7 +98,7 @@ No code in the app follows a write. Each page in view and the total are watched 
 
 The app times itself and posts each figure to the page that frames it (`src/protocol.ts`).
 
-- **Open and read first rows** starts once the kv wasm module is loaded, at the call that opens the database. It ends when the store returns the first 50 issues, before they are drawn. A first visit and a reload measure the same work: open kv, open the document store, read the page and count the list.
+- **Open and read first rows** starts at the call that opens the database, when the app's script runs. It ends when the store returns the first 50 issues, before they are drawn. A first visit and a reload measure the same work: load the kv wasm module, open kv, open the document store, read the page and count the list.
 - **Read a filtered page** starts when a filter, the sort or the search changes and ends when the store returns the first page of the new list, before it is drawn.
 - **Write** is the time the transactions took, each from its call to its acknowledgement. The worker generates the next batches meanwhile.
 

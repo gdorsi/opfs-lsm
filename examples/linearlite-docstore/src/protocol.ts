@@ -2,9 +2,9 @@ import type { Plan } from "@opfs-lsm/docstore";
 import { record, report, type Kpi } from "./telemetry.ts";
 
 /**
- * What the app and the page that frames it post to each other. Every time is in milliseconds. The times count
- * storage work only. `opened` and `first-rows` start once the kv wasm module is loaded, at the call that opens the
- * database. `first-rows` and `filter` end when the store returns the rows, before they are drawn.
+ * What the app and the page that frames it post to each other. Every time is in milliseconds. `opened` and
+ * `first-rows` start at the call that opens the database, so they count the download of the kv wasm module with the
+ * storage work. `first-rows` and `filter` end when the store returns the rows, before they are drawn.
  */
 export const SOURCE = "linearlite-demo";
 

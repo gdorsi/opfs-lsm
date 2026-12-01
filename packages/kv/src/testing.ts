@@ -1,6 +1,8 @@
 /** Test harness. Apps should import from `@opfs-lsm/kv` only. */
 import { readEngineWith } from "./store/engine.js";
 
+export { ensureEngine } from "./store/engine.js";
+
 export {
   openDbWith,
   openHarnessDb,

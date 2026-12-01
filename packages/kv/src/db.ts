@@ -39,7 +39,7 @@ import { findRemovableBrowserFs, openBrowserReadFs, openParent } from "./opfs/br
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
 import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
-import { preloadEngine } from "./store/engine.js";
+import { ensureEngine } from "./store/engine.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
 import { ViewSnapshotImpl, rangeScan, scanStep, type ViewSnapshot } from "./view.js";
@@ -373,7 +373,8 @@ export async function openOn(
   const name = checkDbName(options.name);
   const reserveBytes = reserveOf(options.reserveBytes);
   // Started first, so the module loads while the rest of open runs, and awaited last.
-  const engine = preloadEngine();
+  const engine = ensureEngine();
+  engine.catch(() => undefined);
   const caps = memtableCaps(options.memtableBytes);
   const connect = prepare();
   // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host

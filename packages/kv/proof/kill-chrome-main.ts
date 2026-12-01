@@ -8,8 +8,8 @@
  * the engine share one module graph and one wasm instance.
  */
 import { terminateHosts } from "./host-modes.ts";
-import { OpfsLsmError, preloadEngine } from "../src/index.js";
-import { openBrowserFs, openHarnessDb, ingest, readStats } from "../src/testing.js";
+import { OpfsLsmError } from "../src/index.js";
+import { ensureEngine, openBrowserFs, openHarnessDb, ingest, readStats } from "../src/testing.js";
 import { checkDatabase, walMeta, walRows } from "../tests/sim/check-database.js";
 import { decodeGeneration } from "../src/store/generation.js";
 import { listRuns } from "../src/host/reclaim.js";
@@ -200,7 +200,7 @@ type CheckResult = {
  * and check the files again.
  */
 async function check(cfg: CheckConfig): Promise<CheckResult> {
-  await preloadEngine();
+  await ensureEngine();
   let db: Db;
   try {
     db = await withTimeout(openHarnessDb({ name: cfg.name, writerId: "check", maxWalBytes: 1 << 30 }), 20_000, "open");
@@ -376,7 +376,7 @@ async function restartInPlace(
  * the entries of the keys that match `pattern`.
  */
 async function inspect(name: string, pattern: string): Promise<unknown> {
-  await preloadEngine();
+  await ensureEngine();
   const fs = await openBrowserFs(name);
   const re = new RegExp(pattern);
   // indexedDB.databases() first: opening a missing WAL would create it.

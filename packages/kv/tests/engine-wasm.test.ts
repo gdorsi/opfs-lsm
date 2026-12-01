@@ -190,43 +190,27 @@ describe("engine status codes", () => {
 });
 
 describe("a context where the wasm module does not load", () => {
-  it("rejects ensureEngine and openDb with StorageUnavailableError, and loads on a later try", async () => {
-    vi.resetModules();
-    const engine = await import("../src/store/engine.js");
-    const { StorageUnavailableError } = await import("../src/errors.js");
-    const { openHarnessDb } = await import("../src/testing.js");
-    const { readFile } = await import("node:fs/promises");
-    try {
-      engine.readEngineWith(() => Promise.reject(new Error("no such engine")));
-      await expect(engine.ensureEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
-      await expect(openHarnessDb({ name: "no-wasm", forceMemory: true })).rejects.toBeInstanceOf(
-        StorageUnavailableError,
-      );
-    } finally {
-      engine.readEngineWith((url) => readFile(url));
-    }
-    await engine.ensureEngine();
-    const db = await openHarnessDb({ name: "no-wasm", forceMemory: true });
-    await db.close();
-    vi.resetModules();
-  });
-
-  it("rejects preloadEngine with StorageUnavailableError, reports no unhandled rejection for a dropped call, and loads on a later try", async () => {
+  it("rejects ensureEngine and openDb with StorageUnavailableError, reports no unhandled rejection, and loads on a later try", async () => {
     vi.resetModules();
     const { readEngineWith } = await import("../src/store/engine.js");
-    const { preloadEngine, StorageUnavailableError } = await import("../src/index.js");
+    const { StorageUnavailableError } = await import("../src/errors.js");
+    const { ensureEngine, openHarnessDb } = await import("../src/testing.js");
     const { readFile } = await import("node:fs/promises");
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => void unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
     try {
       readEngineWith(() => Promise.reject(new Error("no such engine")));
-      void preloadEngine();
+      await expect(ensureEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
+      await expect(openHarnessDb({ name: "no-wasm", forceMemory: true })).rejects.toBeInstanceOf(
+        StorageUnavailableError,
+      );
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(unhandled).toEqual([]);
-      await expect(preloadEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
       readEngineWith((url) => readFile(url));
-      await expect(preloadEngine()).resolves.toBeUndefined();
+      await ensureEngine();
+      const db = await openHarnessDb({ name: "no-wasm", forceMemory: true });
+      await db.close();
     } finally {
       process.off("unhandledRejection", onUnhandled);
       readEngineWith((url) => readFile(url));

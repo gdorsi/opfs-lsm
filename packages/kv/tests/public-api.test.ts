@@ -10,7 +10,6 @@ const dec = new TextDecoder();
 
 type Api = {
   openDb: typeof import("@opfs-lsm/kv").openDb;
-  preloadEngine: typeof import("@opfs-lsm/kv").preloadEngine;
   ClosedError: typeof import("@opfs-lsm/kv").ClosedError;
 };
 
@@ -94,8 +93,19 @@ describe("public API", () => {
     expect(props).not.toContain("writerId");
   });
 
-  it("preloads the wasm engine from the package entry", async () => {
-    await expect(api.preloadEngine()).resolves.toBeUndefined();
+  it("exports only what an app uses from @opfs-lsm/kv", () => {
+    expect(Object.keys(api).sort()).toEqual([
+      "ClosedError",
+      "CommitError",
+      "ConstraintError",
+      "CorruptDatabaseError",
+      "OpfsLsmError",
+      "StorageFullError",
+      "StorageUnavailableError",
+      "destroyDb",
+      "openDb",
+      "prefixBound",
+    ]);
   });
 
   it("runs put, get, batch, update, view, changes, ingest, and close", async () => {

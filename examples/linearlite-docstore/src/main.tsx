@@ -1,4 +1,4 @@
-import { destroyDb, preloadEngine } from "@opfs-lsm/kv";
+import { destroyDb } from "@opfs-lsm/kv";
 import { render } from "@solidjs/web";
 import { createEffect, createSignal, Errored, isPending, latest, Loading, onSettled, Show } from "solid-js";
 import { createApp, type App, type Generating } from "./app.ts";
@@ -12,10 +12,6 @@ import { SOURCE, failed, type ToDemo } from "./protocol.ts";
 import { openStore } from "./store.ts";
 import { Toolbar } from "./toolbar.tsx";
 
-// The wasm engine loads while the page renders. `main` awaits it before the clock starts, so network time stays out
-// of the open time.
-const engine = preloadEngine();
-
 /**
  * The version of the data this app stores, in its database name. Raise it in any change that makes data written before
  * it read differently: a kv or docstore format, or this app's schema. A visitor then starts on a fresh database, and
@@ -26,6 +22,10 @@ const DATA_VERSION = 14;
 const params = new URLSearchParams(location.search);
 const NAME = params.get("db") ?? `linearlite-docstore-v${DATA_VERSION}`;
 const COUNT = Number(params.get("count")) || 100_000;
+
+const from = performance.now();
+const opening = openStore({ name: NAME });
+
 // `theme=dark` keeps the dark look on a light system, for a page that embeds the app on a dark background.
 if (params.get("theme") === "dark") document.documentElement.dataset.theme = "dark";
 const n = (x: number) => x.toLocaleString("en-US");
@@ -135,9 +135,7 @@ function Issues(props: { app: App }) {
 async function main() {
   const [opened, setOpened] = createSignal<App>();
   render(() => <Page app={opened()} />, document.getElementById("root")!);
-  await engine;
-  const from = performance.now();
-  const store = await openStore({ name: NAME });
+  const store = await opening;
   const app = createApp(store, { from, ms: performance.now() - from });
   setOpened(app);
 
