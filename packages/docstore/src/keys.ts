@@ -177,7 +177,7 @@ export function badQuery(message: string): never {
 export function checkQueryValue(value: unknown): Scalar {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "string" && value.isWellFormed()) return value;
-  if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
+  if (Number.isFinite(value)) return value === 0 ? 0 : (value as number);
   return badQuery(`${String(value)} is not an index value: use null, a boolean, a finite number or a well-formed string`);
 }
 
@@ -318,7 +318,7 @@ function rowBounds(prefix: Uint8Array, q: QueryInput, eq: readonly unknown[]): [
     return [k, rowEnd(k)];
   }
   if (q.startsWith !== undefined) {
-    const { start, endExclusive } = tupleBounds(at(q.startsWith));
+    const { start, endExclusive } = tupleBounds(rowKey(prefix, q.startsWith as string));
     return [start, endExclusive];
   }
   const lower = q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? rowEnd(at(q.gt)) : prefix;

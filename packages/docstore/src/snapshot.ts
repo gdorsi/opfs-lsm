@@ -29,7 +29,7 @@ export interface CollectionSnapshot<T extends JsonDoc, Ix> {
 }
 
 function intOf(v: unknown, min: number, name: string): number | undefined {
-  if (v === undefined || (typeof v === "number" && Number.isInteger(v) && v >= min)) return v;
+  if (v === undefined || (Number.isInteger(v) && (v as number) >= min)) return v as number | undefined;
   throw new DocStoreError("query", `${name} must be an integer of at least ${min}`);
 }
 
@@ -80,7 +80,7 @@ async function merge(snap: ViewSnapshot, { ranges, repeats, reverse, offset, wan
       else await step(pick);
     }
   } finally {
-    await Promise.all(iters.map((it) => it.return?.()));
+    await Promise.all(iters.map((it) => it.return!()));
   }
   return taken;
 }
