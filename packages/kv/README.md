@@ -61,10 +61,7 @@ const again = await openDb({ name: "notes" });
 ```ts
 import { preloadEngine } from "@opfs-lsm/kv";
 
-// At startup: the wasm engine downloads and compiles while the page
-// renders, and openDb reuses it. Calls share one load. A dropped
-// promise reports no unhandled rejection: openDb rejects instead.
-preloadEngine();
+preloadEngine(); // at startup; openDb reuses the load
 ```
 
 **Note.** Bundlers that need an explicit worker URL can import `@opfs-lsm/kv/shared-worker`.
