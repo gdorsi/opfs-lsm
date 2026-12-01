@@ -473,7 +473,7 @@ issues.where({ projectId }).orderBy("updatedAt", "desc").limit(50).explain().doc
 // one range per status the project holds, merged by updatedAt
 ```
 
-**Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query plans only over the indexes this handle can read now: one that is building, failed, or redefined by a newer schema is passed over, and the query reads another index or the documents. An [index read](#index-reads) of such an index throws.
+**Note.** A query reads an index only when the index holds every document it can return. A [unique](#unique) index has no entry for a document without one of its fields, so it serves a `where` with a value that is not `null`, or a range, on each field of `by`. A [multi](#multi) index has no entry for a document with no element, so it serves a `where` with a value that is not `null` on its array field. A query plans only over the indexes this handle can read now: one that is building, failed, or redefined by a newer schema is passed over, and the query reads another index or the documents. An [index read](#index-reads) of such an index throws, and [`snap.indexes`](#snapshots) leaves it out.
 
 **Note.** A `count` scans every entry it counts in one go. So on one collection handle it starts once no other query is reading, and the documents asked with it come first.
 
@@ -886,13 +886,21 @@ const { page, total } = await todos.view(async (snap) => ({
 	total: await snap.count({ index: "open" }),
 	// the same state as page
 }));
-// snap has seq, get, getMany, query, queryIds, queryEntries,
-// and count
+// snap has seq, indexes, get, getMany, query, queryIds,
+// queryEntries, and count
 // changes events with a seq at or below snap.seq are in the
 // snapshot, later ones are not
 // todos.query, todos.queryIds, todos.queryEntries, and
 // todos.count each run a view with one read, and so do the
 // docs, first and count of a where query
+```
+
+```ts
+await todos.view(async (snap) => [...snap.indexes.keys()]);
+// => ["open"]
+// the declared indexes this snapshot can read: one that is
+// building, failed, or redefined by a newer schema is left
+// out, so an index read planned over these does not throw
 ```
 
 A snapshot reads only. It does not see a write, a `clear`, or a schema change made after it began.

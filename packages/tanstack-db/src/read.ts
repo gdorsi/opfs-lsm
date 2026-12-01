@@ -1,8 +1,9 @@
-import type { Cursor, JsonDoc } from "@opfs-lsm/docstore";
+import type { Cursor, IndexInfo, JsonDoc } from "@opfs-lsm/docstore";
 import { comparesAsUtf16, type DocstoreQuery, type Order, type Plan } from "./plan.js";
 
 /** What a read needs of a docstore snapshot. */
 export interface Snapshot {
+  readonly indexes: ReadonlyMap<string, IndexInfo>;
   query(q: object): Promise<{ readonly docs: JsonDoc[]; readonly next?: Cursor }>;
   getMany(ids: readonly string[]): Promise<(JsonDoc | undefined)[]>;
 }
