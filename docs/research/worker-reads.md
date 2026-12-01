@@ -68,6 +68,12 @@ Each cell is the median before → after.
 - **About 0.2 kB gzip at import and 1 kB brotli after open.** kv's main chunk is 20,059 gzip bytes and
   its total after open is 38,380 brotli bytes, of which the worker is 968. Measured with
   `npx -y node@24 bench/cli.ts size`.
+- **The longest sync batches of a large replay stall longer.** `tracker/goals` at size `large`, docstore
+  alone, 4 runs a side, alternating: the replay ran at 17.3k → 19.3k changes a second and its mean sync batch
+  took 4.51 → 3.96 ms, both apart. The slowest batch of each run took 886 to 961 ms on base and 1,341 to
+  1,667 ms with the worker, and the slowest 0.1% of all batches 672 → 934 ms. Those batches wait for a
+  compaction step. Not explained yet: a guess, not checked, is that a tab's install of the step's new runs
+  now waits for the worker to open each one.
 - **The kv/fillseq memory peak** of the tab measures about 220 or about 420 MB per run, on both sides.
   Two clusters on base and branch alike, so it is not the worker's.
 
