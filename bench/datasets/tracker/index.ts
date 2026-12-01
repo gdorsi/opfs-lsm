@@ -59,17 +59,18 @@ export const TRACKER: Dataset<TrackerSpec, Tx, TrackerOracle> = {
     statusPage: {
       owns: "doc-scattered-page",
       curate: (o, pick) => {
-        const todo = countBy(o.issues.values(), (i) => (i.status === "todo" ? i.projectId : undefined));
+        // The backlog: the one open column long enough to fill a page in a project of median size.
+        const backlog = countBy(o.issues.values(), (i) => (i.status === "backlog" ? i.projectId : undefined));
         return pick
-          .near(filling(todo.keys(), (p) => todo.get(p)!, LIMITS.page), { cost: (p) => todo.get(p)!, key: (p) => p, n: BINDINGS, q: 0.5 })
-          .map((projectId) => ({ projectId, status: "todo" as const }));
+          .near(filling(backlog.keys(), (p) => backlog.get(p)!, LIMITS.page), { cost: (p) => backlog.get(p)!, key: (p) => p, n: BINDINGS, q: 0.5 })
+          .map((projectId) => ({ projectId, status: "backlog" as const }));
       },
     },
     drainedPage: {
       owns: "doc-drained-range",
       curate: (o) => {
         if (o.drained === undefined) throw new Error("drainedPage: no bulk edit has emptied a list in this history");
-        return [{ projectId: o.drained, status: "in_progress" }];
+        return [{ projectId: o.drained, status: "backlog" }];
       },
     },
     deepWindow: {

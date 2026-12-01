@@ -29,7 +29,8 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS issues_project_assignee ON issues (projectId, assigneeId, status)",
   "CREATE INDEX IF NOT EXISTS issues_updated ON issues (updatedAt)",
   // The title rides in the index, as docstore's text index holds it: search tests it there and reads only the rows that match.
-  "CREATE INDEX IF NOT EXISTS issues_project_updated ON issues (projectId, updatedAt, title)",
+  // So does the status: a label page walks this index and skips the closed issues without reading their rows.
+  "CREATE INDEX IF NOT EXISTS issues_project_updated ON issues (projectId, updatedAt, title, status)",
   "CREATE INDEX IF NOT EXISTS comments_issue ON comments (issueId, createdAt)",
 ];
 

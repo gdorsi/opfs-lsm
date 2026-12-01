@@ -11,12 +11,13 @@ const { minKey, maxKey } = Dexie;
  * IndexedDB keys reject null, so an issue with no assignee is simply absent
  * from the assignee indexes, which no goal reads for unassigned issues.
  * A multiEntry index cannot be part of a compound one, so a label page walks
- * the project's issues newest first and tests the labels. The walk stops at
- * the page, so it is short for a common label and long for a rare one in a
- * big project. `*labelIds` spans every project and status, and costs every
- * write an index entry per label. For the curated bindings, the walk reads
- * fewer rows at large and more at small, where two of five bindings are a
- * rare label in a big project.
+ * each open column of the project newest first and tests the labels. A walk
+ * stops at the page, so it is short for a common label and long for a rare
+ * one in a big project. One walk of the whole project would also read its
+ * closed issues, two thirds of them. `*labelIds` spans every project and
+ * status, and costs every write an index entry per label. For the curated
+ * bindings the four walks read 250 to 3,800 rows, one walk of the project 570
+ * to 8,500, and `*labelIds` 1,300 to 38,000.
  */
 export default defineContender({
   family: "tracker",
@@ -149,17 +150,20 @@ export default defineContender({
             return page.map((i, k) => ({ ...ref[k]!, status: i.status, priority: i.priority, comments: counts[k]! }));
           }),
         labelPage: ({ projectId, labelId }) =>
-          read(async () =>
-            cards(
-              await issues
-                .where("[projectId+updatedAt+title]")
-                .between([projectId, minKey, minKey], [projectId, maxKey, maxKey])
-                .reverse()
-                .filter((i) => i.labelIds.includes(labelId) && (OPEN as readonly string[]).includes(i.status))
-                .limit(LIMITS.page)
-                .toArray(),
-            ),
-          ),
+          read(async () => {
+            const lists = await Promise.all(
+              OPEN.map((s) =>
+                issues
+                  .where("[projectId+status+updatedAt]")
+                  .between([projectId, s, minKey], [projectId, s, maxKey])
+                  .reverse()
+                  .filter((i) => i.labelIds.includes(labelId))
+                  .limit(LIMITS.page)
+                  .toArray(),
+              ),
+            );
+            return cards(mergeTop(lists, byUpdatedDesc, LIMITS.page));
+          }),
         myIssues: ({ userId }) =>
           read(async () => {
             const lists = await Promise.all(
