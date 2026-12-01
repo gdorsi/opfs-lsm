@@ -14,10 +14,6 @@ I went naturally for OPFS, which is the FS API that browsers provide, and starte
 
 I've anticipated the task to be challenging, but I wasn't expecting it to be this bad!
 
-While working on this, I've got the pre-jQuery vibes, where to get something working you had to take into account the different browsers implementations.
-
-A bit of context first.
-
 ### What's OPFS
 
 OPFS is a private file system that the browser gives to every origin, and it comes with two APIs.
@@ -65,18 +61,14 @@ access.close();
 
 The first thing to decide is which of the two APIs to use.
 
-Everybody knows that the sync one is the fast one. It's what SQLite uses when it runs on OPFS.
-
-But it has two big limits:
+The sync API has two big limits:
 
 - it works only inside a dedicated WebWorker, so a tab has to send a message and wait for the answer on every read
 - the handle locks the file, so two tabs can't have the same file open and must coordinate
 
 The async one is slower, but it has none of these limits. Every tab can read the files directly, with no lock and no worker in the middle.
 
-Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end. That's bad for a database that updates its files in place, but an LSM engine never does that!
-
-So on paper the async API looked like the natural fit.
+Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end.
 
 ## The first attempt
 
@@ -100,23 +92,17 @@ So I dropped this design and changed direction.
 
 So I decided to pivot to a different architecture, and to use an LSM engine which would let me work around the performance issues on writing files with the async API.
 
-### What an LSM storage engine is
-
-An LSM storage engine never changes a file in place. Every write goes to a log (the WAL) and to a sorted table in memory. When the table gets big it's saved as a sorted file that never changes, and in the background the files get merged into bigger ones, which is called compaction.
-
-<Illustration name="lsm" />
-
-## Why it fits the async API
+<Illustration name="lsm" caption="LSM engine: every write goes to a log (the WAL) and to a sorted table in memory. A full table is saved as a sorted file that never changes, and compaction merges the files into bigger ones." />
 
 When compacting, the LSM engine writes immutable files, so `createWritable()` rewriting the entire file every time is not a problem.
 
 Also, since the files never change, every tab can read them with the async API, with no lock to share.
 
-The current design is a little different, but not too much, and I've been surprised many times along the way!
+That was the plan, at least. Building it, I've been surprised many times, and these are the main WOW moments for me:
 
-These are the main WOW moments for me:
+## Surprise!
 
-## The async file API is about 30 times slower
+### The async file API is about 30 times slower
 
 I knew that async OPFS is slower than the sync alternative.
 
@@ -128,43 +114,39 @@ Well, it turns out that I was very much wrong.
 
 Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 160 µs, the same slice with a sync access handle takes 5 µs (Chrome 157 on M5 Max).
 
-A sync access handle is a blocking `read` call inside the worker, and it comes back in 5 µs.
-
-A whole read through `postMessage` takes [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call, and can be optimized even further by communicating through SharedArrayBuffer ([around 7 µs](../../docs/research/sab-sync-read.md) in my tests).
+Reading the same bytes with the sync API takes 5 µs, adding the cost of using `postMessage` to communicate between WebWorker and main thread it takes around [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call.
 
 Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
 
-`file.slice().arrayBuffer()` reads through a `Blob`, and every read is a round trip to the browser process.
+I couldn't explain to myself such a big difference, so I [went checking in the Chromium source](../../docs/research/async-read-overhead.md) what happens during an async read.
 
-I [went through the Chromium source](../../docs/research/async-read-overhead.md) to see why. Every `slice()` registers a brand new `Blob` in the browser process, and `arrayBuffer()` then asks the browser process to read it. For every single read the browser looks the file up, stats it twice, opens it, seeks, reads the bytes and sends them back to the tab through a pipe. Nothing is kept for the next read, so the next `slice()` starts all over again, open included. A sync handle pays that price once. When it's created the browser process opens the file and hands it over to the worker, and from there a `read` is a plain read on a file the worker already holds, with no messages at all.
+On every read, the browser opens the file again, reads the bytes and sends them back to the tab.
 
-So I've moved the reads to sync handles, but only on Chrome.
+A sync handle opens the file once, and from there a `read` is a plain read with no messages at all.
 
-Chrome supports the `read-only` mode, which lets many tabs open the same file without the locks.
+<Illustration name="reads" caption="An async read asks the browser process, which opens the file again every time. A sync handle opens it once." />
 
-Dealing with file locks adds too much complexity, and I can't guarantee correctness if I use them for reads (see below!).
+### Navigating away from a page can still hold locks
 
-Safari and Firefox fall back to async handles, which are slower, but still faster than IndexedDB under most workloads.
+I'm using SharedWorker to run compaction to keep the scheduling of it simple.
 
-In the end this makes me wonder, why the hell is the async API so nerfed!?!?
+Unfortunately SharedWorker has baseline 2026, and `createWritable` is supported on Safari only since 2025.
 
-## Navigating away from a page can still hold locks
+I want a decent browser support bar for opfs-lsm, so I've been working on a fallback mechanism on WebWorker and sync handle for compaction.
 
-SharedWorker has baseline 2026, and `createWritable` is supported on Safari only since 2025.
-
-I want a higher browser support bar for opfs-lsm, so I've been working on a fallback mechanism on WebWorker and sync handle for compaction.
-
-For this I use Web Locks, which also turned out to behave differently across browsers.
+For this I use Web Locks, which turned out to behave quite differently across browsers.
 
 A browser should release a page's Web Locks when the user navigates away right?
 
 Well, not in Safari.
 
-If a navigation triggers the back/forward cache, Safari might hold the Web Lock and OPFS file handles for as long as the page stays cached!
+If a navigation triggers the back/forward cache, Safari might hold the Web Lock for as long as the page stays cached!
 
-The fix is to kill the WebWorker and its locks on `pagehide` when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
+Ah, and this affects also the locks on the OPFS sync handles.
 
-## The storage quota API is useless
+The fix is to kill the dedicated WebWorker that runs flush and compaction on `pagehide` with `persisted` set when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
+
+### The storage quota API is useless
 
 My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
 
@@ -176,7 +158,7 @@ So I've switched to use a [reserve file](../../docs/research/storage-estimate.md
 
 I don't know why the API is still there, they should just mark it deprecated.
 
-## OPFS files aren't crash-safe on Chrome
+### OPFS files aren't crash-safe on Chrome
 
 This has been the hardest one to deal with!
 

@@ -122,6 +122,15 @@
   background: var(--vp-c-default-soft);
 }
 
+.illustration-caption {
+  max-width: 660px;
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+  line-height: 21px;
+  text-align: center;
+  text-wrap: pretty;
+}
+
 /* A player's chapter colors. Neighbours differ in lightness as well as hue, and each carries black text. */
 :root {
   --player-0: oklch(0.7 0.15 255);

@@ -16,8 +16,9 @@ import PlayerBar from "./PlayerBar.vue";
  * stage's bottom edge, and the chapters' titles and details, in a list beside the stage on wide screens and as the
  * playing chapter's caption under it otherwise. They are page elements, because the stage is one `role="img"` and
  * nothing inside it is reachable.
+ * `caption`: a line of text under an illustration without a player.
  */
-const props = defineProps<{ name: SceneName; full?: boolean }>();
+const props = defineProps<{ name: SceneName; full?: boolean; caption?: string }>();
 
 const dark = usePageDark();
 const host = ref<HTMLElement>();
@@ -143,5 +144,6 @@ onBeforeUnmount(() => {
   <figure v-else class="illustration" :class="{ full }">
     <div ref="host" class="illustration-stage" role="img" :aria-label="FIGURES[name]" :style="vars" />
     <button class="illustration-replay" type="button" @click="run++">Replay</button>
+    <figcaption v-if="caption" class="illustration-caption">{{ caption }}</figcaption>
   </figure>
 </template>
