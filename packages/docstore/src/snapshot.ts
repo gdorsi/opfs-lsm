@@ -3,7 +3,7 @@ import { readableTarget, type BoundCollection } from "./catalog.js";
 import { JsonBatch, decodeDoc } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { compareBytes, decodeEntries, encodeCursor, entryRowKey, idOf, keyId, parseId, rowKey, scanPlan, type ScanPlan, type ScanTarget } from "./keys.js";
-import type { Cursor, EntryPageOf, IdPage, IndexQuery, JsonDoc, Page, QueryInput } from "./schema.js";
+import type { Cursor, EntryPageOf, IdPage, IndexInfo, IndexQuery, JsonDoc, Page, QueryInput } from "./schema.js";
 
 /** Reads of one collection from one kv snapshot. */
 export interface CollectionSnapshot<T extends JsonDoc, Ix> {
@@ -12,6 +12,11 @@ export interface CollectionSnapshot<T extends JsonDoc, Ix> {
    * it is reflected in what the snapshot reads, and none with a larger seq is.
    */
   readonly seq: number;
+  /**
+   * The declared indexes this snapshot can read, by name. One that is
+   * building, failed, or redefined by a newer schema is left out.
+   */
+  readonly indexes: ReadonlyMap<string, IndexInfo>;
   /** The stored document, or undefined. */
   get(id: string): Promise<T | undefined>;
   /** In the order of `ids`. */
@@ -92,6 +97,17 @@ async function mergeEntries<V>(snap: ViewSnapshot, plan: Merge, value: Decode<V>
   return out;
 }
 
+/** The declared indexes that `coll` holds ready under their declared definition. Without the collection, every declared one. */
+export function readyIndexes(coll: BoundCollection | undefined, declared: ReadonlyMap<string, IndexInfo>): ReadonlyMap<string, IndexInfo> {
+  if (!coll) return declared;
+  const ready = new Map<string, IndexInfo>();
+  for (const [name, info] of declared) {
+    const r = coll.readable.get(name);
+    if (r && !("kind" in r) && r.state.kind === "ready") ready.set(name, info);
+  }
+  return ready;
+}
+
 /** What a read plans: its target, the page size, and either the one range to scan or the ranges to merge. */
 type Plan = Merge & { readonly target: ScanTarget; readonly limit: number | undefined; readonly range: Range | undefined };
 
@@ -106,8 +122,13 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   constructor(
     private readonly snap: ViewSnapshot,
     private readonly coll: BoundCollection,
+    private readonly declared: ReadonlyMap<string, IndexInfo>,
   ) {
     this.seq = snap.seq;
+  }
+
+  get indexes(): ReadonlyMap<string, IndexInfo> {
+    return readyIndexes(this.coll, this.declared);
   }
 
   async get(id: string): Promise<T | undefined> {

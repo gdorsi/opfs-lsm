@@ -2,7 +2,7 @@ import type { Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore } from "../src/index.js";
 import { schema, type Doc, type Docs } from "./docs.js";
-import { codeOf, freshName, openKv } from "./harness.js";
+import { codeOf, freshName, gate, openKv } from "./harness.js";
 
 const open: Db[] = [];
 afterEach(async () => {
@@ -45,6 +45,35 @@ describe("indexes", () => {
     const old = (await openDocStore({ db: kvOld, ...v1 })).collection("rows");
     expect([...next.indexes.keys()]).toEqual(["byA", "byB"]);
     expect([...old.indexes.keys()]).toEqual(["byA"]);
+  });
+
+  it("lists in a snapshot only the declared indexes it can read: not a failed one, nor one a newer schema builds", async () => {
+    const name = freshName();
+    type Row = { id: string; a?: number; b?: number };
+    const rows = collection<Row>().index("byA", "a").index("byB", "b");
+    const kv = await openKv(name);
+    const other = await openKv(name);
+    open.push(kv, other);
+    await (await openDocStore({ db: kv, ...defineSchema({ version: 1, collections: { rows: collection<Row>() } }) }))
+      .collection("rows")
+      .put({ id: "r", a: { not: "scalar" } as never, b: 1 });
+    const c = (await openDocStore({ db: kv, ...defineSchema({ version: 2, collections: { rows } }) })).collection("rows");
+    const readable = () => c.view(async (snap) => [...snap.indexes.keys()]);
+    expect(await readable()).toEqual(["byB"]);
+
+    // v3 declares byA as stored, so it rebuilds the failed index.
+    await c.put({ id: "r", a: 1, b: 1 });
+    const held = gate(other, "range", 0);
+    const opening = openDocStore({ db: held.db, ...defineSchema({ version: 3, collections: { rows } }) });
+    await held.arrived(1);
+    await kv.sync();
+    expect(await codeOf(c.queryIds({ index: "byA" }))).toBe("schema");
+    expect(await readable()).toEqual(["byB"]);
+
+    held.release();
+    await opening;
+    await kv.sync();
+    expect(await readable()).toEqual(["byA", "byB"]);
   });
 });
 

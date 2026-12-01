@@ -6,7 +6,7 @@ import { DocStoreError } from "./errors.js";
 import { bytesEqual, concat, idBytes, idOf, indexIdOf, keyString, parseId, rowKey, type DocId } from "./keys.js";
 import { QueryImpl, type Query, type Source, type Where } from "./query.js";
 import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
-import { SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
+import { readyIndexes, SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
 import type { StoreCore, WritePlan } from "./store.js";
 
 /**
@@ -252,17 +252,6 @@ function planRows(
   };
 }
 
-/** The declared indexes that `coll` holds ready under their declared definition. Without the collection, every declared one. */
-function readyIndexes(coll: BoundCollection | undefined, declared: ReadonlyMap<string, IndexInfo>): ReadonlyMap<string, IndexInfo> {
-  if (!coll) return declared;
-  const ready = new Map<string, IndexInfo>();
-  for (const [name, info] of declared) {
-    const r = coll.readable.get(name);
-    if (r && !("kind" in r) && r.state.kind === "ready") ready.set(name, info);
-  }
-  return ready;
-}
-
 export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, Ix, In> {
   private readonly watchers = new Set<(event: CollectionChange<T, Ix>) => void>();
   private unfollow: (() => void) | undefined;
@@ -410,8 +399,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     return this.store.db.view((snap) => {
       const coll = this.store.collectionAt(snap, this.name);
       return coll instanceof Promise
-        ? coll.then((c) => body(new SnapshotReader<T, Ix>(snap, c)))
-        : body(new SnapshotReader<T, Ix>(snap, coll));
+        ? coll.then((c) => body(new SnapshotReader<T, Ix>(snap, c, this.indexes)))
+        : body(new SnapshotReader<T, Ix>(snap, coll, this.indexes));
     });
   }
 
