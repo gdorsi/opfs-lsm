@@ -4,6 +4,7 @@ import {
   openHarnessDb,
   __resetMemoryFsForTests,
 } from "../src/testing.js";
+import { endReadWorkers, readWorkers, workerGlobal } from "./read-worker-in-process.js";
 
 const NAME = "open-policy";
 const enc = new TextEncoder();
@@ -54,7 +55,7 @@ function installCaps(getDirectory: () => Promise<never>): void {
       port = Object.assign(new EventTarget(), { start() {}, postMessage() {}, close() {} });
     },
   );
-  putGlobal("Worker", class Worker {});
+  putGlobal("Worker", workerGlobal());
   putGlobal("navigator", {
     locks: (saved.navigator as Navigator).locks,
     storage: { getDirectory },
@@ -80,7 +81,10 @@ function installFolder(): void {
   putGlobal("navigator", { locks: (saved.navigator as Navigator).locks, storage: { getDirectory: async () => root } });
 }
 
-/** Worker and SharedWorker stand-ins that count what the page does with them. */
+/**
+ * Worker and SharedWorker stand-ins that count what the page does with the
+ * host's workers. The read worker runs in process.
+ */
 function countWorkers(): { shared: number; dedicated: number; terminated: number } {
   const count = { shared: 0, dedicated: 0, terminated: 0 };
   putGlobal(
@@ -94,18 +98,27 @@ function countWorkers(): { shared: number; dedicated: number; terminated: number
   );
   putGlobal(
     "Worker",
-    class extends EventTarget {
-      constructor() {
-        super();
-        count.dedicated++;
-      }
-      postMessage() {}
-      terminate() {
-        count.terminated++;
-      }
-    },
+    workerGlobal(() => {
+      count.dedicated++;
+      return Object.assign(new EventTarget(), {
+        postMessage() {},
+        terminate() {
+          count.terminated++;
+        },
+      });
+    }),
   );
   return count;
+}
+
+/** The read workers the page started, and how many of them still run. */
+function reads(): { started: number; running: number } {
+  return { started: readWorkers.length, running: readWorkers.filter((w) => w.running).length };
+}
+
+/** A read worker exits once it let go of its files, a few messages after the close. */
+async function readsEnded(): Promise<void> {
+  await vi.waitFor(() => expect(reads().running).toBe(0));
 }
 
 async function deleteIdb(): Promise<void> {
@@ -120,6 +133,7 @@ async function deleteIdb(): Promise<void> {
 const saved = snap();
 
 afterEach(async () => {
+  endReadWorkers();
   restore(saved);
   __resetMemoryFsForTests(NAME);
   await deleteIdb();
@@ -154,9 +168,12 @@ describe("openDb storage policy", () => {
     const got = await db.get(enc.encode("k"));
     expect(got && dec.decode(got)).toBe("v");
     expect(workers).toEqual({ shared: 0, dedicated: 1, terminated: 0 });
+    expect(reads()).toEqual({ started: 1, running: 1 });
 
     await db.close();
     expect(workers).toEqual({ shared: 0, dedicated: 1, terminated: 1 });
+    await readsEnded();
+    expect(reads()).toEqual({ started: 1, running: 0 });
   });
 
   it("starts a dedicated Worker where OPFS has no createWritable(), as in Safari before 26, though the page has SharedWorker", async () => {
@@ -171,6 +188,8 @@ describe("openDb storage policy", () => {
       vi.unstubAllGlobals();
     }
     expect(workers).toEqual({ shared: 0, dedicated: 1, terminated: 1 });
+    await readsEnded();
+    expect(reads().started).toBe(1);
   });
 
   it("starts the SharedWorker and no dedicated Worker where both exist", async () => {
@@ -179,8 +198,30 @@ describe("openDb storage policy", () => {
     const workers = countWorkers();
 
     const db = await openDb({ name: NAME });
+    expect(reads()).toEqual({ started: 1, running: 1 });
     await db.close();
     expect(workers).toEqual({ shared: 1, dedicated: 0, terminated: 0 });
+    await readsEnded();
+    expect(reads().started).toBe(1);
+  });
+
+  it("starts one read worker for every database of the page, and ends it once the last one closes", async () => {
+    installDocument();
+    installFolder();
+    countWorkers();
+
+    const one = await openDb({ name: NAME });
+    const two = await openDb({ name: `${NAME}-2` });
+    expect(reads()).toEqual({ started: 1, running: 1 });
+    await one.close();
+    expect(reads()).toEqual({ started: 1, running: 1 });
+    await two.close();
+    await readsEnded();
+
+    const again = await openDb({ name: NAME });
+    expect(reads()).toEqual({ started: 2, running: 1 });
+    await again.close();
+    await readsEnded();
   });
 
   it("throws StorageUnavailableError on a page that cannot open OPFS", async () => {
@@ -265,6 +306,22 @@ describe("openDb where an API it needs is there and fails", () => {
 
     expect(failed).toBeInstanceOf(StorageUnavailableError);
     expect((failed as StorageUnavailableError).cause).toBe(cause);
+  });
+
+  it("rejects with StorageUnavailableError when new Worker() throws for the read worker though new SharedWorker() works", async () => {
+    const cause = insecure("The operation is insecure.");
+    installDocument();
+    installFolder();
+    const workers = countWorkers();
+    putGlobal("Worker", function Worker() {
+      throw cause;
+    });
+
+    const failed = await failure(openDb({ name: NAME }));
+
+    expect(failed).toBeInstanceOf(StorageUnavailableError);
+    expect((failed as StorageUnavailableError).cause).toBe(cause);
+    expect(workers.shared).toBe(1);
   });
 
   it("rejects with StorageUnavailableError when new Worker() throws where there is no SharedWorker", async () => {

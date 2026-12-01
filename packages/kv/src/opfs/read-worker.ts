@@ -19,11 +19,15 @@ type FileHandle = FileSystemFileHandle & { createSyncAccessHandle(options: { mod
 const scope = globalThis as unknown as {
   onmessage: ((ev: MessageEvent<ToReader>) => void) | null;
   postMessage(message: FromReader, transfer?: Transferable[]): void;
+  close(): void;
   FileSystemSyncAccessHandle?: { prototype: object };
 };
+const post = scope.postMessage.bind(scope);
+const exit = scope.close.bind(scope);
 
 type Open = {
-  readonly db: string;
+  /** The read fs the file is open for. */
+  readonly fs: number;
   readonly handle: FileHandle;
   sync: SyncHandle | undefined;
   file: Promise<File> | undefined;
@@ -32,9 +36,15 @@ type Open = {
 
 /** Files by number. A promise while the file opens, undefined when it is gone. */
 const files = new Map<number, Promise<Open | undefined>>();
+/** Settles once every answer and every close started so far did. */
+let work = Promise.resolve();
 /** Directory handles by path, so opening a file costs one call to the browser process. */
 const folders = new Map<string, Promise<FileSystemDirectoryHandle>>();
 const syncReads = "mode" in (scope.FileSystemSyncAccessHandle?.prototype ?? {});
+
+function track(task: Promise<unknown> | undefined): void {
+  work = Promise.all([work, task]).then(() => undefined);
+}
 
 function folder(path: string): Promise<FileSystemDirectoryHandle> {
   let found = folders.get(path);
@@ -63,32 +73,32 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
     await new Promise<void>((granted, failed) => {
       navigator.locks.request(runLock(m.db, m.path), { mode: "shared" }, () => (granted(), held)).catch(failed);
     });
-    const f: Open = { db: m.db, handle: await handle, sync: undefined, file: undefined, release };
-    if (syncReads) f.sync = await f.handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
+    const f: Open = { fs: m.fs, handle: await handle, sync: undefined, file: undefined, release };
+    if (syncReads && m.sync) f.sync = await f.handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
     if (f.sync) size = f.sync.getSize();
     else size = (await (f.file = f.handle.getFile())).size;
-    scope.postMessage({ kind: "opened", id: m.id, size });
+    post({ kind: "opened", id: m.id, size });
     return f;
   } catch (err) {
     release();
-    scope.postMessage({ kind: "opened", id: m.id, size, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
+    post({ kind: "opened", id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
     return undefined;
   }
 }
 
 /** `length` bytes at `offset`: from the handle in this task, else through the file. */
-function readOne(f: Open | undefined, offset: number, length: number): ArrayBuffer | Promise<ArrayBuffer> {
+async function readOne(f: Open | undefined, offset: number, length: number): Promise<Uint8Array> {
   if (!f) throw new DOMException("file is not open", "InvalidStateError");
   if (f.sync) {
     const buf = new Uint8Array(length);
-    const n = f.sync.read(buf, { at: offset });
-    return n === length ? buf.buffer : buf.buffer.slice(0, n);
+    return buf.subarray(0, f.sync.read(buf, { at: offset }));
   }
-  return (f.file ??= f.handle.getFile()).then((file) => file.slice(offset, offset + length).arrayBuffer());
+  const file = await (f.file ??= f.handle.getFile());
+  return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
 }
 
 async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<void> {
-  const bytes: (ArrayBuffer | Promise<unknown>)[] = [];
+  const bytes: Promise<unknown>[] = [];
   for (let i = 0; i < at.length; i += 3) {
     bytes.push(
       Promise.resolve(files.get(at[i]!))
@@ -97,30 +107,42 @@ async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<vo
     );
   }
   const answers = await Promise.all(bytes);
-  scope.postMessage({ kind: "read", id, bytes: answers }, answers.filter((b): b is ArrayBuffer => b instanceof ArrayBuffer));
+  post({ kind: "read", id, bytes: answers }, answers.flatMap((b) => (b instanceof Uint8Array ? [b.buffer as ArrayBuffer] : [])));
+}
+
+/** The handle closes before the lock goes: a file with a handle open cannot be removed. */
+function close(file: number): void {
+  const opening = files.get(file);
+  files.delete(file);
+  track(
+    opening?.then((f) => {
+      f?.sync?.close();
+      f?.release();
+    }),
+  );
+}
+
+function quiesce({ id, fs }: Extract<ToReader, { kind: "quiesce" }>): Promise<void> {
+  return Promise.all(
+    [...files.values()].map((opening) =>
+      opening.then((f) => {
+        if (f?.fs !== fs) return;
+        f.sync?.close();
+        f.sync = undefined;
+      }),
+    ),
+  ).then(() => post({ kind: "done", id }));
 }
 
 scope.onmessage = ({ data: m }) => {
-  if (m.kind === "read") void read(m);
-  else if (m.kind === "open") {
-    files.set(m.file, open(m));
-  } else if (m.kind === "close") {
-    const opening = files.get(m.file);
-    files.delete(m.file);
-    // The handle closes before the lock goes: a file with a handle open cannot be removed.
-    void opening?.then((f) => {
-      f?.sync?.close();
-      f?.release();
-    });
-  } else {
-    void Promise.all(
-      [...files.values()].map((opening) =>
-        opening.then((f) => {
-          if (f?.db !== m.db) return;
-          f.sync?.close();
-          f.sync = undefined;
-        }),
-      ),
-    ).then(() => scope.postMessage({ kind: "done", id: m.id }));
+  if (m.kind === "open") files.set(m.id, open(m));
+  else if (m.kind === "read") {
+    // Its reads look their files up first, so a read sent before a close runs before it.
+    track(read(m));
+    m.close.forEach(close);
+  } else if (m.kind === "quiesce") track(quiesce(m));
+  else {
+    for (const file of files.keys()) close(file);
+    void work.then(exit);
   }
 };

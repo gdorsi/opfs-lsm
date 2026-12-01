@@ -310,8 +310,9 @@ export async function openDb(options: OpenOptions): Promise<Db> {
     const parent = openParent();
     parent.catch(() => undefined);
     return (name) => ({
-      fs: openWorkerReadFs(name, parent),
       ingest: workerIngest(name),
+      // After the host's worker: where the page cannot start a worker, that one throws first and nothing is left running.
+      fs: openWorkerReadFs(name, parent),
       writerId: newWriterId(),
       rowPostMs: ROW_POST_MS,
       maxWalBytes: DEFAULT_MAX_WAL_BYTES,
@@ -443,6 +444,7 @@ async function openStores(
     else {
       ingest.close();
       heldWal?.close();
+      void tabFs.quiesce?.();
     }
     throw err;
   } finally {

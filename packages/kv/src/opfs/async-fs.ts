@@ -43,10 +43,11 @@ export interface ReadFs extends FolderFs {
   open(path: string): Promise<OpenFile | undefined>;
   /**
    * Let go of everything that would stop `destroyDb` from removing the
-   * folder, whatever still holds a file open: files keep reading. Undefined
-   * when the fs holds nothing of the kind. Idempotent, and never rejects.
+   * folder, whatever still holds a file open: files keep reading, and files
+   * opened later hold nothing of the kind either. Undefined when the fs
+   * holds nothing of the kind. Idempotent, and never rejects.
    */
-  quiesce?(): Promise<void> | undefined;
+  quiesce?(): Promise<unknown> | undefined;
 }
 
 /**

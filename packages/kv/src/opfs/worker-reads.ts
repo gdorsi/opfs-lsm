@@ -1,4 +1,5 @@
 import type { DbName } from "../check.js";
+import { ClosedError, StorageUnavailableError } from "../errors.js";
 import type { OpenFile, ReadFs } from "./async-fs.js";
 import { BrowserReadFs } from "./browser-fs.js";
 import type { FromReader, ToReader } from "./read-protocol.js";
@@ -11,108 +12,169 @@ import type { FromReader, ToReader } from "./read-protocol.js";
  * one message whose buffers it transfers.
  */
 
-type Reply = { resolve: (m: FromReader) => void; reject: (e: unknown) => void };
+type Reply = [resolve: (m: FromReader) => void, reject: (e: unknown) => void];
+type Reader = ReturnType<typeof startReader>;
 
-/** Microtask turns with no new read before a batch is sent. Callers that woke on the same promise reach their read a turn or two apart. */
+/** Microtask turns with no new read or close before a batch is sent. Callers that woke on the same promise reach their read a turn or two apart. */
 const QUIET_TURNS = 2;
 
-let worker: Worker | undefined;
+/** Message, file and read fs numbers, unique in the page. */
 let nextId = 0;
-/** What waits for an answer, by message id. */
-const waiting = new Map<number, Reply>();
-let batch: { file: number; offset: number; length: number; resolve: (b: Uint8Array) => void; reject: (e: unknown) => void }[] = [];
+/** The read worker a new read fs uses, while one runs. */
+let current: Reader | undefined;
 
-/** The page's read worker, started by the first database the page opens. */
-function reader(): Worker {
-  if (!worker) {
-    // The URL stays inline in the constructor, for the reason `workerIngest` gives.
-    worker = new Worker(new URL("./read-worker.js", import.meta.url), { type: "module", name: "opfs-lsm-reads" });
-    worker.onmessage = ({ data: m }: MessageEvent<FromReader>) => {
-      waiting.get(m.id)?.resolve(m);
-      waiting.delete(m.id);
-    };
-    worker.onerror = () => {
-      for (const w of waiting.values()) w.reject(new DOMException("the read worker failed", "NotReadableError"));
-      waiting.clear();
-    };
-  }
-  return worker;
-}
-
-const post = (message: ToReader): void => reader().postMessage(message);
-
-/** Posts a message that has an answer, and resolves with it. */
-function ask(message: ToReader & { id: number }): Promise<FromReader> {
-  return new Promise((resolve, reject) => {
-    waiting.set(message.id, { resolve, reject });
-    post(message);
-  });
-}
-
-async function send(): Promise<void> {
-  for (let quiet = 0, seen = batch.length; quiet < QUIET_TURNS; ) {
-    await null;
-    if (batch.length > seen) {
-      seen = batch.length;
-      quiet = 0;
-    } else quiet++;
-  }
-  const wants = batch;
-  batch = [];
-  const at = new Float64Array(wants.length * 3);
-  wants.forEach((w, i) => at.set([w.file, w.offset, w.length], i * 3));
-  let m: FromReader;
-  try {
-    m = await ask({ kind: "read", id: nextId++, at });
-  } catch (err) {
-    for (const w of wants) w.reject(err);
-    return;
-  }
-  if (m.kind !== "read") return;
-  wants.forEach((w, i) => {
-    const b = m.bytes[i]!;
-    if (b instanceof ArrayBuffer) w.resolve(new Uint8Array(b));
-    else w.reject(b);
-  });
-}
-
-class WorkerReadFs extends BrowserReadFs implements ReadFs {
-  async open(path: string): Promise<OpenFile | undefined> {
-    const file = nextId++;
-    const m = await ask({ kind: "open", id: file, file, db: this.dbName, path });
-    if (m.kind !== "opened") return undefined;
-    if (m.error) throw m.error;
-    if (m.size < 0) return undefined;
-    let open = true;
-    return {
-      size: m.size,
-      read: (offset, length) =>
-        new Promise((resolve, reject) => {
-          batch.push({ file, offset, length, resolve, reject });
-          if (batch.length === 1) void send();
-        }),
-      close: () => {
-        if (open) post({ kind: "close", file });
-        open = false;
-      },
-    };
-  }
-
+function startReader() {
+  // The URL stays inline in the constructor, for the reason `workerIngest` gives.
+  const worker = new Worker(new URL("./read-worker.js", import.meta.url), { type: "module", name: "opfs-lsm-reads" });
   /**
-   * Has the worker close every handle of this database: its files keep
-   * reading the async way. `destroyDb` removes the folder once every
-   * connection closed, and a handle open on a file of it would fail the
-   * removal.
+   * Running, with the numbers of the read fs instances that hold the
+   * worker, or ended, with what every later call rejects with. It ends when
+   * it fails or when no fs holds it.
    */
-  async quiesce(): Promise<void> {
-    if (worker) await ask({ kind: "quiesce", id: nextId++, db: this.dbName });
+  let state: Set<number> | Error = new Set();
+  /** What waits for an answer, by message id. */
+  const waiting = new Map<number, Reply>();
+  /** The batch: a triple per read, file number, offset and length. */
+  let at: number[] = [];
+  /** Files closed since the batch began. They close after its reads, which were issued first. */
+  let closes: number[] = [];
+  /** The answer to the batch, once a read or a close started one. */
+  let batch: Promise<FromReader> | undefined;
+
+  /** Posts a message that has an answer, and resolves with it. */
+  const ask = (message: ToReader & { id: number }): Promise<FromReader> =>
+    state instanceof Error
+      ? Promise.reject(state)
+      : new Promise((resolve, reject) => {
+          waiting.set(message.id, [resolve, reject]);
+          worker.postMessage(message);
+        });
+
+  const queued = () => at.length + closes.length;
+
+  function send(): Promise<FromReader> {
+    if (batch) return batch;
+    batch = (async () => {
+      for (let quiet = 0, seen = queued(); quiet < QUIET_TURNS; ) {
+        await null;
+        if (queued() > seen) {
+          seen = queued();
+          quiet = 0;
+        } else quiet++;
+      }
+      const message = { kind: "read", id: nextId++, at: new Float64Array(at), close: closes } as const;
+      batch = undefined;
+      at = [];
+      closes = [];
+      return ask(message);
+    })();
+    // A batch of closes alone has no reader to see its failure.
+    batch.catch(() => undefined);
+    return batch;
   }
+
+  worker.onmessage = ({ data: m }: MessageEvent<FromReader>) => {
+    waiting.get(m.id)?.[0](m);
+    waiting.delete(m.id);
+  };
+  worker.onerror = worker.onmessageerror = () => {
+    worker.terminate();
+    if (current === reader) current = undefined;
+    state = new StorageUnavailableError("the read worker failed");
+    for (const [, reject] of waiting.values()) reject(state);
+    waiting.clear();
+  };
+
+  const reader = {
+    ask,
+    read(file: number, offset: number, length: number): Promise<Uint8Array> {
+      const i = at.push(file, offset, length) / 3 - 1;
+      return send().then((m) => {
+        const b = (m as Extract<FromReader, { kind: "read" }>).bytes[i];
+        if (b instanceof Uint8Array) return b;
+        throw b;
+      });
+    },
+    close(file: number): void {
+      closes.push(file);
+      void send();
+    },
+    /** Counts read fs `fs` among the holders or not. The last one out ends the worker, which exits once it let go of every file. */
+    hold(fs: number, holds: boolean): void {
+      const holders = state;
+      if (holders instanceof Error) return;
+      if (holds) return void holders.add(fs);
+      holders.delete(fs);
+      if (holders.size) return;
+      // A running reader is the current one. Only a fs that quiesced, whose database closed, can call it after this.
+      current = undefined;
+      state = new ClosedError("database is closed");
+      worker.postMessage({ kind: "end" } satisfies ToReader);
+    },
+  };
+  return reader;
 }
 
-/** The read side of `opfs-lsm/<name>/` under `parent`, created when missing. Only `openDb` creates it. Returns at once: the lookup runs behind the first call. */
+/**
+ * The read side of `opfs-lsm/<name>/` under `parent`, created when missing.
+ * Only `openDb` creates it. Returns at once: the lookup runs behind the
+ * first call. Starts the read worker when none runs, and throws where the
+ * page cannot start one. The fs holds the worker until it quiesced and its
+ * last file closed.
+ */
 export function openWorkerReadFs(name: DbName, parent: Promise<FileSystemDirectoryHandle>): ReadFs {
-  reader();
+  const reader = (current ??= startReader());
+  const id = nextId++;
+  /** Files open or opening. */
+  let files = 0;
+  /** Once the fs opened a file, the worker may hold a handle for it, or have a close of it still to come. */
+  let opened = false;
+  let quiesced = false;
+  const hold = (more: number) => {
+    files += more;
+    reader.hold(id, !quiesced || files > 0);
+  };
+  hold(0);
   const root = parent.then((lsm) => lsm.getDirectoryHandle(name, { create: true }));
   root.catch(() => undefined);
-  return new WorkerReadFs(root, name);
+  return Object.assign(new BrowserReadFs(root, name), {
+    async open(path: string): Promise<OpenFile | undefined> {
+      const file = nextId++;
+      opened = true;
+      hold(1);
+      const m = (await reader
+        .ask({ kind: "open", id: file, fs: id, sync: !quiesced, db: name, path })
+        .catch((error: unknown) => ({ size: -1, error }))) as Extract<FromReader, { kind: "opened" }>;
+      if (m.size < 0) {
+        hold(-1);
+        if (m.error) throw m.error;
+        return undefined;
+      }
+      let open = true;
+      return {
+        size: m.size,
+        read: (offset, length) => reader.read(file, offset, length),
+        close: () => {
+          if (!open) return;
+          open = false;
+          reader.close(file);
+          hold(-1);
+        },
+      };
+    },
+
+    /**
+     * Has the worker close every handle of this fs: its files keep reading
+     * the async way, and files it opens later hold none. `destroyDb`
+     * removes the folder once every connection closed, and a handle open on
+     * a file of it would fail the removal.
+     */
+    quiesce(): Promise<unknown> | undefined {
+      quiesced = true;
+      // Asked before the worker can end, so it answers once the handles closed.
+      const done = opened ? reader.ask({ kind: "quiesce", id: nextId++, fs: id }).catch(() => undefined) : undefined;
+      hold(0);
+      return done;
+    },
+  });
 }

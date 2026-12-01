@@ -63,10 +63,12 @@ export async function openDbWith(options: OpenWithOptions): Promise<Db> {
     const parent = options.fs ? undefined : openParent();
     parent?.catch(() => undefined);
     return (name) => {
+      const ingest = options.ingest ? keepOpen(options.ingest) : meteredWorker(name);
+      // After the host's worker, as in `openDb`.
       const fs = options.fs ?? openWorkerReadFs(name, parent!);
       return {
         fs: options.wrapFs?.(fs) ?? fs,
-        ingest: options.ingest ? keepOpen(options.ingest) : meteredWorker(name),
+        ingest,
         writerId: (options.writerId ?? newWriterId()) as WriterId,
         rowPostMs: options.rowPostMs ?? ROW_POST_MS,
         maxWalBytes: options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES,

@@ -72,7 +72,7 @@ export class CountingFs implements AsyncFs {
     return this.inner.list(dir);
   }
 
-  quiesce(): Promise<void> | undefined {
+  quiesce(): Promise<unknown> | undefined {
     return this.inner.quiesce?.();
   }
 
