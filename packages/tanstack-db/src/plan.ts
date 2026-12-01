@@ -112,10 +112,12 @@ function orderOf(clause: IR.OrderByClause | undefined): Order | undefined {
 }
 
 /**
- * Sorted and text indexes may be read. One that is not unique holds every document, a missing field read as null.
- * Reading a unique index assumes every document has its `by` fields.
+ * Whether an index holds every document the `where` accepts. A sorted index that is not unique and a text index hold
+ * every document, a missing field read as null. A unique index lacks a document without one of its fields, so it is
+ * read only when the `where` pins each of them to a value or bounds it, which rejects those documents.
  */
-const usable = (info: IndexInfo) => info.kind !== "multi";
+const usable = (info: IndexInfo, facts: Facts) =>
+  info.kind !== "multi" && (!info.unique || info.by.every((f) => facts.pins.has(f) || facts.lower.has(f) || facts.upper.has(f)));
 
 function matchOf(info: IndexInfo, facts: Facts): string | undefined {
   const words = info.text === undefined ? undefined : facts.words.get(info.text);
@@ -187,7 +189,7 @@ function boundsOn(path: string, facts: Facts): Pick<DocstoreQuery, "gt" | "gte" 
 function orderedRanges(facts: Facts, order: Order, indexes: ReadonlyMap<string, IndexInfo>): DocstoreQuery[] | undefined {
   const choices: Choice[] = [];
   for (const [name, info] of indexes) {
-    if (!usable(info)) continue;
+    if (!usable(info, facts)) continue;
     const at = info.by.indexOf(order.path);
     if (at < 0 || pinnedPrefix(info.by, facts, at) < at) continue;
     const own = facts.pins.get(order.path)?.length ?? 1;
@@ -223,7 +225,7 @@ function orderedRanges(facts: Facts, order: Order, indexes: ReadonlyMap<string, 
 function unorderedRanges(facts: Facts, indexes: ReadonlyMap<string, IndexInfo>): Plan | undefined {
   const choices: Choice[] = [];
   for (const [name, info] of indexes) {
-    if (!usable(info)) continue;
+    if (!usable(info, facts)) continue;
     const k = pinnedPrefix(info.by, facts, info.by.length);
     const next = info.by[k];
     const bounded = next !== undefined && (facts.lower.has(next) || facts.upper.has(next)) ? 1 : 0;

@@ -11,11 +11,11 @@
  *   stored document, kept or not.
  *
  * It calls docstore and the planner directly, with no live query, so it runs
- * thousands of loads. Its domain stays inside the README's preconditions (every
- * document holds every indexed field, one type plus null per field, NFC text)
- * and widens everything else the live-query differentials fix: long strings
- * past MAX_STRING_UNITS, `in` lists past MAX_RANGES, equal and inverted bounds,
- * ids no document can have, a unique index, a three-field index, two text
+ * thousands of loads. Its domain stays inside the README's preconditions (one
+ * type plus null per field, NFC text) and widens everything else the
+ * live-query differentials fix: long strings past MAX_STRING_UNITS, `in` lists
+ * past MAX_RANGES, equal and inverted bounds, ids no document can have, a
+ * unique index whose field some documents lack, a three-field index, two text
  * indexes, a multi index, nested and/or/not, orders on every field, and the
  * two reads of a cursor as TanStack's utils/cursor.js builds them.
  *
@@ -30,7 +30,7 @@ import fc from "fast-check";
 import { compile, planLoad, type Plan } from "../../src/plan.ts";
 import { atOrBefore, read } from "../../src/read.ts";
 
-type Doc = { id: string; a: number | null; b: string | null; c: boolean | null; m: { r: number | null }; u: number; t: string; tags: string[] };
+type Doc = { id: string; a: number | null; b: string | null; c: boolean | null; m: { r: number | null }; u?: number; t: string; tags: string[] };
 
 const schema = defineSchema({
   version: 1,
@@ -173,11 +173,12 @@ const fieldsArb = fc.record({
   m: fc.record({ r: fc.option(fc.constantFrom(...NUMBERS), { nil: null, freq: 5 }) }),
   t: fc.constantFrom(...TEXTS),
   tags: fc.uniqueArray(fc.constantFrom("x", "y", "z"), { maxLength: 2 }),
+  withU: fc.boolean(),
 });
 
 const docsArb = fc
   .uniqueArray(fc.constantFrom(...IDS), { minLength: 0, maxLength: IDS.length })
-  .chain((ids) => fc.tuple(...ids.map((id, i) => fieldsArb.map((f): Doc => ({ id, u: i, ...f })))));
+  .chain((ids) => fc.tuple(...ids.map((id, i) => fieldsArb.map(({ withU, ...f }): Doc => ({ id, ...(withU && { u: i }), ...f })))));
 
 function toOptions(l: Load): LoadSubsetOptions {
   return {
