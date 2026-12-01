@@ -220,7 +220,7 @@ describe("transitions", () => {
   });
 
   it("clears a collection whose id is the last one", () => {
-    const last = { ...c2, collections: { todos: { ...c2.collections["todos"]!, id: 0xffff } }, nextCollectionId: 0x10000 };
+    const last = { ...c2, collections: { todos: { ...c2.collections["todos"]!, id: 0xffff as CollectionId } }, nextCollectionId: 0x10000 };
     expect(clearCollection(last, "todos").drop).toEqual([collectionPrefix(0xffff as CollectionId)]);
     expect(codeOf(() => reconcile(last, declare(3, { todos: {}, more: {} })))).toBe("schema");
   });

@@ -364,6 +364,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const { coll, plan } = now;
       const rowPrefix = coll.rows.prefix;
       const rows: Entry[] = [];
+      const ids: Uint8Array[] = [];
       const derived: (Entry[] | undefined)[] = [];
       let ops = 0;
       let bytes = 0;
@@ -383,6 +384,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         // Stop before the row that passes the bound: with it, the step could pass kv's batch limit.
         if (rows.length > 0 && bytes + size > BACKFILL_BYTES) break;
         rows.push(row);
+        ids.push(id);
         derived.push(entries);
         if (!entries) continue;
         ops += entries.length;
@@ -396,7 +398,6 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
 
       // The first row the index cannot hold fails it, unless a row before it shares a unique value.
       const bad = derived.indexOf(undefined);
-      const ids = rows.map((r) => r.key.subarray(rowPrefix.length));
       const puts: Entry[] = [];
       const claims: Claim[] = [];
       for (let i = 0; i < (bad < 0 ? rows.length : bad); i++) {

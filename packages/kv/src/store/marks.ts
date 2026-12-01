@@ -15,8 +15,7 @@ import type { KeyRange } from "./sst.js";
  *   | per mark: u32 start length | start | u8 has end | (u32 end length   |
  *   |           | end) | u64 through | u64 at                              |
  *
- * A reader rejects truncation, a `has end` above 1, an end not above the
- * start, through 0, at <= through, and at past the manifest's `through`.
+ * A manifest's head CRC covers the block, so a reader trusts its fields.
  */
 
 /** One range delete of a record, `through` resolved. */

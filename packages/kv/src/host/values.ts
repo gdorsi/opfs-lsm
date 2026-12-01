@@ -30,8 +30,7 @@ function valueId([seq, at]: ValueKey): string {
  * keeps when it was first seen so. One unreferenced for `grace` ms is deleted,
  * but only in a pass that finds:
  * - every pin on the recorded state. A tab on any other state, or one that has
- *   not read its first tail, may reach a value this state does not. Without
- *   Web Locks nothing is ever deleted;
+ *   not read its first tail, may reach a value this state does not;
  * - `m/` holding the recorded manifest and no other, so no manifest the
  *   files can still give back to recovery refers to the value;
  * - the recorded state unchanged in the transaction that deletes.

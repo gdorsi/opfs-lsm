@@ -43,15 +43,15 @@ import {
   Writer,
 } from "./sst";
 
-export const OUT_OF_MEMORY: i32 = -10;
-export const UNFED: i32 = -15;
+const OUT_OF_MEMORY: i32 = -10;
+const UNFED: i32 = -15;
 
 // Where a pump stops (abi.md, "Merge session").
 export const NEED: i32 = 1;
 export const WRITE: i32 = 2;
 export const RUN_END: i32 = 3;
-export const YIELD: i32 = 4;
-export const DONE: i32 = 5;
+const YIELD: i32 = 4;
+const DONE: i32 = 5;
 
 /** Room for what `finish` appends past `chunkBytes`: the last block and the footer. A run's bloom can pass it and grow `out`. */
 const OUT_SLACK: usize = 2 * BLOCK_TARGET;
@@ -498,6 +498,7 @@ class Source {
   cur: Slot = new Slot();
   look: Slot = new Slot();
 
+  /** Runs only on a pending source, whose head is START or SCANNING. */
   advance(): i32 {
     const reader = this.reader;
     while (true) {
@@ -511,7 +512,7 @@ class Source {
           return ADVANCE_EXHAUSTED;
         }
         this.head = SCANNING;
-      } else if (head == SCANNING) {
+      } else {
         const got = reader.next(this.look);
         if (got < 0) return got;
         if (got == GOT_WAIT) return ADVANCE_WAIT;
@@ -529,8 +530,6 @@ class Source {
         }
         this.cur = look;
         this.look = cur;
-      } else {
-        return head == EXHAUSTED ? ADVANCE_EXHAUSTED : ADVANCE_READY;
       }
     }
   }
@@ -587,7 +586,8 @@ export class MergeSession {
    * the set cannot be reserved, so a host that cannot afford it learns so
    * before it reads anything.
    */
-  reserve(list: usize, marks: usize, marksLen: usize, chunkBytes: usize, tailBytes: usize): i32 {
+  reserve(list: usize, marks: usize, marksLen: usize, tailBytes: usize): i32 {
+    const chunkBytes = this.chunkBytes;
     const n = <usize>load<u32>(list);
     if (!this.sources.tryCapacity(n << 2)) return OUT_OF_MEMORY;
     // Objects before buffers. Only a buffer can report OUT_OF_MEMORY, and a chunk reserved first could take the room the next source's objects need.
@@ -598,7 +598,7 @@ export class MergeSession {
       const source = this.source(<u32>i);
       const reader = source.reader;
       reader.sourceIndex = <u32>i;
-      reader.chunkBytes = max<usize>(chunkBytes, 1);
+      reader.chunkBytes = chunkBytes;
       reader.tailBytes = max(tailBytes, FOOTER_BYTES);
       reader.read = runs ? TAIL : READ_DONE;
       const ok =

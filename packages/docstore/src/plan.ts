@@ -283,6 +283,6 @@ export function entryInRanges({ eq, rest: { gt, gte, lt, lte } }: Ranges, values
 }
 
 /** Whether a change can tell the entries a document had in this index: `before` reads only an index whose entries are their key. */
-export function keyOnly(info: IndexInfo | undefined): info is IndexInfo {
+export function keyOnly(info: IndexInfo | undefined): boolean {
   return info !== undefined && info.kind !== "text" && !info.unique && info.include === undefined;
 }

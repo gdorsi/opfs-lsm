@@ -1,5 +1,5 @@
 /*
- * The byte layout. Every key the package writes or scans is built here.
+ * The byte layout of every key the package writes or scans.
  *
  *     catalog   64 00 00                      -> catalog JSON
  *     row       64 CC CC 00 <id>              -> document JSON
@@ -230,7 +230,7 @@ function slotValues(slot: unknown): Uint8Array[] {
 }
 
 /**
- * The one planner. `eq` fixes the first k components, each slot to a value or
+ * One index query as kv ranges. `eq` fixes the first k components, each slot to a value or
  * to a list of them, and one bound applies to component k + 1. Each
  * combination of the listed values is one range. `limit` is not set here.
  */
