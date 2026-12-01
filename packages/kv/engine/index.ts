@@ -32,11 +32,7 @@ function finish(status: i32): i32 {
 }
 
 export function input_ptr(len: u32): u32 {
-  if (<usize>len > input.len || !input.ptr) {
-    if (!input.tryCapacity(max<usize>(len, 1))) return 0;
-    input.len = max<usize>(input.len, len);
-  }
-  return <u32>input.ptr;
+  return input.tryCapacity(max<usize>(len, 1)) ? <u32>input.ptr : 0;
 }
 
 export function result_ptr(): u32 {
@@ -103,7 +99,7 @@ export function merge_open(
   s.targetBytes = <usize>targetBytes;
   s.chunkBytes = max<usize>(chunkBytes, 1);
   s.yieldBytes = max<usize>(yieldBytes, 1);
-  const status = s.reserve(ptr, ptr + o, len - o, chunkBytes, tailBytes);
+  const status = s.reserve(ptr, ptr + o, len - o, tailBytes);
   if (status < 0) s.free();
   else session = s;
   return status;
