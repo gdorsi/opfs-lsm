@@ -44,6 +44,7 @@ node docs/research/android-device-run/worker-cpuset.mjs              # which CPU
 | `ANDROID_BROWSER` | `org.chromium.chrome` | The package to launch. A package without `chrom` in its name is treated as a WebView app. |
 | `ANDROID_CLEAR` | unset | `1` wipes the browser's data before each launch. Set it for `bench`, which expects a fresh profile per run. Leave it unset for `kill-chrome`, which relaunches on the same profile. Never set it for a browser whose data you want to keep. |
 | `ANDROID_FLAGS` | `harness` | `none` drops the harness's anti-throttling flags, so a background tab is treated as it is for a user. |
+| `BENCH_CACHE` | unset | `1` lets the browser cache the scripts and the wasm the harness serves. Without it a fresh tab fetches each one again over the adb tunnel, about 20 ms a file on a Pixel 4a, so a new worker takes about 80 ms to start against 37 ms from the cache. Set it to time an open as a returning visitor sees it. |
 
 Limits:
 
