@@ -264,7 +264,7 @@ export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | 
     req.onupgradeneeded = () => {
       if (how.create) return how.create(req.result);
       refused = true;
-      req.transaction?.abort();
+      req.transaction!.abort();
     };
     req.onsuccess = () => {
       const db = req.result;

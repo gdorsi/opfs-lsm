@@ -68,7 +68,7 @@ function folder(fs: number, path: string): Promise<FileSystemDirectoryHandle> {
  * `removeUnlessOpen` either removes first (the file is gone) or sees it.
  */
 async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | undefined> {
-  const parts = m.path.split("/").filter((part) => part && part !== ".");
+  const parts = m.path.split("/");
   const name = parts.pop()!;
   const handle = folder(m.fs, ["opfs-lsm", m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
   handle.catch(() => undefined);
@@ -118,10 +118,10 @@ async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<vo
 
 /** The handle closes before the lock goes: a file with a handle open cannot be removed. */
 function close(file: number): void {
-  const opening = files.get(file);
+  const opening = files.get(file)!;
   files.delete(file);
   track(
-    opening?.then((f) => {
+    opening.then((f) => {
       f?.sync?.close();
       f?.release();
     }),
