@@ -3,7 +3,7 @@
  * The module is required: the engine writes and merges runs only through it,
  * so a context where it does not load cannot flush.
  */
-import { TAG_DEL, TAG_LARGE, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
+import { REF_BYTES, TAG_DEL, TAG_LARGE, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
 import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
 import type { LargeOf } from "./memtable.js";
 import { encodeMarks, type Marks } from "./marks.js";
@@ -49,7 +49,6 @@ const RUN_END = 3;
 const YIELD = 4;
 const DEMAND_BYTES = 16;
 const RUN_HEAD_BYTES = 20;
-const REF_BYTES = 12;
 
 export type EngineExports = {
   memory: WebAssembly.Memory;

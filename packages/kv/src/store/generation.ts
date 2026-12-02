@@ -3,7 +3,7 @@ import { CorruptDatabaseError } from "../errors.js";
 import { asGeneration, asSeq, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
 import { decodeMarks, encodeMarks, NO_MARKS, type Marks } from "./marks.js";
-import type { RunEnd } from "./sst.js";
+import { REF_BYTES, type RunEnd } from "./sst.js";
 
 /** Magic ASCII "OLGN". */
 const GEN_MAGIC = 0x4f4c474e;
@@ -53,8 +53,6 @@ export function manifestPath(generation: Generation): string {
 
 /** Where a manifest's head says how many bytes it is. */
 const HEAD_BYTES_AT = 24;
-/** Bytes of one reference of `RunEnd.refs`. */
-export const REF_BYTES = 12;
 
 /** The manifest file of `meta`: its head, then each run's block index and its references, in run order. */
 export function encodeGeneration(meta: GenerationMeta): Uint8Array {
