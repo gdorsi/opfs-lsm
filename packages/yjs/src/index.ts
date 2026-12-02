@@ -10,14 +10,12 @@ import * as Y from "yjs";
  * to be unique, not ordered: `<doc prefix><session u64><seq u32>`. Before its
  * first write a persistence claims the next session from a counter that kv
  * updates atomically, so no two persistences of a db share one, in any tab.
- * Keys with a random u32 session, which earlier versions wrote, still load:
- * their length differs, so no new key equals one. Loading reads the doc's prefix
- * in one range scan and applies every update in one transaction. Once this
- * instance has loaded and written `trimSize` updates or more and the doc has
- * had no update for `trimDelayMs`, the doc's stored updates are replaced with
- * one merged state in one batch, the way y-indexeddb trims at 500. A load
- * replays every stored update, so a long session left unmerged makes the next
- * load slow.
+ * Loading reads the doc's prefix in one range scan and applies every update
+ * in one transaction. Once this instance has loaded and written `trimSize`
+ * updates or more and the doc has had no update for `trimDelayMs`, the doc's
+ * stored updates are replaced with one merged state in one batch, the way
+ * y-indexeddb trims at 500. A load replays every stored update, so a long
+ * session left unmerged makes the next load slow.
  */
 export class KvPersistence {
   readonly whenSynced: Promise<this>;
@@ -108,8 +106,7 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    // A name whose keys of the old layout fit loads; its next write refuses it.
-    if (this.prefix.byteLength + 8 > MAX_KEY_BYTES) throw tooLong();
+    if (this.prefix.byteLength + 12 > MAX_KEY_BYTES) throw tooLong();
     const { updates, through } = await this.readStored();
     this.loadedUpdates = updates.length;
     const storedDuringLoad = this.stored;
