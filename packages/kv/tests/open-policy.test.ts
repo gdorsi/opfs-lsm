@@ -268,8 +268,9 @@ const failure = (opening: Promise<unknown>) =>
   );
 
 describe("openDb where an API it needs is there and fails", () => {
-  it("rejects with StorageUnavailableError when navigator.storage.getDirectory rejects, as in a Firefox private window", async () => {
-    const cause = insecure("Security error when calling GetDirectory");
+  // A private window's refusal opens on IndexedDB alone (opfs-refused.test.ts).
+  it("rejects with StorageUnavailableError when navigator.storage.getDirectory fails without refusing OPFS", async () => {
+    const cause = new DOMException("The document is not fully active.", "InvalidStateError");
     installCaps(() => Promise.reject(cause));
 
     const failed = await failure(openDb({ name: NAME }));
