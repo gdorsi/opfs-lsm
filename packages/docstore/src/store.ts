@@ -1,4 +1,5 @@
 import { openDb, prefixBound, type BatchTx, type ChangeEvent, type Db, type Entry, type OpenOptions, type UpdateTx, type ViewSnapshot } from "@opfs-lsm/kv";
+import { LIMITS, ROW_OVERHEAD } from "@opfs-lsm/kv/internal";
 import { tupleBounds } from "@opfs-lsm/kv/tuple";
 import {
   bind,
@@ -18,7 +19,7 @@ import {
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
-import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, KV_BATCH_BYTES, OP_BYTES, uniqueConflict, type Claim } from "./derive.js";
+import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
@@ -375,9 +376,9 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         const got = indexEntries(plan, id, doc);
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
-        if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
+        if (entries) for (const e of entries) size += ROW_OVERHEAD + e.key.length + e.value.length;
         // One kv batch cannot hold these entries, or the delete of the document with them, so no step may write them.
-        if (size > KV_BATCH_BYTES || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
+        if (size > LIMITS.batchBytes || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
           entries = undefined;
           size = 0;
         }

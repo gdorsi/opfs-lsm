@@ -1,7 +1,7 @@
 /**
  * IMP-BUDGET: the backfill's admission rule is kv's batch rule. src/store.ts
- * keeps its own copy of kv's limit (`KV_BATCH_BYTES`) and per-op cost
- * (`OP_BYTES`), and admits a document into a new index iff two batches fit:
+ * counts with kv's limit (`LIMITS.batchBytes`) and per-op cost
+ * (`ROW_OVERHEAD`), and admits a document into a new index iff two batches fit:
  * the backfill step that writes its entries, and the delete of its row and
  * its entries in every maintained index (keys only). kv refuses a batch whose
  * ops cost more than 8 MiB, counting `ROW_OVERHEAD` per op (src/check.ts). If

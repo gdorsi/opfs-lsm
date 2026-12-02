@@ -1,8 +1,9 @@
 import { CorruptDatabaseError, type Entry } from "@opfs-lsm/kv";
+import { LIMITS, ROW_OVERHEAD } from "@opfs-lsm/kv/internal";
 import { encodeTuple } from "@opfs-lsm/kv/tuple";
 import type { BoundCollection, IndexPlan, Path } from "./catalog.js";
 import { DocStoreError } from "./errors.js";
-import { EMPTY, MAX_KEY_BYTES, bytesEqual, fromUtf8, keyString, parseId, textValue, utf8, type DocId } from "./keys.js";
+import { EMPTY, bytesEqual, fromUtf8, keyString, parseId, textValue, utf8, type DocId } from "./keys.js";
 import type { JsonDoc, Scalar } from "./schema.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
 
@@ -194,20 +195,15 @@ type Unindexable = {
 
 export const NONE: Entry[] = [];
 
-/** What kv's batch limit counts for an op besides its key and value. */
-export const OP_BYTES = 256;
-/** kv's batch limit, counting keys, values, and `OP_BYTES` per op. */
-export const KV_BATCH_BYTES = 8 * 1024 * 1024;
-
 /**
  * Whether one kv batch holds the delete of row `key` and of `entries`, the
  * document's entries in every maintained index. Past it, no write but
  * `clear` removes the document, so no write or backfill stores one.
  */
 export function deletable(key: Uint8Array, entries: readonly StoredEntry[]): boolean {
-  let bytes = OP_BYTES + key.length;
-  for (const e of entries) bytes += OP_BYTES + e.key.length;
-  return bytes <= KV_BATCH_BYTES;
+  let bytes = ROW_OVERHEAD + key.length;
+  for (const e of entries) bytes += ROW_OVERHEAD + e.key.length;
+  return bytes <= LIMITS.batchBytes;
 }
 
 /** An entry as the stored row has it. Its included fields stay JSON text, encoded only if a compare needs them: most are never compared. */
@@ -298,7 +294,7 @@ export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, si
   for (const first of firsts ?? [values[0]!]) {
     values[0] = first;
     const key = encodeTuple(values, prefix, tail);
-    if (key.length > MAX_KEY_BYTES) return { path: paths.map((p) => p.join(".")).join(","), why: "key-too-long" };
+    if (key.length > LIMITS.keyBytes) return { path: paths.map((p) => p.join(".")).join(","), why: "key-too-long" };
     out.push({ key, value });
   }
   return out;

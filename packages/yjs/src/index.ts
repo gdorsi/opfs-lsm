@@ -1,4 +1,5 @@
 import { ConstraintError, prefixBound, type Db } from "@opfs-lsm/kv";
+import { LIMITS } from "@opfs-lsm/kv/internal";
 import * as Y from "yjs";
 
 /**
@@ -106,7 +107,7 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    if (this.prefix.byteLength + 12 > MAX_KEY_BYTES) throw tooLong();
+    if (this.prefix.byteLength + 12 > LIMITS.keyBytes) throw tooLong();
     const { updates, through } = await this.readStored();
     this.loadedUpdates = updates.length;
     const storedDuringLoad = this.stored;
@@ -202,7 +203,7 @@ export class KvPersistence {
       this.session = undefined;
       this.seq = 0;
     }
-    if (this.prefix.byteLength + 12 > MAX_KEY_BYTES) throw tooLong();
+    if (this.prefix.byteLength + 12 > LIMITS.keyBytes) throw tooLong();
     const seq = this.seq++;
     const session = await (this.session ??= this.claimSession());
     const key = new Uint8Array(this.prefix.byteLength + 12);
@@ -245,7 +246,6 @@ function getU64(view: DataView, at: number): number {
 }
 
 const DEFAULT_TRIM_SIZE = 500;
-const MAX_KEY_BYTES = 8 * 1024;
 const tooLong = () => new ConstraintError("document name too long for a kv key");
 
 const textEncoder = new TextEncoder();

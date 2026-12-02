@@ -5,7 +5,7 @@ import { asSeq, type Seq } from "./seq.js";
 /** A value longer than this is stored apart from its record (design.md, "Large values"). */
 const LARGE_VALUE_BYTES = 1024 * 1024;
 
-const LIMITS = {
+export const LIMITS = {
   keyBytes: 8 * 1024,
   /** Keys, values up to `LARGE_VALUE_BYTES`, range bounds, and `ROW_OVERHEAD` per op. */
   batchBytes: 8 * 1024 * 1024,
