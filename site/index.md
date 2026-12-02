@@ -78,7 +78,7 @@ bench:
         note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.229 ms of the main thread on kv against 0.164 ms on y-indexeddb, and the runs do not separate the two stores on Yjs or on Automerge.
         rows:
           - { measure: "TanStack DB: cold load of 91,000 rows", ours: 147 ms, theirs: 966 ms, ratio: 6.6× }
-          - { measure: "TanStack DB: bulk insert, 100,000 rows", ours: 144k rows/s, theirs: 11.8k rows/s, ratio: 12× }
+          - { measure: "TanStack DB: bulk insert, 99,999 rows", ours: 144k rows/s, theirs: 11.8k rows/s, ratio: 12× }
           - { measure: "Yjs: cold load of 500 notes", ours: 103 ms, theirs: 222 ms, ratio: 2.2× }
           - { measure: "Yjs: reopening right after typing", ours: 26.4 ms, theirs: 13.4 ms, ratio: 0.51× }
           - { measure: "Automerge: cold load of 500 notes", ours: 249 ms, theirs: 358 ms, ratio: 1.4× }
