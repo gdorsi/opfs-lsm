@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLocalIngestClient, EngineHost, findBrowserFs, ingest, openBrowserFs, openDbWith } from "../src/testing.js";
+import { createLocalIngestClient, EngineHost, findBrowserFs, ingest, openBrowserFs, openDbWith, type IngestClient } from "../src/testing.js";
 import type { Db } from "../src/index.js";
 import { holdingFiles, runLock } from "../src/locks.js";
 import type { ReadFs } from "../src/opfs/async-fs.js";
@@ -40,25 +40,57 @@ afterEach(async () => {
   await deleteWal();
 });
 
-const newHost = () => new EngineHost((name) => findBrowserFs(name), { idleFlushMs: 20 });
+const newHost = (idleFlushMs = 20) => new EngineHost((name) => findBrowserFs(name), { idleFlushMs });
 
-async function tab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => ReadFs): Promise<Db> {
-  const db = await openDbWith({ name: NAME, writerId, ingest: createLocalIngestClient(host), maxWalBytes: 1e12, reserveBytes: 0, wrapFs });
+async function tab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
+  const db = await openDbWith({ name: NAME, writerId, ingest: client, maxWalBytes: 1e12, reserveBytes: 0, wrapFs });
   open.push(db);
   return db;
 }
 
-/** A tab that hears nothing on the BroadcastChannel, so it keeps its generation until it syncs or closes. */
+/**
+ * A tab that hears nothing on the BroadcastChannel, so it keeps its
+ * generation until it syncs or closes, and posts none of its rows. Its host
+ * hears: the watch starts with the channel in place.
+ */
 async function deafTab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => ReadFs): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
+  const client = createLocalIngestClient(host);
+  const watch: IngestClient["watch"] = (name, policy) => {
+    g.BroadcastChannel = real;
+    client.watch(name, policy);
+    g.BroadcastChannel = undefined;
+  };
   g.BroadcastChannel = undefined;
   try {
-    return await tab(host, writerId, wrapFs);
+    return await tab(host, writerId, wrapFs, { ...client, watch });
   } finally {
     g.BroadcastChannel = real;
   }
 }
+
+/** Hold the reclaim lock as a tab that loads a generation under churn does. Resolves, once it is held, with what lets go of it. */
+async function holdReclaimLock(): Promise<() => void> {
+  let release = () => {};
+  await new Promise<void>((held) => {
+    void holdingFiles(NAME, () => {
+      held();
+      return new Promise<void>((resolve) => (release = resolve));
+    });
+  });
+  return release;
+}
+
+/** A run file no generation lists: what a compaction that crashed before its install leaves behind. */
+async function orphan(): Promise<void> {
+  const file = await (await openBrowserFs(NAME)).create("l1/c9.0.sst");
+  await file.write(utf("orphan"));
+  await file.finish();
+}
+
+/** Long enough for every host to run the pass of a database that went quiet. */
+const quietPass = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 /** Three L0 runs: one more flush starts a compaction into L1. Returns their paths. */
 async function threeRuns(db: Db): Promise<string[]> {
@@ -132,21 +164,14 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const inputs = await threeRuns(db);
     const other = await tab(host, "b");
     let release = () => {};
-    let loading: Promise<void> | undefined;
     await other.view(async () => {
       await compact(db);
-      await new Promise<void>((granted) => {
-        loading = holdingFiles(NAME, () => {
-          granted();
-          return new Promise<void>((resolve) => (release = resolve));
-        });
-      });
+      release = await holdReclaimLock();
     });
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
 
     release();
-    await loading;
     await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
     await reads(db);
   });
@@ -251,15 +276,125 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const db = await tab(newHost(), "a");
     await threeRuns(db);
     const live = runs("l");
-    // What a compaction that crashed before its install leaves behind.
-    const orphan = await (await openBrowserFs(NAME)).create("l1/c9.0.sst");
-    await orphan.write(utf("orphan"));
-    await orphan.finish();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await orphan();
+    await quietPass();
     expect(runs("l1/")).toHaveLength(1);
 
     await tab(newHost(), "b");
     await vi.waitFor(() => expect(runs("l")).toEqual(live));
     await reads(db, 3);
+  });
+
+  it("when a tab opens on a host that lost its last tab, beside a host that never stopped", async () => {
+    const db = await tab(newHost(), "a");
+    await threeRuns(db);
+    const live = runs("l");
+    const host = newHost();
+    const first = await tab(host, "b");
+    await quietPass();
+    await first.close();
+    await quietPass();
+    await orphan();
+    await quietPass();
+    expect(runs("l1/")).toHaveLength(1);
+
+    await tab(host, "b2");
+    await vi.waitFor(() => expect(runs("l")).toEqual(live));
+    await reads(db, 3);
+  });
+
+  it("once a tab lets go of them after the host that compacted lost its last tab", async () => {
+    const db = await tab(newHost(), "a");
+    const inputs = await threeRuns(db);
+    const other = await deafTab(newHost(), "b");
+    await quietPass();
+    await compact(db);
+    await quietPass();
+    expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
+    await db.close();
+
+    await other.sync();
+    await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
+    await reads(other);
+  });
+
+  it("when the host that compacted lost its last tab before it could sweep, and no tab read them", async () => {
+    const idle = await deafTab(newHost(), "a");
+    const host = newHost();
+    const db = await deafTab(host, "b");
+    // What the host does by itself once the WAL passes its limit: no tab loads what it publishes.
+    const flush = () => host.ingest(NAME, true);
+    for (let i = 0; i < 3; i++) {
+      await db.put(utf(`k${i}`), utf(`v${i}`));
+      await flush();
+    }
+    const inputs = runs("l0/");
+    expect(inputs).toHaveLength(3);
+    await quietPass();
+    const release = await holdReclaimLock();
+    await db.put(utf("k3"), utf("v3"));
+    await flush();
+    expect(runs("l1/").length).toBeGreaterThan(0);
+    expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
+    await db.close();
+    release();
+
+    await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
+    await idle.sync();
+    await reads(idle);
+  });
+
+  it("after a destroy by a tab that then closed, once a view of another host's tab ends", async () => {
+    // A host that waits long enough to hear the flush and the destroy before it looks again.
+    const other = await tab(newHost(300), "a");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const db = await tab(newHost(), "b");
+    await db.put(utf("k0"), utf("v0"));
+    await ingest(db);
+    await other.sync();
+    const files = runs("l");
+    expect(files).toHaveLength(1);
+    await other.view(async (snap) => {
+      await db.dangerousDestroy();
+      await db.close();
+      expect(runs("l")).toEqual(files);
+      expect(dec.decode((await snap.get(utf("k0")))!)).toBe("v0");
+    });
+
+    await vi.waitFor(() => expect(runs("l")).toEqual([]));
+    expect(await other.get(utf("k0"))).toBeUndefined();
+  });
+});
+
+describe("a quiet database whose hosts have looked once", () => {
+  it("gets no further pass while a view still reads the replaced runs and nothing else happens", async () => {
+    const hosts = [newHost(), newHost()];
+    const db = await tab(hosts[0]!, "a");
+    const inputs = await threeRuns(db);
+    const other = await tab(hosts[1]!, "b");
+    const io = () => Promise.all(hosts.map(async (host) => (await host.stats(NAME)).fs));
+    await other.view(async () => {
+      await compact(db);
+      // Ten quiet waits with no file read: a host that kept looking would list the folder in each.
+      await vi.waitFor(async () => {
+        const before = await io();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(await io()).toEqual(before);
+      }, 2000);
+      expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
+    });
+
+    await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
+  });
+
+  it("gets no pass after a flush that replaced no run", async () => {
+    const host = newHost();
+    const db = await tab(host, "a");
+    await quietPass();
+    await db.put(utf("k0"), utf("v0"));
+    await ingest(db);
+    const before = (await host.stats(NAME)).fs;
+    await quietPass();
+    expect((await host.stats(NAME)).fs).toEqual(before);
   });
 });
