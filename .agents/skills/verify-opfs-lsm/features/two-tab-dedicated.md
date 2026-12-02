@@ -35,5 +35,5 @@ Preconditions:
 - `staged` reaches the testing worker only, in the fragment of its URL (`packages/kv/proof/host-modes.ts`). It is not an `openDb` option, and the worker an app loads does not read it.
 - `TWO_TAB_STAGED=1` keeps `SharedWorker`, so `host writes=staged` also proves that the page chose a dedicated Worker: only that worker gets the `staged` fragment.
 - `host writes=` is the proof that the staged writer ran. A run that reads `writable` under `two-tab-staged` did not test it.
-- These drives prove that several hosts keep one database consistent. They open with `reserveBytes: 0`, so they say nothing about the reserve that several hosts share (`docs/reserve.md`, "Several hosts"). Only the `shipped-dedicated` step opens with a reserve, on one host.
+- These drives prove that several hosts keep one database consistent. They open through `openHarnessDb`, which keeps no reserve, so they say nothing about the reserve that several hosts share (`docs/reserve.md`, "Several hosts"). Only the `shipped-dedicated` step opens with a reserve, on one host.
 - The kill loop takes the same modes: `pnpm --filter @opfs-lsm/kv kill-chrome --hosts dedicated` or `--staged` (`docs/verification.md`, "Kill real Chrome").

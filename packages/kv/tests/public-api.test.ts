@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -92,6 +93,38 @@ describe("public API", () => {
     const props = checker.getDeclaredTypeOfSymbol(checker.getAliasedSymbol(db)).getProperties().map((p) => p.name);
     expect(props).toContain("name");
     expect(props).not.toContain("writerId");
+  });
+
+  it("takes the sizes in openDbWith only", () => {
+    const dist = path.dirname(exportFile("@opfs-lsm/kv"));
+    const file = path.join(dist, "sizes-check.ts");
+    const source = `import { openDb } from "./index.js";
+import { openDbWith } from "./testing.js";
+void openDb({ name: "a", cacheBytes: 1 });
+// @ts-expect-error memtableBytes is a test option
+void openDb({ name: "a", memtableBytes: 1 });
+// @ts-expect-error compactionMemoryBytes is a test option
+void openDb({ name: "a", compactionMemoryBytes: 1 });
+// @ts-expect-error reserveBytes is a test option
+void openDb({ name: "a", reserveBytes: 0 });
+void openDbWith({ name: "a", memtableBytes: 1, compactionMemoryBytes: 1, reserveBytes: 0 });
+`;
+    const options: ts.CompilerOptions = {
+      noEmit: true,
+      strict: true,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+      lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+      skipLibCheck: true,
+    };
+    const host = ts.createCompilerHost(options);
+    const { getSourceFile, fileExists, readFile } = host;
+    host.getSourceFile = (name, ...rest) => (name === file ? ts.createSourceFile(name, source, ts.ScriptTarget.ES2022) : getSourceFile(name, ...rest));
+    host.fileExists = (name) => name === file || fileExists(name);
+    host.readFile = (name) => (name === file ? source : readFile(name));
+    const errors = ts.getPreEmitDiagnostics(ts.createProgram([file], options, host)).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
+    expect(errors).toEqual([]);
   });
 
   it("preloads the wasm engine from the package entry", async () => {

@@ -45,6 +45,7 @@ import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
 import { ViewSnapshotImpl, rangeScan, scanStep, type ViewSnapshot } from "./view.js";
 import type { ChangeEvent, ChangeListener } from "./changes.js";
+import type { OpenKnobs } from "./harness.js";
 
 /** Public open options. */
 export type OpenOptions = {
@@ -56,33 +57,6 @@ export type OpenOptions = {
    * handed to the caller. Each `openDb` has its own budget.
    */
   readonly cacheBytes?: number;
-  /**
-   * Bytes this tab's memtable may hold: the rows written and not yet flushed
-   * to OPFS, counted as key bytes, value bytes and an estimate per row.
-   * Default 16 MiB, at least 1 MiB. At 7/8 of it the tab asks the host to
-   * flush and keeps writing. At the limit a write waits for that flush, so
-   * a writing tab's memtable stays near the limit. The host flushes once the
-   * WAL passes 7/8 of the smallest limit any open tab set.
-   */
-  readonly memtableBytes?: number;
-  /**
-   * Bytes the SharedWorker may spend on flushing and compacting this
-   * database: its wasm heap and the run data in flight. Default 32 MiB, at
-   * least 8 MiB. A smaller figure gives smaller flush runs and a smaller read
-   * window, and under about 17.5 MiB fewer runs in one compaction step. The host's
-   * figures stop growing at 64 MiB. When tabs differ, the host uses the
-   * smallest, until the last tab closes the database. It counts memory that is alive, not garbage the browser has not
-   * collected yet.
-   */
-  readonly compactionMemoryBytes?: number;
-  /**
-   * Bytes the SharedWorker keeps written in a reserve file, and removes when
-   * the browser refuses a write, so the write and the flush and compaction
-   * that free space have room (docs/reserve.md). Default 24 MiB, an
-   * integer of at least 0. 0 keeps none, and never calls `onStorageFull`.
-   * When tabs differ, the largest wins.
-   */
-  readonly reserveBytes?: number;
 };
 
 /** The least `cacheBytes` takes. It floors the tab's read cache only: merges run in the host. */
@@ -369,7 +343,7 @@ export async function destroyDbWith(options: { readonly name: string; readonly f
  * function it returns builds the parts under the lock.
  */
 export async function openOn(
-  options: OpenOptions,
+  options: OpenOptions & OpenKnobs,
   prepare: () => (name: DbName) => OpenParts,
 ): Promise<Db> {
   const name = checkDbName(options.name);
@@ -391,7 +365,7 @@ export async function openOn(
 
 async function openStores(
   name: DbName,
-  options: OpenOptions,
+  options: OpenOptions & OpenKnobs,
   caps: MemtableCaps,
   reserveBytes: number,
   engine: Promise<unknown>,

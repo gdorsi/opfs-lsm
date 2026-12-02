@@ -393,18 +393,7 @@ await db.view(async (snap) => {
 
 ## Storage quota
 
-The WAL and the SST files count against the origin's storage quota. kv keeps a reserve file of `reserveBytes`. When the browser refuses a write, the SharedWorker deletes the file, the write runs again, and an `onStorageFull` handler is asked to free space. kv never removes a row itself. Where there is no SharedWorker, or it cannot write OPFS files, there is no reserve: a refused write rejects with `StorageFullError` after one more try, and `onStorageFull` is never called.
-
-```ts
-// a 24 MiB reserve
-await openDb({ name: "log" });
-await openDb({ name: "log", reserveBytes: 64 * 1024 * 1024 });
-// no reserve: a refused write fails, and
-// onStorageFull is never called
-await openDb({ name: "log", reserveBytes: 0 });
-await openDb({ name: "log", reserveBytes: -1 });
-// throws ConstraintError
-```
+The WAL and the SST files count against the origin's storage quota. kv keeps a reserve file of 24 MiB. When the browser refuses a write, the SharedWorker deletes the file, the write runs again, and an `onStorageFull` handler is asked to free space. kv never removes a row itself. Where there is no SharedWorker, or it cannot write OPFS files, there is no reserve: a refused write rejects with `StorageFullError` after one more try, and `onStorageFull` is never called.
 
 Here keys start with a timestamp, so the handler drops the oldest rows. `bytes` is the size of the SST files. `need` is the size of the reserve to write back. Something else in the origin may hold the space, so free at most half of `bytes`.
 
@@ -483,7 +472,7 @@ await tabB.sync();
 dec(await tabB.get(key)); // => "world"
 ```
 
-`openHarnessDb` keeps no reserve unless the call passes `reserveBytes`. It also takes `fs`, `ingest`, `writerId`, `rowPostMs` and `maxWalBytes`, which replaces the 1 MiB flush trigger. `@opfs-lsm/kv/testing` also exports `settle(db)`, which flushes and compacts until nothing is left to do, `readStats(db)`, and `destroyHarnessDb(options)`, which removes what `openHarnessDb` stored.
+`openHarnessDb` keeps no reserve unless the call passes `reserveBytes`, which replaces the 24 MiB reserve. It also takes `fs`, `ingest`, `writerId`, `rowPostMs`, `maxWalBytes`, which replaces the 1 MiB flush trigger, `memtableBytes`, which replaces the 16 MiB memtable limit, and `compactionMemoryBytes`, which replaces the host's 32 MiB memory budget. `@opfs-lsm/kv/testing` also exports `settle(db)`, which flushes and compacts until nothing is left to do, `readStats(db)`, and `destroyHarnessDb(options)`, which removes what `openHarnessDb` stored.
 
 ## Options
 
@@ -491,11 +480,8 @@ dec(await tabB.get(key)); // => "world"
 | --- | --- | --- |
 | `name` | required | Tabs that pass the same name share one database. |
 | `cacheBytes` | 256 MiB, at least 1 MiB | SST blocks and Bloom filters this tab caches. |
-| `memtableBytes` | 16 MiB, at least 1 MiB | Unflushed rows this tab holds. At the limit a write waits for a flush ([Backpressure](../../docs/design.md#backpressure)). |
-| `compactionMemoryBytes` | 32 MiB, at least 8 MiB | Memory the SharedWorker spends to flush and compact ([Memory budget](../../docs/design.md#memory-budget)). |
-| `reserveBytes` | 24 MiB | Bytes the SharedWorker keeps in a file and gives back when the browser refuses a write. 0 keeps none. See [Storage quota](#storage-quota). |
 
-When tabs pass different values, each host uses the smallest `compactionMemoryBytes` of its tabs until the last of them closes the database, and the reserve grows to the largest `reserveBytes` of the tabs open.
+A tab holds at most 16 MiB of unflushed rows, and a write at that limit waits for a flush ([Backpressure](../../docs/design.md#backpressure)). The SharedWorker budgets 32 MiB of memory to flush and compact ([Memory budget](../../docs/design.md#memory-budget)).
 
 ## Errors
 

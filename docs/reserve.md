@@ -3,9 +3,9 @@
 How the host keeps the reserve file, what it does when the browser refuses a write, and how a tab
 frees space when asked. What the reserve promises is in [design.md](design.md#reserve).
 
-The hosts of a database share one reserve ([Several hosts](#several-hosts)). Its target is the
-largest `reserveBytes` that an open tab of any host passed. With a target of 0 the host keeps no
-file and makes no offer.
+The hosts of a database share one reserve ([Several hosts](#several-hosts)). Each tab asks
+for a size, 24 MiB unless a test asks for another, and the target is the largest that an open tab of
+any host asked for. With a target of 0 the host keeps no file and makes no offer.
 
 **File.** `opfs-lsm/<name>/reserve` holds as many zero bytes as the target. The bytes are written, not
 left by a truncate: a sparse file holds quota and no disk blocks, and a full disk refuses a write
@@ -87,7 +87,7 @@ two builds run SharedWorkers whose URLs differ. They share the reserve this way:
   takes no lock, except a refused write and `full-done`, which can arrive before the offer's state
   is saved.
 - **Target.** While a tab of it has the database open, a host holds the Web Lock
-  `opfs-lsm-reserve/<name>/<bytes>` shared for each `reserveBytes` over 0 that its tabs passed. In
+  `opfs-lsm-reserve/<name>/<bytes>` shared for each size over 0 that its tabs asked for. In
   the exclusive section, when its first tab opens and each time it moves the state, it adds the
   largest to the sizes saved under the `meta` key `reserveAsks`. It drops a saved size whose lock
   it gets with `ifAvailable`, since no host alive holds it. The target is the largest size left.
@@ -100,5 +100,5 @@ two builds run SharedWorkers whose URLs differ. They share the reserve this way:
   session may have left the file and the state apart. Of hosts that start at once, one finds the
   lock free.
 - **A crashed tab.** No browser tells a SharedWorker that a tab of it crashed, so its host counts
-  that tab as open, and holds both locks for it, until the worker ends. The tab's `reserveBytes`
+  that tab as open, and holds both locks for it, until the worker ends. The tab's size
   stays in the target meanwhile. A dedicated Worker ends with its tab.
