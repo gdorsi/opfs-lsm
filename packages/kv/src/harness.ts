@@ -9,6 +9,7 @@ import {
   NEEDS_BROWSER,
   openOn,
   type Db,
+  type OpenKnobs,
   type OpenOptions,
 } from "./db.js";
 import { checkDbName, newWriterId, type DbName, type WriterId } from "./check.js";
@@ -19,7 +20,7 @@ import { createLocalIngestClient } from "./host/engine-host.js";
 import { MeteredHost } from "./host/metered-host.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { IngestClient } from "./host/protocol.js";
-import type { AsyncFs, ReadFs, RemovableFs } from "./opfs/async-fs.js";
+import type { AsyncFs, RemovableFs } from "./opfs/async-fs.js";
 import { openParent } from "./opfs/browser-fs.js";
 import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
 import { CountingFs } from "./opfs/counting-fs.js";
@@ -33,46 +34,6 @@ import { MemoryFs } from "./opfs/memory-fs.js";
 export type Backing =
   | { readonly fs: AsyncFs; readonly ingest: IngestClient }
   | { readonly fs?: undefined; readonly ingest?: IngestClient };
-
-/** Open options for tests and benches, on top of the public ones. */
-export type OpenKnobs = {
-  /** Stable writer id (tests / debugging). Default: random UUID. */
-  readonly writerId?: string;
-  /**
-   * Flush the WAL into an L0 run once the records waiting for ingest hold this
-   * many key and value bytes. It counts every op as written, so overwrites and
-   * deletes bound the WAL as much as new keys do, whatever the batch sizes.
-   * The host counts the appends tabs announce, and measures the WAL whenever a
-   * tab opens the database, so ingest does not depend on any tab staying open
-   * or responsive. When tabs pass different limits, the host uses the smallest.
-   */
-  readonly maxWalBytes?: number;
-  /** Replaces `ROW_POST_MS`. At 0 every row is posted when it lands, so a simulation owns all the timing. */
-  readonly rowPostMs?: number;
-  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingFs`, so `readStats` can count the tab's IO. */
-  readonly wrapFs?: (fs: ReadFs) => ReadFs;
-  /**
-   * Bytes this tab's memtable may hold: the rows written and not yet flushed
-   * to OPFS, counted as key bytes, value bytes and an estimate per row.
-   * Default 16 MiB, at least 1 MiB. At 7/8 of it the tab asks the host to
-   * flush and keeps writing. At the limit a write waits for that flush. The
-   * host flushes once the WAL passes 7/8 of the smallest limit any open tab set.
-   */
-  readonly memtableBytes?: number;
-  /**
-   * Bytes the host may spend on flushing and compacting this database: its
-   * wasm heap and the run data in flight. Default 32 MiB, at least 8 MiB.
-   * When tabs differ, the host uses the smallest, until the last tab closes
-   * the database.
-   */
-  readonly compactionMemoryBytes?: number;
-  /**
-   * Bytes the host keeps written in a reserve file (docs/reserve.md).
-   * Default 24 MiB, an integer of at least 0. 0 keeps none, and never calls
-   * `onStorageFull`. When tabs differ, the largest wins.
-   */
-  readonly reserveBytes?: number;
-};
 
 /** What `openDbWith` takes. `openHarnessDb` builds it. */
 export type OpenWithOptions = OpenOptions & OpenKnobs & Backing;
