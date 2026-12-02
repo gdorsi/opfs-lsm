@@ -127,7 +127,7 @@ function sourceSync(): string[] {
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\);/, "a flush removes manifests under unlessHeld");
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, generation\)\);/, "compactOnly removes manifests under unlessHeld");
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, asGeneration\(Number\.POSITIVE_INFINITY\)\)\);\s*await reclaim\(fs, wal\);/, "a destroy removes every manifest, then sweeps, under unlessHeld");
-  need("host/engine-host.ts", /async function sweepAt\(fs: AsyncFs, wal: IdBWal, recorded: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?await sweep\(fs,[\s\S]*?\};\s*if \(!\(await unlessHeld\(name, removal\)\)/, "sweepAt runs a sweep under unlessHeld");
+  need("host/engine-host.ts", /async function sweepAt\(fs: AsyncFs, wal: IdBWal, toSweep: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?await sweep\(fs,[\s\S]*?\};\s*if \(!\(await unlessHeld\(name, removal\)\)/, "sweepAt runs a sweep under unlessHeld");
   need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim runs under unlessHeld");
   need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle runs under unlessHeld");
   return out;

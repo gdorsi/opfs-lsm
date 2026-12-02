@@ -846,15 +846,15 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   /**
-   * Sweep against the generation `recorded` answers, then free values,
+   * Sweep against the generation `toSweep` answers, then free values,
    * unless a tab holds the reclaim lock to load a generation
    * (`holdingFiles`): the host never waits for it (design.md, "Loading a
    * generation under churn"). It looks again once the database has been
    * quiet, when the tab's load is long over. No generation, no sweep.
    */
-  async function sweepAt(fs: AsyncFs, wal: IdBWal, recorded: () => Promise<Generation | undefined>): Promise<void> {
+  async function sweepAt(fs: AsyncFs, wal: IdBWal, toSweep: () => Promise<Generation | undefined>): Promise<void> {
     const removal = async (): Promise<void> => {
-      const generation = await recorded();
+      const generation = await toSweep();
       if (generation === undefined) return;
       trusted = generation;
       await sweep(fs, generation, (await wal.meta()).destroyedTop);

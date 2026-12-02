@@ -347,7 +347,7 @@ class DemandRun {
       const matches = reads.map((r) => compile(r.where));
       const { plan } = reads[0]!;
       const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match: matches[0]! } : undefined;
-      demand = { options, match: compile(options.where), matches, first, state: { kind: "released" } };
+      demand = { options, match: options.cursor ? compile(options.where) : matches[0]!, matches, first, state: { kind: "released" } };
     } catch (err) {
       return Promise.reject(err);
     }
