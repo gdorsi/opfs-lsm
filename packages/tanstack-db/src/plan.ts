@@ -57,7 +57,8 @@ export const MAX_RANGES = 64;
 /**
  * The reads that serve one `loadSubset` request. A request with a cursor is
  * two reads: the first `limit` rows after the cursor, and every row tied with
- * it. The cursor replaces the offset.
+ * it. The cursor replaces the offset. The reads and their `where`s depend on
+ * `options` alone, so a later plan over other indexes keeps their positions.
  */
 export function planLoad(options: LoadSubsetOptions, indexes: ReadonlyMap<string, IndexInfo>): Read[] {
   const { where, orderBy, cursor } = options;

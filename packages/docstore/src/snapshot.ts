@@ -97,17 +97,6 @@ async function mergeEntries<V>(snap: ViewSnapshot, plan: Merge, value: Decode<V>
   return out;
 }
 
-/** The declared indexes that `coll` holds ready under their declared definition. Without the collection, every declared one. */
-export function readyIndexes(coll: BoundCollection | undefined, declared: ReadonlyMap<string, IndexInfo>): ReadonlyMap<string, IndexInfo> {
-  if (!coll) return declared;
-  const ready = new Map<string, IndexInfo>();
-  for (const [name, info] of declared) {
-    const r = coll.readable.get(name);
-    if (r && !("kind" in r) && r.state.kind === "ready") ready.set(name, info);
-  }
-  return ready;
-}
-
 /** What a read plans: its target, the page size, and either the one range to scan or the ranges to merge. */
 type Plan = Merge & { readonly target: ScanTarget; readonly limit: number | undefined; readonly range: Range | undefined };
 
@@ -122,13 +111,12 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   constructor(
     private readonly snap: ViewSnapshot,
     private readonly coll: BoundCollection,
-    private readonly declared: ReadonlyMap<string, IndexInfo>,
   ) {
     this.seq = snap.seq;
   }
 
   get indexes(): ReadonlyMap<string, IndexInfo> {
-    return readyIndexes(this.coll, this.declared);
+    return this.coll.ready;
   }
 
   async get(id: string): Promise<T | undefined> {

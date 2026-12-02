@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { asSeq } from "../src/seq.js";
-import { encodeRun, ensureEngine, packPatterns, scanBlockContainsIn, unpackHits, type MergeSpec } from "../src/store/engine.js";
+import { encodeRun, preloadEngine, packPatterns, scanBlockContainsIn, unpackHits, type MergeSpec } from "../src/store/engine.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { loadWasm, type FlatEngine } from "../fuzz/wasm.js";
 import { blocksOf } from "../fuzz/targets.js";
@@ -21,7 +21,7 @@ const pairs = (refs: Uint8Array): [number, number][] => {
 
 let wasm: FlatEngine;
 beforeAll(async () => {
-  await ensureEngine();
+  await preloadEngine();
   wasm = await loadWasm();
 });
 

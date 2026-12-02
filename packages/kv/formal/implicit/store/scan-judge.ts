@@ -33,7 +33,7 @@
 import { compareBytes, sharedPrefix } from "../../../src/bytes.js";
 import { bloomHash } from "../../../src/store/bloom.js";
 import { Miss, untilHit, type LayerCursor, type ScanBounds } from "../../../src/store/cursor.js";
-import { coversRun, throughAt, type Mark, type Marks } from "../../../src/store/marks.js";
+import { coversRun, NO_MARKS, throughAt, type Mark, type Marks } from "../../../src/store/marks.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { liveStep, RunLevel } from "../../../src/store/read.js";
 import type { MemRow } from "../../../src/store/memtable.js";
@@ -184,7 +184,7 @@ async function sj4(): Promise<{ layouts: number; scans: number }> {
         return new SstReader(bytesFile(buf), cache, sstRunEnd(buf), asSeq(r.mt));
       });
       const level = new RunLevel(readers);
-      await drain(level.cursor());
+      await drain(level.cursor(undefined, false, NO_MARKS));
       const held = new Map<number, number>();
       for (const r of runs) for (const key of r.keys) held.set(key, r.mt);
       for (const p of probes) {

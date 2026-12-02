@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { encodeRun, ensureEngine } from "../src/store/engine.js";
+import { encodeRun, preloadEngine } from "../src/store/engine.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet } from "./oracle/sst-ref.js";
 import { Miss, type LayerEntry, type ScanBounds } from "../src/store/cursor.js";
@@ -55,7 +55,7 @@ async function expectReaderAgreesWithDecode(body: Uint8Array): Promise<void> {
 
 describe("sst format", () => {
   beforeAll(async () => {
-    await ensureEngine();
+    await preloadEngine();
   });
 
   const cases: [string, SstEntry[]][] = [["multi-index workload", indexWorkload(2_000)], ...Object.entries(EDGE_CASES)];

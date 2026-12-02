@@ -14,7 +14,7 @@ import {
   type ScanBounds,
 } from "./cursor.js";
 import type { Seq } from "../seq.js";
-import { coversRun, NO_MARKS, throughAt, type Marks } from "./marks.js";
+import { coversRun, throughAt, type Marks } from "./marks.js";
 import { bloomHash } from "./bloom.js";
 import { RecordWalker } from "./sst.js";
 import type { SstReader } from "./sst-reader.js";
@@ -179,12 +179,12 @@ export class RunLevel {
   }
 
   /** `marks` is the read point the scan judges by. */
-  cursor(bounds?: ScanBounds, reverse = false, marks: Marks = NO_MARKS): LayerCursor {
+  cursor(bounds: ScanBounds | undefined, reverse: boolean, marks: Marks): LayerCursor {
     return this.concat(bounds, reverse, marks, (run) => run.cursor(bounds, reverse));
   }
 
   /** The puts in `bounds` whose value holds every pattern, in key order or backward. */
-  scanContains(patterns: readonly Uint8Array[], bounds?: ScanBounds, reverse = false, marks: Marks = NO_MARKS): LayerCursor {
+  scanContains(patterns: readonly Uint8Array[], bounds: ScanBounds | undefined, reverse: boolean, marks: Marks): LayerCursor {
     return this.concat(bounds, reverse, marks, (run) => run.scanContains(patterns, bounds, reverse));
   }
 

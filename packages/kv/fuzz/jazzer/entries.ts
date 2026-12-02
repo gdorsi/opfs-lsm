@@ -7,7 +7,7 @@
  * engine, which scans a tab's blocks.
  */
 import { readFile } from "node:fs/promises";
-import { engineMemoryBytes, ensureEngine, readEngineWith } from "../../src/store/engine.js";
+import { engineMemoryBytes, preloadEngine, readEngineWith } from "../../src/store/engine.js";
 import { decodeIndex, type BlockIndex } from "../../src/store/sst.js";
 import {
   checkDecodeSst,
@@ -65,7 +65,7 @@ export async function sstRead(data: Uint8Array): Promise<void> {
   if (!run) return;
   const index = decodeIndex(run.index, run.bytes);
   if (index.blockStart[index.sepEnd.length]! > buf.byteLength) return;
-  await (engine ??= ensureEngine());
+  await (engine ??= preloadEngine());
   const keys = [...indexKeys(index), ...(run.range ? [run.range.smallest, run.range.largest] : []), ...FIXED_KEYS];
   await checkRunRead(buf, { keys, run: { ...run, bytes: buf.byteLength }, pattern: PATTERN });
 }

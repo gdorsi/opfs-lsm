@@ -134,10 +134,6 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     super(root, dbName);
   }
 
-  private lockName(path: string): string {
-    return runLock(this.dbName, path);
-  }
-
   /**
    * An open file is a shared Web Lock per path, held across tabs and
    * workers of the origin, so the host deletes a run only when no reader
@@ -152,7 +148,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     handle.catch(() => undefined);
     await new Promise<void>((granted, failed) => {
       navigator.locks
-        .request(this.lockName(path), { mode: "shared" }, () => {
+        .request(runLock(this.dbName, path), { mode: "shared" }, () => {
           granted();
           return held;
         })
@@ -171,7 +167,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
 
   async removeUnlessOpen(path: string): Promise<boolean> {
     return await navigator.locks.request(
-      this.lockName(path),
+      runLock(this.dbName, path),
       { mode: "exclusive", ifAvailable: true },
       async (lock) => {
         if (!lock) return false;

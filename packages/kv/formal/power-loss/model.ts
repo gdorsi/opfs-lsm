@@ -494,7 +494,7 @@ export class Sys implements Disk {
   }
 
   /**
-   * `mergeNextStep` and `installStep` in src/host/compact.ts: merge every run
+   * `nextStep` and `installStep` in src/host/compact.ts: merge every run
    * of the base into one. The merge holds no exclusive section: with
    * `flushDuring`, a flush lands between it and the install. With
    * `commitFails`, the IndexedDB transaction of the install aborts.

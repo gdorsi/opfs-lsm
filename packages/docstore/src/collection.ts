@@ -6,7 +6,7 @@ import { DocStoreError } from "./errors.js";
 import { bytesEqual, concat, idBytes, idOf, indexIdOf, keyString, parseId, rowKey, type DocId } from "./keys.js";
 import { QueryImpl, type Query, type Source, type Where } from "./query.js";
 import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
-import { readyIndexes, SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
+import { SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
 import type { StoreCore, WritePlan } from "./store.js";
 
 /**
@@ -269,7 +269,7 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     this.source = {
       // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
       get indexes() {
-        return readyIndexes(store.collectionNow(name), indexes);
+        return store.collectionNow(name)?.ready ?? indexes;
       },
       follow: (listener) => this.follow(listener as never),
       // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
@@ -399,8 +399,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     return this.store.db.view((snap) => {
       const coll = this.store.collectionAt(snap, this.name);
       return coll instanceof Promise
-        ? coll.then((c) => body(new SnapshotReader<T, Ix>(snap, c, this.indexes)))
-        : body(new SnapshotReader<T, Ix>(snap, coll, this.indexes));
+        ? coll.then((c) => body(new SnapshotReader<T, Ix>(snap, c)))
+        : body(new SnapshotReader<T, Ix>(snap, coll));
     });
   }
 

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { CommitError, CorruptDatabaseError } from "../../src/errors.js";
 import { type Db } from "../../src/index.js";
-import { encodeRun, ensureEngine } from "../../src/store/engine.js";
+import { encodeRun, preloadEngine } from "../../src/store/engine.js";
 import { decodeGeneration, encodeGeneration } from "../../src/store/generation.js";
 import { SST_FOOTER_BYTES } from "../../src/store/sst.js";
 import {
@@ -98,7 +98,7 @@ async function standard(): Promise<Fixture> {
  * records the manifest (design.md, "Recovery", rule 3).
  */
 async function deep(): Promise<Fixture> {
-  await ensureEngine();
+  await preloadEngine();
   const name = `corrupt-${++dbs}`;
   const fs = new MemoryFs();
   const state = new Map<string, string>();

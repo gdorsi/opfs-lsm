@@ -3,7 +3,7 @@ import { compareBytes } from "../src/bytes.js";
 import { keyToString } from "./sim/oracle.js";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
-import { mergeNextStep, pumpMerge } from "../src/host/compact.js";
+import { nextStep, pumpMerge } from "../src/host/compact.js";
 import type { AsyncFs, FileWriter, OpenFile } from "../src/opfs/async-fs.js";
 import { encodeRunIn, openMergeIn, type MergeCore, type MergeSpec } from "../src/store/engine.js";
 import { publishGeneration } from "../src/host/publish.js";
@@ -652,7 +652,7 @@ describe("a compaction step at full size", () => {
       };
       const sources = await database(watched);
       const budget = hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES);
-      const step = (await mergeNextStep(watched, budget, (await loadLatestGeneration(watched))!, 0, () => true))!;
+      const step = (await nextStep(watched, budget, (await loadLatestGeneration(watched))!, 0, () => true))!;
 
       const sizes = await Promise.all(step.inputs.map(async (p) => (await base.read(p, 0, Infinity))!.byteLength));
       const inputBytes = sizes.reduce((a, b) => a + b, 0);
@@ -689,7 +689,7 @@ describe("a compaction step at full size", () => {
           },
         };
         await database(watched);
-        const step = (await mergeNextStep(watched, { ...budget, maxSources }, (await loadLatestGeneration(watched))!, 0, () => awaited))!;
+        const step = (await nextStep(watched, { ...budget, maxSources }, (await loadLatestGeneration(watched))!, 0, () => awaited))!;
         expect(step.inputs).toHaveLength(6);
         return read;
       }

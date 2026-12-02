@@ -1,13 +1,12 @@
-import { heldReads, Miss, type Fill } from "./cursor.js";
+import { heldReads, Miss, type CacheKey, type Fill } from "./cursor.js";
 
 /**
- * `runId * 2^24 + slot`. A page is one block of a run: a run's blocks are
+ * A page's key is `runId * 2^24 + slot`. A page is one block of a run: a run's blocks are
  * slots from 0, and its Bloom filter is `META_SLOT`. Two blocks in a row
  * hold more than 32 KiB, so 2^24 slots cover any u32-addressed run file.
  * Keys stay exact below 2^53 while run ids stay below 2^29, which would
  * take 2^29 run opens in one JS context.
  */
-type CacheKey = number | string;
 const SLOTS = 0x1000000;
 const META_SLOT = SLOTS - 1;
 

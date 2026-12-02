@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import type { CheckedKey, CheckedValue, ResolvedOp, ResolvedSeq } from "../src/check.js";
 import { asSeq } from "../src/seq.js";
-import { encodeRun, ensureEngine } from "../src/store/engine.js";
+import { encodeRun, preloadEngine } from "../src/store/engine.js";
 import { foldRecords } from "../src/store/fold.js";
 import type { WalRecord } from "../src/store/memtable.js";
 import { decodeSst } from "./oracle/sst-ref.js";
@@ -112,7 +112,7 @@ async function observed(records: readonly WalRecord[]) {
 }
 
 describe("the run a WAL chunk folds to", () => {
-  beforeAll(ensureEngine);
+  beforeAll(preloadEngine);
 
   it("matches a replay of every op under every mark", async () => {
     await fc.assert(

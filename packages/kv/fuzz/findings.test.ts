@@ -162,7 +162,7 @@ describe("wasm traps", () => {
       return instance;
     }) as typeof WebAssembly.instantiate);
     try {
-      await engine.ensureEngine();
+      await engine.preloadEngine();
     } finally {
       spy.mockRestore();
     }

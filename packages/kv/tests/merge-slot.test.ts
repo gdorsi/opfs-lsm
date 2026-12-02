@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inMergeSlot } from "../src/host/merge-slot.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
-import { ensureEngine, openMerge, type MergeSpec } from "../src/store/engine.js";
+import { preloadEngine, openMerge, type MergeSpec } from "../src/store/engine.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import { NO_BLOCKS } from "./runs.js";
 import {
@@ -57,7 +57,7 @@ describe("the wasm engine's session", () => {
   };
 
   it("refuses a second session instead of handing out the TypeScript one", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const first = await openMerge(spec);
     try {
       await expect(openMerge(spec)).rejects.toThrow(/session is open/);

@@ -9,7 +9,7 @@ import { loadGeneration } from "../store/generation.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
 import { recycleEngine } from "../store/engine.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
-import { installStep, mergeNextStep } from "./compact.js";
+import { installStep, nextStep } from "./compact.js";
 import { ingestChunk, type Chunk } from "./ingest.js";
 import { fillReserve, inspectReserve, removeReserve, step, type ReserveEffect, type ReserveEvent } from "./reserve.js";
 import { collectValues, VALUE_GRACE_MS, type Doomed } from "./values.js";
@@ -637,9 +637,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         // Gone when a flush installed a newer generation since: plan again.
         if (!base) continue;
         const budget = currentBudget();
-        const merged = await withRoom(() => mergeNextStep(fs, budget, base, meta.top, () => stopped));
+        const next = await withRoom(() => nextStep(fs, budget, base, meta.top, () => stopped));
         recycleEngine(budget.wasmRecycleBytes);
-        if (!merged) {
+        if (!next) {
           await settle(meta);
           return "done";
         }
@@ -647,7 +647,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           exclusive(() =>
             withWal(
               async (wal) => {
-                trusted = await installStep(fs, wal, merged, trusted);
+                trusted = await installStep(fs, wal, next, trusted);
                 await reclaim(fs, wal);
                 return true;
               },
@@ -842,21 +842,24 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * the runs recovery needs.
    */
   async function reclaim(fs: AsyncFs, wal: IdBWal): Promise<void> {
-    await sweeping(async () => {
-      const { generation } = await reconcile(wal, fs, trusted);
-      trusted = generation;
-      await sweep(fs, generation, (await wal.meta()).destroyedTop);
-      await freeValues(fs, wal);
-    });
+    await sweepAt(fs, wal, async () => (await reconcile(wal, fs, trusted)).generation);
   }
 
   /**
-   * Run the sweep `removal`, unless a tab holds the reclaim lock to load a
-   * generation (`holdingFiles`): the host never waits for it (design.md,
-   * "Loading a generation under churn"). It looks again once the database
-   * has been quiet, when the tab's load is long over.
+   * Sweep against the generation `toSweep` answers, then free values,
+   * unless a tab holds the reclaim lock to load a generation
+   * (`holdingFiles`): the host never waits for it (design.md, "Loading a
+   * generation under churn"). It looks again once the database has been
+   * quiet, when the tab's load is long over. No generation, no sweep.
    */
-  async function sweeping(removal: () => Promise<void>): Promise<void> {
+  async function sweepAt(fs: AsyncFs, wal: IdBWal, toSweep: () => Promise<Generation | undefined>): Promise<void> {
+    const removal = async (): Promise<void> => {
+      const generation = await toSweep();
+      if (generation === undefined) return;
+      trusted = generation;
+      await sweep(fs, generation, (await wal.meta()).destroyedTop);
+      await freeValues(fs, wal);
+    };
     if (!(await unlessHeld(name, removal)) && watching) quiet(watching);
   }
 
@@ -917,13 +920,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * it leaves the files, the next flush reconciles, and a later pass sweeps.
    */
   async function sweepIdle(fs: AsyncFs, wal: IdBWal): Promise<void> {
-    await sweeping(async () => {
-      const generation = await standing(wal, fs, trusted);
-      if (generation === undefined) return;
-      trusted = generation;
-      await sweep(fs, generation, (await wal.meta()).destroyedTop);
-      await freeValues(fs, wal);
-    });
+    await sweepAt(fs, wal, () => standing(wal, fs, trusted));
   }
 
   /**

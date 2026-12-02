@@ -308,6 +308,8 @@ export type BoundCollection = {
   readonly maintained: readonly IndexPlan[];
   /** By declared index name: the plan if writes maintain it under the declared spec, ready or building, else why not. */
   readonly readable: ReadonlyMap<string, IndexPlan | Unreadable>;
+  /** The declared indexes that are ready under their declared spec, in declared order: what a query plans over. */
+  readonly ready: ReadonlyMap<string, IndexInfo>;
 };
 
 export type Bound = {
@@ -354,13 +356,17 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
       if (i.state.kind !== "failed") maintained.set(index, compile(id, rows, index, i));
     }
     const readable = new Map<string, IndexPlan | Unreadable>();
+    const ready = new Map<string, IndexInfo>();
     for (const [index, spec] of specs) {
       const i = stored.indexes[index];
       if (!i) readable.set(index, { kind: "missing" });
       else if (!sameSpec(i.spec, spec)) readable.set(index, { kind: "spec-changed" });
-      else readable.set(index, i.state.kind === "failed" ? i.state : maintained.get(index)!);
+      else {
+        readable.set(index, i.state.kind === "failed" ? i.state : maintained.get(index)!);
+        if (i.state.kind === "ready") ready.set(index, spec);
+      }
     }
-    collections.set(name, { name, id, rows: { kind: "rows", prefix: rows }, maintained: [...maintained.values()], readable });
+    collections.set(name, { name, id, rows: { kind: "rows", prefix: rows }, maintained: [...maintained.values()], readable, ready });
   }
   return { bytes, catalog, collections };
 }
