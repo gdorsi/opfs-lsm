@@ -273,7 +273,13 @@ await db.view(async (snap) => {
 
 <Illustration name="hood" full />
 
+<div class="bench-title">
+
 ## Our benchmarks
+
+<BenchCaveat />
+
+</div>
 
 We aim to make web apps faster, and so we optimize for loading multiple queries concurrently and warm navigations.
 

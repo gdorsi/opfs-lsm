@@ -20,6 +20,7 @@ export default {
   Layout,
   enhanceApp({ app }) {
     app.component("Adapters", belowTheHero(() => import("./Adapters.vue")));
+    app.component("BenchCaveat", belowTheHero(() => import("./BenchCaveat.vue")));
     app.component("Benchmarks", belowTheHero(() => import("./Benchmarks.vue")));
     app.component("Illustration", Illustration);
     if (import.meta.env.SSR) return;
