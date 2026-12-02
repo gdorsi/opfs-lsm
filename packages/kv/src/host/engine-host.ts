@@ -109,11 +109,17 @@ type IngestWatch = {
   bus: BroadcastChannel | undefined;
   /** Where the read workers say they let go of a run file. */
   released: BroadcastChannel | undefined;
-  /** Fires `IDLE_FLUSH_MS` after the last row or release heard, and after a sweep a tab's reclaim lock stopped. */
+  /** Fires `IDLE_FLUSH_MS` after the last row, release or new generation heard, and after a sweep a tab's reclaim lock stopped. */
   idle: ReturnType<typeof setTimeout> | undefined;
   /** Fires `IDLE_FLUSH_DUE_MS` after the first row heard since it last fired or an ingest started, however busy the database. */
   due: ReturnType<typeof setTimeout> | undefined;
 };
+
+/**
+ * What a database recorded when a sweep left no run file. A destroy records
+ * generation 0 again, so the generation alone does not tell two of them apart.
+ */
+type Swept = { readonly generation: Generation; readonly destroyedTop: Generation };
 
 /**
  * OPFS publisher + ingest owner. Runs in the SharedWorker in production;
@@ -200,8 +206,9 @@ export class EngineHost implements HostCalls {
  *
  * What it holds in memory is this host's own. After another host
  * published, `trusted` names an older generation, which costs one check of
- * the recorded manifest, and `pendingBytes` counts records that host
- * folded, which costs one flush that finds nothing. The reserve's state is
+ * the recorded manifest, `swept` names an older one too, which costs one
+ * sweep, and `pendingBytes` counts records that host folded, which costs
+ * one flush that finds nothing. The reserve's state is
  * not in memory: every host reads it from the WAL database, and moves it
  * in the exclusive section.
  *
@@ -238,13 +245,14 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /** Settles with the first pass that starts after the call and does not stop at the step limit. */
   const compact = coalesced(() => withLock(compactLock(name), compactPass, "exclusive"));
   /**
-   * The host owes a sweep until one leaves no run file: a sweep leaves a
-   * run that a tab holds open, and removes nothing while a tab holds the
-   * reclaim lock. A host starts owing one, for what an earlier host left,
-   * and owes one again each time a read worker lets go of a run.
-   * `settleQuiet` runs it.
+   * What the database recorded at this host's last sweep that left no run
+   * file. While the database records anything else, the host owes a sweep,
+   * its own or one that another host could not finish: a sweep leaves a run
+   * that a tab holds open, and removes nothing while a tab holds the reclaim
+   * lock. Forgotten when a watch starts, since the host heard nothing before
+   * it. `settleQuiet` runs the sweep.
    */
-  let owed = true;
+  let swept: Swept | undefined;
 
   function failed(what: string, err: unknown): void {
     console.error(`opfs-lsm: ${what} of ${name} failed`, err);
@@ -469,14 +477,14 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           void onReserve({ kind: "pull", id: msg.id }).catch(() => undefined);
         } else if (msg.kind === "full-done") {
           void answered().catch(() => undefined);
+        } else if (msg.kind === "ingest") {
+          quiet(watch);
         }
       };
       watch.released = new BroadcastChannel(releasedChannel(name));
-      watch.released.onmessage = () => {
-        owed = true;
-        quiet(watch);
-      };
+      watch.released.onmessage = () => quiet(watch);
     }
+    swept = undefined;
     watching = watch;
     // In the exclusive section, so of hosts that start at once, one finds the lock free and the others wait for its reset.
     // It also saves this host's reserveBytes, which the other hosts count.
@@ -724,9 +732,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    */
   async function settleQuiet(watch: IngestWatch): Promise<void> {
     const meta = await walMeta();
-    if (meta && (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: watch.reserveBytes })))) {
-      await compact();
-    }
+    if (!meta) return;
+    const owed = !swept || swept.generation !== meta.generation || swept.destroyedTop !== meta.destroyedTop;
+    if (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: watch.reserveBytes }))) await compact();
   }
 
   /** The handlers settled, so every write of theirs is at or below the head read now. */
@@ -837,7 +845,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     await sweeping(async () => {
       const { generation } = await reconcile(wal, fs, trusted);
       trusted = generation;
-      owed = await sweep(fs, generation, (await wal.meta()).destroyedTop);
+      await sweep(fs, generation, (await wal.meta()).destroyedTop);
       await freeValues(fs, wal);
     });
   }
@@ -845,13 +853,18 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /**
    * Run the sweep `removal`, unless a tab holds the reclaim lock to load a
    * generation (`holdingFiles`): the host never waits for it (design.md,
-   * "Loading a generation under churn"). A sweep that is skipped, that
-   * fails or that leaves a run is owed, and one that is skipped runs again
-   * once the database has been quiet, when the tab's load is long over.
+   * "Loading a generation under churn"). It looks again once the database
+   * has been quiet, when the tab's load is long over.
    */
   async function sweeping(removal: () => Promise<void>): Promise<void> {
-    owed = true;
     if (!(await unlessHeld(name, removal)) && watching) quiet(watching);
+  }
+
+  /** Reads the manifest of `generation` first, so a missing one throws before any file goes. */
+  async function sweep(fs: AsyncFs, generation: Generation, destroyedTop: Generation): Promise<void> {
+    const live = await liveRuns(fs, generation, destroyedTop);
+    await reclaimManifests(fs, generation);
+    if (!(await reclaimRuns(fs, await listRuns(fs), live))) swept = { generation, destroyedTop };
   }
 
   /**
@@ -908,7 +921,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       const generation = await standing(wal, fs, trusted);
       if (generation === undefined) return;
       trusted = generation;
-      owed = await sweep(fs, generation, (await wal.meta()).destroyedTop);
+      await sweep(fs, generation, (await wal.meta()).destroyedTop);
       await freeValues(fs, wal);
     });
   }
@@ -945,13 +958,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
 }
 
 type HostedDb = ReturnType<typeof hostedDb>;
-
-/** Reads the manifest of `generation` first, so a missing one throws before any file goes. True when a run stayed. */
-async function sweep(fs: AsyncFs, generation: Generation, destroyedTop: Generation): Promise<boolean> {
-  const live = await liveRuns(fs, generation, destroyedTop);
-  await reclaimManifests(fs, generation);
-  return reclaimRuns(fs, await listRuns(fs), live);
-}
 
 /** Tell the tabs to install the new generation and drop the merged runs. */
 function announceGeneration(dbName: DbName): void {
