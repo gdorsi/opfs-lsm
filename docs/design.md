@@ -31,7 +31,7 @@ IndexedDB  "opfs-lsm-wal/<name>"
              "topGeneration"   -> n    highest manifest number recovery has seen
              "destroyedTop"    -> n    manifests numbered up to this predate a destroy
              "reserve"         -> state  the reserve's state, shared by every host
-             "reserveAsks"     -> sizes  the `reserveBytes` hosts asked for, some perhaps of hosts that ended
+             "reserveAsks"     -> sizes  the reserve each host asked for, some perhaps of hosts that ended
 
 IndexedDB  "opfs-lsm-destroyed"         one per origin
   └── destroyed  <name> -> { head, top }  a database destroyDb removed, until <name> opens again
@@ -162,7 +162,7 @@ seqs wrote, and the marks of the newly ingested records.
 ### Backpressure
 
 `bytes` is the sum over live rows of the key bytes, the value bytes and 256 bytes for the row.
-`openDb({ memtableBytes })` bounds it, 16 MiB by default, with two thresholds:
+A limit of 16 MiB per tab bounds it, with two thresholds:
 
 | State | Entered | Effect |
 |---|---|---|
@@ -279,9 +279,9 @@ deletes it once no state a tab can read, and no manifest recovery could record, 
 
 ## Reserve
 
-`openDb({ reserveBytes })` sets the size of `reserve`, 24 MiB unless given, and 0 keeps no file. When
-the browser refuses a write, the host removes the file, the write runs again, and `db.onStorageFull`
-asks a tab to free space. kv never removes a row itself. The steps are in [reserve.md](reserve.md).
+`reserve` holds 24 MiB. When the browser refuses a write, the host removes the file, the write
+runs again, and `db.onStorageFull` asks a tab to free space. kv never removes a row itself. The
+steps are in [reserve.md](reserve.md).
 
 ## Multi-tab coordination
 
@@ -341,7 +341,7 @@ Ingest moves WAL records into L0 runs. It runs in the host.
 Per database, the host keeps `pendingBytes`, the key and value bytes of the ops that are not yet
 folded. A record counts as at least 32 bytes per op. Each `rows` message adds what its records count. When it reaches `maxWalBytes`, 1 MiB by default, the
 host flushes. The limit is the smallest any of its tabs asked for until the last one closes, and each tab
-asks for at most 7/8 of its `memtableBytes`. Once an eighth of the limit waits, the host also flushes
+asks for at most 7/8 of its memtable limit. Once an eighth of the limit waits, the host also flushes
 2 s after the last `rows` message, or 5 s after the first since a flush began or the last 5 s wait ended, so an open replays a short tail.
 
 `openDb` registers the tab with the host. The host then measures the uningested records, so a
@@ -437,9 +437,9 @@ and reads its last source, the output level, a window ahead. A corrupt input or 
 
 ### Memory budget
 
-`openDb({ compactionMemoryBytes })`, 32 MiB by default and at least 8 MiB, is the memory the
-host may spend on flushing and compacting one database, its wasm heap and run data in flight.
-The host uses the smallest value any of its tabs passed, until its last tab closes the database.
+The budget, 32 MiB, is the memory the host may spend on flushing and compacting one database,
+its wasm heap and run data in flight. Each tab passes the budget it opened with, and the host uses
+the smallest, raised to 8 MiB, until its last tab closes the database.
 The other figures follow from it, rounded down to a multiple of 128 bytes, so more never lowers one:
 
 | Budget | `flushRunBytes` | `maxSources` | `l0StopRuns` | Read window | Recycle at |

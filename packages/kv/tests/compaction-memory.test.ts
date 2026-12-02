@@ -61,7 +61,7 @@ async function runsFlushed(
   return flushes;
 }
 
-describe("openDb({ compactionMemoryBytes })", () => {
+describe("the compactionMemoryBytes knob", () => {
   it("is 32 MiB unless set", async () => {
     expect(await runsFlushed([undefined])).toBe(3);
   });

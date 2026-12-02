@@ -2,13 +2,13 @@
  * design.md, "Backpressure": "A host that cannot help does not stop writes."
  * A SharedWorker that never answers is such a host: its script did not load
  * (a CSP, a bundler that emitted no worker chunk), or the browser killed it.
- * `openDb` itself runs here, on an OPFS held in memory and a SharedWorker
- * whose port nothing reads. A known gap (docs/verification.md, "Gaps"): the
+ * `openDbWith` with no backing runs the path of `openDb` here, on an OPFS
+ * held in memory and a SharedWorker whose port nothing reads. A known gap (docs/verification.md, "Gaps"): the
  * write at the limit waits for a flush that never ends, and a fix needs a
  * deadline on that wait.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openDb } from "../src/index.js";
+import { openDbWith } from "../src/testing.js";
 import { BrowserFile } from "./fake-opfs.js";
 
 let n = 0;
@@ -75,7 +75,7 @@ const within = <T>(ms: number, work: Promise<T>): Promise<T | "pending"> =>
 
 describe("a tab whose SharedWorker never answers", () => {
   it.fails("keeps writing past memtableBytes", async () => {
-    const db = await within(1000, openDb({ name: NAME, memtableBytes: MiB }));
+    const db = await within(1000, openDbWith({ name: NAME, memtableBytes: MiB }));
     // Returning passes the test, which `it.fails` reports: only the stalled puts below may fail it.
     if (db === "pending") return;
 

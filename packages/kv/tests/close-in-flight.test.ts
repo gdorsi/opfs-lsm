@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClosedError, destroyDb, openDb } from "../src/index.js";
-import { attachEngineHostPort, EngineHost, findBrowserFs } from "../src/testing.js";
+import { ClosedError, destroyDb } from "../src/index.js";
+import { attachEngineHostPort, EngineHost, findBrowserFs, openDbWith } from "../src/testing.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -56,10 +56,10 @@ class FakeDir {
 const ports: MessagePort[] = [];
 
 /**
- * What a page has in a browser, so `openDb` itself runs: OPFS, a
- * SharedWorker that serves the database as `host/shared-worker.ts` does, and
- * the read worker. The handle then owns its port to the worker, as it does
- * in a tab.
+ * What a page has in a browser, so `openDbWith` with no backing runs the
+ * path of `openDb`: OPFS, a SharedWorker that serves the database as
+ * `host/shared-worker.ts` does, and the read worker. The handle then owns
+ * its port to the worker, as it does in a tab.
  */
 function installBrowser(): void {
   const root = new FakeDir();
@@ -113,7 +113,7 @@ function outcome(call: Promise<unknown>): Promise<unknown> {
 
 describe("a call in flight on an openDb handle when the handle closes", () => {
   it("reads and writes through the SharedWorker port before it closes", async () => {
-    const db = await openDb({ name: NAME, reserveBytes: 0 });
+    const db = await openDbWith({ name: NAME, reserveBytes: 0 });
     await db.put(b("k"), b("v"));
     expect(dec.decode((await db.get(b("k")))!)).toBe("v");
     await db.dangerousDestroy();
@@ -122,7 +122,7 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
   });
 
   it("rejects a dangerousDestroy that close() overtakes with ClosedError", async () => {
-    const db = await openDb({ name: NAME, reserveBytes: 0 });
+    const db = await openDbWith({ name: NAME, reserveBytes: 0 });
     await db.put(b("k"), b("v"));
     const destroying = outcome(db.dangerousDestroy());
     await db.close();
@@ -130,7 +130,7 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
   });
 
   it("ends a dangerousDestroy that races destroyDb done or with ClosedError", async () => {
-    const db = await openDb({ name: NAME, reserveBytes: 0 });
+    const db = await openDbWith({ name: NAME, reserveBytes: 0 });
     await db.put(b("k"), b("v"));
     const closed = new Promise<string>((resolve) => db.changes((e) => e.kind === "closed" && resolve(e.reason)));
     const destroying = outcome(db.dangerousDestroy());
@@ -144,7 +144,7 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
     for (const end of ["close", "destroyDb"] as const) {
       for (let turns = 0; turns < 12; turns++) {
         NAME = `close-in-flight-${++n}`;
-        const db = await openDb({ name: NAME, reserveBytes: 0 });
+        const db = await openDbWith({ name: NAME, reserveBytes: 0 });
         await db.put(b("k"), b("v"));
         const destroying = outcome(db.dangerousDestroy());
         for (let i = 0; i < turns; i++) await turn();

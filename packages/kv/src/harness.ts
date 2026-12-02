@@ -51,6 +51,27 @@ export type OpenKnobs = {
   readonly rowPostMs?: number;
   /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingFs`, so `readStats` can count the tab's IO. */
   readonly wrapFs?: (fs: ReadFs) => ReadFs;
+  /**
+   * Bytes this tab's memtable may hold: the rows written and not yet flushed
+   * to OPFS, counted as key bytes, value bytes and an estimate per row.
+   * Default 16 MiB, at least 1 MiB. At 7/8 of it the tab asks the host to
+   * flush and keeps writing. At the limit a write waits for that flush. The
+   * host flushes once the WAL passes 7/8 of the smallest limit any open tab set.
+   */
+  readonly memtableBytes?: number;
+  /**
+   * Bytes the host may spend on flushing and compacting this database: its
+   * wasm heap and the run data in flight. Default 32 MiB, at least 8 MiB.
+   * When tabs differ, the host uses the smallest, until the last tab closes
+   * the database.
+   */
+  readonly compactionMemoryBytes?: number;
+  /**
+   * Bytes the host keeps written in a reserve file (docs/reserve.md).
+   * Default 24 MiB, an integer of at least 0. 0 keeps none, and never calls
+   * `onStorageFull`. When tabs differ, the largest wins.
+   */
+  readonly reserveBytes?: number;
 };
 
 /** What `openDbWith` takes. `openHarnessDb` builds it. */

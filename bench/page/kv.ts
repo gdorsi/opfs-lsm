@@ -1,8 +1,8 @@
 /**
  * How every kv-backed contender opens kv: `openDbWith` of
  * `@opfs-lsm/kv/testing`, which is `openDb` on the SharedWorker that keeps
- * the host's counters for `readStats` (default ingest policy), never a
- * harness knob. It passes public options only. `reserveBytes: 0`: the default reserve is 24 MiB of
+ * the host's counters for `readStats`, with the default ingest policy. It
+ * passes sizes only. `reserveBytes: 0`: the default reserve is 24 MiB of
  * written bytes that hold no data, so it would count in the disk bytes and
  * Space-Amp of every run, and its one write would land in a timed phase.
  * `compactionMemoryBytes` and `cacheBytes`, only when the run asks for them.
