@@ -1,5 +1,5 @@
 /** `length` bytes at `offset`, in a buffer nothing else holds. */
-export type ReadSpan = (offset: number, length: number) => Promise<ArrayBuffer>;
+type ReadSpan = (offset: number, length: number) => Promise<ArrayBuffer>;
 
 type Want = {
   readonly offset: number;

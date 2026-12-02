@@ -106,7 +106,7 @@ const MIN_CACHE_BYTES = 1024 * 1024;
  * them, and the handle's settings. `openDb` passes the browser's, and
  * `@opfs-lsm/kv/testing` builds one from a test's options.
  */
-export type OpenParts = {
+type OpenParts = {
   readonly fs: ReadFs;
   /** Closed with the handle. */
   readonly ingest: IngestClient;

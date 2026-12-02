@@ -31,12 +31,12 @@ import { MemoryFs } from "./opfs/memory-fs.js";
  * of the host that publishes to it. Without one the fs is OPFS, and the client
  * is the metered worker's unless one is given.
  */
-export type Backing =
+type Backing =
   | { readonly fs: AsyncFs; readonly ingest: IngestClient }
   | { readonly fs?: undefined; readonly ingest?: IngestClient };
 
 /** What `openDbWith` takes. `openHarnessDb` builds it. */
-export type OpenWithOptions = OpenOptions & OpenKnobs & Backing;
+type OpenWithOptions = OpenOptions & OpenKnobs & Backing;
 
 /** `openDb` on a backing and with knobs the caller picks. */
 export async function openDbWith(options: OpenWithOptions): Promise<Db> {
