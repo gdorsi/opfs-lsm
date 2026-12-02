@@ -12,10 +12,10 @@ import { SstReader } from "../src/store/sst-reader.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { bytesFile, entries, loadsDone, ownedEntry, readerOfBytes, runGet } from "./runs.js";
 import { coversRun, NO_MARKS, type Mark, type Marks } from "../src/store/marks.js";
-import { ensureEngine } from "../src/store/engine.js";
+import { preloadEngine } from "../src/store/engine.js";
 
 // `valueContains` scans a run's blocks in the wasm engine.
-beforeAll(ensureEngine);
+beforeAll(preloadEngine);
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -95,7 +95,7 @@ describe("runLevels", () => {
     for (const b of bounds) {
       for (const limit of [undefined, 1, 7]) {
         const want = await scan(readers.map((r) => r.cursor(b)), limit);
-        const got = await scan(levels.map((l) => l.cursor(b)), limit);
+        const got = await scan(levels.map((l) => l.cursor(b, false, NO_MARKS)), limit);
         expect(got).toEqual(want);
       }
     }
@@ -108,9 +108,9 @@ describe("runLevels", () => {
       range(a, 130, 9).map((b) => ({ start: key(a < 0 ? 0 : a), endExclusive: key(b) })),
     ), ...range(0, 125, 6).map((a) => ({ start: key(a) })), ...range(0, 125, 6).map((b) => ({ endExclusive: key(b) }))];
     for (const b of bounds) {
-      const forward = await scan(levels.map((l) => l.cursor(b)));
+      const forward = await scan(levels.map((l) => l.cursor(b, false, NO_MARKS)));
       for (const limit of [undefined, 1, 7]) {
-        expect(await scan(levels.map((l) => l.cursor(b, true)), limit, true)).toEqual([...forward].reverse().slice(0, limit));
+        expect(await scan(levels.map((l) => l.cursor(b, true, NO_MARKS)), limit, true)).toEqual([...forward].reverse().slice(0, limit));
         expect(await scan(readers.map((r) => r.cursor(b, true)), limit, true)).toEqual([...forward].reverse().slice(0, limit));
       }
     }
@@ -178,7 +178,7 @@ describe("runLevels", () => {
 
   it("keeps runs in key order inside a level", async () => {
     const { paths, readers } = layout();
-    const rows = await scan(runLevels(paths.map(levelOf), readers).map((l) => l.cursor()));
+    const rows = await scan(runLevels(paths.map(levelOf), readers).map((l) => l.cursor(undefined, false, NO_MARKS)));
     const keys = rows.map((r) => enc.encode(r.split("=")[0]!));
     for (let i = 1; i < keys.length; i++) expect(compareBytes(keys[i - 1]!, keys[i]!)).toBeLessThan(0);
   });
@@ -243,7 +243,7 @@ describe("a scan under range deletes", () => {
         passedOver += readers.filter((r) => r.range && coversRun(marks, { range: r.range, marksThrough: r.marksThrough }, bounds)).length;
         const patterns = [enc.encode(pattern)];
         for (const reverse of [false, true]) {
-          const want = (await mergeCursors(levels.map((l) => l.cursor(bounds, reverse)), marks, undefined, reverse)).map(show);
+          const want = (await mergeCursors(levels.map((l) => l.cursor(bounds, reverse, NO_MARKS)), marks, undefined, reverse)).map(show);
           const got = (await mergeCursors(levels.map((l) => l.cursor(bounds, reverse, marks)), marks, undefined, reverse)).map(show);
           expect(got).toEqual(want);
           const matching = (await entries(matchingStep(NO_ROWS, levels, patterns, marks, bounds, reverse))).map(show);
@@ -264,11 +264,11 @@ describe("the layers a view reads", () => {
     const marks: Marks = [{ start: key(0), endExclusive: key(60), through: 1, at: 2 }];
     const bounds = { start: key(10), endExclusive: key(50) };
     for (const range of [bounds, { ...bounds, valueContains: [enc.encode("l1")] }]) {
-      const seen: (Marks | undefined)[] = [];
+      const seen: Marks[] = [];
       const spied = levels.map((level) =>
         Object.assign(Object.create(level) as RunLevel, {
-          cursor: (b: ScanBounds | undefined, r: boolean, m?: Marks) => (seen.push(m), level.cursor(b, r, m)),
-          scanContains: (p: readonly Uint8Array[], b: ScanBounds | undefined, r: boolean, m?: Marks) => (seen.push(m), level.scanContains(p, b, r, m)),
+          cursor: (b: ScanBounds | undefined, r: boolean, m: Marks) => (seen.push(m), level.cursor(b, r, m)),
+          scanContains: (p: readonly Uint8Array[], b: ScanBounds | undefined, r: boolean, m: Marks) => (seen.push(m), level.scanContains(p, b, r, m)),
         }),
       );
       await entries(scanStep({ get: () => undefined, range: () => NO_ROWS }, spied, marks, range));

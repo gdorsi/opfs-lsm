@@ -1,6 +1,6 @@
 import { deleteValues, storedValues, type IdBWal, type ValueKey } from "../idb/wal.js";
 import { pinsOf } from "../locks.js";
-import type { ReadFs } from "../opfs/async-fs.js";
+import type { FolderFs } from "../opfs/async-fs.js";
 import { GENERATION_NONE } from "../seq.js";
 import { loadRecorded, manifestNumbers, refsOf } from "../store/generation.js";
 
@@ -38,7 +38,7 @@ function valueId([seq, at]: ValueKey): string {
  * Returns the ms after which a pass can free something, or undefined when
  * nothing waits. `now` is a clock in ms that only moves forward.
  */
-export async function collectValues(wal: IdBWal, fs: ReadFs, doomed: Doomed, now: number, grace: number): Promise<number | undefined> {
+export async function collectValues(wal: IdBWal, fs: FolderFs, doomed: Doomed, now: number, grace: number): Promise<number | undefined> {
   const { generation, ingestedThrough, keys } = await storedValues(wal);
   if (keys.length === 0) {
     doomed.clear();

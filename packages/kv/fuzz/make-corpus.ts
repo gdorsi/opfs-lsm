@@ -23,7 +23,7 @@ import {
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
-import { encodeRun, ensureEngine } from "../src/store/engine.js";
+import { encodeRun, preloadEngine } from "../src/store/engine.js";
 import { encodeGeneration } from "../src/store/generation.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import type { SstEntry } from "../src/store/sst.js";
@@ -103,7 +103,7 @@ function todoEntries(n: number, from = 0): SstEntry[] {
 }
 
 async function main(): Promise<void> {
-  await ensureEngine();
+  await preloadEngine();
   const db = await realDatabase();
 
   const merged = (await mergeRuns([[(await encodeRun(todoEntries(150, 100))).body], [db.runs[0]!]])).runs.map((r) => r.body);

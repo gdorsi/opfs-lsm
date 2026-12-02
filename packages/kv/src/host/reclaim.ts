@@ -1,4 +1,4 @@
-import type { AsyncFs, ReadFs } from "../opfs/async-fs.js";
+import type { AsyncFs, FolderFs } from "../opfs/async-fs.js";
 import type { Generation } from "../seq.js";
 import { loadRecorded, manifestNumbers, readManifest, type RunMeta } from "../store/generation.js";
 import { levelOfDir } from "../store/levels.js";
@@ -57,7 +57,7 @@ export async function reclaimRuns(
  * against it. A newer manifest that is missing or does not decode keeps
  * nothing.
  */
-export async function liveRuns(fs: ReadFs, recorded: Generation, destroyedTop: Generation): Promise<string[]> {
+export async function liveRuns(fs: FolderFs, recorded: Generation, destroyedTop: Generation): Promise<string[]> {
   const runs = (await loadRecorded(fs, recorded)).runs;
   const newer: RunMeta[] = [];
   for (const n of await manifestNumbers(fs)) {
@@ -69,7 +69,7 @@ export async function liveRuns(fs: ReadFs, recorded: Generation, destroyedTop: G
 }
 
 /** Every run file on disk, from the `l<n>/` directories. */
-export async function listRuns(fs: ReadFs): Promise<string[]> {
+export async function listRuns(fs: FolderFs): Promise<string[]> {
   const out: string[] = [];
   for (const dir of await fs.list("")) {
     if (levelOfDir(dir) === undefined) continue;

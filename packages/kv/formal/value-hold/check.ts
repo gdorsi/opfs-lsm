@@ -117,11 +117,14 @@ function sourceSync(): string[] {
   );
   need("idb/wal.ts", /records\.delete\(IDBKeyRange\.upperBound\(now\.head\)\);/, "a destroy drops the records and leaves the large values to the passes");
   const host = read("host/engine-host.ts");
-  if ((host.match(/await freeValues\(fs, wal\);/g)?.length ?? 0) !== 2) out.push("host/engine-host.ts: a pass runs at other sites than the end of reclaim and of sweepIdle");
-  const pass = String.raw`trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);\s*await freeValues\(fs, wal\);\s*\}\);`;
-  need("host/engine-host.ts", new RegExp(String.raw`const \{ generation \} = await reconcile\(wal, fs, trusted\);\s*` + pass), "reclaim ends in a pass, under unlessHeld");
-  need("host/engine-host.ts", new RegExp(String.raw`if \(generation === undefined\) return;\s*` + pass), "sweepIdle ends in a pass, under unlessHeld");
-  need("host/engine-host.ts", /async function sweeping\(removal: \(\) => Promise<void>\): Promise<void> \{\s*if \(!\(await unlessHeld\(name, removal\)\)/, "reclaim and sweepIdle run under unlessHeld");
+  if ((host.match(/await freeValues\(fs, wal\);/g)?.length ?? 0) !== 1) out.push("host/engine-host.ts: a pass runs at other sites than the end of sweepAt");
+  need(
+    "host/engine-host.ts",
+    /async function sweepAt\(fs: AsyncFs, wal: IdBWal, recorded: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);\s*await freeValues\(fs, wal\);\s*\};\s*if \(!\(await unlessHeld\(name, removal\)\)/,
+    "a sweep ends in a pass, under unlessHeld",
+  );
+  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim sweeps through sweepAt");
+  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle sweeps through sweepAt");
   return out;
 }
 

@@ -2,8 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { asSeq } from "../src/seq.js";
 import { containsAll } from "../src/bytes.js";
 import { CorruptDatabaseError } from "../src/errors.js";
-import { encodeRun, ensureEngine } from "../src/store/engine.js";
+import { encodeRun, preloadEngine } from "../src/store/engine.js";
 import { RunLevel } from "../src/store/read.js";
+import { NO_MARKS } from "../src/store/marks.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { SstReader } from "../src/store/sst-reader.js";
@@ -44,7 +45,7 @@ const allBounds = [
 ];
 
 beforeAll(async () => {
-  await ensureEngine();
+  await preloadEngine();
 });
 
 describe("SstReader.scanContains", () => {
@@ -83,12 +84,12 @@ describe("SstReader.scanContains", () => {
     const hi = readerOfBytes((await encodeRun(entries.slice(half))).body);
     const level = new RunLevel([lo, hi]);
     const bounds = { start: enc.encode("k/00200"), endExclusive: enc.encode("k/00400") };
-    expect(await keys(level.scanContains(pats(" w3"), bounds))).toEqual(
+    expect(await keys(level.scanContains(pats(" w3"), bounds, false, NO_MARKS))).toEqual(
       (await expected(lo, pats(" w3"), bounds)).concat(await expected(hi, pats(" w3"), bounds)),
     );
     for (const b of allBounds) {
-      const forward = await keys(level.scanContains(pats(" w3"), b));
-      expect(await keys(level.scanContains(pats(" w3"), b, true))).toEqual([...forward].reverse());
+      const forward = await keys(level.scanContains(pats(" w3"), b, false, NO_MARKS));
+      expect(await keys(level.scanContains(pats(" w3"), b, true, NO_MARKS))).toEqual([...forward].reverse());
     }
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName } from "../src/check.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
-import { installStep, mergeNextStep } from "../src/host/compact.js";
+import { installStep, nextStep } from "../src/host/compact.js";
 import { openExistingWal } from "../src/idb/wal.js";
 import type { Db } from "../src/index.js";
 import { compactLock } from "../src/locks.js";
@@ -41,7 +41,7 @@ describe("a compaction install", () => {
       const meta = await wal.meta();
       const base = (await loadGeneration(fs, meta.generation!))!;
       expect(base.runs).toHaveLength(4);
-      const step = (await mergeNextStep(fs, hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES), base, meta.top, () => false))!;
+      const step = (await nextStep(fs, hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES), base, meta.top, () => false))!;
       expect(step.inputs).toHaveLength(4);
       expect(step.outputs.length).toBeGreaterThan(0);
 

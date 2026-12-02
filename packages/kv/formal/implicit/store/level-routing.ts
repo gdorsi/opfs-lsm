@@ -9,7 +9,7 @@
  *       [smallest, largest] holds `key`, with the same hash, and returns
  *       its answer; no run when none holds it. A run with no range is never
  *       asked.
- *   RL2 Scan: `level.cursor(bounds, reverse)` opens exactly the runs whose
+ *   RL2 Scan: `level.cursor(bounds, reverse, NO_MARKS)` opens exactly the runs whose
  *       range meets [start, endExclusive), in key order forward and in
  *       reverse key order backward, each once, and yields every held key
  *       inside the bounds in that order.
@@ -25,6 +25,7 @@
  */
 import { compareBytes } from "../../../src/bytes.js";
 import { Miss, type LayerCursor, type LayerEntry, type ScanBounds } from "../../../src/store/cursor.js";
+import { NO_MARKS } from "../../../src/store/marks.js";
 import { RunLevel } from "../../../src/store/read.js";
 import type { SstReader } from "../../../src/store/sst-reader.js";
 
@@ -117,7 +118,7 @@ for (const layout of layouts()) {
         const bounds = start || endExclusive ? { start, endExclusive } : undefined;
         for (const reverse of [false, true]) {
           calls.opens.length = 0;
-          const cur = level.cursor(bounds, reverse);
+          const cur = level.cursor(bounds, reverse, NO_MARKS);
           const keys: Uint8Array[] = [];
           for (let e = cur.peek(); e; e = cur.peek()) {
             if (e instanceof Miss) fail("RL2 Scan: a stub missed");

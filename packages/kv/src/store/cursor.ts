@@ -209,8 +209,11 @@ export function lowerBoundKeys(
   return lo;
 }
 
+/** A run page's number, or a string naming a large value's load, which no cache keeps. */
+export type CacheKey = number | string;
+
 /** A cache key and the value loaded for it. */
-export type Fill = readonly [key: number | string, value: unknown];
+export type Fill = readonly [key: CacheKey, value: unknown];
 
 /**
  * Bytes a sync read needs and does not have yet. The read has already
@@ -295,7 +298,7 @@ export class ReadSet {
 }
 
 /** Cache key to value. Run ids are unique across caches, so a key names one value. */
-type HeldReads = Map<number | string, unknown>;
+type HeldReads = Map<CacheKey, unknown>;
 
 // Set only for the span of one sync `attempt`, so a read never sees another operation's set.
 let reading: HeldReads | undefined;

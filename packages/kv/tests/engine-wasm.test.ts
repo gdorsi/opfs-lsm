@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EngineOutOfMemoryError,
   encodeRun,
-  ensureEngine,
+  preloadEngine,
   flatEngine,
   scanBlockContainsIn,
 } from "../src/store/engine.js";
@@ -17,7 +17,7 @@ const utf = (s: string) => enc.encode(s);
 
 describe("engine WASM", () => {
   it("merges into a run whose Bloom filter is over 64 KiB", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const half = (from: number) =>
       encodeRun(
         Array.from({ length: 30_000 }, (_, i) => ({
@@ -35,7 +35,7 @@ describe("engine WASM", () => {
   });
 
   it("cuts merge output into runs of about the target size, in key order", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const body = (await encodeRun(
       Array.from({ length: 1000 }, (_, i) => ({
         kind: "put" as const,
@@ -74,7 +74,7 @@ describe("the end of a run", () => {
   ];
 
   it.each(shapes)("a run of %s reports the size, key range and block index the file holds, from wasm and from TypeScript", async (_name, entries) => {
-    await ensureEngine();
+    await preloadEngine();
     for (const run of [await encodeRun(entries), encodeRunTs(entries)]) {
       expectReportMatchesFile(run);
       expect(run.end.range === undefined).toBe(entries.length === 0);
@@ -82,7 +82,7 @@ describe("the end of a run", () => {
   });
 
   it.each(shapes)("a run of %s is the same bytes and the same end from wasm and from TypeScript, with each key's last entry", async (_name, entries) => {
-    await ensureEngine();
+    await preloadEngine();
     const wasm = await encodeRun(entries);
     // The engine keeps the last entry of a key; the reference writes what it is given.
     const last = new Map(entries.map((e) => [e.key.join(), e]));
@@ -92,7 +92,7 @@ describe("the end of a run", () => {
   });
 
   it("is keys of their own, not views of the bytes the call returned", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const run = await encodeRun([put("alpha"), put("omega")]);
     const { smallest, largest } = run.end.range!;
     expect(smallest.buffer).not.toBe(run.body.buffer);
@@ -118,7 +118,7 @@ describe("a run whose keys are out of order", () => {
   }
 
   it("is refused by the wasm merge, in one output run and when a cut falls between the two keys", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const sst = misordered();
     expect(decodeSst(sst).map((e) => new TextDecoder().decode(e.key))).toEqual(["b", "a"]);
     await expect(mergeRuns([[sst]])).rejects.toThrow(CorruptDatabaseError);
@@ -129,7 +129,7 @@ describe("a run whose keys are out of order", () => {
 
 describe("engine bridge", () => {
   it("keeps an encoded run valid after later calls", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const run = (await encodeRun([
       { kind: "put", key: utf("alpha"), value: utf("one"), seq: 7 },
       { kind: "del", key: utf("beta"), seq: 2 ** 33 + 5 },
@@ -190,7 +190,7 @@ describe("engine status codes", () => {
 });
 
 describe("a context where the wasm module does not load", () => {
-  it("rejects ensureEngine and openDb with StorageUnavailableError, and loads on a later try", async () => {
+  it("rejects preloadEngine and openDb with StorageUnavailableError, and loads on a later try", async () => {
     vi.resetModules();
     const engine = await import("../src/store/engine.js");
     const { StorageUnavailableError } = await import("../src/errors.js");
@@ -198,14 +198,14 @@ describe("a context where the wasm module does not load", () => {
     const { readFile } = await import("node:fs/promises");
     try {
       engine.readEngineWith(() => Promise.reject(new Error("no such engine")));
-      await expect(engine.ensureEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
+      await expect(engine.preloadEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
       await expect(openHarnessDb({ name: "no-wasm", forceMemory: true })).rejects.toBeInstanceOf(
         StorageUnavailableError,
       );
     } finally {
       engine.readEngineWith((url) => readFile(url));
     }
-    await engine.ensureEngine();
+    await engine.preloadEngine();
     const db = await openHarnessDb({ name: "no-wasm", forceMemory: true });
     await db.close();
     vi.resetModules();

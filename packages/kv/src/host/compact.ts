@@ -38,7 +38,7 @@ type CompactionOutput = {
  * database's step already running finishes first. `awaited` says whether a
  * flush waits for this step now (see `pumpMerge`).
  */
-export async function mergeNextStep(
+export async function nextStep(
   fs: AsyncFs,
   budget: HostBudget,
   base: GenerationMeta,

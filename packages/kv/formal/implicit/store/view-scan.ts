@@ -18,7 +18,7 @@
 import "../../../src/testing.js";
 import { ConstraintError } from "../../../src/errors.js";
 import { Miss, untilHit } from "../../../src/store/cursor.js";
-import { ensureEngine } from "../../../src/store/engine.js";
+import { preloadEngine } from "../../../src/store/engine.js";
 import { NO_MARKS } from "../../../src/store/marks.js";
 import { Memtable } from "../../../src/store/memtable.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
@@ -36,7 +36,7 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-await ensureEngine();
+await preloadEngine();
 const KEYS = 5;
 const key = (i: number) => Uint8Array.of(0x30 + i);
 const value = (i: number, src: number) => Uint8Array.of(i % 2 === 0 ? 0xaa : 0xbb, src, i);

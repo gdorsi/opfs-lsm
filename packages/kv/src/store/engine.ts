@@ -449,28 +449,21 @@ export function importEngineWith(imports: () => WebAssembly.Imports): void {
 }
 
 /**
- * Load the module once per context. Rejects with `StorageUnavailableError`
- * when it does not load, and the next call tries again.
- */
-export function ensureEngine(): Promise<void> {
-  initOnce ??= loadWasm().then(setEngine, (cause: unknown) => {
-    initOnce = undefined;
-    throw unavailable("the wasm engine", cause);
-  });
-  return initOnce;
-}
-
-/**
  * Start loading the wasm engine, so `openDb` does not wait for it. Every call
- * shares one load, and `openDb` reuses it. Rejects with
+ * shares one load per context, and `openDb` reuses it. Rejects with
  * `StorageUnavailableError` when it does not load, and the next call tries
  * again. A dropped promise reports no unhandled rejection: `openDb` rejects
  * in its place.
  */
 export function preloadEngine(): Promise<void> {
-  const loading = ensureEngine();
-  loading.catch(() => undefined);
-  return loading;
+  if (!initOnce) {
+    initOnce = loadWasm().then(setEngine, (cause: unknown) => {
+      initOnce = undefined;
+      throw unavailable("the wasm engine", cause);
+    });
+    initOnce.catch(() => undefined);
+  }
+  return initOnce;
 }
 
 /** The hits of `patterns` in one block, on whichever instance is current. */
@@ -499,7 +492,7 @@ function onEngine<T>(what: string, run: () => T): T {
 /** The loaded engine. */
 async function loaded(): Promise<FlatEngine> {
   named = nameStatus;
-  await ensureEngine();
+  await preloadEngine();
   return engine!;
 }
 

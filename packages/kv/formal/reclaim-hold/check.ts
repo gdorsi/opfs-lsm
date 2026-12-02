@@ -109,12 +109,12 @@ function sourceSync(): string[] {
   );
   need(
     "opfs/browser-fs.ts",
-    /\.request\(this\.lockName\(path\), \{ mode: "shared" \}, \(\) => \{\s*granted\(\);\s*return held;\s*\}\)[\s\S]*?let file: File;\s*try \{\s*file = await \(await handle\)\.getFile\(\);/,
+    /\.request\(runLock\(this\.dbName, path\), \{ mode: "shared" \}, \(\) => \{\s*granted\(\);\s*return held;\s*\}\)[\s\S]*?let file: File;\s*try \{\s*file = await \(await handle\)\.getFile\(\);/,
     "open takes the shared run lock, then checks that the file exists",
   );
   need(
     "opfs/browser-fs.ts",
-    /async removeUnlessOpen\(path: string\): Promise<boolean> \{\s*return await navigator\.locks\.request\(\s*this\.lockName\(path\),\s*\{ mode: "exclusive", ifAvailable: true \},\s*async \(lock\) => \{\s*if \(!lock\) return false;/,
+    /async removeUnlessOpen\(path: string\): Promise<boolean> \{\s*return await navigator\.locks\.request\(\s*runLock\(this\.dbName, path\),\s*\{ mode: "exclusive", ifAvailable: true \},\s*async \(lock\) => \{\s*if \(!lock\) return false;/,
     "a run goes only under its run lock taken exclusively, when available",
   );
   need("host/reclaim.ts", /if \(retained\.has\(path\)\) continue;\s*if \(!\(await fs\.removeUnlessOpen\(path\)/, "reclaimRuns removes a run only through removeUnlessOpen");
@@ -122,14 +122,14 @@ function sourceSync(): string[] {
   const host = read("host/engine-host.ts");
   const removals = host.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").match(/reclaimManifests\(|reclaimRuns\(|removeUnlessOpen\(|\bsweep\(fs/g)?.length ?? 0;
   // A flush, a destroy and the tests' compactOnly call reclaimManifests under unlessHeld, reclaim and sweepIdle call
-  // sweep under it, through `sweeping`, and sweep (declared once) calls reclaimManifests and reclaimRuns: 3 + 2 + 3.
-  if (removals !== 8) out.push(`host/engine-host.ts: the host removes files at ${removals} sites, the model knows 8`);
+  // sweep under it, through `sweepAt`, and sweep (declared once) calls reclaimManifests and reclaimRuns: 3 + 1 + 3.
+  if (removals !== 7) out.push(`host/engine-host.ts: the host removes files at ${removals} sites, the model knows 7`);
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\);/, "a flush removes manifests under unlessHeld");
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, generation\)\);/, "compactOnly removes manifests under unlessHeld");
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, asGeneration\(Number\.POSITIVE_INFINITY\)\)\);\s*await reclaim\(fs, wal\);/, "a destroy removes every manifest, then sweeps, under unlessHeld");
-  need("host/engine-host.ts", /async function sweeping\(removal: \(\) => Promise<void>\): Promise<void> \{\s*if \(!\(await unlessHeld\(name, removal\)\)/, "sweeping runs a sweep under unlessHeld");
-  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweeping\(async \(\) => \{/, "reclaim runs under unlessHeld");
-  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweeping\(async \(\) => \{/, "sweepIdle runs under unlessHeld");
+  need("host/engine-host.ts", /async function sweepAt\(fs: AsyncFs, wal: IdBWal, recorded: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?await sweep\(fs,[\s\S]*?\};\s*if \(!\(await unlessHeld\(name, removal\)\)/, "sweepAt runs a sweep under unlessHeld");
+  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim runs under unlessHeld");
+  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle runs under unlessHeld");
   return out;
 }
 

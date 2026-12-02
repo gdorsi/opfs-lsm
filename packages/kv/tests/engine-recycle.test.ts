@@ -3,7 +3,7 @@ import type { HostBudget } from "../src/host/budget.js";
 import { engineMemory } from "../src/host/metered-host.js";
 import {
   encodeRun,
-  ensureEngine,
+  preloadEngine,
   openMerge,
   recycleEngine,
   type MergeSpec,
@@ -31,7 +31,7 @@ const bigRun = () => encodeRun([{ kind: "put", key: utf("big"), value: new Uint8
 
 describe("recycleEngine", () => {
   it("replaces an instance past the threshold with a fresh one", async () => {
-    await ensureEngine();
+    await preloadEngine();
     await bigRun();
     const grown = engineMemory();
     expect(grown.wasmBytes).toBeGreaterThan(4 * MiB);
@@ -45,7 +45,7 @@ describe("recycleEngine", () => {
   });
 
   it("leaves an instance at or under the threshold alone", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const { wasmBytes, recycles } = engineMemory();
 
     expect(recycleEngine(wasmBytes)).toBe(false);
@@ -65,7 +65,7 @@ describe("recycleEngine", () => {
     };
 
     it("waits for the session to close, since it lives in the instance", async () => {
-      await ensureEngine();
+      await preloadEngine();
       await bigRun();
       const { recycles } = engineMemory();
       const session = await openMerge(spec);
@@ -79,7 +79,7 @@ describe("recycleEngine", () => {
     });
 
     it("reports the most a session was asked to reserve: a window per source and one for the output", async () => {
-      await ensureEngine();
+      await preloadEngine();
       const wide: MergeSpec = { ...spec, sources: Array.from({ length: 9 }, () => [{ size: 1000, index: NO_BLOCKS }]), chunkBytes: MiB };
 
       (await openMerge(wide)).close();
@@ -90,7 +90,7 @@ describe("recycleEngine", () => {
   });
 
   it("keeps the block scanner on the current instance", async () => {
-    await ensureEngine();
+    await preloadEngine();
     const run = await bigRun();
 
     recycleEngine(0);
@@ -119,7 +119,7 @@ describe("the host's recycle points", () => {
    * recycle point left it.
    */
   async function workload(overrides: Partial<HostBudget>, perFlush: number, rounds: number) {
-    await ensureEngine();
+    await preloadEngine();
     recycleEngine(0);
     const recyclesBefore = engineMemory().recycles;
     const fs = new MemoryFs();
