@@ -95,7 +95,7 @@ function onMessage(e: MessageEvent) {
       break;
     case "failed":
       shown.value = true;
-      enter({ kind: "failed", message: m.message });
+      enter({ kind: "failed" });
       break;
   }
 }
@@ -254,7 +254,5 @@ const starting = computed(() => visit.value.kind === "waiting");
         <div v-if="!compact && starting" class="demo-status" role="status">Starting the app</div>
       </div>
     </div>
-
-    <p v-if="visit.kind === 'failed'" class="demo-failed" role="alert">The demo could not run in this browser: {{ visit.message }}</p>
   </div>
 </template>

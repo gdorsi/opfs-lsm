@@ -15,7 +15,7 @@ export type FromDemo =
   | { readonly type: "generated"; readonly count: number; readonly generateMs: number; readonly writeMs: number }
   | { readonly type: "filter"; readonly label: string; readonly plan: Plan; readonly rowsMs: number; readonly total: number; readonly totalMs: number }
   | { readonly type: "deleted" }
-  | { readonly type: "failed"; readonly message: string };
+  | { readonly type: "failed" };
 
 export type ToDemo = { readonly type: "generate"; readonly count: number } | { readonly type: "delete" };
 
@@ -52,5 +52,5 @@ export const post = (message: FromDemo) => {
 export const failed = (err: unknown) => {
   console.error(err);
   report(err);
-  post({ type: "failed", message: err instanceof Error ? err.message : String(err) });
+  post({ type: "failed" });
 };
