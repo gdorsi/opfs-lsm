@@ -1054,16 +1054,16 @@ export async function readUningested(
 }
 
 /**
- * `flushBytes` of the records above ingestedThrough, read from the records.
- * The read stops once the next record would pass `cap`. The
- * answer is then at least `cap`: the bytes already read, when those
- * already pass `cap`, otherwise `cap`. The ingest watch compares that
- * with `maxWalBytes`, so a long WAL still trips the limit.
+ * The records above ingestedThrough, and their `flushBytes` (`bytes`). The
+ * read stops once the next record would pass `cap`. `bytes` is then at
+ * least `cap`: the bytes already read, when those already pass `cap`,
+ * otherwise `cap`. The ingest watch compares that with `maxWalBytes`, so a
+ * long WAL still trips the limit.
  */
-export async function uningestedBytes(wal: IdBWal, cap: number): Promise<number> {
+export async function measureUningested(wal: IdBWal, cap: number): Promise<{ readonly bytes: number; readonly records: readonly WalRecord[] }> {
   const { records, bytes, head } = await readUningested(wal, cap);
   const last = records[records.length - 1]?.seq ?? head;
-  return last < head ? Math.max(bytes, cap) : bytes;
+  return { bytes: last < head ? Math.max(bytes, cap) : bytes, records };
 }
 
 /**

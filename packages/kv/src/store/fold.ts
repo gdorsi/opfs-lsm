@@ -22,12 +22,7 @@ type Folded = {
  * write.
  */
 export function foldRecords(records: readonly WalRecord[]): Folded {
-  const marks: Mark[] = [];
-  for (const rec of records) {
-    for (const op of rec.ops) {
-      if (op.type === "deleteRange" && op.through > 0) marks.push({ ...op, at: rec.seq });
-    }
-  }
+  const marks = marksOf(records);
   const entries: SstEntry[] = [];
   for (const rec of records) {
     for (const op of rec.ops) {
@@ -43,6 +38,17 @@ export function foldRecords(records: readonly WalRecord[]): Folded {
     }
   }
   return { entries, marks };
+}
+
+/** The range deletes of `records` that remove something, as marks. */
+export function marksOf(records: readonly WalRecord[]): Mark[] {
+  const marks: Mark[] = [];
+  for (const rec of records) {
+    for (const op of rec.ops) {
+      if (op.type === "deleteRange" && op.through > 0) marks.push({ ...op, at: rec.seq });
+    }
+  }
+  return marks;
 }
 
 function u32(n: number): Uint8Array {

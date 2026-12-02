@@ -366,6 +366,18 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
   });
 });
 
+describe("a quiet database gives back the runs a range delete hides", () => {
+  it("after a lone delete of every key, with no flush asked", async () => {
+    const db = await openDbWith({ name: NAME, writerId: "a", ingest: createLocalIngestClient(newHost()), maxWalBytes: 800, reserveBytes: 0 });
+    open.push(db);
+    await threeRuns(db);
+    await db.batch((tx) => tx.deleteRange({}));
+
+    await vi.waitFor(() => expect([...runs("l0/"), ...runs("l1/")]).toEqual([]));
+    expect(await db.get(utf("k0"))).toBeUndefined();
+  });
+});
+
 describe("a quiet database whose hosts have looked once", () => {
   it("gets no further pass while a view still reads the replaced runs and nothing else happens", async () => {
     const hosts = [newHost(), newHost()];

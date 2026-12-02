@@ -153,7 +153,7 @@ const FLUSH_MIN_OP_BYTES = 32;
  * of the value it replaced be freed, so a database that writes nothing but
  * large values must still flush.
  */
-const FLUSH_LARGE_BYTES = LARGE_VALUE_BYTES / 8;
+export const FLUSH_LARGE_BYTES = LARGE_VALUE_BYTES / 8;
 
 /** What a record's ops count toward the ingest trigger and a flush chunk: their key and value bytes, `FLUSH_LARGE_BYTES` for a large put, and at least `FLUSH_MIN_OP_BYTES` times the op count. */
 export function flushBytes(ops: readonly CheckedOp[]): number {

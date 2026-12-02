@@ -1,11 +1,13 @@
-import { flushBytes, type DbName } from "../check.js";
+import { FLUSH_LARGE_BYTES, flushBytes, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { decodeOps, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, uningestedBytes, type IdBWal, type WalMeta } from "../idb/wal.js";
+import { decodeOps, measureUningested, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, recordEmpty, standing, type Trusted } from "../recover.js";
 import { asGeneration, GENERATION_NONE, type Generation } from "../seq.js";
-import { loadGeneration } from "../store/generation.js";
+import { loadGeneration, REF_BYTES } from "../store/generation.js";
+import { marksOf } from "../store/fold.js";
+import { coversWholeRun, type Mark } from "../store/marks.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
 import { recycleEngine } from "../store/engine.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
@@ -98,6 +100,11 @@ type IngestWatch = {
   end: () => void;
   /** Op bytes heard or measured and not yet folded into a run. */
   pendingBytes: number;
+  /**
+   * The range deletes heard or measured since the last ingest started or
+   * failed. The quiet pass counts the runs they cover whole (`hiddenBytes`).
+   */
+  heardMarks: Mark[];
   /**
    * The `pendingBytes` level that starts an ingest. A failure raises it by
    * `maxWalBytes`, so a retry waits for more writes instead of looping.
@@ -416,11 +423,12 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     if (policy.reserveBytes > 0) void shareLock(reserveLock(name, policy.reserveBytes), watch.ended);
     watch.triggerAt = watch.maxWalBytes;
     void withWal(
-      (wal) => uningestedBytes(wal, watch.maxWalBytes),
-      () => 0,
+      (wal) => measureUningested(wal, watch.maxWalBytes),
+      () => ({ bytes: 0, records: [] }),
     ).then(
-      (waiting) => {
-        watch.pendingBytes = Math.max(watch.pendingBytes, waiting);
+      ({ bytes, records }) => {
+        watch.pendingBytes = Math.max(watch.pendingBytes, bytes);
+        watch.heardMarks.push(...marksOf(records));
         maybeIngest(watch);
         quiet(watch);
         // A tab that only reads starts no flush: the values an earlier host left unreferenced start their wait here.
@@ -457,6 +465,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       ended,
       end,
       pendingBytes: 0,
+      heardMarks: [],
       triggerAt: policy.maxWalBytes,
       state: "idle",
       watchers: 0,
@@ -470,7 +479,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       watch.bus.onmessage = (ev: MessageEvent<BusMessage>) => {
         const msg = ev.data;
         if (msg.kind === "rows") {
-          for (const row of msg.rows) watch.pendingBytes += flushBytes(decodeOps(row.record, row.seq));
+          const records = msg.rows.map((row) => ({ seq: row.seq, ops: decodeOps(row.record, row.seq) }));
+          for (const { ops } of records) watch.pendingBytes += flushBytes(ops);
+          watch.heardMarks.push(...marksOf(records));
           maybeIngest(watch);
           quiet(watch);
         } else if (msg.kind === "full-pull") {
@@ -507,7 +518,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     if (watching !== watch) return;
     watch.idle = setTimeout(() => {
       maybeIngest(watch, true);
-      // No flush will end a pass on a quiet database, and a pass ends with the reserve written and with a sweep.
+      // A flush's compaction pass writes the reserve and sweeps. Without a flush, the quiet pass does.
       if (watch.state === "idle") settleQuiet(watch).catch(() => undefined);
     }, options.idleFlushMs ?? IDLE_FLUSH_MS);
     watch.due ??= setTimeout(() => {
@@ -519,13 +530,15 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /**
    * One ingest in flight per watch; it checks again when it finishes. A
    * quiet database (`idle`) flushes at a share of the limit, unless a
-   * failed flush raised the trigger.
+   * failed flush raised the trigger. `hidden` counts toward it the runs the
+   * heard range deletes cover whole (`settleQuiet`).
    */
-  function maybeIngest(watch: IngestWatch, idle = false): void {
+  function maybeIngest(watch: IngestWatch, idle = false, hidden = 0): void {
     const trigger =
       idle && watch.triggerAt === watch.maxWalBytes ? watch.maxWalBytes / IDLE_FLUSH_SHARE : watch.triggerAt;
-    if (watch.state !== "idle" || watch.pendingBytes < trigger || watching !== watch) return;
+    if (watch.state !== "idle" || watch.pendingBytes + hidden < trigger || watching !== watch) return;
     watch.state = "ingesting";
+    watch.heardMarks = [];
     clearTimeout(watch.due);
     watch.due = undefined;
     void (async () => {
@@ -536,6 +549,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         // A database `destroyDb` removed is not a failure.
         if (!(err instanceof ClosedError)) failed("ingest", err);
         watch.triggerAt = watch.pendingBytes + watch.maxWalBytes;
+        watch.heardMarks = [];
       } finally {
         watch.state = "idle";
       }
@@ -726,15 +740,42 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   /**
-   * A pass for a quiet database, which ends with the reserve settled and
-   * with a sweep. Skipped when the host owes no sweep and the settle would
-   * leave the reserve as it is.
+   * The pass for a quiet database. Unless a failed flush raised the
+   * trigger, it first counts the runs the heard range deletes cover whole,
+   * and returns if that starts a flush: the flush's compaction pass settles
+   * the reserve and sweeps. Otherwise it runs a compaction pass when the
+   * host owes a sweep or the settle would move the reserve.
    */
   async function settleQuiet(watch: IngestWatch): Promise<void> {
     const meta = await walMeta();
     if (!meta) return;
+    if (watch.heardMarks.length > 0) {
+      maybeIngest(watch, true, await hiddenBytes(watch, meta));
+      if (watch.state === "ingesting") return;
+    }
     const owed = !swept || swept.generation !== meta.generation || swept.destroyedTop !== meta.destroyedTop;
     if (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: watch.reserveBytes }))) await compact();
+  }
+
+  /**
+   * What the runs of `meta`'s generation that a heard range delete covers
+   * whole count toward the trigger: each run's bytes, plus what `flushBytes`
+   * counts for a large put for each large value the run refers to. A delete
+   * the generation already holds counts nothing, and nothing counts while a
+   * failed flush has raised the trigger. The heard deletes and the trigger
+   * are read after the manifest, so a flush that began or failed meanwhile
+   * is seen.
+   */
+  async function hiddenBytes(watch: IngestWatch, meta: WalMeta): Promise<number> {
+    const fs = await folder();
+    const base = fs && (await loadGeneration(fs, meta.generation ?? GENERATION_NONE));
+    if (!base || watch.triggerAt !== watch.maxWalBytes) return 0;
+    const waiting = watch.heardMarks.filter((m) => m.at > base.through);
+    let bytes = 0;
+    for (const { range, marksThrough, bytes: size, refs } of base.runs) {
+      if (range && coversWholeRun(waiting, { range, marksThrough })) bytes += size + (refs.byteLength / REF_BYTES) * FLUSH_LARGE_BYTES;
+    }
+    return bytes;
   }
 
   /** The handlers settled, so every write of theirs is at or below the head read now. */
