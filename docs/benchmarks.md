@@ -1,6 +1,6 @@
 # Benchmarks
 
-These tables compare opfs-lsm with the storage a web app would otherwise use: IndexedDB, the IndexedDB option of each framework, and SQLite on OPFS. [bench/README.md](../bench/README.md) describes each workload and how to run it. Under each table is the machine and the commit of its run. The storage-call and framework tables ran on an Apple M2 Pro, and the goal and live-query tables on an Apple M5 Max. Each table names its machine and commit below it. Runs differ in load, so compare numbers inside one table, not across two.
+These tables compare opfs-lsm with the storage a web app would otherwise use: IndexedDB, the IndexedDB option of each framework, and SQLite on OPFS. [bench/README.md](../bench/README.md) describes each workload and how to run it. The storage-call and framework tables ran on an Apple M2 Pro, and the goal and live-query tables on an Apple M5 Max. Each table names its machine and commit below it. Runs differ in load, so compare numbers inside one table, not across two.
 
 ## Storage calls
 
@@ -40,7 +40,7 @@ The framework adapters, each against the IndexedDB option its framework ships, a
 | Framework | Workload | IndexedDB option | opfs-lsm | |
 | --- | --- | ---: | ---: | ---: |
 | TanStack DB | Open and load 91,000 rows | 966 ms | 147 ms | 6.6× |
-| TanStack DB | Bulk insert, 100,000 rows in transactions of 1,000 | 11.8k rows/s | 144k rows/s | 12× |
+| TanStack DB | Bulk insert, 99,999 rows in transactions of 1,000 | 11.8k rows/s | 144k rows/s | 12× |
 | TanStack DB | Serial insert, one row per transaction | 4.86k rows/s | 7.27k rows/s | 1.5× |
 | Yjs | Cold load of 500 notes, store open and check included | 222 ms | 103 ms | 2.2× |
 | Yjs | Editing trace written in one burst, 25,700 updates with no yield between keystrokes | 2.16k edits/s | 21.8k edits/s | 10× |
@@ -143,7 +143,7 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 
 The last row is a read: after every 10th sync batch, the 50 most recently updated issues are read again, as a list on screen would be.
 
-Warm, docstore is faster than SQLite on 7 of the 11 goals, because a tab reads on its own main thread from its cache. SQLite is faster on 3, the emptied backlog, the open issues by priority and the open issues per person, and the runs do not separate the two on the deep window. Cold, docstore is faster than SQLite on 7 of the 11 goals and slower on 4, the emptied backlog, the deep window, the open issues by priority and the title search. Three of the 7 are the backlog issues, a person's issues and the recent issues: their index entries hold the fields of an issue card, so a fresh tab reads no issue document for them. On the other lists a fresh tab loads from OPFS each 32 KiB block its rows sit in, and the rows of one list are scattered over many blocks. docstore has the highest cold median of the three stores on one goal, the open issues by priority. The emptied backlog costs docstore the most: the deletes of the bulk cancel still sit above the settled runs, and the scan steps over each deleted entry until a compaction drops it. A deep window walks every index entry up to the window on docstore, whose index has no count to jump by: `offset` passes over them without copying a key or reading a document. IndexedDB keeps its cache in the browser process, which outlives the tab, so Dexie's cold column is a reload, not a browser restart. SQLite's open runs no statement once the schema exists, so its first query in a fresh tab also reads the schema. On writes, SQLite commits wait for the disk (`synchronous=FULL`, its default) where Dexie and docstore commit with Chrome's relaxed durability, and docstore commits a batch as one transaction per collection where Dexie and SQLite commit it whole.
+Warm, docstore is faster than SQLite on 7 of the 11 goals, because a tab reads on its own main thread from its cache. SQLite is faster on 3, the emptied backlog, the open issues by priority and the open issues per person, and the runs do not separate the two on the deep window. Cold, docstore is faster than SQLite on 7 of the 11 goals and slower on 4, the emptied backlog, the deep window, the open issues by priority and the title search. Three of the 7 are the backlog issues, a person's issues and the recent issues: their index entries hold the fields of an issue card, so a fresh tab reads no issue document for them. On the other lists a fresh tab loads from OPFS each 32 KiB block its rows sit in, and the rows of one list are scattered over many blocks. docstore has the highest cold median of the three stores on one goal, the open issues by priority. The emptied backlog costs docstore the most: the deletes of the bulk cancel still sit above the settled runs, and the scan steps over each deleted entry until a compaction drops it. A deep window walks every index entry up to the window on docstore, whose index has no count to jump by: `offset` passes over them without copying a key or reading a document. IndexedDB keeps its cache in the browser process, which outlives the tab, so Dexie's cold column is a reload, not a browser restart. Once the schema exists, SQLite's open only reads `user_version`, which does not load the schema, so its first query in a fresh tab also reads the schema. On writes, SQLite commits wait for the disk (`synchronous=FULL`, its default) where Dexie and docstore commit with Chrome's relaxed durability, and docstore commits a batch as one transaction per collection where Dexie and SQLite commit it whole.
 
 A board's 6 reads end sooner started together than one after the other on Dexie, cold and warm, by 1.2× and 1.1×. On docstore they end 1.2× sooner cold (5.61 ms against 6.51 ms), and warm the two medians are 8% apart, since a warm read is work on the tab's main thread with nothing to wait for. On SQLite the board takes 7.15 ms together against 7.58 ms in turn cold, and 0.992 ms against 1.09 ms warm.
 
@@ -217,7 +217,7 @@ Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load av
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
-The backlog column opens first, so it also starts the label list every screen shares, and the later screens find rows earlier joins loaded. Keeping four screens current adds about 2 ms to a batch on IndexedDB, 2 ms on eager docstore and 3 ms on docstore on demand. On SQLite it adds 19 ms. With no screen open, no contender dropped a frame.
+The backlog column opens first, so it also starts the label list every screen shares, and the later screens find rows earlier joins loaded. Keeping four screens current adds about 2 ms to a batch on IndexedDB, 2 ms on eager docstore and 3 ms on docstore on demand. On SQLite it adds 19 ms, and each of its batches waits for the disk (`synchronous=FULL`, its default). With no screen open, no contender dropped a frame.
 
 ## Bundle size
 

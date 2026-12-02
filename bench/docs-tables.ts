@@ -70,7 +70,7 @@ export const TABLES: readonly Table[] = [
     rows: [
       { label: ["TanStack DB", "Open and load 91,000 rows"], workload: "tanstack/todos", phase: "coldopen", metric: "mean:open" },
       {
-        label: ["TanStack DB", "Bulk insert, 100,000 rows in transactions of 1,000"],
+        label: ["TanStack DB", "Bulk insert, 99,999 rows in transactions of 1,000"],
         workload: "tanstack/todos",
         phase: "bulk-insert",
         metric: "rate",
