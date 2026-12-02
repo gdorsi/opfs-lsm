@@ -298,7 +298,12 @@ describe("openDb where an API it needs is there and fails", () => {
         }
       },
     );
-    putGlobal("Worker", class {});
+    putGlobal(
+      "Worker",
+      class {
+        postMessage() {}
+      },
+    );
     const folder = { getDirectoryHandle: async () => folder };
     putGlobal("navigator", { locks: (saved.navigator as Navigator).locks, storage: { getDirectory: async () => folder } });
 
@@ -321,7 +326,8 @@ describe("openDb where an API it needs is there and fails", () => {
 
     expect(failed).toBeInstanceOf(StorageUnavailableError);
     expect((failed as StorageUnavailableError).cause).toBe(cause);
-    expect(workers.shared).toBe(1);
+    // The read worker starts before the open lock, so its failure leaves no host started.
+    expect(workers.shared).toBe(0);
   });
 
   it("rejects with StorageUnavailableError when new Worker() throws where there is no SharedWorker", async () => {

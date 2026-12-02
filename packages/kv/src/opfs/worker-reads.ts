@@ -116,6 +116,18 @@ function startReader() {
 }
 
 /**
+ * Starts the page's read worker before the read fs that uses it exists, and
+ * holds it until the returned function runs. A worker takes tens of ms to
+ * start on a phone, and an open waits for it to open the runs.
+ */
+export function preloadReadWorker(): () => void {
+  const reader = (current ??= startReader());
+  const id = nextId++;
+  reader.hold(id, true);
+  return () => reader.hold(id, false);
+}
+
+/**
  * The read side of `opfs-lsm/<name>/` under `parent`, created when missing.
  * Only `openDb` creates it. Returns at once: the lookup runs behind the
  * first call. Starts the read worker when none runs, and throws where the

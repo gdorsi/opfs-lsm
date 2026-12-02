@@ -672,8 +672,8 @@ of OPFS, independently.
 | Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 
-A `get` whose blocks are cached posts no message. The read worker is one dedicated Worker per page, started by the page's
-first open and ended once its last handle closed. It reads through a sync access handle opened with `mode: "read-only"` where the
+A `get` whose blocks are cached posts no message. The read worker is one dedicated Worker per page, started when the page's
+first open begins, before it asks for the open lock, and ended once its last handle closed. It reads through a sync access handle opened with `mode: "read-only"` where the
 browser takes that option (Chromium), so several tabs can hold one run, and through `getFile()` elsewhere. The wasm module is required: `openDb` rejects with
 `StorageUnavailableError` when it does not load. The host writes each file through `createWritable()`. Where OPFS has none, the host
 runs in a dedicated Worker and writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a

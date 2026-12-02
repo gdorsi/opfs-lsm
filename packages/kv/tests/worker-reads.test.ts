@@ -4,7 +4,7 @@ import { ClosedError, StorageUnavailableError } from "../src/errors.js";
 import { runLock } from "../src/locks.js";
 import type { OpenFile, ReadFs } from "../src/opfs/async-fs.js";
 import type { ToReader } from "../src/opfs/read-protocol.js";
-import { openWorkerReadFs } from "../src/opfs/worker-reads.js";
+import { openWorkerReadFs, preloadReadWorker } from "../src/opfs/worker-reads.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, type InProcessReadWorker, readWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -133,6 +133,57 @@ describe("a read fs over the read worker", () => {
     expect(await fs.open("gone/2.run")).toBeUndefined();
     file.close();
     await fs.quiesce?.();
+  });
+
+  it("looks up the OPFS root once, as it starts, and each folder once for the files under it", async () => {
+    await put("l0/a.run", bytes(1));
+    await put("l1/b.run", bytes(2));
+    await put("l1/c.run", bytes(3));
+    const fromRoot = vi.fn<() => Promise<FakeDir>>(async () => root);
+    Object.defineProperty(navigator, "storage", { value: { getDirectory: fromRoot }, configurable: true });
+    const fs = readFs();
+    const files = await Promise.all(["l0/a.run", "l1/b.run", "l1/c.run"].map((path) => opened(fs, path)));
+    expect(await Promise.all(files.map((f) => f.read(0, 1)))).toEqual([bytes(1), bytes(2), bytes(3)]);
+    expect(fromRoot).toHaveBeenCalledTimes(1);
+    for (const f of files) f.close();
+    await fs.quiesce?.();
+  });
+
+  it("looks up opfs-lsm again once something outside kv removed it", async () => {
+    await put("r/1.run", bytes(1));
+    const first = readFs();
+    // Holds the worker, so the next fs meets the folder it looked up before.
+    const held = readFs();
+    (await opened(first, "r/1.run")).close();
+    await first.quiesce?.();
+    await root.removeEntry("opfs-lsm", { recursive: true });
+    await put("r/2.run", bytes(2));
+    const fs = readFs();
+    expect(await fs.open("r/2.run")).toBeUndefined();
+    const file = await opened(fs, "r/2.run");
+    expect(await file.read(0, 1)).toEqual(bytes(2));
+    file.close();
+    await fs.quiesce?.();
+    await held.quiesce?.();
+  });
+
+  it("starts the worker before the read fs, which then uses it, and ends it once a preload no fs took is let go", async () => {
+    await put("r/1.run", bytes(4));
+    const preloaded = preloadReadWorker();
+    expect(readWorkers).toHaveLength(1);
+    const fs = readFs();
+    preloaded();
+    const file = await opened(fs, "r/1.run");
+    expect(await file.read(0, 1)).toEqual(bytes(4));
+    expect(readWorkers).toHaveLength(1);
+    file.close();
+    await fs.quiesce?.();
+    await vi.waitFor(() => expect(worker().running).toBe(false));
+
+    const unused = preloadReadWorker();
+    expect(readWorkers.at(-1)!.running).toBe(true);
+    unused();
+    await vi.waitFor(() => expect(readWorkers.at(-1)!.running).toBe(false));
   });
 
   it("keeps nothing of a file it failed to open, which the tab never closes", async () => {

@@ -21,7 +21,7 @@ import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { IngestClient } from "./host/protocol.js";
 import type { AsyncFs, ReadFs, RemovableFs } from "./opfs/async-fs.js";
 import { openParent } from "./opfs/browser-fs.js";
-import { openWorkerReadFs } from "./opfs/worker-reads.js";
+import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
 import { CountingFs } from "./opfs/counting-fs.js";
 import { MemoryFs } from "./opfs/memory-fs.js";
 
@@ -83,17 +83,21 @@ export async function openDbWith(options: OpenWithOptions): Promise<Db> {
     if (!options.fs && !canUseBrowserOpfs()) throw new StorageUnavailableError(NEEDS_BROWSER);
     const parent = options.fs ? undefined : openParent();
     parent?.catch(() => undefined);
+    const preloaded = parent && preloadReadWorker();
     return (name) => {
-      const ingest = options.ingest ? keepOpen(options.ingest) : meteredWorker(name);
-      // After the host's worker, as in `openDb`.
-      const fs = options.fs ?? openWorkerReadFs(name, parent!);
-      return {
-        fs: options.wrapFs?.(fs) ?? fs,
-        ingest,
-        writerId: (options.writerId ?? newWriterId()) as WriterId,
-        rowPostMs: options.rowPostMs ?? ROW_POST_MS,
-        maxWalBytes: options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES,
-      };
+      try {
+        const ingest = options.ingest ? keepOpen(options.ingest) : meteredWorker(name);
+        const fs = options.fs ?? openWorkerReadFs(name, parent!);
+        return {
+          fs: options.wrapFs?.(fs) ?? fs,
+          ingest,
+          writerId: (options.writerId ?? newWriterId()) as WriterId,
+          rowPostMs: options.rowPostMs ?? ROW_POST_MS,
+          maxWalBytes: options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES,
+        };
+      } finally {
+        preloaded?.();
+      }
     };
   });
 }

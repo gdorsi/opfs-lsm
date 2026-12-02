@@ -29,7 +29,8 @@ export async function serve(roots: { "/": string; "/data/": string }): Promise<{
     }
     res.writeHead(200, {
       "content-type": MIME[path.extname(file)] ?? "application/octet-stream",
-      "cache-control": "no-store",
+      // A phone fetches over the adb tunnel, tens of ms a file: BENCH_CACHE=1 serves from its HTTP cache after the first fetch, as a returning visitor's page does.
+      "cache-control": process.env.BENCH_CACHE === "1" ? "max-age=31536000, immutable" : "no-store",
       "cross-origin-opener-policy": "same-origin",
       "cross-origin-embedder-policy": "require-corp",
     });
