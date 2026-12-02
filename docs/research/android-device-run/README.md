@@ -10,7 +10,7 @@ You need a device with USB debugging on, `adb` on your `PATH` (or `ANDROID_ADB` 
 node docs/research/android-device-run/run.mjs --install-chromium
 ```
 
-`run.mjs` picks the attached device (set `ANDROID_SERIAL` when there are several), installs the latest Chromium snapshot when the browser is missing, keeps the screen on, runs each step below with a time limit, and prints one line per step. It writes each step's log, the bench records and `summary.json` to `results/<time>/`, which is gitignored. At the end it restores the screen setting, removes the flags file and the adb tunnels, and uninstalls a browser it installed. It exits 0 when every step passed.
+`run.mjs` picks the attached device (set `ANDROID_SERIAL` when there are several), installs the latest Chromium snapshot when the browser is missing, keeps the screen on, runs each step below with a time limit, and prints one line per step. It writes each step's log, the bench records and `summary.json` to `results/<time>/`, which is gitignored. A bench run worth keeping goes to [`docs/results/`](../../results/), its files named for the device, as [pixel-bench.md](../pixel-bench.md) did. At the end it restores the screen setting, removes the flags file and the adb tunnels, and uninstalls a browser it installed. It exits 0 when every step passed.
 
 | Option | Use |
 |---|---|

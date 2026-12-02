@@ -64,6 +64,7 @@ A note's `Status:` line starts with one of four words:
 | [opfs-worker-probes.md](opfs-worker-probes.md) | reference, 2026-11-09 | In Chrome, a busy worker's Web Lock was freed 2 to 2.7 s after `terminate()`, and a SharedWorker's read of a file being written failed. Safari kept a page in bfcache while it held a lock and a handle. |
 | [storage-estimate.md](storage-estimate.md) | shipped, 2026-11-19 | `navigator.storage.estimate()` cannot say when storage runs out. Chrome reports a quota of the usage plus 10 GiB, and Safari's usage lagged a delete by more than 2 s. kv keeps a reserve file and treats the refused write as the signal. |
 | [android-device-run.md](android-device-run.md) | reference, 2026-11-13 | In Chromium 160 on a Pixel 4a, kv passed every proof and lost no acked write. WebView 154 has no SharedWorker. A background tab or a locked phone runs on two small cores. |
+| [pixel-bench.md](pixel-bench.md) | reference, 2026-12-02 | On a Pixel 4a, kv wrote a random fill 5.1 times as fast as IndexedDB and read random keys 97 times as fast. Single awaited puts were 0.72 times as fast, and a cold open took 100 ms against 5.3 ms. |
 
 ## docstore
 
