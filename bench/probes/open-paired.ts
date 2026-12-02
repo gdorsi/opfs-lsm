@@ -1,5 +1,5 @@
 /**
- * Cold `openDb` of two builds of `@opfs-lsm/kv`, paired, and the browser calls of one open. It opens through
+ * Cold open of two builds of `@opfs-lsm/kv`, paired, and the browser calls of one open. It opens through
  * `openDbWith` of `@opfs-lsm/kv/testing`, the path of `openDb` on the metered worker, to keep no reserve file.
  *
  *   node bench/probes/open-paired.ts --a <packages/kv of one checkout> [--b <of another>] [--rounds 30] [--wait 3000]

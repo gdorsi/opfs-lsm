@@ -438,7 +438,7 @@ and reads its last source, the output level, a window ahead. A corrupt input or 
 ### Memory budget
 
 The budget, 32 MiB, is the memory the host may spend on flushing and compacting one database,
-its wasm heap and run data in flight. Each tab passes the budget it opened with, and the host uses
+its wasm heap and run data in flight. Each tab passes its budget, which differs only between builds or under a test, and the host uses
 the smallest, raised to 8 MiB, until its last tab closes the database.
 The other figures follow from it, rounded down to a multiple of 128 bytes, so more never lowers one:
 
