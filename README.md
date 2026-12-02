@@ -100,7 +100,7 @@ export const add = (title: string) =>
 export const toggle = (id: string) => todos.modify(id, (todo) => ({ ...todo, done: !todo.done }));
 ```
 
-If the browser lacks an API that kv needs, `openDocStore` rejects with kv's `StorageUnavailableError`, as kv's own `openDb` does. kv never falls back to memory.
+If the browser lacks an API that kv needs, `openDocStore` rejects with kv's `StorageUnavailableError`, as kv's own `openDb` does. kv never falls back to memory. A private window of Safari or Firefox refuses OPFS, and there the store opens with its rows in IndexedDB, which the browser deletes when the window closes.
 
 ```ts [db.ts]
 import { openDocStore } from "@opfs-lsm/docstore";

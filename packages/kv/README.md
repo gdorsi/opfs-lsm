@@ -40,9 +40,10 @@ await openDb({ name: "my notes" });
 // Where there is no SharedWorker, as in Samsung Internet or inside
 // a dedicated WebWorker, or no createWritable(), as in Safari before
 // 26, each handle runs this work in a dedicated Worker of its own.
-// Where the worker cannot write OPFS files,
-// nothing is flushed: rows stay in the WAL and in each tab's memory
-// (see Browser support).
+// Where the worker cannot write OPFS files, or the browser refuses
+// OPFS, as in a private window of Safari or Firefox, nothing is
+// flushed: rows stay in the WAL and in each tab's memory (see
+// Browser support).
 
 // In Node, which has neither OPFS nor a Worker:
 await openDb({ name: "notes" });
@@ -498,7 +499,7 @@ try {
 
 | Class | `code` | When | What to do |
 | --- | --- | --- | --- |
-| `StorageUnavailableError` | `unavailable` | No worker or OPFS, or one that failed to start or open, the wasm engine did not load, or IndexedDB did not open. `cause` holds the browser's error. | Retry `openDb`, or reload the page. |
+| `StorageUnavailableError` | `unavailable` | No worker or OPFS, or one that failed to start or open, the wasm engine did not load, or IndexedDB did not open. Also where the browser refuses OPFS, as in a private window, to a database that has files there. `cause` holds the browser's error. | Retry `openDb`, or reload the page. |
 | `StorageFullError` | `quota` | The origin is out of quota and the reserve is gone, so a write, a flush or `openDb` fails. `cause` holds the browser's error for a write or an open. | Free space. See [Storage quota](#storage-quota). |
 | `CorruptDatabaseError` | `corrupt` | A file does not decode or is gone, or a run was written by an earlier build whose run format kv no longer reads. kv changes nothing. | Do not retry. `destroyDb(name)` removes it. |
 | `CommitError` | `commit` | The WAL has a gap or a row that does not decode, or an IndexedDB request failed with no error. | |

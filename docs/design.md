@@ -279,9 +279,8 @@ deletes it once no state a tab can read, and no manifest recovery could record, 
 
 ## Reserve
 
-`reserve` holds 24 MiB. When the browser refuses a write, the host removes the file, the write
-runs again, and `db.onStorageFull` asks a tab to free space. kv never removes a row itself. The
-steps are in [reserve.md](reserve.md).
+`reserve` holds 24 MiB. When the browser refuses a write, the host removes the file, the write runs again, and `db.onStorageFull`
+asks a tab to free space. kv never removes a row itself. The steps are in [reserve.md](reserve.md).
 
 ## Multi-tab coordination
 
@@ -672,16 +671,18 @@ of OPFS, independently.
 | Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 
-A `get` whose blocks are cached posts no message. The read worker is one dedicated Worker per page, started when the page's
-first open begins, before it asks for the open lock, and ended once its last handle closed. It reads through a sync access handle opened with `mode: "read-only"` where the
-browser takes that option (Chromium), so several tabs can hold one run, and through `getFile()` elsewhere. The wasm module is required: `openDb` rejects with
-`StorageUnavailableError` when it does not load. The host writes each file through `createWritable()`. Where OPFS has none, the host
-runs in a dedicated Worker and writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a
-scratch file in `opfs-lsm/` written that way at worker start reads back. A host that can do neither writes no file. It answers a
-flush with the recorded generation and never compacts, keeps a reserve or frees a large value, so every record stays in the WAL
-([costs](browser-support.md#where-the-host-cannot-write)). A tab ends its dedicated Worker host at a `pagehide` into the
-back/forward cache and starts another at `pageshow`, which gets the tab's watches and unanswered calls. An unanswered
-`dangerousDestroy` rejects instead, since it may have run.
+A `get` whose blocks are cached posts no message. The read worker is one dedicated Worker per page, started when the page's first
+open begins, before it asks for the open lock, and ended once its last handle closed. It reads through a sync access handle opened
+with `mode: "read-only"` where the browser takes that option (Chromium), so several tabs can hold one run, and through `getFile()`
+elsewhere. The host writes each file through `createWritable()`. Where OPFS has none, the host runs in a dedicated Worker and
+writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a scratch file in `opfs-lsm/`
+written that way at worker start reads back. A host that can do neither writes no file: it answers a flush with the recorded
+generation, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)). Where the browser refuses
+OPFS (`getDirectory()` rejects with `SecurityError` or `UnknownError`, as in a private window), the host writes no file either,
+and `opfs-lsm/<name>/` reads as empty and refuses every file call: only a database whose recorded generation is 0 or none opens,
+on its WAL alone, and any other rejects with `StorageUnavailableError` with nothing written. A tab ends its dedicated Worker host
+at a `pagehide` into the back/forward cache and starts another at `pageshow`, which gets the tab's watches and unanswered calls.
+An unanswered `dangerousDestroy` rejects instead, since it may have run.
 
 ## Assumptions about the platform
 
@@ -696,5 +697,4 @@ back/forward cache and starts another at `pageshow`, which gets the tab's watche
 5. Web Locks are shared by the tabs and workers of an origin, and the browser releases the locks of a context when it goes
    away. It takes the requests and releases of one context in order, and a query lists the locks held and the ones asked for.
 6. BroadcastChannel delivers the messages of one sender in order. Messages may arrive late or not at all.
-7. An IndexedDB open at a higher version sends `versionchange` to every other connection and
-   waits until each has closed.
+7. An IndexedDB open at a higher version sends `versionchange` to every other connection and waits until each has closed.
