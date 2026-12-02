@@ -94,7 +94,7 @@ export function pointGet(
 export function keysReader<T = Uint8Array>(
   mems: readonly (MemRow | undefined)[],
   keys: readonly Uint8Array[],
-  at: Marks,
+  marks: Marks,
   decode?: Decode<T>,
 ): (levels: readonly RunLevel[]) => Maybe<(T | undefined)[]> {
   const found = new Array<MemRow | RecordWalker | undefined>(keys.length);
@@ -105,7 +105,7 @@ export function keysReader<T = Uint8Array>(
     const count = missed ? missed.length : keys.length;
     for (let j = 0; j < count; j++) {
       const i = missed ? missed[j]! : j;
-      const put = livePut(mems[i], levels, keys[i]!, at);
+      const put = livePut(mems[i], levels, keys[i]!, marks);
       // A large value is one more thing a key waits for, so they load together and before `decode` runs on any value.
       const miss = put instanceof Miss ? put : put?.large?.();
       if (miss instanceof Miss) {

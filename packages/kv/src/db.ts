@@ -1109,8 +1109,8 @@ class DbImpl implements Db {
     this.ensureOpen();
     const k = checkKey(key);
     const row = this.mem.get(k);
-    const at = this.point();
-    return this.settleInstalled((levels) => pointGet(row, levels, k, at));
+    const marks = this.point();
+    return this.settleInstalled((levels) => pointGet(row, levels, k, marks));
   }
 
   async getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
@@ -1118,8 +1118,8 @@ class DbImpl implements Db {
     const ks = keys.map(checkKey);
     // With the levels `settleInstalled` holds, these rows are one state of the store, whatever lands while a page loads.
     const mems = this.memRows(ks);
-    const at = this.point();
-    return this.settleInstalled(keysReader(mems, ks, at, decode));
+    const marks = this.point();
+    return this.settleInstalled(keysReader(mems, ks, marks, decode));
   }
 
   private memRows(keys: readonly Uint8Array[]): (MemRow | undefined)[] {
