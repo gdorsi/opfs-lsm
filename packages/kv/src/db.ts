@@ -36,7 +36,7 @@ import { Miss, ReadSet, type Entry, type Maybe } from "./store/cursor.js";
 import { coalesced, serial } from "./turns.js";
 import type { OpenFile, ReadFs, RemovableFolder } from "./opfs/async-fs.js";
 import { findRemovableBrowserFs, openParent } from "./opfs/browser-fs.js";
-import { openWorkerReadFs } from "./opfs/worker-reads.js";
+import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
 import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
@@ -282,14 +282,20 @@ export async function openDb(options: OpenOptions): Promise<Db> {
     // `opfs-lsm/` names no database, so its lookup runs while the lock is requested.
     const parent = openParent();
     parent.catch(() => undefined);
-    return (name) => ({
-      ingest: workerIngest(name),
-      // After the host's worker: where the page cannot start a worker, that one throws first and nothing is left running.
-      fs: openWorkerReadFs(name, parent),
-      writerId: newWriterId(),
-      rowPostMs: ROW_POST_MS,
-      maxWalBytes: DEFAULT_MAX_WAL_BYTES,
-    });
+    const preloaded = preloadReadWorker();
+    return (name) => {
+      try {
+        return {
+          ingest: workerIngest(name),
+          fs: openWorkerReadFs(name, parent),
+          writerId: newWriterId(),
+          rowPostMs: ROW_POST_MS,
+          maxWalBytes: DEFAULT_MAX_WAL_BYTES,
+        };
+      } finally {
+        preloaded();
+      }
+    };
   });
 }
 
@@ -351,10 +357,10 @@ export async function openOn(
   // Started first, so the module loads while the rest of open runs, and awaited last.
   const engine = preloadEngine();
   const caps = memtableCaps(options.memtableBytes);
-  const connect = prepare();
   // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
   // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
+    const connect = prepare();
     return await withLock(openLock(name), () => openStores(name, options, caps, reserveBytes, engine, connect(name)), "shared");
   } catch (cause) {
     // What is left raw is a browser API that is there and refused: OPFS, the SharedWorker or IndexedDB.

@@ -4,7 +4,7 @@ import { ClosedError, StorageUnavailableError } from "../src/errors.js";
 import { runLock } from "../src/locks.js";
 import type { OpenFile, ReadFs } from "../src/opfs/async-fs.js";
 import type { ToReader } from "../src/opfs/read-protocol.js";
-import { openWorkerReadFs } from "../src/opfs/worker-reads.js";
+import { openWorkerReadFs, preloadReadWorker } from "../src/opfs/worker-reads.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, type InProcessReadWorker, readWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -165,6 +165,25 @@ describe("a read fs over the read worker", () => {
     file.close();
     await fs.quiesce?.();
     await held.quiesce?.();
+  });
+
+  it("starts the worker before the read fs, which then uses it, and ends it once a preload no fs took is let go", async () => {
+    await put("r/1.run", bytes(4));
+    const preloaded = preloadReadWorker();
+    expect(readWorkers).toHaveLength(1);
+    const fs = readFs();
+    preloaded();
+    const file = await opened(fs, "r/1.run");
+    expect(await file.read(0, 1)).toEqual(bytes(4));
+    expect(readWorkers).toHaveLength(1);
+    file.close();
+    await fs.quiesce?.();
+    await vi.waitFor(() => expect(worker().running).toBe(false));
+
+    const unused = preloadReadWorker();
+    expect(readWorkers.at(-1)!.running).toBe(true);
+    unused();
+    await vi.waitFor(() => expect(readWorkers.at(-1)!.running).toBe(false));
   });
 
   it("keeps nothing of a file it failed to open, which the tab never closes", async () => {
