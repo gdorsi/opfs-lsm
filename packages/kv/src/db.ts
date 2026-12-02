@@ -1358,7 +1358,7 @@ class DbImpl implements Db {
       if (this.loaded) this.release(this.loaded);
       this.loaded = undefined;
     })();
-    this.unannounced.push({ kind: "closed", reason });
+    this.unannounced.push({ kind: "closed", reason: reason === "destroyed" ? reason : "close" });
     this.announce();
     this.full.close();
     this.rows?.close();
