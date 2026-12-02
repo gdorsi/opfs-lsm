@@ -39,19 +39,63 @@ function watch(target, method, label = method) {
     return result;
   };
 }
+const WATCHED = \`
+function watch(target, method, label = method) {
+  const call = target[method];
+  if (!call) return;
+  target[method] = function (...args) {
+    const start = performance.timeOrigin + performance.now();
+    const what = typeof args[0] === "string" ? label + " " + args[0] : args[0] instanceof URL ? label + " " + args[0].pathname.split("/").pop() : label;
+    const done = () => record(what, start, performance.timeOrigin + performance.now());
+    const result = call.apply(this, args);
+    if (result instanceof IDBRequest) result.addEventListener("success", done);
+    else if (typeof result?.then === "function") result.then(done, done);
+    else done();
+    return result;
+  };
+}
+watch(StorageManager.prototype, "getDirectory");
+watch(FileSystemDirectoryHandle.prototype, "getDirectoryHandle");
+watch(FileSystemDirectoryHandle.prototype, "getFileHandle");
+watch(FileSystemFileHandle.prototype, "getFile");
+watch(FileSystemFileHandle.prototype, "createSyncAccessHandle");
+watch(Blob.prototype, "arrayBuffer");
+watch(LockManager.prototype, "request", "lock");
+// A lock's request settles when it is released, so its grant is a call of its own.
+const request = LockManager.prototype.request;
+LockManager.prototype.request = function (name, ...rest) {
+  const start = performance.timeOrigin + performance.now();
+  const granted = rest.pop();
+  return request.call(this, name, ...rest, (lock) => {
+    record("lock granted " + name, start, performance.timeOrigin + performance.now());
+    return granted(lock);
+  });
+};
+watch(IDBFactory.prototype, "open", "indexedDB.open");
+watch(IDBObjectStore.prototype, "get", "get");
+watch(WebAssembly, "compile", "WebAssembly.compile");
+watch(WebAssembly, "instantiate", "WebAssembly.instantiate");
+\`;
 if (query.has("trace")) {
-  watch(navigator.storage, "getDirectory");
-  watch(FileSystemDirectoryHandle.prototype, "getDirectoryHandle");
-  watch(FileSystemDirectoryHandle.prototype, "getFileHandle");
-  watch(FileSystemFileHandle.prototype, "getFile");
-  watch(Blob.prototype, "arrayBuffer");
-  watch(LockManager.prototype, "request", "lock");
-  watch(IDBFactory.prototype, "open", "indexedDB.open");
-  watch(IDBDatabase.prototype, "transaction", "transaction");
-  watch(IDBObjectStore.prototype, "get", "get");
-  watch(IDBObjectStore.prototype, "getAll", "getAll");
-  watch(WebAssembly, "compile", "WebAssembly.compile");
+  const record = (what, start, end) => calls.push([what, start - performance.timeOrigin - from, end - performance.timeOrigin - from]);
+  new Function("record", WATCHED)(record);
   watch(window, "fetch");
+  // A worker's calls, and its start, reach the page in its own messages, on the epoch clock.
+  const Real = window.Worker;
+  window.Worker = function (url, options) {
+    const module = (code) => URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    const watching = module("const record = (what, start, end) => postMessage({ trace: [what, start, end] });\\n" + WATCHED +
+      "record('worker start', performance.timeOrigin, performance.timeOrigin + performance.now());");
+    // Static imports, so the worker's own module runs before its first message arrives, as without the shim.
+    const worker = new Real(module("import " + JSON.stringify(watching) + "; import " + JSON.stringify(String(url)) + ";"), options);
+    worker.addEventListener("message", (event) => {
+      const trace = event.data?.trace;
+      if (!trace) return;
+      event.stopImmediatePropagation();
+      calls.push(["worker: " + trace[0], trace[1] - performance.timeOrigin - from, trace[2] - performance.timeOrigin - from]);
+    });
+    return worker;
+  };
 }
 const { openDbWith, settle } = await import("/" + build + "/dist/testing.js");
 const name = "open-paired-" + build;
