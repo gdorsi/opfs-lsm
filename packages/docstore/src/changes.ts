@@ -2,7 +2,6 @@ import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
 import { declaredPlan, parseCatalog, type BoundCollection, type IndexPlan } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
 import { DocStoreError } from "./errors.js";
-import { keyOnly } from "./plan.js";
 import {
   CATALOG_KEY,
   bytesEqual,
@@ -17,7 +16,7 @@ import {
   touches,
   type CollectionId,
 } from "./keys.js";
-import type { EntryOf, IndexEntry, JsonDoc, KeyOnlyIndex } from "./schema.js";
+import { keyOnly, type EntryOf, type IndexEntry, type JsonDoc, type KeyOnlyIndex } from "./schema.js";
 import type { StoreCore } from "./store.js";
 
 /** The documents of an event are parsed together on the first access to any `doc`, so a listener that only needs `id` pays no JSON.parse. `deleted` tells a delete from a put without parsing. */
