@@ -9,7 +9,7 @@ import {
   reconcile,
   sameCatalog,
   settleIndex,
-  type Bound,
+  type BoundCatalog,
   type BoundCollection,
   type DeclaredSchema,
   type Edit,
@@ -111,7 +111,7 @@ const BACKFILL_ROWS = 500;
 const BACKFILL_OPS = 8_000;
 const BACKFILL_BYTES = 4 * 1024 * 1024;
 
-function collectionOf(bound: Bound, name: string): BoundCollection {
+function collectionOf(bound: BoundCatalog, name: string): BoundCollection {
   const coll = bound.collections.get(name);
   if (!coll) throw new DocStoreError("schema", `the stored catalog has no collection "${name}"`);
   return coll;
@@ -129,7 +129,7 @@ function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
 }
 
 /** The collection and the plan of an index while it is building. By ids, as `settleIndex` names it. */
-function building(bound: Bound, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: IndexPlan } | undefined {
+function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: IndexPlan } | undefined {
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
     const plan = coll.maintained.find((p) => p.id === index);
@@ -158,7 +158,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     /** `openDocStore` opened `db`, so `close` closes it. */
     private readonly ownsDb: boolean,
     private readonly declared: DeclaredSchema,
-    private bound: Bound,
+    private bound: BoundCatalog,
     private readonly decls: Schema["collections"],
   ) {
     // The listener lets the store go once nothing else holds it, and kv drops the listener when it closes.
@@ -171,7 +171,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   }
 
   /** The one place `bound` and `syncedAt` change, so they always change together. */
-  private move(bound: Bound, syncedAt: number): void {
+  private move(bound: BoundCatalog, syncedAt: number): void {
     this.bound = bound;
     this.syncedAt = syncedAt;
     this.moves++;
@@ -312,13 +312,13 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   }
 
   /** The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. */
-  private boundIn(bytes: Uint8Array | undefined): Bound {
+  private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
     if (!bytes) return bind(NO_CATALOG, reconcile(undefined, this.declared)!.catalog, this.declared);
     return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes, parseCatalog(bytes), this.declared);
   }
 
   /** Bind `bytes`, which a write read at the head of the log. kv does not say at which seq. */
-  private adopt(bytes: Uint8Array | undefined): Bound {
+  private adopt(bytes: Uint8Array | undefined): BoundCatalog {
     const bound = this.boundIn(bytes);
     if (bound !== this.bound) this.move(bound, NaN);
     return bound;

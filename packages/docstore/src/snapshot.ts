@@ -98,7 +98,7 @@ async function mergeEntries<V>(snap: ViewSnapshot, plan: Merge, value: Decode<V>
 }
 
 /** What a read plans: its target, the page size, and either the one range to scan or the ranges to merge. */
-type Plan = Merge & { readonly target: ScanTarget; readonly limit: number | undefined; readonly range: Range | undefined };
+type Scan = Merge & { readonly target: ScanTarget; readonly limit: number | undefined; readonly range: Range | undefined };
 
 /**
  * The one implementation of every read. `coll` comes from the catalog that
@@ -206,7 +206,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   }
 
   /** The entries of the query, each with `value` of its bytes. */
-  private scan<V>(plan: Plan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
+  private scan<V>(plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
     return plan.range ? this.snap.rangeValues(plan.range, value) : mergeEntries(this.snap, plan, value);
   }
 
