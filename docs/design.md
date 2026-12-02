@@ -339,15 +339,15 @@ Ingest moves WAL records into L0 runs. It runs in the host.
 ### Trigger
 
 Per database, the host keeps `pendingBytes`, the key and value bytes of the ops that are not yet
-folded. A record counts as at least 32 bytes per op. Each `rows` message adds what its records count. When it reaches `maxWalBytes`, 1 MiB by default, the
+folded. A record counts as at least 32 bytes per op, and a large put counts 128 KiB besides its key. Each `rows` message adds what its records count. When it reaches `maxWalBytes`, 1 MiB by default, the
 host flushes. The limit is the smallest any of its tabs asked for until the last one closes, and each tab
 asks for at most 7/8 of its memtable limit. Once an eighth of the limit waits, the host also flushes
-2 s after the last `rows` message, or 5 s after the first since a flush began or the last 5 s wait ended, so an open replays a short tail.
+2 s after the last `rows` message, or 5 s after the first since a flush began or the last 5 s wait ended, so an open replays a short tail. At the 2 s point the host also counts the runs that a range delete covers whole (see [Planning](#planning)), for each range delete it heard or measured that the recorded generation does not yet hold, so a lone range delete flushes and compaction frees those runs. A covered run counts its bytes, and 128 KiB for each large value it refers to.
 
 `openDb` registers the tab with the host. The host then measures the uningested records, so a
 database left over the limit catches up on open. The count only decides when to flush. Every
 flush reads the WAL, so a missed broadcast delays a flush and loses nothing. After a failed
-flush, the host waits for another `maxWalBytes` of writes or the next open.
+flush, the host counts no covered run, and waits for another `maxWalBytes` of writes or the next open.
 
 ### Flush
 

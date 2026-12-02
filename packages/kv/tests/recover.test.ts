@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName, checkKey, checkValue, flushBytes, type CheckedOp } from "../src/check.js";
 import { ClosedError, CorruptDatabaseError } from "../src/errors.js";
 import type { ChangeEvent } from "../src/index.js";
-import { adopt, openTabWal, type TabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
+import { adopt, openTabWal, type TabWal, encodeOps, measureUningested } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { advance } from "./advance.js";
 import { forgetDestroyed, recordDestroyed } from "../src/idb/destroyed.js";
@@ -118,7 +118,7 @@ describe("advanceIngested", () => {
     // Seqs 1 and 2 stay: a power loss can keep this commit and lose manifest 1.
     expect(await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 })).toBe(true);
     expect(await seqs(wal)).toEqual([1, 2, 3]);
-    expect(await uningestedBytes(wal, 1 << 30)).toBe(3 * flushBytes(put(1)));
+    expect((await measureUningested(wal, 1 << 30)).bytes).toBe(3 * flushBytes(put(1)));
     wal.close();
   });
 

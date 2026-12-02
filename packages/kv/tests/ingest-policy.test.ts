@@ -11,17 +11,19 @@ import {
   readStats,
 } from "../src/testing.js";
 import { checkDbName, checkKey, checkValue, flushBytes } from "../src/check.js";
-import { openTabWal, encodeOps, uningestedBytes } from "../src/idb/wal.js";
+import { openTabWal, encodeOps, measureUningested } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { compactLock, ingestLock } from "../src/locks.js";
 import { advance } from "./advance.js";
 import { loadLatestGeneration } from "./latest-generation.js";
+import { MiB, valueKeys } from "./large.js";
 import { checkDatabase, deleteWal, walStore } from "./sim/check-database.js";
 
 const enc = new TextEncoder();
 const utf = (s: string) => enc.encode(s);
 const NAME = "policy";
 const WAIT = { timeout: 2000, interval: 5 };
+const uningestedBytes = async (wal: Parameters<typeof measureUningested>[0], cap: number) => (await measureUningested(wal, cap)).bytes;
 /** A failed test leaves tabs open, and their host would ingest the next test's WAL. */
 const opened: Db[] = [];
 
@@ -634,6 +636,103 @@ describe("ingest policy", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await loadLatestGeneration(fs)).toBeUndefined();
     await db.close();
+  });
+
+  it("leaves a quiet database alone after range deletes that cover no whole run", async () => {
+    const fs = new MemoryFs();
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    await db.batch((tx) => {
+      tx.put(utf("a/1"), new Uint8Array(60));
+      tx.put(utf("b/1"), new Uint8Array(60));
+    });
+    await flushed(fs);
+    await db.batch((tx) => tx.deleteRange({ start: utf("c/"), endExclusive: utf("d/") }));
+    await db.batch((tx) => tx.deleteRange({ start: utf("a/"), endExclusive: utf("b/") }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadLatestGeneration(fs))?.through).toBe(1);
+    expect(await db.get(utf("a/1"))).toBeUndefined();
+    await db.close();
+  });
+
+  it("starts no flush at a quiet point for a range delete a flush already folded", async () => {
+    const fs = new MemoryFs();
+    const host = new EngineHost(() => fs, { idleFlushMs: 20 });
+    const db = await open(host, fs, "a", 800);
+    await db.put(utf("a"), new Uint8Array(120));
+    await flushed(fs);
+    const releaseCompaction = await holdLock(compactLock(NAME));
+    try {
+      await db.batch((tx) => tx.deleteRange({}));
+      await host.ingest(NAME, false);
+      const { through } = (await loadLatestGeneration(fs))!;
+      await db.put(utf("b"), new Uint8Array(8));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect((await loadLatestGeneration(fs))?.through, "the put waits for more writes").toBe(through);
+    } finally {
+      releaseCompaction();
+      await ingest(db);
+    }
+  });
+
+  it("frees the large values a lone range delete hides on a quiet database", async () => {
+    const fs = new MemoryFs();
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20, valueGraceMs: 0 }), fs, "a", MiB);
+    for (let i = 0; i < 3; i++) await db.put(utf(`img/${i}`), new Uint8Array(MiB + 1));
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.through).toBe(3), WAIT);
+    await db.batch((tx) => tx.deleteRange({}));
+    await vi.waitFor(async () => {
+      expect((await loadLatestGeneration(fs))?.runs, "the runs that refer to 3 MiB of values").toEqual([]);
+      expect(await valueKeys(NAME)).toEqual([]);
+    }, WAIT);
+  });
+
+  it("adds up range deletes heard a quiet point apart", async () => {
+    const fs = new MemoryFs();
+    const writer = await open(new EngineHost(() => fs), fs, "a", 16_000);
+    await writer.put(utf("a/1"), new Uint8Array(1200));
+    await ingest(writer);
+    await writer.put(utf("b/1"), new Uint8Array(1200));
+    await ingest(writer);
+    await writer.close();
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "b", 16_000);
+    const { through } = (await loadLatestGeneration(fs))!;
+    await db.batch((tx) => tx.deleteRange({ start: utf("a/"), endExclusive: utf("b/") }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await loadLatestGeneration(fs))?.through, "one run is under an eighth of the limit").toBe(through);
+    await db.batch((tx) => tx.deleteRange({ start: utf("b/"), endExclusive: utf("c/") }));
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toEqual([]), WAIT);
+  });
+
+  it("frees the runs of a range delete whose tab closed before the quiet point, once a tab opens", async () => {
+    const fs = new MemoryFs();
+    const host = new EngineHost(() => fs, { idleFlushMs: 20 });
+    const db = await open(host, fs, "a", MiB);
+    await db.put(utf("k"), new Uint8Array(200 * 1024));
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toHaveLength(1), WAIT);
+    await db.batch((tx) => tx.deleteRange({}));
+    await db.close();
+    const again = await open(host, fs, "b", MiB);
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toEqual([]), WAIT);
+    expect(await again.get(utf("k"))).toBeUndefined();
+  });
+
+  it("waits for another maxWalBytes after a failed flush, whatever range deletes hide", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { fs, state } = l0Fs();
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    await db.put(utf("a"), new Uint8Array(790));
+    await flushed(fs);
+    state.fail = true;
+    await db.put(utf("b"), new Uint8Array(120));
+    await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1), WAIT);
+    for (let i = 0; i < 5; i++) {
+      await db.batch((tx) => {
+        tx.deleteRange({});
+        tx.put(utf("c"), new Uint8Array(8));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(errors).toHaveBeenCalledTimes(1);
   });
 
   it("waits for another maxWalBytes after a failed flush, however quiet the database", async () => {
