@@ -263,6 +263,8 @@ type DemandState =
 type Demand = {
   readonly options: LoadSubsetOptions;
   readonly match: Match;
+  /** The `where` of each read `planLoad` makes of `options`, compiled, by position. */
+  readonly matches: readonly Match[];
   readonly first: First | undefined;
   state: DemandState;
 };
@@ -341,9 +343,11 @@ class DemandRun {
     if (this.phase.kind === "stopped") return Promise.reject(new Error("the sync run has stopped"));
     let demand: Demand;
     try {
-      const { where, plan } = planLoad(options, this.docs.indexes)[0]!;
-      const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match: compile(where) } : undefined;
-      demand = { options, match: compile(options.where), first, state: { kind: "released" } };
+      const reads = planLoad(options, this.docs.indexes);
+      const matches = reads.map((r) => compile(r.where));
+      const { plan } = reads[0]!;
+      const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match: matches[0]! } : undefined;
+      demand = { options, match: compile(options.where), matches, first, state: { kind: "released" } };
     } catch (err) {
       return Promise.reject(err);
     }
@@ -556,7 +560,7 @@ class DemandRun {
  * alone sets the boundary.
  */
 async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; boundary: Boundary | undefined }> {
-  const found = await Promise.all(planLoad(demand.options, snap.indexes).map((r) => read(snap, r.plan, compile(r.where))));
+  const found = await Promise.all(planLoad(demand.options, snap.indexes).map((r, i) => read(snap, r.plan, demand.matches[i]!)));
   const byId = new Map<string, JsonDoc>();
   for (const f of found) for (const doc of f.docs) byId.set(doc.id, doc);
   return { docs: [...byId.values()], boundary: found[0]!.boundary };
