@@ -995,10 +995,8 @@ export async function deleteValues(wal: IdBWal, generation: Generation, ingested
   return same;
 }
 
-/** The reserve's state as a host last saved it. Unknown when none did. */
-export async function readReserve(wal: IdBWal): Promise<Reserve> {
-  const saved = await reqToPromise<Reserve | undefined>(wal.db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(META_RESERVE));
-  return saved ?? { kind: "unknown" };
+function getMeta<T>(wal: IdBWal, key: string): Promise<T | undefined> {
+  return reqToPromise<T | undefined>(wal.db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(key));
 }
 
 async function putMeta(wal: IdBWal, key: string, value: unknown): Promise<void> {
@@ -1008,11 +1006,16 @@ async function putMeta(wal: IdBWal, key: string, value: unknown): Promise<void> 
   await done;
 }
 
+/** The reserve's state as a host last saved it. Unknown when none did. */
+export async function readReserve(wal: IdBWal): Promise<Reserve> {
+  return (await getMeta<Reserve>(wal, META_RESERVE)) ?? { kind: "unknown" };
+}
+
 export const saveReserve = (wal: IdBWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
 
 /** The `reserveBytes` that hosts saved, some perhaps of hosts that ended. */
 export async function readAsks(wal: IdBWal): Promise<number[]> {
-  return (await reqToPromise<number[] | undefined>(wal.db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(META_ASKS))) ?? [];
+  return (await getMeta<number[]>(wal, META_ASKS)) ?? [];
 }
 
 export const saveAsks = (wal: IdBWal, asks: number[]): Promise<void> => putMeta(wal, META_ASKS, asks);
