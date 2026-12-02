@@ -3,6 +3,7 @@ import { checkDbName } from "../src/check.js";
 import { ClosedError, StorageUnavailableError } from "../src/errors.js";
 import { runLock } from "../src/locks.js";
 import type { OpenFile, ReadFs } from "../src/opfs/async-fs.js";
+import type { ToReader } from "../src/opfs/read-protocol.js";
 import { openWorkerReadFs } from "../src/opfs/worker-reads.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, type InProcessReadWorker, readWorkers, workerGlobal } from "./read-worker-in-process.js";
@@ -130,6 +131,39 @@ describe("a read fs over the read worker", () => {
     expect(await file.read(1, 3)).toEqual(bytes(2, 3, 4));
     expect(await fs.open("r/2.run")).toBeUndefined();
     expect(await fs.open("gone/2.run")).toBeUndefined();
+    file.close();
+    await fs.quiesce?.();
+  });
+
+  it("keeps nothing of a file it failed to open, which the tab never closes", async () => {
+    // No message shows what the worker holds, so the test keeps every Map made from here on.
+    const maps: Map<unknown, unknown>[] = [];
+    vi.stubGlobal(
+      "Map",
+      class extends Map<unknown, unknown> {
+        constructor(entries?: Iterable<readonly [unknown, unknown]>) {
+          super(entries);
+          maps.push(this);
+        }
+      },
+    );
+    await put("r/1.run", bytes(1));
+    const fs = readFs();
+    const file = await opened(fs, "r/1.run");
+    expect(await fs.open("r/2.run")).toBeUndefined();
+    const [kept, gone] = worker().received.flatMap((m) => ((m as ToReader).kind === "open" ? [(m as { id: number }).id] : []));
+    const holding = maps.filter((m) => m.has(kept));
+    expect(holding).not.toHaveLength(0);
+    expect(holding.filter((m) => m.has(gone))).toEqual([]);
+
+    // A read that names the file still fails.
+    const w = worker();
+    const answered = new Promise<unknown[]>((resolve) => {
+      const page = w.onmessage!;
+      w.onmessage = (ev) => (ev.data.id === -1 ? resolve(ev.data.bytes) : page(ev));
+    });
+    w.postMessage({ kind: "read", id: -1, at: new Float64Array([gone!, 0, 1]), close: [] } satisfies ToReader);
+    expect(await answered).toMatchObject([{ name: "InvalidStateError" }]);
     file.close();
     await fs.quiesce?.();
   });

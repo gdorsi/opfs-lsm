@@ -55,7 +55,6 @@ export class InProcessReadWorker {
     });
   }
 
-  // fallow-ignore-next-line unused-class-member -- the read fs calls it on the Worker it starts
   postMessage(message: unknown, transfer?: Transferable[]): void {
     if (!this.running) return;
     this.received.push(message);

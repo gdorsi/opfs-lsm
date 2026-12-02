@@ -406,7 +406,7 @@ async function openStores(
   try {
     const wal = await openTabWal(
       name,
-      () => (heldDb ? heldDb.closeFor("destroyed") : tabFs.quiesce?.()),
+      () => (heldDb ? heldDb.close("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -585,7 +585,8 @@ let handles = 0;
  * state after one WAL prefix. Other tabs' writes arrive over BroadcastChannel.
  */
 class DbImpl implements Db {
-  private closed = false;
+  /** What every close returns, once one started. */
+  private closed: Promise<void> | undefined;
   /**
    * The loader of the large value under `[seq, at]`, for the memtable and
    * every run. It goes through the page cache, which shares one load between
@@ -1340,31 +1341,30 @@ class DbImpl implements Db {
     await this.ingestClient.ingest(this.name, true);
   }
 
-  close(): Promise<void> {
-    return this.closeFor("close");
-  }
-
   /**
    * Close the handle, with `reason` in its `closed` event. "destroyed": the
    * WAL connection was asked to close, by `destroyDb`'s fence or by the
    * browser deleting the database. A read that fails afterwards rejects
-   * with `ClosedError`: the files may be gone.
+   * with `ClosedError`: the files may be gone. A later call returns the
+   * first one's promise.
    */
-  async closeFor(reason: "close" | "destroyed"): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    this.unannounced.push({ kind: "closed", reason });
+  close(reason: "close" | "destroyed" = "close"): Promise<void> {
+    if (this.closed) return this.closed;
+    this.closed = (async () => {
+      // Before the connection closes: `destroyDb` removes the folder once every connection has.
+      await this.fs.quiesce?.();
+      this.wal.close();
+      this.release(this.installed);
+      if (this.loaded) this.release(this.loaded);
+      this.loaded = undefined;
+    })();
+    this.unannounced.push({ kind: "closed", reason: reason === "destroyed" ? reason : "close" });
     this.announce();
     this.full.close();
     this.rows?.close();
     this.bus?.close();
     if (this.watched) this.ingestClient.unwatch(this.name);
     this.ingestClient.close();
-    // Before the connection closes: `destroyDb` removes the folder once every connection has.
-    await this.fs.quiesce?.();
-    this.wal.close();
-    this.release(this.installed);
-    if (this.loaded) this.release(this.loaded);
-    this.loaded = undefined;
+    return this.closed;
   }
 }
