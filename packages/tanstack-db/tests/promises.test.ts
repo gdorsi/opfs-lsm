@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
 import { ClosedError } from "@opfs-lsm/kv";
-import { openHarnessDb } from "@opfs-lsm/kv/testing";
+import { destroyHarnessDb, openHarnessDb } from "@opfs-lsm/kv/testing";
 import {
   and,
   createCollection,
@@ -78,6 +78,23 @@ test("closing kv stops every collection on it, eager and on-demand, and later wr
   assert.equal(lazyC.health.error?.name, "ClosedError", "the on-demand collection fails with ClosedError");
   await assert.rejects(eagerC.insert({ id: "late", n: 1 }).when("settled"), ClosedError);
   await assert.rejects(lazyC.insert({ id: "late", k: true, n: 1, t: "x" }).when("settled"), ClosedError);
+  await Promise.all([eagerC.cleanup(), lazyC.cleanup()]);
+});
+
+test("destroying kv fails every collection on it with a ClosedError that says the database was destroyed", async () => {
+  const name = `promises${randomUUID().slice(0, 8)}`;
+  const kv = await openHarnessDb({ name, forceMemory: true, maxWalBytes: 1 << 30 });
+  const store = await openDocStore({ db: kv, ...schema });
+  const eagerC = createCollection(docstoreCollectionOptions({ collection: store.collection("sorted") }));
+  const lazyC = createCollection(docstoreCollectionOptions({ collection: store.collection("texted"), syncMode: "on-demand" }));
+  await eagerC.preload();
+  lazyC.startSyncImmediate();
+  await destroyHarnessDb({ name, forceMemory: true });
+  for (let i = 0; i < 100 && !(eagerC.health.error && lazyC.health.error); i++) await new Promise((r) => setTimeout(r, 10));
+  for (const c of [eagerC, lazyC]) {
+    assert.equal(c.health.error?.name, "ClosedError");
+    assert.equal(c.health.error?.message, "database was destroyed");
+  }
   await Promise.all([eagerC.cleanup(), lazyC.cleanup()]);
 });
 

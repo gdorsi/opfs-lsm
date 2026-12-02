@@ -14,6 +14,8 @@ import type {
 import { compile, planLoad, type Order } from "./plan.js";
 import { atOrBefore, boundaryOf, read, type Boundary, type Snapshot } from "./read.js";
 
+const closedError = (reason: "close" | "destroyed") => new ClosedError(reason === "destroyed" ? "database was destroyed" : "database is closed");
+
 /**
  * A TanStack collection config without the parts this adapter owns: it keys
  * rows by their `id`, persists every mutation itself and takes the sync mode
@@ -194,7 +196,7 @@ class EagerRun {
         this.load();
         return;
       case "closed":
-        this.fail(new ClosedError("database is closed"));
+        this.fail(closedError(event.reason));
         return;
     }
   }
@@ -391,7 +393,7 @@ class DemandRun {
         });
         return;
       case "closed":
-        this.fail(new ClosedError("database is closed"));
+        this.fail(closedError(event.reason));
         return;
     }
   }
