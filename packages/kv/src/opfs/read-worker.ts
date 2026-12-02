@@ -40,26 +40,45 @@ const files = new Map<number, Promise<Open | undefined>>();
 /** Settles once every answer and every close started so far did. */
 let work = Promise.resolve();
 /**
- * Directory handles by read fs and path, so opening a file costs one call to
- * the browser process. Kept per fs: a folder `destroyDb` removed and a later
+ * Directory handles by read fs and path under `opfs-lsm/`, so opening a file
+ * costs one call to the browser process, and two folders share the lookup
+ * of their parent. Kept per fs: a folder `destroyDb` removed and a later
  * `openDb` made again is another folder, which a handle of the old one may
  * not reach.
  */
 const folders = new Map<string, Promise<FileSystemDirectoryHandle>>();
 const syncReads = "mode" in (scope.FileSystemSyncAccessHandle?.prototype ?? {});
+/** `opfs-lsm/`, which names no database and no destroy removes. */
+let top: Promise<FileSystemDirectoryHandle> | undefined;
 
 function track(task: Promise<unknown> | undefined): void {
   work = Promise.all([work, task]).then(() => undefined);
 }
 
+function lsm(): Promise<FileSystemDirectoryHandle> {
+  if (!top) {
+    const found = (top = Promise.resolve().then(async () => (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm")));
+    // Not made yet: the next open looks it up.
+    found.catch(() => top === found && (top = undefined));
+  }
+  return top;
+}
+// Looked up as the worker starts, before the first open asks: on a phone a lookup takes several ms.
+lsm();
+
 function folder(fs: number, path: string): Promise<FileSystemDirectoryHandle> {
   const key = `${fs}/${path}`;
   let found = folders.get(key);
   if (!found) {
-    found = path.split("/").reduce((parent, name) => parent.then((dir) => dir.getDirectoryHandle(name)), navigator.storage.getDirectory());
+    const at = path.lastIndexOf("/");
+    found = (at < 0 ? lsm() : folder(fs, path.slice(0, at))).then((dir) => dir.getDirectoryHandle(path.slice(at + 1)));
     folders.set(key, found);
-    // A folder not made yet: the next open looks it up.
-    found.catch(() => folders.delete(key));
+    // A folder not made yet: the next open looks it up, from `opfs-lsm/` again for a database's folder, in case
+    // something outside kv removed `opfs-lsm/`.
+    found.catch(() => {
+      folders.delete(key);
+      if (at < 0) top = undefined;
+    });
   }
   return found;
 }
@@ -81,7 +100,7 @@ function released(db: string): void {
 async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | undefined> {
   const parts = m.path.split("/");
   const name = parts.pop()!;
-  const handle = folder(m.fs, ["opfs-lsm", m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
+  const handle = folder(m.fs, [m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
   handle.catch(() => undefined);
   let free!: () => void;
   const held = new Promise<void>((r) => (free = r));

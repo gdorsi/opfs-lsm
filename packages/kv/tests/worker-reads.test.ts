@@ -135,6 +135,38 @@ describe("a read fs over the read worker", () => {
     await fs.quiesce?.();
   });
 
+  it("looks up the OPFS root once, as it starts, and each folder once for the files under it", async () => {
+    await put("l0/a.run", bytes(1));
+    await put("l1/b.run", bytes(2));
+    await put("l1/c.run", bytes(3));
+    const fromRoot = vi.fn<() => Promise<FakeDir>>(async () => root);
+    Object.defineProperty(navigator, "storage", { value: { getDirectory: fromRoot }, configurable: true });
+    const fs = readFs();
+    const files = await Promise.all(["l0/a.run", "l1/b.run", "l1/c.run"].map((path) => opened(fs, path)));
+    expect(await Promise.all(files.map((f) => f.read(0, 1)))).toEqual([bytes(1), bytes(2), bytes(3)]);
+    expect(fromRoot).toHaveBeenCalledTimes(1);
+    for (const f of files) f.close();
+    await fs.quiesce?.();
+  });
+
+  it("looks up opfs-lsm again once something outside kv removed it", async () => {
+    await put("r/1.run", bytes(1));
+    const first = readFs();
+    // Holds the worker, so the next fs meets the folder it looked up before.
+    const held = readFs();
+    (await opened(first, "r/1.run")).close();
+    await first.quiesce?.();
+    await root.removeEntry("opfs-lsm", { recursive: true });
+    await put("r/2.run", bytes(2));
+    const fs = readFs();
+    expect(await fs.open("r/2.run")).toBeUndefined();
+    const file = await opened(fs, "r/2.run");
+    expect(await file.read(0, 1)).toEqual(bytes(2));
+    file.close();
+    await fs.quiesce?.();
+    await held.quiesce?.();
+  });
+
   it("keeps nothing of a file it failed to open, which the tab never closes", async () => {
     // No message shows what the worker holds, so the test keeps every Map made from here on.
     const maps: Map<unknown, unknown>[] = [];
