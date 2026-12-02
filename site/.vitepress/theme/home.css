@@ -589,8 +589,8 @@
   }
 }
 
-/* The alpha tag, as the button that opens the status notice. */
-button.alpha-tag {
+/* A tag as the button that opens its notice. */
+.notice-tag {
   position: relative;
   cursor: pointer;
   transition:
@@ -599,31 +599,32 @@ button.alpha-tag {
 }
 
 /* A touch target well past the tag's 20px. */
-button.alpha-tag::after {
+.notice-tag::after {
   content: "";
   position: absolute;
   inset: -12px -8px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  button.alpha-tag:hover {
+  .notice-tag:hover {
     border-color: var(--vp-c-text-3);
     color: var(--vp-c-text-1);
   }
 }
 
-button.alpha-tag[aria-expanded="true"] {
+.notice-tag[aria-expanded="true"] {
   border-color: var(--vp-c-text-3);
   color: var(--vp-c-text-1);
 }
 
-button.alpha-tag:focus-visible,
-.alpha-notice-card a:focus-visible {
+.notice-tag:focus-visible,
+.notice-card a:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
 
-.alpha-notice-card {
+.notice-card {
+  display: block;
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
@@ -639,40 +640,75 @@ button.alpha-tag:focus-visible,
   transform-origin: top left;
 }
 
-.alpha-notice-card strong {
+.notice-card strong {
   color: var(--vp-c-text-1);
   font-size: 14px;
   font-weight: 600;
 }
 
-.alpha-notice-card p {
+.notice-card p {
   margin: 6px 0 10px;
   color: var(--vp-c-text-2);
   text-wrap: pretty;
 }
 
-.alpha-notice-card a {
+.notice-card a {
   color: var(--vp-c-brand-1);
   font-weight: 500;
   white-space: nowrap;
 }
 
-.alpha-notice-enter-active {
+/* The benchmarks' heading with its tag attached. The line carries the heading's spacing, and the tag's card opens
+   under the line from its left edge, so it fits a phone wherever the tag sits. */
+.bench-title {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 48px 0 16px;
+  padding-top: 24px;
+}
+
+.vp-doc .bench-title h2 {
+  margin: 0;
+  padding: 0;
+}
+
+.bench-caveat .notice-tag {
+  margin-left: 0;
+}
+
+.bench-caveat .notice-card {
+  color: var(--vp-c-text-2);
+  text-wrap: pretty;
+}
+
+.bench-caveat .notice-card > span {
+  display: block;
+}
+
+.bench-caveat .notice-card > span + span {
+  margin-top: 10px;
+  color: var(--vp-c-text-1);
+}
+
+.notice-enter-active {
   transition:
     opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
     transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.alpha-notice-leave-active {
+.notice-leave-active {
   transition: opacity 100ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.alpha-notice-enter-from {
+.notice-enter-from {
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
 }
 
-.alpha-notice-leave-to {
+.notice-leave-to {
   opacity: 0;
 }
 
@@ -1156,7 +1192,7 @@ button.alpha-tag:focus-visible,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alpha-notice-enter-from,
+  .notice-enter-from,
   .demo-toast-enter-from,
   .demo[data-compact] .demo-screen:not([data-expanded]) .demo-toast-enter-from,
   .demo-toast-button:active,
