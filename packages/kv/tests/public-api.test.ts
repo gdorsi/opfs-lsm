@@ -81,7 +81,7 @@ describe("public API", () => {
 
   it("exports the helpers kv's own packages use from @opfs-lsm/kv/internal", async () => {
     const internal = await import(exportFile("@opfs-lsm/kv/internal"));
-    expect(Object.keys(internal).sort()).toEqual(["asciiAt", "skipTuple", "stringPrefixBounds"]);
+    expect(Object.keys(internal).sort()).toEqual(["LIMITS", "ROW_OVERHEAD", "asciiAt", "skipTuple", "stringPrefixBounds"]);
   });
 
   it("leaves writerId off the Db type", () => {

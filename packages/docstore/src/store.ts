@@ -1,4 +1,5 @@
 import { openDb, prefixBound, type BatchTx, type ChangeEvent, type Db, type Entry, type OpenOptions, type UpdateTx, type ViewSnapshot } from "@opfs-lsm/kv";
+import { LIMITS, ROW_OVERHEAD } from "@opfs-lsm/kv/internal";
 import { tupleBounds } from "@opfs-lsm/kv/tuple";
 import {
   bind,
@@ -9,7 +10,7 @@ import {
   reconcile,
   sameCatalog,
   settleIndex,
-  type Bound,
+  type BoundCatalog,
   type BoundCollection,
   type DeclaredSchema,
   type Edit,
@@ -18,7 +19,7 @@ import {
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
-import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, KV_BATCH_BYTES, OP_BYTES, uniqueConflict, type Claim } from "./derive.js";
+import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
@@ -111,7 +112,7 @@ const BACKFILL_ROWS = 500;
 const BACKFILL_OPS = 8_000;
 const BACKFILL_BYTES = 4 * 1024 * 1024;
 
-function collectionOf(bound: Bound, name: string): BoundCollection {
+function collectionOf(bound: BoundCatalog, name: string): BoundCollection {
   const coll = bound.collections.get(name);
   if (!coll) throw new DocStoreError("schema", `the stored catalog has no collection "${name}"`);
   return coll;
@@ -129,7 +130,7 @@ function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
 }
 
 /** The collection and the plan of an index while it is building. By ids, as `settleIndex` names it. */
-function building(bound: Bound, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: IndexPlan } | undefined {
+function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: IndexPlan } | undefined {
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
     const plan = coll.maintained.find((p) => p.id === index);
@@ -158,7 +159,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     /** `openDocStore` opened `db`, so `close` closes it. */
     private readonly ownsDb: boolean,
     private readonly declared: DeclaredSchema,
-    private bound: Bound,
+    private bound: BoundCatalog,
     private readonly decls: Schema["collections"],
   ) {
     // The listener lets the store go once nothing else holds it, and kv drops the listener when it closes.
@@ -171,7 +172,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   }
 
   /** The one place `bound` and `syncedAt` change, so they always change together. */
-  private move(bound: Bound, syncedAt: number): void {
+  private move(bound: BoundCatalog, syncedAt: number): void {
     this.bound = bound;
     this.syncedAt = syncedAt;
     this.moves++;
@@ -312,13 +313,13 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   }
 
   /** The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. */
-  private boundIn(bytes: Uint8Array | undefined): Bound {
+  private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
     if (!bytes) return bind(NO_CATALOG, reconcile(undefined, this.declared)!.catalog, this.declared);
     return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes, parseCatalog(bytes), this.declared);
   }
 
   /** Bind `bytes`, which a write read at the head of the log. kv does not say at which seq. */
-  private adopt(bytes: Uint8Array | undefined): Bound {
+  private adopt(bytes: Uint8Array | undefined): BoundCatalog {
     const bound = this.boundIn(bytes);
     if (bound !== this.bound) this.move(bound, NaN);
     return bound;
@@ -375,9 +376,9 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         const got = indexEntries(plan, id, doc);
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
-        if (entries) for (const e of entries) size += OP_BYTES + e.key.length + e.value.length;
+        if (entries) for (const e of entries) size += ROW_OVERHEAD + e.key.length + e.value.length;
         // One kv batch cannot hold these entries, or the delete of the document with them, so no step may write them.
-        if (size > KV_BATCH_BYTES || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
+        if (size > LIMITS.batchBytes || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
           entries = undefined;
           size = 0;
         }

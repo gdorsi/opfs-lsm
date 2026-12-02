@@ -3,10 +3,10 @@
  */
 import { ClosedError } from "@opfs-lsm/kv";
 import type { CollectionChange, DocChange } from "./changes.js";
-import { entryInRanges, keyOnly, type Ranges, type ReadPlan } from "./plan.js";
+import { entryInRanges, type Ranges, type ReadPlan } from "./plan.js";
 import type { Source } from "./query.js";
 import { readCount, readDocs, type Compiled, type Reads } from "./run.js";
-import type { JsonDoc } from "./schema.js";
+import { keyOnly, type JsonDoc } from "./schema.js";
 import type { Matcher } from "./where.js";
 
 type Change = DocChange<JsonDoc>;

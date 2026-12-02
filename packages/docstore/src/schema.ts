@@ -302,6 +302,12 @@ export type KeyOnlyIndex<Ix> = {
     ? never
     : I;
 }[keyof Ix & string];
+
+/** Whether a change can tell the entries a document had in this index: `before` reads only an index whose entries are their key. */
+export function keyOnly(info: IndexInfo | undefined): boolean {
+  return info !== undefined && info.kind !== "text" && !info.unique && info.include === undefined;
+}
+
 /** An entry of index `I`, as `queryEntries` returns it. */
 export type EntryOf<T, Ix, I> = IndexEntry<EntryValues<T, Ix, I>>;
 

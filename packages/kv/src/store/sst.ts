@@ -66,6 +66,9 @@ export type BlockIndex = {
   readonly blockStart: Uint32Array;
 };
 
+/** Bytes of one reference of `RunEnd.refs`. */
+export const REF_BYTES = 12;
+
 /**
  * What an encoder reports when a run ends, and what the manifest records, so
  * nobody reads a run back for its size, its keys or its blocks.

@@ -12,7 +12,7 @@
  * - `ordered`: the plan yields documents in the query's order.
  */
 import { isDocId, MAX_RANGES } from "./keys.js";
-import type { IndexInfo, QueryInput, Scalar } from "./schema.js";
+import { keyOnly, type IndexInfo, type QueryInput, type Scalar } from "./schema.js";
 import { compareValues, sameValue, type Bound, type Clause, type OrderKey, type QuerySpec, type RangeType } from "./where.js";
 
 type Index = { readonly name: string; readonly info: IndexInfo };
@@ -280,9 +280,4 @@ export function entryInRanges({ eq, rest: { gt, gte, lt, lte } }: Ranges, values
     (lt === undefined || compareValues(v, lt) < 0) &&
     (lte === undefined || compareValues(v, lte) <= 0)
   );
-}
-
-/** Whether a change can tell the entries a document had in this index: `before` reads only an index whose entries are their key. */
-export function keyOnly(info: IndexInfo | undefined): boolean {
-  return info !== undefined && info.kind !== "text" && !info.unique && info.include === undefined;
 }

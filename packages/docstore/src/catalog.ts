@@ -312,7 +312,7 @@ export type BoundCollection = {
   readonly ready: ReadonlyMap<string, IndexInfo>;
 };
 
-export type Bound = {
+export type BoundCatalog = {
   /** A write commits only if the stored catalog is still this write. */
   readonly bytes: Uint8Array;
   readonly catalog: StoredCatalog;
@@ -344,7 +344,7 @@ export function declaredPlan(coll: BoundCollection, index: string): IndexPlan {
 }
 
 /** Compile `catalog` for a handle that declared `declared`. `readable` holds an index's plan when its stored spec equals the declared one and it is ready or building. `readableTarget` refuses a building one. */
-export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: DeclaredSchema): Bound {
+export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: DeclaredSchema): BoundCatalog {
   const collections = new Map<string, BoundCollection>();
   for (const [name, specs] of declared.collections) {
     const stored = catalog.collections[name];

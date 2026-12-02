@@ -59,7 +59,7 @@ function boundsOf(range?: Range): ScanBounds | undefined {
  * async iterator, so `range`, `count` and `rangeJoin` wait only on a miss.
  * A scan that hands out values wraps it in `withValues`.
  */
-export function scanStep(mem: MemRows, levels: readonly RunLevel[], at: Marks, range: Range | undefined): ScanStep {
+export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks, range: Range | undefined): ScanStep {
   const bounds = boundsOf(range);
   const rows = mem.range(bounds);
   const patterns = range?.valueContains;
@@ -68,8 +68,8 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], at: Marks, r
   const reverse = range?.reverse ?? false;
   const step =
     patterns && patterns.length > 0
-      ? matchingStep(rows, levels, patterns, at, bounds, reverse)
-      : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, at))], at, reverse, bounds);
+      ? matchingStep(rows, levels, patterns, marks, bounds, reverse)
+      : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, reverse, bounds);
   const limit = range?.limit ?? Number.POSITIVE_INFINITY;
   let skip = range?.offset ?? 0;
   // A whole number or Infinity, which has no remainder to compare.

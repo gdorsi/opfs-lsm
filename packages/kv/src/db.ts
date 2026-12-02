@@ -45,7 +45,6 @@ import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
 import { ViewSnapshotImpl, rangeScan, scanStep, type ViewSnapshot } from "./view.js";
 import type { ChangeEvent, ChangeListener } from "./changes.js";
-import type { OpenKnobs } from "./harness.js";
 
 /** Public open options. */
 export type OpenOptions = {
@@ -59,6 +58,46 @@ export type OpenOptions = {
   readonly cacheBytes?: number;
 };
 
+/** Open options for tests and benches, on top of the public ones. */
+export type OpenKnobs = {
+  /** Stable writer id (tests / debugging). Default: random UUID. */
+  readonly writerId?: string;
+  /**
+   * Flush the WAL into an L0 run once the records waiting for ingest hold this
+   * many key and value bytes. It counts every op as written, so overwrites and
+   * deletes bound the WAL as much as new keys do, whatever the batch sizes.
+   * The host counts the appends tabs announce, and measures the WAL whenever a
+   * tab opens the database, so ingest does not depend on any tab staying open
+   * or responsive. When tabs pass different limits, the host uses the smallest.
+   */
+  readonly maxWalBytes?: number;
+  /** Replaces `ROW_POST_MS`. At 0 every row is posted when it lands, so a simulation owns all the timing. */
+  readonly rowPostMs?: number;
+  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingFs`, so `readStats` can count the tab's IO. */
+  readonly wrapFs?: (fs: ReadFs) => ReadFs;
+  /**
+   * Bytes this tab's memtable may hold: the rows written and not yet flushed
+   * to OPFS, counted as key bytes, value bytes and an estimate per row.
+   * Default 16 MiB, at least 1 MiB. At 7/8 of it the tab asks the host to
+   * flush and keeps writing. At the limit a write waits for that flush. The
+   * host flushes once the WAL passes 7/8 of the smallest limit any open tab set.
+   */
+  readonly memtableBytes?: number;
+  /**
+   * Bytes the host may spend on flushing and compacting this database: its
+   * wasm heap and the run data in flight. Default 32 MiB, at least 8 MiB.
+   * When tabs differ, the host uses the smallest, until the last tab closes
+   * the database.
+   */
+  readonly compactionMemoryBytes?: number;
+  /**
+   * Bytes the host keeps written in a reserve file (docs/reserve.md).
+   * Default 24 MiB, an integer of at least 0. 0 keeps none, and never calls
+   * `onStorageFull`. When tabs differ, the largest wins.
+   */
+  readonly reserveBytes?: number;
+};
+
 /** The least `cacheBytes` takes. It floors the tab's read cache only: merges run in the host. */
 const MIN_CACHE_BYTES = 1024 * 1024;
 
@@ -67,7 +106,7 @@ const MIN_CACHE_BYTES = 1024 * 1024;
  * them, and the handle's settings. `openDb` passes the browser's, and
  * `@opfs-lsm/kv/testing` builds one from a test's options.
  */
-export type OpenParts = {
+type OpenParts = {
   readonly fs: ReadFs;
   /** Closed with the handle. */
   readonly ingest: IngestClient;
@@ -1070,8 +1109,8 @@ class DbImpl implements Db {
     this.ensureOpen();
     const k = checkKey(key);
     const row = this.mem.get(k);
-    const at = this.point();
-    return this.settleInstalled((levels) => pointGet(row, levels, k, at));
+    const marks = this.point();
+    return this.settleInstalled((levels) => pointGet(row, levels, k, marks));
   }
 
   async getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
@@ -1079,8 +1118,8 @@ class DbImpl implements Db {
     const ks = keys.map(checkKey);
     // With the levels `settleInstalled` holds, these rows are one state of the store, whatever lands while a page loads.
     const mems = this.memRows(ks);
-    const at = this.point();
-    return this.settleInstalled(keysReader(mems, ks, at, decode));
+    const marks = this.point();
+    return this.settleInstalled(keysReader(mems, ks, marks, decode));
   }
 
   private memRows(keys: readonly Uint8Array[]): (MemRow | undefined)[] {

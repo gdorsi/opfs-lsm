@@ -16,7 +16,7 @@
  * multi index lays out its entries as a sorted one does, one per element.
  */
 import type { ChangeOp, Range } from "@opfs-lsm/kv";
-import { asciiAt, skipTuple, stringPrefixBounds } from "@opfs-lsm/kv/internal";
+import { asciiAt, LIMITS, skipTuple, stringPrefixBounds } from "@opfs-lsm/kv/internal";
 import { decodeTuple, encodeTuple, tupleBounds } from "@opfs-lsm/kv/tuple";
 import { DocStoreError } from "./errors.js";
 import type { Cursor, IndexInfo, QueryInput, Scalar } from "./schema.js";
@@ -24,8 +24,6 @@ import type { Cursor, IndexInfo, QueryInput, Scalar } from "./schema.js";
 export const ROOT = 0x64;
 export const CATALOG_KEY: Uint8Array = Uint8Array.of(ROOT, 0x00, 0x00);
 const ROWS = 0x00;
-/** kv's key limit. */
-export const MAX_KEY_BYTES = 8 * 1024;
 const MAX_ID_BYTES = 1024;
 
 /** 1..65535, allocated from the catalog, never reused. */
@@ -125,13 +123,13 @@ const ZERO = Uint8Array.of(0);
 
 /**
  * The bound right after `key` and, when `key` is longer than a key can be,
- * after every key it starts with. No stored key passes `MAX_KEY_BYTES` and
+ * after every key it starts with. No stored key passes `LIMITS.keyBytes` and
  * kv takes no longer bound, so at the limit it is the next key that can exist.
  */
 function past(key: Uint8Array): Uint8Array {
-  if (key.length < MAX_KEY_BYTES) return after(key);
-  const next = key.slice(0, MAX_KEY_BYTES);
-  let end = MAX_KEY_BYTES;
+  if (key.length < LIMITS.keyBytes) return after(key);
+  const next = key.slice(0, LIMITS.keyBytes);
+  let end = LIMITS.keyBytes;
   while (next[end - 1] === 0xff) end--;
   next[end - 1]!++;
   return next.subarray(0, end);
@@ -285,7 +283,7 @@ export function scanPlan(target: ScanTarget, q: QueryInput): ScanPlan {
       const at = concat(head, tail);
       // `at` can pass a key's length under a longer listed value than the cursor's own.
       if (!reverse) start = past(at);
-      else endExclusive = at.length > MAX_KEY_BYTES ? past(at) : at;
+      else endExclusive = at.length > LIMITS.keyBytes ? past(at) : at;
     }
     // A range the cursor leaves empty is dropped, unless it is the query's only one.
     if (heads.length > 1 && compareBytes(start, endExclusive) >= 0) return;
@@ -308,7 +306,7 @@ function indexBounds(p: Uint8Array, q: QueryInput): [Uint8Array, Uint8Array] {
 }
 
 /** A row key can be as long as a key can be, and no stored key continues one that is. */
-const rowEnd = (k: Uint8Array) => (k.length === MAX_KEY_BYTES ? past(k) : after(k));
+const rowEnd = (k: Uint8Array) => (k.length === LIMITS.keyBytes ? past(k) : after(k));
 
 /** The id is raw UTF-8 with no terminator, so the keys equal to `x` end at `x ++ 00`. */
 function rowBounds(prefix: Uint8Array, q: QueryInput, eq: readonly unknown[]): [Uint8Array, Uint8Array] {
