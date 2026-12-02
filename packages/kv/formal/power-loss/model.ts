@@ -591,8 +591,8 @@ export class Sys implements Disk {
    * then every run that neither it nor a newer manifest numbered past
    * `destroyedTop` lists. Skipped
    * while a tab holds the lock. Also
-   * `sweepIdle`, the sweep of a pass that installed nothing: it reconciles
-   * nothing, and on a live database this reconcile writes nothing.
+   * `sweepIdle`, the sweep of a pass that installed nothing: it runs only
+   * when this reconcile would write nothing, as on a live database.
    */
   sweep(): void {
     if (this.v.held) return;

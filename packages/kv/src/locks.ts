@@ -136,3 +136,8 @@ export function shareLock(name: string, until: Promise<void>): Promise<boolean> 
 export function runLock(dbName: string, path: string): string {
   return `opfs-lsm:${dbName}:run:${path}`;
 }
+
+/** The BroadcastChannel where a read worker tells the hosts it let go of a run file of database `name`. */
+export function releasedChannel(name: string): string {
+  return `opfs-lsm-released/${name}`;
+}

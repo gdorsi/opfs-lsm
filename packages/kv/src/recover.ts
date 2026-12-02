@@ -116,6 +116,17 @@ export async function reconcile(
 }
 
 /**
+ * The recorded generation, when it stands: `reconcile` would keep it.
+ * Undefined when `reconcile` would record another one, or when none is
+ * recorded. Writes nothing, and throws as `reconcile` does.
+ */
+export async function standing(wal: IdBWal, fs: FolderFs, trusted: Trusted): Promise<Generation | undefined> {
+  const [meta, numbers] = await Promise.all([wal.meta(), manifestNumbers(fs)]);
+  if (meta.generation === undefined || (await choose(wal, fs, meta, numbers, trusted))) return undefined;
+  return meta.generation;
+}
+
+/**
  * `reconcile` for a tab's open, which trusts the recorded manifest: the load
  * that follows opens its runs. True when that manifest stands and nothing was
  * written. A tab writes one case itself, generation 0 for a database with

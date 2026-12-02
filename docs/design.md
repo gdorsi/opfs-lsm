@@ -319,8 +319,7 @@ lose every load to a newer generation. The tab and the host share the Web Lock `
 
 * The first try of a tab takes no reclaim lock. After a try that must run again (a file was missing, or the
   tail named a generation the tab had not loaded), every later try holds it **shared**, from the tail read to the last run open.
-* The host removes files only while it holds the reclaim lock **exclusively**, and it asks with
-  `ifAvailable`. When a tab holds the lock, the host skips the removal and tries on a later pass.
+* The host removes files only while it holds the reclaim lock **exclusively**, and it asks with `ifAvailable`. While a tab holds the lock, the host removes nothing, and [looks again](#installing) once the database is quiet.
 
 Under the lock, no removal can run, so the manifest and every run of the recorded generation are
 on disk and the load succeeds. The host never waits for the lock, so no tab can stall a flush or
@@ -468,12 +467,13 @@ under the exclusive section, the host:
 2. Writes manifest `top + 1`, with the inputs replaced by the outputs, and the `through` and
    marks of `G`, retired against the new runs.
 3. Raises `meta.generation` to `top + 1`.
-4. Sweeps (see [Crash behavior](#crash-behavior)): deletes the older manifests, and every run outside `top + 1` that no tab holds open.
-   While a tab holds the reclaim lock, it deletes nothing and tries again on the next pass.
+4. Sweeps (see [Crash behavior](#crash-behavior)): deletes the older manifests, and every run outside `top + 1` that no tab [holds open](#loading-a-generation-under-churn).
 
-A pass runs up to 8 steps, sweeps if it installs none, and starts another if it used all 8. A
-request settles with the first pass that starts after it, which the requests during a pass share,
-or, if that pass used all 8, with the first pass after it that did not.
+A pass runs up to 8 steps, sweeps if it installs none, and starts another if it used all 8. A request settles with the first pass that
+starts after it, which the requests during a pass share, or, if that pass used all 8, with the first pass after it that did not.
+
+A sweep leaves a run that a tab holds open, and deletes nothing while a tab holds the reclaim lock, so a host can stop before the runs that it replaced are gone. Each host therefore keeps, in memory, the `generation` and `destroyedTop` that `meta` held at its last sweep that left no run. While `meta` holds other values, the host owes a sweep, whichever host wrote them. A host also owes a sweep once its first tab opens the database.
+The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `ingest` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or the reclaim lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
 
 ## Destroy
 
@@ -499,7 +499,7 @@ For `dangerousDestroy`, the host:
 4. Posts `{ kind: "ingest" }`. Each tab installs generation 0 at its next `sync` or append, and
    its memtable drops every row. Handles stay open, and each reports a `gap` change event.
 
-`dangerousDestroy` then syncs its tab and asks for a flush, whose pass sweeps the runs it let go.
+`dangerousDestroy` then syncs its tab and asks for a flush, whose pass sweeps the runs the tab has let go. The rest go with the sweep the host [owes](#installing).
 
 The transaction is the commit point. After it, recovery adopts no manifest on disk: rule 1
 needs a `through` past `head`, rule 2 keeps the recorded generation, and rule 3 skips every
@@ -614,8 +614,8 @@ it opened, so `destroyDb` can run next.
 ### Who reconciles
 
 * The host, under the exclusive section: at each flush and compaction install, when a tab asks,
-  and before a sweep, except one in a pass that installed nothing: that sweep only runs for the
-  generation the host last checked.
+  and before a sweep, except one in a pass that installed nothing: that sweep writes nothing, and
+  runs only when a reconcile would keep the recorded generation.
 * `openDb` checks while it reads the tail and loads its generation. It records generation 0 for a
   database with nothing stored, and asks the host for every other write, and for any manifest numbered
   past the recorded one: a flush may be recording it, and a crash may have left one that waits for a

@@ -27,7 +27,7 @@ import { copy, enabled, encode, initial, step, violation, type Action, type Boun
 
 const BOUNDS: Bounds = {
   installs: Number(process.env.FORMAL_RECLAIM_INSTALLS ?? 3),
-  idleSweeps: 1,
+  idleSweeps: 3,
   syncs: Number(process.env.FORMAL_RECLAIM_SYNCS ?? 3),
   views: 2,
 };
@@ -117,18 +117,19 @@ function sourceSync(): string[] {
     /async removeUnlessOpen\(path: string\): Promise<boolean> \{\s*return await navigator\.locks\.request\(\s*this\.lockName\(path\),\s*\{ mode: "exclusive", ifAvailable: true \},\s*async \(lock\) => \{\s*if \(!lock\) return false;/,
     "a run goes only under its run lock taken exclusively, when available",
   );
-  need("host/reclaim.ts", /if \(retained\.has\(path\)\) continue;\s*await fs\.removeUnlessOpen\(path\)/, "reclaimRuns removes a run only through removeUnlessOpen");
+  need("host/reclaim.ts", /if \(retained\.has\(path\)\) continue;\s*if \(!\(await fs\.removeUnlessOpen\(path\)/, "reclaimRuns removes a run only through removeUnlessOpen");
   need("host/reclaim.ts", /if \(m\[2\] \? n > keepFrom : n >= keepFrom\) continue;/, "reclaimManifests keeps the recorded manifest and every newer one");
   const host = read("host/engine-host.ts");
   const removals = host.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").match(/reclaimManifests\(|reclaimRuns\(|removeUnlessOpen\(|\bsweep\(fs/g)?.length ?? 0;
   // A flush, a destroy and the tests' compactOnly call reclaimManifests under unlessHeld, reclaim and sweepIdle call
-  // sweep under it, and sweep (declared once) calls reclaimManifests and reclaimRuns: 3 + 2 + 3.
+  // sweep under it, through `sweeping`, and sweep (declared once) calls reclaimManifests and reclaimRuns: 3 + 2 + 3.
   if (removals !== 8) out.push(`host/engine-host.ts: the host removes files at ${removals} sites, the model knows 8`);
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\);/, "a flush removes manifests under unlessHeld");
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, generation\)\);/, "compactOnly removes manifests under unlessHeld");
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, asGeneration\(Number\.POSITIVE_INFINITY\)\)\);\s*await reclaim\(fs, wal\);/, "a destroy removes every manifest, then sweeps, under unlessHeld");
-  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await unlessHeld\(name, async \(\) => \{/, "reclaim runs under unlessHeld");
-  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await unlessHeld\(name, async \(\) => \{/, "sweepIdle runs under unlessHeld");
+  need("host/engine-host.ts", /async function sweeping\(removal: \(\) => Promise<void>\): Promise<void> \{\s*if \(!\(await unlessHeld\(name, removal\)\)/, "sweeping runs a sweep under unlessHeld");
+  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweeping\(async \(\) => \{/, "reclaim runs under unlessHeld");
+  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweeping\(async \(\) => \{/, "sweepIdle runs under unlessHeld");
   return out;
 }
 
@@ -139,7 +140,7 @@ if (drift.length > 0) {
   process.exit(1);
 }
 
-console.log(`bound: ${BOUNDS.installs} installs (flush, compaction or destroy), ${BOUNDS.idleSweeps} idle sweep, ${BOUNDS.syncs} syncs, ${BOUNDS.views} views`);
+console.log(`bound: ${BOUNDS.installs} installs (flush, compaction or destroy), ${BOUNDS.idleSweeps} idle sweeps, ${BOUNDS.syncs} syncs, ${BOUNDS.views} views`);
 const broken: [string, Variant][] = [
   ["a retry takes no reclaim lock", { retryUnlocked: true }],
   ["a retry takes the reclaim lock after its tail read", { lockAfterTail: true }],
