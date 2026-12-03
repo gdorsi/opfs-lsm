@@ -1200,10 +1200,10 @@
 
 /* The adapters: one card on the soft gray. Tabs across its top, then the adapter's claim on the gray and its diff on
    a code card beside it. */
-.ad {
-  --ad-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --ad-surface: #2b2c33;
-  --ad-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
+.adapters {
+  --adapters-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --adapters-surface: #2b2c33;
+  --adapters-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
   container-type: inline-size;
   margin: 20px 0 72px;
   padding: 6px;
@@ -1212,32 +1212,32 @@
 }
 
 /* A segmented control: the raised pill slides to the picked tab. Until it is placed, the tab draws its own. */
-.ad-tabs {
+.adapters-tabs {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.ad-pill {
+.adapters-pill {
   position: absolute;
   top: 0;
   left: 0;
   border-radius: 9px;
-  background: var(--ad-surface);
-  box-shadow: var(--ad-shadow);
+  background: var(--adapters-surface);
+  box-shadow: var(--adapters-shadow);
   opacity: 0;
 }
 
-.ad-tabs[data-ready] .ad-pill {
+.adapters-tabs[data-ready] .adapters-pill {
   opacity: 1;
   transition:
-    transform 250ms var(--ad-ease),
-    width 250ms var(--ad-ease),
-    height 250ms var(--ad-ease);
+    transform 250ms var(--adapters-ease),
+    width 250ms var(--adapters-ease),
+    height 250ms var(--adapters-ease);
 }
 
-.ad-tab {
+.adapters-tab {
   position: relative;
   flex: 1 1 0;
   padding: 10px 14px;
@@ -1250,56 +1250,56 @@
   transition: color 150ms ease-out;
 }
 
-.ad-tabs:not([data-ready]) .ad-tab[aria-selected="true"] {
-  background: var(--ad-surface);
-  box-shadow: var(--ad-shadow);
+.adapters-tabs:not([data-ready]) .adapters-tab[aria-selected="true"] {
+  background: var(--adapters-surface);
+  box-shadow: var(--adapters-shadow);
 }
 
-.ad-tab[aria-selected="true"] {
+.adapters-tab[aria-selected="true"] {
   color: var(--vp-c-text-1);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ad-tab:hover {
+  .adapters-tab:hover {
     color: var(--vp-c-text-1);
   }
 }
 
-.ad-tab:focus-visible {
+.adapters-tab:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: -2px;
 }
 
-.ad-panel {
+.adapters-panel {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 6px;
   margin-top: 6px;
 }
 
-.ad-copy {
+.adapters-copy {
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 16px 16px 14px;
 }
 
-.vp-doc .ad-copy p {
+.vp-doc .adapters-copy p {
   margin: 0;
 }
 
-.vp-doc .ad-detail {
+.vp-doc .adapters-detail {
   color: var(--vp-c-text-1);
   font-size: 15px;
   line-height: 24px;
 }
 
-.vp-doc .ad-number {
+.vp-doc .adapters-number {
   display: grid;
   gap: 2px;
 }
 
-.ad-number strong {
+.adapters-number strong {
   color: var(--vp-c-brand-1);
   font-size: 32px;
   font-weight: 700;
@@ -1308,17 +1308,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ad-number span {
+.adapters-number span {
   color: var(--vp-c-text-2);
   font-size: 13px;
   line-height: 18px;
 }
 
-.ad-number .ad-than {
+.adapters-number .adapters-than {
   white-space: nowrap;
 }
 
-.vp-doc .ad-links {
+.vp-doc .adapters-links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1328,14 +1328,14 @@
   line-height: 20px;
 }
 
-.vp-doc .ad-guide {
+.vp-doc .adapters-guide {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   text-decoration: none;
 }
 
-.ad-guide svg {
+.adapters-guide svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -1345,30 +1345,30 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ad-guide:hover svg {
+  .adapters-guide:hover svg {
     transform: translateX(2px);
   }
 }
 
-.vp-doc .ad-example {
+.vp-doc .adapters-example {
   color: var(--vp-c-text-2);
   font-weight: 400;
   text-decoration: none;
 }
 
-.vp-doc .ad-example:hover {
+.vp-doc .adapters-example:hover {
   color: var(--vp-c-text-1);
 }
 
-.ad-code {
+.adapters-code {
   min-width: 0;
   overflow: hidden;
   border-radius: 10px;
   background: var(--vp-code-block-bg);
-  box-shadow: var(--ad-shadow);
+  box-shadow: var(--adapters-shadow);
 }
 
-.ad-code-bar {
+.adapters-code-bar {
   display: flex;
   align-items: center;
   height: 36px;
@@ -1381,38 +1381,38 @@
 
 /* The slot's blocks inside the code card: the install line a row with its copy button always shown, the code under
    it as tall as the longest adapter's, so picking one never moves the page below. */
-.vp-doc .ad-snippet div[class*="language-"] {
+.vp-doc .adapters-snippet div[class*="language-"] {
   margin: 0;
   border-radius: 0;
   background: none;
 }
 
 /* VitePress pulls a block 8px up under the one before it. */
-.vp-doc .ad-snippet div[class*="language-"] + div[class*="language-"] {
+.vp-doc .adapters-snippet div[class*="language-"] + div[class*="language-"] {
   margin-top: 0;
 }
 
-.vp-doc .ad-snippet div[class*="language-"] > span.lang {
+.vp-doc .adapters-snippet div[class*="language-"] > span.lang {
   display: none;
 }
 
 /* VitePress's default code padding, which its diff markers and line backgrounds are placed against. */
-.vp-doc .ad-snippet div[class*="language-"] code {
+.vp-doc .adapters-snippet div[class*="language-"] code {
   padding: 0 24px;
   font-size: 12.5px;
   line-height: 20px;
 }
 
-.vp-doc .ad-snippet div.language-sh {
+.vp-doc .adapters-snippet div.language-sh {
   border-bottom: 1px solid var(--vp-c-divider);
 }
 
-.vp-doc .ad-snippet div.language-sh pre {
+.vp-doc .adapters-snippet div.language-sh pre {
   margin-right: 40px;
   padding: 10px 0;
 }
 
-.vp-doc .ad-snippet div.language-sh > button.copy {
+.vp-doc .adapters-snippet div.language-sh > button.copy {
   top: 0;
   right: 0;
   border-color: transparent;
@@ -1422,20 +1422,20 @@
   opacity: 1;
 }
 
-.vp-doc .ad-snippet div.language-ts {
+.vp-doc .adapters-snippet div.language-ts {
   min-height: 190px;
 }
 
-.vp-doc .ad-snippet div.language-ts pre {
+.vp-doc .adapters-snippet div.language-ts pre {
   padding: 14px 0 16px;
 }
 
 /* The words a pick changes come in from just below; the boxes holding them stay still. */
-.ad-in {
-  animation: ad-in 200ms var(--ad-ease) both;
+.adapters-in {
+  animation: adapters-in 200ms var(--adapters-ease) both;
 }
 
-@keyframes ad-in {
+@keyframes adapters-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -1444,36 +1444,36 @@
 
 /* Narrow: the tabs wrap to fit their names, the claim over the code. */
 @container (max-width: 719.98px) {
-  .ad-tab {
+  .adapters-tab {
     flex-basis: auto;
     padding: 9px 12px;
     font-size: 13.5px;
   }
 
-  .ad-panel {
+  .adapters-panel {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .ad-copy {
+  .adapters-copy {
     padding: 14px 12px 12px;
   }
 
-  .vp-doc .ad-detail {
+  .vp-doc .adapters-detail {
     font-size: 14px;
     line-height: 22px;
   }
 
-  .vp-doc .ad-snippet div[class*="language-"] code {
+  .vp-doc .adapters-snippet div[class*="language-"] code {
     font-size: 12px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ad-in {
+  .adapters-in {
     animation: none;
   }
 
-  .ad-tabs[data-ready] .ad-pill {
+  .adapters-tabs[data-ready] .adapters-pill {
     transition: none;
   }
 }
@@ -2024,7 +2024,7 @@
 /* The sections under the hero are laid out and painted when they near the viewport. Until a section has been drawn
    once, the page counts it at about its real height, so the scrollbar is near its final length. This clips what a
    section draws outside its box. */
-.ad,
+.adapters,
 .home-features,
 .illustration,
 .bench {
