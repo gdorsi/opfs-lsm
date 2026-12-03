@@ -1,5 +1,5 @@
 import type { CollectionChange } from "./changes.js";
-import { badQuery } from "./keys.js";
+import { badQuery, intAtLeast } from "./errors.js";
 import { watchCount, watchDocs } from "./live.js";
 import { planQuery, summarize, type Plan, type ReadPlan } from "./plan.js";
 import { readCount, readDocs, type Compiled, type Reads } from "./run.js";
@@ -79,11 +79,6 @@ export type Source = {
   follow(listener: (event: CollectionChange<JsonDoc>) => void): () => void;
 };
 
-function whole(n: number, what: string): number {
-  if (!Number.isInteger(n) || n < 0) badQuery(`${what} takes an integer of at least 0`);
-  return n;
-}
-
 const NO_ORDER = orderKey([]);
 
 /** The one implementation, over stored documents: the interface above carries the types an app sees. */
@@ -107,11 +102,11 @@ export class QueryImpl implements Query<JsonDoc> {
   }
 
   limit(n: number): QueryImpl {
-    return this.with({ limit: whole(n, "limit") });
+    return this.with({ limit: intAtLeast(n, 0, "limit") });
   }
 
   offset(n: number): QueryImpl {
-    return this.with({ offset: whole(n, "offset") });
+    return this.with({ offset: intAtLeast(n, 0, "offset") });
   }
 
   private compiled(): Compiled {

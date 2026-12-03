@@ -1,3 +1,4 @@
+import { ClosedError } from "@opfs-lsm/kv";
 import type { StandardIssue } from "./standard-schema.js";
 
 /**
@@ -37,3 +38,20 @@ export class DocStoreError extends Error {
     this.name = "DocStoreError";
   }
 }
+
+export function badQuery(message: string): never {
+  throw new DocStoreError("query", message);
+}
+
+export function badSchema(message: string): never {
+  throw new DocStoreError("schema", message);
+}
+
+/** `v`, when it is an integer of at least `min`. Else a "query" error naming it `name`. */
+export function intAtLeast(v: unknown, min: number, name: string): number {
+  if (Number.isInteger(v) && (v as number) >= min) return v as number;
+  return badQuery(`${name} must be an integer of at least ${min}`);
+}
+
+/** What a read or a watch fails with once kv closed for `reason`. */
+export const closedError = (reason: "close" | "destroyed") => new ClosedError(reason === "destroyed" ? "database was destroyed" : "database is closed");

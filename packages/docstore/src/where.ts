@@ -5,7 +5,8 @@
  * with them, so the three cannot disagree.
  */
 import { isObject, readPath } from "./derive.js";
-import { badQuery, checkQueryValue, wordsOf } from "./keys.js";
+import { badQuery } from "./errors.js";
+import { checkQueryValue, wordsOf } from "./keys.js";
 import type { Scalar } from "./schema.js";
 
 export type Bound = { readonly value: Scalar; readonly inclusive: boolean };
