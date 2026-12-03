@@ -25,15 +25,6 @@ adapters:
     example:
       name: LinearLite
       link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/linearlite-tanstackdb
-  - name: Automerge
-    detail: Documents that merge edits from every device, saved in the browser so they open offline.
-    replaces: IndexedDBStorageAdapter
-    bench: "Automerge: cold load of 500 notes"
-    slot: automerge
-    guide: /automerge/
-    example:
-      name: Notes
-      link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/notes-manager-automerge
   - name: Yjs
     detail: Shared text and drawings, saved in the browser so they open offline and load faster.
     replaces: y-indexeddb
@@ -43,6 +34,15 @@ adapters:
     example:
       name: Whiteboard
       link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/whiteboard-yjs
+  - name: Automerge
+    detail: Documents that merge edits from every device, saved in the browser so they open offline.
+    replaces: IndexedDBStorageAdapter
+    bench: "Automerge: cold load of 500 notes"
+    slot: automerge
+    guide: /automerge/
+    example:
+      name: Notes
+      link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/notes-manager-automerge
 bench:
   - title: Against IndexedDB
     theirs: IndexedDB
