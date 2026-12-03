@@ -1,6 +1,6 @@
-import type { DbName } from "../check.js";
-import { fullLock } from "../locks.js";
-import type { BusMessage, StorageFull } from "./protocol.js";
+import type { DbName } from "./check.js";
+import { fullLock } from "./locks.js";
+import type { BusMessage, StorageFull } from "./host/protocol.js";
 
 type StorageFullHandler = (full: StorageFull) => Promise<void>;
 

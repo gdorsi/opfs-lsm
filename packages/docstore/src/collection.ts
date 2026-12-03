@@ -274,8 +274,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
       follow: (listener) => this.follow(listener as never),
       // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
       // reads in flight, not for later ones: watchers that keep reading would hold it back for good.
-      view: async (body, count) => {
-        if (count) {
+      view: async (body, afterReads) => {
+        if (afterReads) {
           await 0;
           await Promise.allSettled([...reads]);
         }

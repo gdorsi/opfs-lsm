@@ -37,7 +37,7 @@ type Follower<R> = {
  * events are held, then tested against the new result: writes faster than
  * reads become one more read, not a queue of them.
  */
-function watcher<R>(source: Source, follower: Follower<R>, error: OnError, count?: boolean): () => void {
+function watcher<R>(source: Source, follower: Follower<R>, error: OnError, afterReads?: boolean): () => void {
   let on = true;
   let off = () => {};
   /** The seq of the snapshot the result was read from. */
@@ -78,7 +78,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, count
     held = [];
     try {
       // A count waits for the reads in flight, and a watch stopped meanwhile leaves it with no read.
-      const found = await source.view(async (snap) => on && { seq: snap.seq, result: await follower.read(snap) }, count);
+      const found = await source.view(async (snap) => on && { seq: snap.seq, result: await follower.read(snap) }, afterReads);
       if (!on || !found) return;
       seq = found.seq;
       follower.settle(found.result);

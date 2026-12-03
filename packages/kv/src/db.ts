@@ -24,7 +24,7 @@ import {
 import { compactionMemoryOf, DEFAULT_MAX_WAL_BYTES, reserveOf } from "./host/budget.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull, WatchPolicy } from "./host/protocol.js";
-import { storageFullResponder, type StorageFullResponder } from "./host/storage-full.js";
+import { storageFullResponder, type StorageFullResponder } from "./storage-full.js";
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
@@ -73,7 +73,7 @@ export type OpenKnobs = {
   readonly maxWalBytes?: number;
   /** Replaces `ROW_POST_MS`. At 0 every row is posted when it lands, so a simulation owns all the timing. */
   readonly rowPostMs?: number;
-  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingFs`, so `readStats` can count the tab's IO. */
+  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingReadFs`, so `readStats` can count the tab's IO. */
   readonly wrapFs?: (fs: ReadFs) => ReadFs;
   /**
    * Bytes this tab's memtable may hold: the rows written and not yet flushed
@@ -586,7 +586,7 @@ let handles = 0;
 
 /**
  * Reads come from this tab's memtable over the installed SST generation and
- * touch no IndexedDB. The memtable is always an exact WAL prefix, and the
+ * touch IndexedDB only to load a large value. The memtable is always an exact WAL prefix, and the
  * installed generation never holds seqs past it, so every read sees the
  * state after one WAL prefix. Other tabs' writes arrive over BroadcastChannel.
  */

@@ -11,6 +11,7 @@
  * - `exact`: the plan reaches only documents the `where` accepts.
  * - `ordered`: the plan yields documents in the query's order.
  */
+import { ARRAY_MARK } from "./catalog.js";
 import { isDocId, MAX_RANGES } from "./keys.js";
 import { keyOnly, type IndexInfo, type QueryInput, type Scalar } from "./schema.js";
 import { compareValues, sameValue, type Bound, type Clause, type OrderKey, type QuerySpec, type RangeType } from "./where.js";
@@ -153,7 +154,7 @@ type Candidate = Ranges & { readonly open: number; readonly first: readonly numb
 function candidate(index: Index | undefined, k: number, facts: Facts, order: OrderKey, count: boolean): Candidate | undefined {
   const info = index?.info;
   const multi = info?.kind === "multi";
-  const by = info ? info.by.map((field, i) => (multi && i === 0 ? field.slice(0, -2) : field)) : ["id"];
+  const by = info ? info.by.map((field, i) => (multi && i === 0 ? field.slice(0, -ARRAY_MARK.length) : field)) : ["id"];
   const { pins, bands } = facts;
 
   // The index must hold every document the `where` accepts. A unique index lacks a document without one of its fields,

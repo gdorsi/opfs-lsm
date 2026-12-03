@@ -23,8 +23,6 @@ type Reconciled = {
    * output overwrites a run a manifest on disk may list.
    */
   readonly top: Generation;
-  /** True when nothing was written: a tail read before the call is still a tail. */
-  readonly kept: boolean;
 };
 
 /** Attempts of `untilAdopted` when another tab or host changes `meta` under it. */
@@ -102,16 +100,16 @@ export async function reconcile(
         await forgetDestroyed(wal.dbName, known);
         // Read `meta` again: it records generation 0 now, and rule 1 adopts the newer database's manifest.
         if (outgrown) return undefined;
-        return { generation: GENERATION_NONE, top: born.top, kept: false };
+        return { generation: GENERATION_NONE, top: born.top };
       }
     }
     const pick = await choose(wal, fs, meta, numbers, trusted);
-    if (!pick) return { generation: meta.generation!, top, kept: true };
+    if (!pick) return { generation: meta.generation!, top };
     // No seq any manifest on disk names is handed out again, so a manifest
     // that is not intact now never becomes intact with other writes.
     const floor = await highestThrough(fs, numbers, pick.through);
     const adopted = await adopt(wal, { expect: meta, generation: pick.generation, through: pick.through, floor, top });
-    return adopted ? { generation: pick.generation, top, kept: false } : undefined;
+    return adopted ? { generation: pick.generation, top } : undefined;
   });
 }
 
