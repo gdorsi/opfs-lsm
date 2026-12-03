@@ -258,11 +258,8 @@ await posts.modify(id, (p) => ({
   ...p,
   votes: p.votes + 1,
 }));
-// both land, or neither does
-await todos.modifyMany(ids, ([a, b]) => [
-  a && { ...a, done: true },
-  b && { ...b, done: true },
-]);
+// every todo lands, or none does
+await todos.putMany(imported);
 ```
 
 </div>
