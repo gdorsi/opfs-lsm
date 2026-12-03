@@ -12,8 +12,8 @@ import type { Chart } from "./bench.ts";
 type Adapter = {
   name: string;
   detail: string;
-  /** The library's own IndexedDB storage, which the diff removes. None for your own adapter on kv. */
-  replaces?: string;
+  /** The library's own IndexedDB storage, which the diff removes. */
+  replaces: string;
   /** The `measure` of a row in the page's benchmarks. */
   bench: string;
   slot: string;
@@ -29,7 +29,7 @@ const numbers = props.adapters.map((a) => {
   const row = rows.get(a.bench);
   if (!row) throw new Error(`No benchmark row "${a.bench}" for the ${a.name} adapter`);
   const measure = a.bench.replace(/^[^:]+: /, "").replace(/^./, (c) => c.toLowerCase());
-  return { ratio: row.ratio, text: `faster ${measure} than`, than: a.replaces ?? "IndexedDB" };
+  return { ratio: row.ratio, text: `faster ${measure} than`, than: a.replaces };
 });
 
 const active = ref(0);
@@ -111,7 +111,7 @@ onBeforeUnmount(() => observer?.disconnect());
         </p>
         <p class="ad-links">
           <a class="ad-guide" :href="withBase(shown.guide)">
-            Read the {{ shown.replaces ? shown.name : "kv" }} guide
+            Read the {{ shown.name }} guide
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
               <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" />
             </svg>
@@ -121,7 +121,7 @@ onBeforeUnmount(() => observer?.disconnect());
       </div>
 
       <div class="ad-code">
-        <div class="ad-code-bar">{{ shown.replaces ? `Replaces ${shown.replaces}` : "Your adapter, on kv" }}</div>
+        <div class="ad-code-bar">Replaces {{ shown.replaces }}</div>
         <div :key="shown.slot" class="ad-snippet" :class="{ 'ad-in': picked }">
           <slot :name="shown.slot" />
         </div>

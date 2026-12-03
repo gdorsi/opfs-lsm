@@ -43,11 +43,6 @@ adapters:
     example:
       name: Whiteboard
       link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/whiteboard-yjs
-  - name: Build your own
-    detail: kv is an ordered key-value store shared by every tab. Build your own adapter or sync engine on it.
-    bench: Random point reads
-    slot: kv
-    guide: /kv/
 bench:
   - title: Against IndexedDB
     theirs: IndexedDB
@@ -130,7 +125,7 @@ demo:
   count: 100,000
 ---
 
-## Adapters
+## Use one of the available adapters
 
 Keep your library's API. Its adapter stores the data in opfs-lsm instead of IndexedDB.
 
@@ -186,46 +181,46 @@ await persistence.whenSynced;
 ```
 
 </template>
-<template v-slot:kv>
-
-```sh
-pnpm add @opfs-lsm/kv
-```
-
-```ts
-import { openDb } from "@opfs-lsm/kv";
-
-const db = await openDb({ name: "app" });
-await db.batch((tx) => {
-  tx.put(key, bytes);
-});
-for await (const { key, value } of db.range({ limit: 50 })) {
-  // ...
-}
-```
-
-</template>
 </Adapters>
 
-## What docstore gives you
+## Or use our document DB
 
 <div class="home-features">
 <div>
 
-### Queries through your indexes
+### Schema definitions
 
-Declare the indexes, then say which documents you want
+Typed collections, with a version to bump when they change
 
 ```ts
+type Todo = {
+  id: string;
+  title: string;
+  done: boolean;
+  createdAt: number;
+};
 const store = await openDocStore({
   name: "app",
   version: 1,
   collections: {
-    todos: collection<Todo>()
-      .index("open", ["done", "createdAt"]),
+    todos: collection<Todo>(),
   },
 });
 const todos = store.collection("todos");
+```
+
+</div>
+<div>
+
+### Indexes
+
+Declare them in the schema, and queries read through them. Add one later, and the store fills it from the documents you already have
+
+```ts
+collection<Todo>()
+  .index("open", ["done", "createdAt"])
+  .text("search", "createdAt", "title");
+
 await todos
   .where({ done: false })
   .orderBy("createdAt", "desc")
@@ -251,7 +246,7 @@ const stop = todos
 </div>
 <div>
 
-### Safe updates
+### Transactions
 
 Read and write with no other write in between, even from another tab
 
@@ -262,30 +257,35 @@ await posts.modify(id, (p) => ({
   votes: p.votes + 1,
 }));
 // every document lands, or none does
-await todos.putMany(imported);
+await todos.modifyMany(["a", "b"], (ts) =>
+  ts.map((t) => t && { ...t, done: true }),
+);
 ```
 
 </div>
-<div>
+</div>
 
-### Schema versions
+## Or build your own DB
 
-Bump the version to add an index, and the store fills it from the documents you already have
+kv is an ordered key-value store, shared by every tab. Build your own adapter, sync engine or database on it.
+
+```sh
+pnpm add @opfs-lsm/kv
+```
 
 ```ts
-await openDocStore({
-  name: "app",
-  version: 2,
-  collections: {
-    todos: collection<Todo>()
-      .index("open", ["done", "createdAt"])
-      .text("search", "createdAt", "title"),
-  },
+import { openDb } from "@opfs-lsm/kv";
+
+const db = await openDb({ name: "app" });
+await db.batch((tx) => {
+  tx.put(key, bytes);
 });
+for await (const { key, value } of db.range({ limit: 50 })) {
+  // ...
+}
 ```
 
-</div>
-</div>
+[Read the kv guide](../packages/kv/README.md)
 
 ## Under the hood
 
