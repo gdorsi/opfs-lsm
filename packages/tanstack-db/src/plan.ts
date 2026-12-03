@@ -1,5 +1,5 @@
 import type { IndexInfo, JsonDoc, Scalar } from "@opfs-lsm/docstore";
-import { isDocId, queryable } from "@opfs-lsm/docstore/internal";
+import { isDocId, MAX_RANGES, queryable } from "@opfs-lsm/docstore/internal";
 import { and, compileSingleRowExpression, toBooleanPredicate, type IR, type LoadSubsetOptions } from "@tanstack/db";
 
 type BasicExpression<T = any> = IR.BasicExpression<T>;
@@ -24,6 +24,8 @@ export type DocstoreQuery = {
  */
 export type Order = {
   readonly path: string;
+  /** `path` split at its dots. */
+  readonly segments: readonly string[];
   readonly reverse: boolean;
   readonly nulls: "first" | "last";
   readonly lexical: boolean;
@@ -51,9 +53,6 @@ export type Plan =
 
 /** One read of a load: the rows `plan` reaches that pass `where`. */
 type Read = { readonly where: BasicExpression<boolean> | undefined; readonly plan: Plan };
-
-/** Past this many ranges, an index pins fewer of its components. */
-export const MAX_RANGES = 64;
 
 /**
  * The reads that serve one `loadSubset` request. A request with a cursor is
@@ -110,7 +109,7 @@ function orderOf(clause: IR.OrderByClause | undefined): Order | undefined {
   const path = pathOf(clause.expression);
   const { direction, nulls, stringSort } = clause.compareOptions;
   if (path === undefined) return undefined;
-  return { path, reverse: direction === "desc", nulls, lexical: stringSort === "lexical" };
+  return { path, segments: path.split("."), reverse: direction === "desc", nulls, lexical: stringSort === "lexical" };
 }
 
 /**

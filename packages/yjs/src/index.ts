@@ -107,7 +107,7 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    if (this.prefix.byteLength + 12 > LIMITS.keyBytes) throw tooLong();
+    if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const { updates, through } = await this.readStored();
     this.loadedUpdates = updates.length;
     const storedDuringLoad = this.stored;
@@ -203,14 +203,14 @@ export class KvPersistence {
       this.session = undefined;
       this.seq = 0;
     }
-    if (this.prefix.byteLength + 12 > LIMITS.keyBytes) throw tooLong();
+    if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const seq = this.seq++;
     const session = await (this.session ??= this.claimSession());
-    const key = new Uint8Array(this.prefix.byteLength + 12);
+    const key = new Uint8Array(this.prefix.byteLength + SUFFIX_BYTES);
     key.set(this.prefix);
     const view = new DataView(key.buffer);
     setU64(view, this.prefix.byteLength, session);
-    view.setUint32(this.prefix.byteLength + 8, seq);
+    view.setUint32(this.prefix.byteLength + SEQ_AT, seq);
     return key;
   }
 
@@ -235,6 +235,10 @@ const ROOT = 0x79;
 
 /** The next session to claim, as a u64. No doc prefix is one byte long, so no load reads it. */
 const SESSIONS = Uint8Array.of(ROOT);
+
+/** An update key's bytes after the doc prefix: the session u64, then the seq u32 at `SEQ_AT`. */
+const SUFFIX_BYTES = 12;
+const SEQ_AT = 8;
 
 function setU64(view: DataView, at: number, n: number): void {
   view.setUint32(at, Math.floor(n / 0x1_0000_0000));

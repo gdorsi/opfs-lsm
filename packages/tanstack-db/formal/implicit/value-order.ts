@@ -15,7 +15,7 @@ import fc from "fast-check";
 import { atOrBefore, type Boundary } from "../../src/read.ts";
 
 type Value = null | boolean | number | string;
-const ORDER: Boundary["order"] = { path: "v", reverse: false, nulls: "first", lexical: true };
+const ORDER: Boundary["order"] = { path: "v", segments: ["v"], reverse: false, nulls: "first", lexical: true };
 
 const sign = (n: number) => (n < 0 ? -1 : n > 0 ? 1 : 0);
 

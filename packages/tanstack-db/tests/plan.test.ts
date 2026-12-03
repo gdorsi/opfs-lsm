@@ -15,7 +15,8 @@ import {
   toBooleanPredicate,
   type LoadSubsetOptions,
 } from "@tanstack/db";
-import { MAX_RANGES, planLoad } from "../src/plan.ts";
+import { MAX_RANGES } from "@opfs-lsm/docstore/internal";
+import { planLoad } from "../src/plan.ts";
 
 const ref = (path: string) => new IR.PropRef(path.split("."));
 const sorted = (...by: string[]): IndexInfo => ({ kind: "sorted", by, unique: false });
@@ -68,7 +69,7 @@ test("an ordered limited load reads the index whose prefix is pinned, one range 
         { index: "byStatus", eq: [false, 1], reverse: true },
         { index: "byStatus", eq: [false, 3], reverse: true },
       ],
-      first: { order: { path: "modified", reverse: true, nulls: "last", lexical: true }, limit: 20 },
+      first: { order: { path: "modified", segments: ["modified"], reverse: true, nulls: "last", lexical: true }, limit: 20 },
     },
   ]);
 });
@@ -81,7 +82,7 @@ test("nulls on the other side of the index split each range into its null rows a
       { index: "byModified", eq: [false, null], reverse: true },
       { index: "byModified", eq: [false], gt: null, reverse: true },
     ],
-    first: { order: { path: "modified", reverse: true, nulls: "first", lexical: true }, limit: 5 },
+    first: { order: { path: "modified", segments: ["modified"], reverse: true, nulls: "first", lexical: true }, limit: 5 },
   });
 });
 
@@ -102,7 +103,7 @@ test("a locale order is still read from the index, marked so a read meeting a st
     {
       kind: "ranges",
       ranges: [{ index: "byModified", eq: [false] }],
-      first: { order: { path: "modified", reverse: false, nulls: "first", lexical: false }, limit: 5 },
+      first: { order: { path: "modified", segments: ["modified"], reverse: false, nulls: "first", lexical: false }, limit: 5 },
     },
   ]);
 });
@@ -113,7 +114,7 @@ test("a like on a text index's text reads that index with the pattern's words", 
     {
       kind: "ranges",
       ranges: [{ index: "search", eq: [false], match: "bug fix", reverse: true }],
-      first: { order: { path: "modified", reverse: true, nulls: "last", lexical: true }, limit: 5 },
+      first: { order: { path: "modified", segments: ["modified"], reverse: true, nulls: "last", lexical: true }, limit: 5 },
     },
   ]);
 });
@@ -129,7 +130,7 @@ test("without a like, a text index serves its order and its tie load when no sor
     {
       kind: "ranges",
       ranges: [{ index: "search", eq: [false], reverse: true }],
-      first: { order: { path: "modified", reverse: true, nulls: "last", lexical: true }, limit: 5 },
+      first: { order: { path: "modified", segments: ["modified"], reverse: true, nulls: "last", lexical: true }, limit: 5 },
     },
   ]);
   assert.deepEqual(only({ where: and(where, eq(ref("modified"), 7)) }), [{ kind: "ranges", ranges: [{ index: "search", eq: [false, 7] }] }]);
@@ -171,7 +172,7 @@ test("a cursor is two reads, the first rows after it and every row tied with it"
       {
         kind: "ranges",
         ranges: [{ index: "byModified", eq: [false], lt: 5, reverse: true }],
-        first: { order: { path: "modified", reverse: true, nulls: "last", lexical: true }, limit: 3 },
+        first: { order: { path: "modified", segments: ["modified"], reverse: true, nulls: "last", lexical: true }, limit: 3 },
       },
       { kind: "ranges", ranges: [{ index: "byModified", eq: [false, 5] }] },
     ],

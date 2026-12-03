@@ -33,14 +33,13 @@ export async function read(snap: Snapshot, plan: Plan, match: (doc: JsonDoc) => 
         return { docs: pages.flatMap((p) => p.docs.filter(match)) };
       }
       const { order, limit } = first;
-      const path = order.path.split(".");
       const parts = await Promise.all(plan.ranges.map((q) => firstMatches(snap, q, match, limit)));
-      const docs = parts.flat().sort((a, b) => compareRows(a, b, order, path)).slice(0, limit);
-      if (!inOrder(docs, order, path)) {
+      const docs = parts.flat().sort((a, b) => compareRows(a, b, order)).slice(0, limit);
+      if (!inOrder(docs, order)) {
         return read(snap, { kind: "ranges", ranges: plan.ranges }, match);
       }
       if (docs.length < limit) return { docs };
-      return { docs, boundary: { order, value: readPath(docs[limit - 1]!, path) } };
+      return { docs, boundary: { order, value: readPath(docs[limit - 1]!, order.segments) } };
     }
   }
 }
@@ -66,26 +65,25 @@ async function firstMatches(snap: Snapshot, q: DocstoreQuery, match: (doc: JsonD
 /** The boundary a limited read would set if `docs` were every row that passes its `where`. */
 export function boundaryOf(docs: readonly JsonDoc[], { order, limit }: { readonly order: Order; readonly limit: number }): Boundary | undefined {
   if (docs.length < limit) return undefined;
-  const path = order.path.split(".");
-  if (!inOrder(docs, order, path)) return undefined;
-  const sorted = docs.toSorted((a, b) => compareRows(a, b, order, path));
-  return { order, value: readPath(sorted[limit - 1]!, path) };
+  if (!inOrder(docs, order)) return undefined;
+  const sorted = docs.toSorted((a, b) => compareRows(a, b, order));
+  return { order, value: readPath(sorted[limit - 1]!, order.segments) };
 }
 
 /** Whether index order sorts `docs` as TanStack does: no collated strings, and lexical ones that compare alike in both orders. */
-function inOrder(docs: readonly JsonDoc[], order: Order, path: readonly string[]): boolean {
+function inOrder(docs: readonly JsonDoc[], order: Order): boolean {
   return docs.every((d) => {
-    const v = readPath(d, path);
+    const v = readPath(d, order.segments);
     return typeof v !== "string" || (order.lexical && comparesAsUtf16(v));
   });
 }
 
 export function atOrBefore(doc: JsonDoc, boundary: Boundary): boolean {
-  return compareOrder(readPath(doc, boundary.order.path.split(".")), boundary.value, boundary.order) <= 0;
+  return compareOrder(readPath(doc, boundary.order.segments), boundary.value, boundary.order) <= 0;
 }
 
-function compareRows(a: JsonDoc, b: JsonDoc, order: Order, path: readonly string[]): number {
-  return compareOrder(readPath(a, path), readPath(b, path), order) || compareValues(a.id, b.id);
+function compareRows(a: JsonDoc, b: JsonDoc, order: Order): number {
+  return compareOrder(readPath(a, order.segments), readPath(b, order.segments), order) || compareValues(a.id, b.id);
 }
 
 /** TanStack's placement of null and missing values, and the index's order for the rest. */

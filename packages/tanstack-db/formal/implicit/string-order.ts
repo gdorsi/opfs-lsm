@@ -25,7 +25,7 @@ for (const [file, line] of [
   assert.ok(source(file).includes(line), `${file} no longer holds the line string-order.py models: ${line}`);
 }
 
-const order = (reverse: boolean): Boundary["order"] => ({ path: "v", reverse, nulls: "first", lexical: true });
+const order = (reverse: boolean): Boundary["order"] => ({ path: "v", segments: ["v"], reverse, nulls: "first", lexical: true });
 
 /** The sign of docstore's `compareStrings(x, y)`, from `atOrBefore` in both directions. */
 function compareStrings(x: string, y: string): number {

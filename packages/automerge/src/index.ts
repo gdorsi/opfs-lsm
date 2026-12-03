@@ -3,8 +3,9 @@ import { prefixBound, type Db, type KeyBounds, type ViewSnapshot } from "@opfs-l
 import { decodeKey, encodeKey } from "./key.js";
 
 /**
- * kv-backed automerge storage. No caches, no queues, no sync on the read
- * path. The adapter owns `db`; `close` closes it.
+ * kv-backed automerge storage. No queues, no sync on the read path, and no
+ * cache but the incrementals a snapshot read hands to the read after it. The
+ * adapter owns `db`; `close` closes it.
  *
  * automerge-repo loads a document with two `loadRange` calls, its snapshots
  * and then its incrementals. A tab that compacts the document between two
@@ -40,8 +41,8 @@ export function kvStorage(db: Db): StorageAdapterInterface {
       wrote(key);
     },
     async loadRange(prefix) {
-      const [documentId, type] = prefix as [string, string];
       if (prefix.length !== 2) return read(db, prefix);
+      const [documentId, type] = prefix as [string, string];
       if (type === "incremental") {
         const handed = handoffs.get(documentId);
         handoffs.delete(documentId);
