@@ -1,0 +1,8 @@
+import { describe, expect, it } from "vitest";
+
+describe("@opfs-lsm/docstore/internal", () => {
+  it("exports the helpers tanstack-db shares with docstore", async () => {
+    const internal = await import("@opfs-lsm/docstore/internal");
+    expect(Object.keys(internal).sort()).toEqual(["compareValues", "isDocId", "queryable", "readPath"]);
+  });
+});

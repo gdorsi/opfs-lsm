@@ -1,8 +1,9 @@
 /**
- * I1. plan.ts `isId` keeps exactly the ids docstore takes. An `id` pin
- * becomes a `getMany`, which throws DocStoreError for an id docstore refuses,
- * so a kept id it refuses fails the load; a dropped id it takes misses that
- * document. Domain: well-formed strings, the only ones the planner pins.
+ * I1. plan.ts keeps, with docstore's `isDocId`, exactly the ids docstore
+ * takes. An `id` pin becomes a `getMany`, which throws DocStoreError for an
+ * id docstore refuses, so a kept id it refuses fails the load; a dropped id
+ * it takes misses that document. Domain: well-formed strings, the only ones
+ * the planner pins.
  *
  * Exhaustive over every string of 1 to 4 byte characters after an ASCII
  * filler whose UTF-8 length is 1,000 to 1,030 bytes, with 0, 1, 2 or as many

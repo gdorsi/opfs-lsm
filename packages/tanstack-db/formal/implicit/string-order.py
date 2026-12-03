@@ -1,12 +1,12 @@
 """
 S1 and S2, unbounded, over every pair of Unicode code points.
 
-S1. read.ts `compareStrings` orders well-formed strings as UTF-8 bytes do,
-    which is docstore's index order. It compares UTF-16 units and, when both
-    units at the first difference are from U+D800 up, shifts surrogates above
-    U+E000..U+FFFF. `compareRows` breaks ties by id with it, and `compareValues`
-    orders string values with it, so a merge of several index ranges sorts as
-    the index does.
+S1. docstore's `compareStrings` (where.ts) orders well-formed strings as
+    UTF-8 bytes do, which is docstore's index order. It compares UTF-16 units
+    and, when both units at the first difference are from U+D800 up, shifts
+    surrogates above U+E000..U+FFFF. `compareValues` orders string values with
+    it, which read.ts `compareRows` sorts by and breaks ties by id with, so a
+    merge of several index ranges sorts as the index does.
 
 S2. When every unit of one string is below U+D800 (plan.ts `comparesAsUtf16`),
     `compareStrings` against any string, well-formed or not, equals plain
@@ -48,7 +48,7 @@ def utf16(p):
     return u0, u1, n
 
 def shifted(x):
-    # read.ts: x += x >= 0xe000 ? -0x800 : 0x2000
+    # where.ts: x += x >= 0xe000 ? -0x800 : 0x2000
     return If(UGE(x, bv(0xE000)), x - bv(0x800), x + bv(0x2000))
 
 def unit_sign(x, y):

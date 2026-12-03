@@ -1,7 +1,8 @@
 """
 V1, unbounded, over every pair of finite doubles.
 
-read.ts `compareValues` orders two numbers by the sign of `Number(x) - Number(y)`.
+docstore's `compareValues` (where.ts) orders two numbers by the sign of
+`Number(x) - Number(y)`.
 Index order, and TanStack's `<`, order them by value. The two agree only if
 the IEEE subtraction of two finite doubles is never NaN, is zero exactly when
 they are equal, and has the sign of their order otherwise: no rounding to

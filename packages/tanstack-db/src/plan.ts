@@ -1,4 +1,5 @@
 import type { IndexInfo, JsonDoc, Scalar } from "@opfs-lsm/docstore";
+import { isDocId, queryable } from "@opfs-lsm/docstore/internal";
 import { and, compileSingleRowExpression, toBooleanPredicate, type IR, type LoadSubsetOptions } from "@tanstack/db";
 
 type BasicExpression<T = any> = IR.BasicExpression<T>;
@@ -94,7 +95,7 @@ function planRead(
   const facts = factsOf(where);
   if ([...facts.pins.values()].some((values) => values.length === 0)) return { kind: "ranges", ranges: [] };
   const ids = facts.pins.get("id");
-  if (ids) return { kind: "ids", ids: ids.filter((id): id is string => typeof id === "string" && isId(id)) };
+  if (ids) return { kind: "ids", ids: ids.filter(isDocId) };
   const order = limit === undefined ? undefined : orderOf(clause);
   if (order) {
     if (limit === 0) return { kind: "ranges", ranges: [] };
@@ -337,26 +338,14 @@ function ownPath(ref: IR.PropRef): readonly string[] {
 /** Whether a path reads one of TanStack's virtual `$` properties. */
 const isVirtual = (own: readonly string[]): boolean => own[0]?.startsWith("$") ?? false;
 
-/**
- * docstore refuses a query whose key passes 8 KiB. A string this short
- * stays under it, at 3 bytes a unit, on an index of 8 fields. A longer one
- * is left to the filter.
- */
-const MAX_STRING_UNITS = 256;
-
-const utf8 = new TextEncoder();
-
-/** An id a document can have. docstore refuses any other, and none is stored. */
-const isId = (id: string): boolean => id !== "" && id.length <= 1024 && (id.length <= 341 || utf8.encode(id).length <= 1024);
-
-/** An id pin becomes a lookup by id, so it takes a string of any length: `isId` drops what no document has. */
+/** An id pin becomes a lookup by id, so it takes a string of any length: `isDocId` drops what no document has. */
 const pinnable = (path: string, v: unknown): v is Scalar => (path === "id" && typeof v === "string" ? v.isWellFormed() : isScalar(v));
 
 /** A value docstore can put in an index key, and that a TanStack comparison does not treat as unknown. */
 function isScalar(v: unknown): v is Scalar {
   if (typeof v === "boolean") return true;
   if (typeof v === "number") return Number.isFinite(v);
-  return typeof v === "string" && v.length <= MAX_STRING_UNITS && v.isWellFormed();
+  return typeof v === "string" && queryable(v) && v.isWellFormed();
 }
 
 /**
