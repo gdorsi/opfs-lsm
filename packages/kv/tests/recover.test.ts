@@ -141,14 +141,14 @@ describe("reconcile", () => {
     await manifest(fs, 1, 1, ["l0/1-1.sst"]);
     await advance(wal, { through: 1, generation: 1 });
     const before = await wal.meta();
-    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 1, top: 1, kept: true });
+    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 1, top: 1 });
     expect(await wal.meta()).toEqual(before);
     wal.close();
   });
 
   it("records generation 0 on a new database", async () => {
     const wal = await walWith(0);
-    expect(await reconcile(wal, new MemoryFs(), undefined)).toEqual({ generation: 0, top: 0, kept: false });
+    expect(await reconcile(wal, new MemoryFs(), undefined)).toEqual({ generation: 0, top: 0 });
     expect(await wal.meta()).toMatchObject({ head: 0, ingestedThrough: 0, generation: 0 });
     wal.close();
   });
@@ -158,7 +158,7 @@ describe("reconcile", () => {
     const wal = await walWith(0);
     const fs = new MemoryFs();
     await manifest(fs, 1, 2, ["l0/1-2.sst"]);
-    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 1, top: 1, kept: false });
+    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 1, top: 1 });
     expect(await wal.meta()).toMatchObject({ head: 2, ingestedThrough: 2, generation: 1 });
     expect(await wal.append(encodeOps(put(3)))).toBe(3);
     wal.close();
@@ -181,7 +181,7 @@ describe("reconcile", () => {
     const fs = new MemoryFs();
     await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 });
     await manifest(fs, 1, 3, ["l0/1-3.sst"]);
-    expect(await reconcile(wal, fs, GENERATION_NONE)).toEqual({ generation: 0, top: 1, kept: true });
+    expect(await reconcile(wal, fs, GENERATION_NONE)).toEqual({ generation: 0, top: 1 });
     expect(await seqs(wal)).toEqual([1, 2, 3]);
     wal.close();
   });
@@ -272,8 +272,8 @@ describe("reconcile", () => {
     const wal = await walWith(2);
     const fs = new MemoryFs();
     await advance(wal, { through: 1, generation: 3 });
-    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 0, top: 3, kept: false });
-    expect(await reconcile(wal, fs, GENERATION_NONE)).toEqual({ generation: 0, top: 3, kept: true });
+    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 0, top: 3 });
+    expect(await reconcile(wal, fs, GENERATION_NONE)).toEqual({ generation: 0, top: 3 });
     wal.close();
   });
 
@@ -757,7 +757,7 @@ describe("an older build sharing the database", () => {
     const wal = await walWith(0);
     const fs = new MemoryFs();
     // This build never writes `meta.head`, so the older build reads 0.
-    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 0, top: 0, kept: false });
+    expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 0, top: 0 });
     for (let i = 1; i <= 4; i++) await wal.append(encodeOps(put(i)));
     await advance(wal, { through: 2, generation: 1 });
     expect((await legacyMeta(name)).head).toBe(0);
