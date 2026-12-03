@@ -1,5 +1,5 @@
 /**
- * README "Errors", "Changes" and "Destroy": `close()` or `destroyDb` that
+ * README "Errors", "Changes" and "Open a database": `close()` or `destroyDb` that
  * lands at any instant among calls in flight on one or two handles leaves
  * the handles and the stored rows in a state the contract allows:
  *
