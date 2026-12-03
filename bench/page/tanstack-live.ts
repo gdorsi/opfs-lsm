@@ -22,8 +22,8 @@ export type Modify = (entity: Entity, ids: readonly string[], fold: Fold) => Pro
 /**
  * TanStack DB indexes, which are opt-in, on what the screens filter and sort
  * by. `createIndex` takes one expression. With `byId`, also on `id` of every
- * collection a screen loads by key: an on-demand collection reads the field,
- * not its key column.
+ * collection a screen or a write loads by key: an on-demand collection reads
+ * the field, not its key column.
  *
  * `status` comes first. Each becomes a SQL index on SQLite, whose planner has
  * no statistics here: between two indexes that each pin one field of a `where`
@@ -32,7 +32,7 @@ export type Modify = (entity: Entity, ids: readonly string[], fold: Fold) => Pro
  */
 export function createIndexes(c: Collections, { byId }: { byId: boolean }): void {
   for (const field of ["status", "projectId", "assigneeId", "updatedAt"] as const) c.issues.createIndex((i) => i[field], { indexType: BTreeIndex });
-  if (byId) for (const col of [c.issues, c.users, c.projects] as unknown as Collection<Row, string, any>[]) col.createIndex((r) => r.id, { indexType: BTreeIndex });
+  if (byId) for (const col of [c.issues, c.users, c.projects, c.labels] as unknown as Collection<Row, string, any>[]) col.createIndex((r) => r.id, { indexType: BTreeIndex });
 }
 
 /** A screen's card before label ids become names. */
