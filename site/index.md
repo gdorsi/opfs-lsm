@@ -248,9 +248,9 @@ const stop = todos
 </div>
 <div>
 
-### Transactions
+### Atomic updates
 
-Atomic updates, safe across tabs
+No write lost between tabs, and a batch lands whole
 
 ```ts
 // two tabs vote at once, and both count
