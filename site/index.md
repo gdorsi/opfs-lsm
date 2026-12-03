@@ -265,6 +265,8 @@ await todos.putMany(imported);
 </div>
 </div>
 
+[Read the docstore guide](../packages/docstore/README.md)
+
 ## Or build your own DB
 
 kv is an ordered key-value store, shared by every tab. Build your own adapter, sync engine or database on it.
