@@ -195,7 +195,7 @@ Opening a project board starts six queries at once.
 
 **Cold** is a fresh tab. The database opens with nothing in memory. **Hot** is the same board again in that tab, as when you navigate back to it.
 
-**Size** is what a page downloads to open the store, gzip.
+**Size to interactive** is what a page downloads before the store answers its first read: JS, workers and wasm, gzip.
 
 </BenchClaim>
 

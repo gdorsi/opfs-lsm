@@ -55,7 +55,7 @@ const close = (e: KeyboardEvent) => (e.currentTarget as HTMLElement).blur();
       <div v-for="c in claims" :key="c.against" class="claim-row">
         <strong>{{ c.ratio }}</strong>
         <span>faster than {{ c.against }}</span>
-        <span class="claim-detail">{{ c.times }}<template v-if="c.size"> · {{ c.size }}</template></span>
+        <span class="claim-detail">{{ c.times }}<template v-if="c.size"> · {{ c.size }} to interactive</template></span>
       </div>
     </div>
   </div>
