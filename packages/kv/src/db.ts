@@ -24,7 +24,7 @@ import {
 import { compactionMemoryOf, DEFAULT_MAX_WAL_BYTES, reserveOf } from "./host/budget.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull, WatchPolicy } from "./host/protocol.js";
-import { storageFullResponder, type StorageFullResponder } from "./host/storage-full.js";
+import { storageFullResponder, type StorageFullResponder } from "./storage-full.js";
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";

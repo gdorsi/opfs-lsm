@@ -1,6 +1,6 @@
 /**
  * The tab side of the storage-full offer, `storageFullResponder`
- * (src/host/storage-full.ts; docs/reserve.md, "Answer"), run for real on
+ * (src/storage-full.ts; docs/reserve.md, "Answer"), run for real on
  * Node's Web Locks with two handles sharing a fake layers channel, over
  * every sequence of actions up to the bound.
  *
@@ -30,7 +30,7 @@
  * - SilentAfterClose: a handle posts nothing after its `close`.
  * Bound: every sequence of FORMAL_FULL_DEPTH (default 4) actions.
  */
-import { storageFullResponder, type StorageFullResponder } from "../../../../src/host/storage-full.js";
+import { storageFullResponder, type StorageFullResponder } from "../../../../src/storage-full.js";
 import type { BusMessage } from "../../../../src/host/protocol.js";
 import type { DbName } from "../../../../src/check.js";
 
