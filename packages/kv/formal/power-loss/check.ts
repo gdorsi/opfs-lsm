@@ -8,11 +8,9 @@
  * appends, ingests (of every waiting record, or of the oldest one: a chunk
  * of a flush), compactions (alone, or with a flush between the merge and
  * the install), an ingest or a compaction whose IndexedDB commit fails
- * while the host goes on, sweeps with no install before them, full-range
- * deletes (`deleteRange({})`, an append) and removals (`destroyDb`, then an
- * open). Workloads that write the same
- * durable ops leave the same crash states, so each list of ops is checked
- * once.
+ * while the host goes on, sweeps with no install before them, and removals
+ * (`destroyDb`, then an open). Workloads that write the same durable ops
+ * leave the same crash states, so each list of ops is checked once.
  * For every triple (WAL database prefix, destroyed-row prefix, OPFS prefix)
  * of its durable ops: open (`reconcile`), read, recover (sweep, ingest,
  * compact), keep writing, and crash again at every triple of the recovery's
@@ -76,7 +74,8 @@ const MAX_CMDS = Number(process.env.FORMAL_POWER_CMDS ?? 6);
 /** Power losses in a row: the first, then one during or after each recovery. */
 const CRASHES = Number(process.env.FORMAL_POWER_CRASHES ?? 2);
 type Cmd = "append" | "update" | "clear" | "ingest" | "ingestOne" | "ingestFail" | "compact" | "compactFlush" | "compactFail" | "sweep" | "remove";
-const CMDS: Cmd[] = ["append", "ingest", "ingestOne", "ingestFail", "compact", "compactFlush", "compactFail", "sweep", "clear", "remove"];
+/** The bound's commands. A full-range delete runs in `LARGE_WORKLOADS`, where it frees every value. */
+const CMDS: Cmd[] = ["append", "ingest", "ingestOne", "ingestFail", "compact", "compactFlush", "compactFail", "sweep", "remove"];
 /** Writes after the first recovery, before the second crash. */
 const AFTER: Cmd[] = ["append", "ingest", "update", "compact"];
 
@@ -473,7 +472,7 @@ function sourceSync(): string[] {
 }
 
 function main(): void {
-  console.log(`bound: workloads of up to ${MAX_CMDS} appends/ingests/compactions/failed commits/sweeps/full-range deletes/removals, every (WAL database, row, OPFS) prefix triple,`);
+  console.log(`bound: workloads of up to ${MAX_CMDS} appends/ingests/compactions/failed commits/sweeps/removals, every (WAL database, row, OPFS) prefix triple,`);
   console.log(`       then recovery + [${AFTER.join(", ")}] and every triple of the next crash, ${CRASHES} crashes deep`);
   console.log(`       and again with every write a large put, up to ${MAX_CMDS - 1} commands and ${LARGE_WORKLOADS.length} longer workloads`);
   console.log("property: PowerPrefix, HeadPast, ProcessAll, RecoveryStable, DestroyHolds, RemoveClean, WalLost");

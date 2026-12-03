@@ -28,11 +28,10 @@
  * transaction of the host is one step: a flush records `ingestedThrough`
  * and `generation` together (`advanceIngested`), a compaction a new number
  * with the same `through`. A repair (`reconcile` once the recorded
- * manifest lost a file) records an older manifest, or generation 0 when no
- * manifest is intact, behind the records it cannot keep: it drops them and
- * records `ingestedThrough` one past the head (`adopt`), a log entry that
- * reads the state after that manifest's `through`. It is the one way a
- * running database records a lower generation. Files are never removed for
+ * manifest's file is missing and no older manifest stands in) records
+ * generation 0: it drops the records and records `ingestedThrough` one past
+ * the head (`adopt`), a log entry after which the state is empty. It is the
+ * one way a running database records a lower generation. Files are never removed for
  * good: a load of a generation that is no longer recorded may find one gone
  * on a first attempt (the host reclaimed it), never on a retry, which holds
  * the reclaim lock (ReclaimHold owns that). Omits `boot`, views and range
@@ -113,10 +112,10 @@ export type Tab = {
 
 export type State = {
   /**
-   * `log[s]` for s >= 1: "p" a put, "d" a full-range delete, a number the
-   * `through` of the manifest a repair recorded at s. Its last index is the head.
+   * `log[s]` for s >= 1: "p" a put, "d" a full-range delete, "r" a repair
+   * that recorded generation 0. Its last index is the head.
    */
-  log: ("p" | "d" | number)[];
+  log: ("p" | "d" | "r")[];
   ingested: number;
   gen: number;
   top: number;
@@ -134,7 +133,7 @@ export type State = {
 export type Action =
   | { readonly who: "other"; readonly type: "append" | "deleteAll" }
   | { readonly who: "host"; readonly type: "flushAll" | "flushOldest" | "recordGen" | "compact" }
-  | { readonly who: "host"; readonly type: "repair"; readonly gen: number }
+  | { readonly who: "host"; readonly type: "repair" }
   | { readonly who: "bus"; readonly type: "deliver" | "drop" }
   | { readonly who: "tab"; readonly type: "callSync" | "callPut" | "callWrite" | "syncStep" | "writeStep" | "putStep" | "syncLoadGone" | "writeLoadGone" };
 
@@ -209,10 +208,8 @@ const head = (s: State): number => s.log.length - 1;
 function stateAt(s: State, at: number): Keys {
   const v: Keys = [0, 0];
   for (let i = 1; i <= at; i++) {
-    const entry = s.log[i]!;
-    if (typeof entry === "number") [v[0], v[1]] = stateAt(s, entry);
-    else if (entry === "d") v[0] = v[1] = 0;
-    else v[keyOf(i)] = i;
+    if (s.log[i] === "p") v[keyOf(i)] = i;
+    else v[0] = v[1] = 0;
   }
   return v;
 }
@@ -407,7 +404,7 @@ export function enabled(s: State): Action[] {
       if (head(s) > s.ingested) out.push({ who: "host", type: "flushAll" });
       if (head(s) > s.ingested + 1) out.push({ who: "host", type: "flushOldest" });
       if (s.gen !== 0) out.push({ who: "host", type: "compact" });
-      for (const gen of repairable(s)) out.push({ who: "host", type: "repair", gen });
+      if (s.gen !== 0) out.push({ who: "host", type: "repair" });
     }
   }
   if (s.bus.length > 0) out.push({ who: "bus", type: "deliver" }, { who: "bus", type: "drop" });
@@ -424,13 +421,6 @@ export function enabled(s: State): Action[] {
     out.push({ who: "tab", type: task === "write" ? "writeStep" : "putStep" });
   }
   if (t.write.at === "loading" && mayBeGone(s, t.write.gen, t.write.retry)) out.push({ who: "tab", type: "writeLoadGone" });
-  return out;
-}
-
-/** What a repair can record in place of the recorded generation: an older manifest the records past `ingestedThrough` cannot follow, or 0. */
-function repairable(s: State): number[] {
-  const out: number[] = [];
-  for (let n = 0; n < s.gen; n++) if (n === 0 || s.manifests[n]! < s.ingested) out.push(n);
   return out;
 }
 
@@ -484,11 +474,11 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
     case "repair": {
       s.installsLeft--;
       const from = s.gen;
-      s.log.push(a.gen === 0 ? 0 : s.manifests[a.gen]!);
+      s.log.push("r");
       s.ingested = head(s);
-      s.gen = a.gen;
+      s.gen = 0;
       s.bus.push({ kind: "ingest" });
-      return `host: a repair records generation ${a.gen} in place of ${from}, with ingestedThrough ${head(s)}`;
+      return `host: a repair records generation 0 in place of ${from}, with ingestedThrough ${head(s)}`;
     }
     case "deliver": {
       const m = s.bus.shift()!;

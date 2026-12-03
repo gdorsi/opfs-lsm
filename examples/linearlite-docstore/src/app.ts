@@ -4,7 +4,7 @@ import { anyIssue, issueOf, pageOf, totalOf } from "./list.ts";
 import type { Watch } from "./live.ts";
 import { DEFAULT_FILTER, describe, type Filter, type Issue } from "./model.ts";
 import { failed, post } from "./protocol.ts";
-import { createIssue, deleteAll, detailOf, editIssue, writeIssues, type Draft, type Store } from "./store.ts";
+import { createIssue, deleteAll, detailOf, editIssue, generateIssues, writeIssues, type Draft, type Store } from "./store.ts";
 
 /** A run of generated issues: the first ones into the empty database, or more beside the ones it holds. */
 export type Generating = { readonly written: number; readonly count: number };
@@ -44,6 +44,16 @@ export function createApp(store: Store, opening: { readonly from: number; readon
   const [opened, setOpened] = createSignal<string>();
   const [generating, setGenerating] = createSignal<Generating>();
   let read: Read | undefined = { label: undefined, from: opening.from };
+  /** Ends the watch of the open issue. */
+  let unwatchOpened: (() => void) | undefined;
+  /** The generation that is writing: what stops it, and its end. */
+  let running: { readonly stop: AbortController; readonly done: Promise<void> } | undefined;
+
+  function close() {
+    unwatchOpened?.();
+    unwatchOpened = undefined;
+    setOpened(undefined);
+  }
 
   function landed(mine: Read) {
     if (read !== mine || !mine.rows) return;
@@ -103,8 +113,15 @@ export function createApp(store: Store, opening: { readonly from: number; readon
       setFilter(next);
     },
 
-    open: (id: string) => void setOpened(id),
-    close: () => void setOpened(undefined),
+    open(id: string) {
+      close();
+      setOpened(id);
+      // Deleted here or in another tab, the issue closes its page, so one written again under its id does not reopen it.
+      unwatchOpened = issueOf(store.issues, id).watch(([issue]) => {
+        if (!issue) close();
+      }, failed);
+    },
+    close,
 
     edit(id: string, patch: Parameters<typeof editIssue>[2]) {
       editIssue(store, id, patch).catch(failed);
@@ -116,25 +133,45 @@ export function createApp(store: Store, opening: { readonly from: number; readon
 
     /** Writes `count` generated issues: the first ones into the empty database, or more beside the ones it holds. */
     async generate(count: number) {
-      if (generating()) return;
+      if (running) return;
+      const stop = new AbortController();
       setGenerating({ written: 0, count });
-      try {
+      const done = (async () => {
         // The first issues are always the same ones. Later ones come from a seed of their own, so their ids are new.
         const empty = (await anyIssue(store.issues).first()) === undefined;
         const seed = empty ? 1 : crypto.getRandomValues(new Uint32Array(1))[0]! || 2;
-        const { generateMs, writeMs } = await writeIssues(store, count, seed, (written) => {
-          setGenerating({ written, count });
-          post({ type: "progress", written, total: count });
-        });
+        const written = (n: number) => {
+          setGenerating({ written: n, count });
+          post({ type: "progress", written: n, total: count });
+        };
+        const { generateMs, writeMs } = await writeIssues(store, generateIssues(count, seed), written, stop.signal);
         post({ type: "generated", count, generateMs, writeMs });
-      } finally {
-        setGenerating(undefined);
-      }
+      })()
+        // A stopped generation is no failure.
+        .catch((err: unknown) => {
+          if (!stop.signal.aborted) throw err;
+        })
+        .finally(() => {
+          running = undefined;
+          setGenerating(undefined);
+        });
+      running = { stop, done };
+      await done;
     },
 
-    /** Deletes every issue. Every open tab's list follows and empties. */
-    deleteAll() {
-      deleteAll(store).then(() => post({ type: "deleted" }), failed);
+    /** Deletes every issue, after stopping a generation that would write more. Every open tab's list empties. */
+    async deleteAll() {
+      try {
+        if (running) {
+          running.stop.abort();
+          // Its failure, if any, is reported where it was started.
+          await running.done.catch(() => undefined);
+        }
+        await deleteAll(store);
+        post({ type: "deleted" });
+      } catch (err) {
+        failed(err);
+      }
     },
   };
 }

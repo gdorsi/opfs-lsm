@@ -115,7 +115,7 @@ function Issues(props: { app: App }) {
   const generate = () => void props.app.generate(COUNT).catch(fail);
   const data: Item[] = [
     { label: () => <span>Generate {n(COUNT)} more</span>, on: false, pick: generate },
-    { label: () => <span>Delete the data</span>, on: false, pick: () => props.app.deleteAll() },
+    { label: () => <span>Delete the data</span>, on: false, pick: () => void props.app.deleteAll() },
   ];
 
   onSettled(() => {
@@ -193,7 +193,7 @@ async function main() {
   addEventListener("message", (e: MessageEvent<ToDemo & { source?: string }>) => {
     if (e.origin !== location.origin || e.data?.source !== SOURCE) return;
     if (e.data.type === "generate") void app.generate(e.data.count).catch(fail);
-    else if (e.data.type === "delete") app.deleteAll();
+    else if (e.data.type === "delete") void app.deleteAll();
   });
   void dropRetired();
 }

@@ -10,7 +10,7 @@
  * `update`) in flight at once, BroadcastChannel messages that come in order
  * or never, another tab that appends puts and full-range deletes, and a
  * host that flushes (every waiting record, or the oldest), compacts and
- * repairs to an older manifest (model.ts).
+ * repairs to generation 0 (model.ts).
  * Properties, in every state:
  * - PrefixExact (design.md, "Memtable": "the memtable is therefore always one
  *   exact prefix of the log. Every read depends on this"): each key reads
@@ -109,6 +109,16 @@ function sourceSync(): string[] {
   need("db.ts", /=== "gap"\) \{\s*void this\.sync\(\)\.catch\(\(\) => undefined\);\s*break;/, "a BroadcastChannel row past a gap syncs");
   need("db.ts", /=== "gap" && ops\.length && !this\.closed\) await this\.sync\(\);/, "a landing past a gap waits for a sync");
   need("store/memtable.ts", /const jumped = through > this\.applied;[\s\S]*?if \(jumped\) this\.applied = through;\s*this\.rebuild\(jumped \? \[\] : this\.chunks\.flat\(\)\.filter\(\(row\) => row\.seq > through\)\);/, "advanceTo drops the rows at or below through, every row when it jumps");
+  need(
+    "store/memtable.ts",
+    /if \(this\.held\[0\] && this\.held\[0\]\.at <= through\) this\.held = this\.held\.filter\(\(m\) => m\.at > through\);/,
+    "advanceTo drops the range deletes at or below through, as the model drops a tombstone row",
+  );
+  need(
+    "store/memtable.ts",
+    /case "deleteRange": \{[^}]*?if \(op\.through > 0\) \{\s*this\.removeCovered\(op\.start, op\.endExclusive, op\.through\);\s*this\.held = \[\.\.\.this\.held, \{ \.\.\.op, at: record\.seq \}\];/,
+    "apply of a range delete removes the rows it covers and holds it at its record's seq, as the model's tombstone row",
+  );
   need("store/memtable.ts", /if \(record\.seq <= this\.applied\) return "already";\s*if \(record\.seq !== nextSeq\(this\.applied\)\) return "gap";/, "apply takes only the next seq");
   // The model's puts carry no bytes. A large put is a put to it: the row it leaves is a put of the record's seq, whose
   // value the handle's loader reads by that seq and the op's place, and the event announces the op as it was applied.

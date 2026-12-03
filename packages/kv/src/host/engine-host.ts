@@ -279,12 +279,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     }, throwDestroyed);
   }
 
-  /**
-   * A host that writes no run file answers with the recorded generation.
-   * With `waitForCompaction` it first removes the files no generation
-   * needs, as a compaction pass does at its end, since no pass of this host
-   * follows: run files a host that writes left go this way.
-   */
+  /** A host that writes no run file answers with the recorded generation. */
   async function ingest(waitForCompaction: boolean): Promise<{ generation: Generation }> {
     if (writes) {
       const generation = await fold();
@@ -294,15 +289,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         return { generation };
       }
       await compaction;
-    } else if (waitForCompaction) {
-      await withLock(
-        compactLock(name),
-        async () => {
-          const fs = await folder();
-          if (fs) await exclusive(() => withWal((wal) => reclaim(fs, wal), () => undefined));
-        },
-        "exclusive",
-      );
     }
     return {
       generation: (await walMetaOrDestroyed()).generation ?? GENERATION_NONE,

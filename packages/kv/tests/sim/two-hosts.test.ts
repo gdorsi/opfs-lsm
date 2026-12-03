@@ -127,6 +127,7 @@ async function run(seed: number): Promise<void> {
       // Both hosts flush and compact while one of them empties the database.
       flushes.push(...dbs.map((db) => ingest(db)));
       const [cleared] = await settled(`${what}, the range delete of every key`, [dbs[below(2)]!.batch((tx) => tx.deleteRange({}))]);
+      expect(cleared, `seed ${seed}, ${what}: the range delete takes a seq of its own, past the ones before`).toBeGreaterThan(head);
       head = cleared!;
       model.clear();
     }

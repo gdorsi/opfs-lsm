@@ -841,7 +841,7 @@ class DbImpl implements Db {
   /**
    * Pin the state the handle reads now, when the installed layers were
    * pinned under another `ingestedThrough`: the first tail of an open, or a
-   * destroy or a repair that recorded the same generation past other seqs.
+   * repair that recorded the same generation past other seqs.
    * The layers are replaced by a copy over the same runs, pinned before the
    * old ones, which a view may still hold with their pin, are let go.
    */
@@ -878,10 +878,10 @@ class DbImpl implements Db {
     // A tail read before the installed generation was recorded names a
     // stale generation and ingestedThrough. It is never ahead of the
     // memtable, which caught up to the installed one, and when it is `old`
-    // its generation can be the higher one: a destroy or a repair recorded
-    // a lower generation past its seqs. A tail that is ahead and names a
-    // lower generation comes after one of those (design.md, "Recovery"),
-    // so this tab follows it.
+    // its generation can be the higher one: a repair recorded a lower
+    // generation past its seqs. A tail that is ahead and names a lower
+    // generation comes after a repair (design.md, "Recovery"), so this tab
+    // follows it.
     if (
       (tail.generation > this.installed.generation && !this.old(tail)) ||
       (behind && tail.generation < this.installed.generation)
