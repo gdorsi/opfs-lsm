@@ -24,7 +24,7 @@ function holdLock(name: string): Promise<() => void> {
 }
 
 describe("a compaction install", () => {
-  it("installs nothing once its inputs left the recorded generation, so a merge of destroyed rows brings none back", async () => {
+  it("installs nothing once its inputs left the recorded generation, so a merge of deleted rows brings none back", async () => {
     const name = "install-stale-inputs";
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs);
@@ -46,7 +46,7 @@ describe("a compaction install", () => {
       expect(step.outputs.length).toBeGreaterThan(0);
 
       release();
-      await db.dangerousDestroy();
+      await db.batch((tx) => tx.deleteRange({}));
       await db.put(utf("after"), utf("kept"));
       await ingest(db);
       const recorded = await wal.meta();

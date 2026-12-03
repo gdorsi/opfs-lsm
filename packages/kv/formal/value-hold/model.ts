@@ -5,14 +5,17 @@
  * to.
  *
  * The log. Every append puts one key with a large value, stored under its
- * seq. A flush records a generation whose new run holds the last value of
- * the records it folds, in front of the recorded runs, and moves
+ * seq, or deletes it (a `deleteRange({})`), which stores nothing. A flush
+ * records a generation whose new run holds the last value of the records it
+ * folds, or the delete, in front of the recorded runs, and moves
  * `ingestedThrough` to the head. A compaction records one that keeps the
- * newest value alone. A destroy records generation 0 one seq past the head.
- * A manifest lists the values its runs hold. A repair records an older
- * manifest again, one seq past the head, when every value it lists is
- * stored: what recovery does on a live database whose recorded manifest was
- * removed from under it (`reconcile`, rule 3, and its intact rule).
+ * newest value alone, and none when the newest is a delete: it drops the
+ * runs the delete covers. A manifest lists the values its runs hold. A
+ * repair records an older manifest again, one seq past the head, when every
+ * value it lists is stored: what recovery does on a live database whose
+ * recorded manifest was removed from under it (`reconcile`, rule 3, and its
+ * intact rule). It records a generation again past other seqs, which moves
+ * a tab's layers of it to a new pin (`repin`).
  *
  * The tab (`DbImpl` in src/db.ts) holds a pin, a shared Web Lock, for each
  * state it can read (`holdPin` in src/locks.ts). It never waits for one: a
@@ -37,8 +40,8 @@
  * recorded state. Then one transaction reads the recorded state again and
  * deletes.
  *
- * The product runs a pass inside the exclusive section, where no flush,
- * install or destroy lands. The model lets one land between any two steps of
+ * The product runs a pass inside the exclusive section, where no flush or
+ * install lands. The model lets one land between any two steps of
  * a pass: the property rests on the delete reading the recorded state again,
  * not on that section.
  */
@@ -59,7 +62,7 @@ export type Variant = {
 
 export type Bounds = {
   readonly appends: number;
-  /** Flushes, compactions and destroys. */
+  /** Flushes and compactions. */
   readonly installs: number;
   /** Repairs that record an older manifest. */
   readonly repairs: number;
@@ -102,9 +105,11 @@ export type State = {
   head: number;
   /** The seqs whose large value is stored. */
   values: number[];
+  /** The seqs of the deletes. */
+  deletes: number[];
   recorded: { gen: number; through: number };
   top: number;
-  /** The values each generation's manifest lists, newest first. */
+  /** The values each generation's manifest lists, newest first. A 0 first is a delete that hides the rest. */
   refs: Record<number, number[]>;
   /** The values the last pass found unreferenced. */
   noted: number[];
@@ -118,7 +123,7 @@ export type State = {
 };
 
 export type Action =
-  | { readonly who: "host"; readonly type: "append" | "flush" | "compact" | "destroy" | "pass" }
+  | { readonly who: "host"; readonly type: "append" | "delete" | "flush" | "compact" | "pass" }
   | { readonly who: "host"; readonly type: "repair"; readonly gen: number }
   | { readonly who: "tab"; readonly type: "open" | "sync" | "step" | "openView" | "closeView" }
   | { readonly who: "locks"; readonly type: "grant"; readonly pin: number };
@@ -127,6 +132,7 @@ export function initial(b: Bounds): State {
   return {
     head: 0,
     values: [],
+    deletes: [],
     recorded: { gen: 0, through: 0 },
     top: 0,
     refs: { 0: [] },
@@ -168,7 +174,7 @@ export function encode(s: State): string {
     return l && [idOf(id), l.gen, l.through, idOf(l.pin), l.refs];
   });
   const pins = t.pins.map((pin) => [idOf(pin.id), pin.name, pin.held, pin.drop]).sort();
-  return JSON.stringify([s.head, s.values, s.recorded, s.top, s.refs, s.noted, s.pass, s.appendsLeft, s.installsLeft, s.repairsLeft, s.passesLeft, s.fault, t.started, t.opened, layers, pins, t.ingested, t.applied, t.op, t.view?.value, t.syncsLeft, t.viewsLeft]);
+  return JSON.stringify([s.head, s.values, s.deletes, s.recorded, s.top, s.refs, s.noted, s.pass, s.appendsLeft, s.installsLeft, s.repairsLeft, s.passesLeft, s.fault, t.started, t.opened, layers, pins, t.ingested, t.applied, t.op, t.view?.value, t.syncsLeft, t.viewsLeft]);
 }
 
 const pinName = (gen: number, through: number) => `${gen}.${through}`;
@@ -184,21 +190,20 @@ function unreferenced(s: State, gen: number, through: number): number[] {
 function reads(s: State): number {
   const t = s.tab;
   if (!t.opened) return 0;
-  if (t.applied > t.ingested) return t.applied;
+  if (t.applied > t.ingested) return s.deletes.includes(t.applied) ? 0 : t.applied;
   return s.refs[t.layers[t.installed]!.gen]![0] ?? 0;
 }
 
 export function enabled(s: State): Action[] {
   const out: Action[] = [];
-  if (s.appendsLeft > 0) out.push({ who: "host", type: "append" });
+  if (s.appendsLeft > 0) out.push({ who: "host", type: "append" }, { who: "host", type: "delete" });
   if (s.installsLeft > 0) {
     if (s.head > s.recorded.through) out.push({ who: "host", type: "flush" });
     if (s.refs[s.recorded.gen]!.length > 1) out.push({ who: "host", type: "compact" });
-    if (s.recorded.gen !== 0 || s.head > s.recorded.through) out.push({ who: "host", type: "destroy" });
   }
   if (s.repairsLeft > 0) {
     for (const [gen, listed] of Object.entries(s.refs)) {
-      // An older manifest is intact when the values it lists are stored. Generation 0 is what a destroy records.
+      // An older manifest is intact when the values it lists are stored. Generation 0 has no manifest.
       if (Number(gen) > 0 && Number(gen) !== s.recorded.gen && listed.every((value) => s.values.includes(value))) out.push({ who: "host", type: "repair", gen: Number(gen) });
     }
   }
@@ -293,24 +298,25 @@ export function step(s: State, act: Action, v: Variant): string {
         s.appendsLeft--;
         s.values.push(++s.head);
         return `tab: an append stores value ${s.head} with its record`;
+      case "delete":
+        s.appendsLeft--;
+        s.deletes.push(++s.head);
+        return `tab: an append at seq ${s.head} deletes the key`;
       case "flush": {
         s.installsLeft--;
         const gen = ++s.top;
-        s.refs[gen] = [s.head, ...s.refs[s.recorded.gen]!];
+        s.refs[gen] = [s.deletes.includes(s.head) ? 0 : s.head, ...s.refs[s.recorded.gen]!];
         s.recorded = { gen, through: s.head };
         return `host: a flush records ${pinName(gen, s.head)}, whose runs list [${s.refs[gen]!.join(",")}]`;
       }
       case "compact": {
         s.installsLeft--;
         const gen = ++s.top;
-        s.refs[gen] = [s.refs[s.recorded.gen]![0]!];
+        const newest = s.refs[s.recorded.gen]![0]!;
+        s.refs[gen] = newest ? [newest] : [];
         s.recorded = { gen, through: s.recorded.through };
         return `host: a compaction records ${pinName(gen, s.recorded.through)}, whose run lists [${s.refs[gen]!.join(",")}]`;
       }
-      case "destroy":
-        s.installsLeft--;
-        s.recorded = { gen: 0, through: ++s.head };
-        return `host: a destroy records ${pinName(0, s.head)}`;
       case "repair":
         s.repairsLeft--;
         s.recorded = { gen: act.gen, through: ++s.head };

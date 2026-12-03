@@ -331,7 +331,7 @@ describe("two databases served by one host", () => {
   });
 });
 
-describe("dangerousDestroy of one name", () => {
+describe("a range delete of every key of one name", () => {
   it("empties that name and leaves every handle of the other reading and writing", async () => {
     const { host, folder, open } = origin();
     const [A, B] = names();
@@ -356,15 +356,21 @@ describe("dangerousDestroy of one name", () => {
     const onB2 = record(b2);
     const expectedB = roundOf(B, 4).map((v, i) => (i === 0 ? "wal-b" : v));
 
-    await a1.dangerousDestroy();
+    const cleared = await a1.batch((tx) => tx.deleteRange({}));
+    await a2.sync();
+    await ingest(a1);
     await a2.sync();
     await settle(b2, onB1);
     await settle(b1, onB2);
 
     await expectRows(a1, none);
     await expectRows(a2, none);
-    expect(onA2.map((e) => e.kind)).toContain("gap");
-    expect(folder(A).publishedPaths()).toEqual([]);
+    expect(onA2.filter((e) => e.kind === "append" && e.seq === cleared)).toEqual([
+      { kind: "append", seq: cleared, ops: [expect.objectContaining({ type: "deleteRange" })] },
+    ]);
+    // The pass after every handle of A let go of its runs removes them.
+    await ingest(a1);
+    expect(folder(A).publishedPaths().filter((path) => !path.startsWith("m/"))).toEqual([]);
     await expectRows(b1, expectedB);
     await expectRows(b2, expectedB);
     expect(withoutMarkers(onB1)).toEqual([]);
@@ -390,22 +396,22 @@ describe("dangerousDestroy of one name", () => {
     }
     expect((await host.stats(B)).compactionSteps).toBe(0);
 
-    // A's destroy has started and waits for A's compaction lock, which the test holds.
+    // A's delete is flushed, and the compaction after it waits for A's compaction lock, which the test holds.
     const release = await hold([[compactLock(A), "exclusive"]]);
-    const destroying = a.dangerousDestroy();
-    await until(`${A}'s destroy to wait for its compaction lock`, () => waitsFor(compactLock(A)));
+    const clearing = a.batch((tx) => tx.deleteRange({})).then(() => ingest(a));
+    await until(`${A}'s compaction to wait for its lock`, () => waitsFor(compactLock(A)));
     // B's fourth run starts a compaction.
     await flushRound(b, 3);
     expect((await host.stats(B)).compactionSteps).toBeGreaterThan(0);
     expect(lowLevels(await levels(host, B)).length).toBeGreaterThan(0);
     await release();
-    await destroying;
+    await clearing;
 
     await expectRows(b, roundOf(B, 3));
     await expectRows(a, none);
   });
 
-  it("lets the destroyed name take new writes next to the other name", async () => {
+  it("lets the emptied name take new writes next to the other name", async () => {
     const { open } = origin();
     const [A, B] = names();
     const a = await open(A);
@@ -413,7 +419,7 @@ describe("dangerousDestroy of one name", () => {
     await flushRound(a, 0);
     await flushRound(b, 0);
 
-    await a.dangerousDestroy();
+    await a.batch((tx) => tx.deleteRange({}));
     expect(await a.get(key(0))).toBeUndefined();
     await flushRound(a, 1);
 

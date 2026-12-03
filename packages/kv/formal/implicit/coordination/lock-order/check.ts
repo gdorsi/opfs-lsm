@@ -18,7 +18,7 @@
  *   async context. `navigator.locks`
  *   is wrapped to record, for every request that waits, the locks its
  *   context holds. The workloads open two handles, write, flush, compact,
- *   view across a flush, subscribe `onStorageFull`, `dangerousDestroy`,
+ *   view across a flush, subscribe `onStorageFull`, delete every key,
  *   `destroyDb` with handles open, lose a run file so a load retries under
  *   the reclaim lock and asks the host to repair, and open over a lost WAL
  *   database so the open asks for a repair. The graph of held-to-waited lock
@@ -77,7 +77,7 @@ for (const s of sites) {
   if (/reclaimLock|runLock\(/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:4", "locks.ts:41", "locks.ts:117", "locks.ts:127", "locks.ts:129", "host/storage-full.ts:43", "host/storage-full.ts:78", "opfs/browser-fs.ts:151", "opfs/browser-fs.ts:169", "opfs/read-worker.ts:113"]);
+const knownSites = new Set(["locks.ts:4", "locks.ts:41", "locks.ts:117", "locks.ts:127", "locks.ts:129", "host/storage-full.ts:43", "host/storage-full.ts:78", "opfs/browser-fs.ts:152", "opfs/browser-fs.ts:170", "opfs/read-worker.ts:113"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "host/storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?navigator\.locks\s*\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {
@@ -186,7 +186,7 @@ async function folder(name: string): Promise<FakeDir> {
 }
 
 const workloads: Record<string, () => Promise<void>> = {
-  "two handles write, flush, compact, view across a flush, onStorageFull, dangerousDestroy": async () => {
+  "two handles write, flush, compact, view across a flush, onStorageFull, delete every key": async () => {
     const name = `lock-order-${++n}`;
     const a = await open(name, "a");
     const b = await open(name, "b");
@@ -201,7 +201,8 @@ const workloads: Record<string, () => Promise<void>> = {
       return snap.get(bytes("k0001"));
     });
     await b.sync();
-    await a.dangerousDestroy();
+    await a.batch((tx) => tx.deleteRange({}));
+    await ingest(a);
     await writes(b, 200, 5);
     await ingest(b);
     off();

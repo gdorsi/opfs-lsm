@@ -266,19 +266,6 @@ export interface Db {
    */
   sync(): Promise<void>;
   close(): Promise<void>;
-  /**
-   * Delete every record of this database, in every tab. Seen from the log,
-   * it is one write that deletes every key: writes acked before it are
-   * gone, and writes after it land in the empty database. Every handle
-   * stays open, and so does the storage; this one reads empty once it
-   * resolves, other tabs at their next `sync`, and each reports a `gap`
-   * change event. One IndexedDB transaction, on disk before the removes
-   * start, empties the database. Then the host removes every run file no
-   * tab still reads, and the rest once their tabs move on. Waits for a
-   * flush or compaction step already running. `destroyDb` removes the
-   * database instead, and closes every handle on it.
-   */
-  dangerousDestroy(): Promise<void>;
 }
 
 /** A page with SharedWorker also has Worker, which `openDb` starts where SharedWorker is missing. */
@@ -854,7 +841,7 @@ class DbImpl implements Db {
   /**
    * Pin the state the handle reads now, when the installed layers were
    * pinned under another `ingestedThrough`: the first tail of an open, or a
-   * destroy or a repair that recorded the same generation past other seqs.
+   * repair that recorded the same generation past other seqs.
    * The layers are replaced by a copy over the same runs, pinned before the
    * old ones, which a view may still hold with their pin, are let go.
    */
@@ -891,10 +878,10 @@ class DbImpl implements Db {
     // A tail read before the installed generation was recorded names a
     // stale generation and ingestedThrough. It is never ahead of the
     // memtable, which caught up to the installed one, and when it is `old`
-    // its generation can be the higher one: a destroy or a repair recorded
-    // a lower generation past its seqs. A tail that is ahead and names a
-    // lower generation comes after one of those (design.md, "Recovery"),
-    // so this tab follows it.
+    // its generation can be the higher one: a repair recorded a lower
+    // generation past its seqs. A tail that is ahead and names a lower
+    // generation comes after a repair (design.md, "Recovery"), so this tab
+    // follows it.
     if (
       (tail.generation > this.installed.generation && !this.old(tail)) ||
       (behind && tail.generation < this.installed.generation)
@@ -1349,15 +1336,6 @@ class DbImpl implements Db {
     const result = await this.ingestClient.ingest(this.name, waitForCompaction);
     await this.sync();
     return result;
-  }
-
-  async dangerousDestroy(): Promise<void> {
-    this.ensureOpen();
-    await this.ingestClient.destroy(this.name);
-    // Moving to the empty generation lets go of this tab's runs, and the
-    // ingest reclaims them.
-    await this.sync();
-    await this.ingestClient.ingest(this.name, true);
   }
 
   /**

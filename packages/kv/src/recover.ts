@@ -149,8 +149,8 @@ export async function reconcileOpen(wal: IdBWal, fs: FolderFs, repair: () => Pro
 }
 
 /**
- * Empty the database in one IndexedDB transaction, the commit point of both
- * destroys (design.md, "Destroy"): drop every WAL record and record
+ * Empty the database in one IndexedDB transaction, the commit point of
+ * `destroyDb` (design.md, "Removing"): drop every WAL record and record
  * generation 0 with `head` and `ingestedThrough` one past every seq the
  * WAL, a manifest on disk or `known` names, and `destroyedTop` at the
  * highest manifest number in use, and at least `known.top`. Recovery then
@@ -168,7 +168,7 @@ export async function recordEmpty(
 ): Promise<DestroyedFloor> {
   return untilAdopted(wal, fs, async ({ meta, numbers, top }) => {
     const floor = atLeast(known, { head: nextSeq(await highestThrough(fs, numbers, meta.head)), top });
-    const head = await emptyWal(wal, { expect: meta, ...floor, pastAppends: true });
+    const head = await emptyWal(wal, { expect: meta, ...floor });
     return head === undefined ? undefined : { head, top: floor.top };
   });
 }

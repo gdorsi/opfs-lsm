@@ -147,11 +147,11 @@ describe("openDb where the browser refuses OPFS, as in a private window", () => 
     expect(await rows(again)).toEqual(written(3, 0));
   });
 
-  it("empties the database at dangerousDestroy, and takes writes after it", async () => {
+  it("empties the database at a range delete of every key, and takes writes after it", async () => {
     await browser(safari);
     const db = await open();
     await writeRows(db, 10, 0);
-    await db.dangerousDestroy();
+    await db.batch((tx) => tx.deleteRange({}));
     expect(await rows(db)).toEqual([]);
     await db.put(key(5), value(5));
     await close(db);

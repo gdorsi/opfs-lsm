@@ -424,15 +424,7 @@ The deleted reserve is the room the handler's writes need: a delete frees space 
 
 ## Destroy
 
-```ts
-await db.dangerousDestroy(); // deletes every record, in every tab
-await db.get(key);           // => undefined
-await db.put(key, value);
-// writes after it land in the empty database
-
-// Handles stay open, and so does the storage. Other tabs read
-// empty at their next sync() or write, each with a `gap` event.
-```
+To empty a database and keep it, delete every row with `db.batch((tx) => tx.deleteRange({}))` ([Range deletes](#range-deletes)). It is one write that every tab follows. Compaction drops the run files it covers without reading them, and a quiet database flushes and compacts it on its own.
 
 ```ts
 import { destroyDb } from "@opfs-lsm/kv";
@@ -445,7 +437,7 @@ import { destroyDb } from "@opfs-lsm/kv";
 await destroyDb("notes");
 ```
 
-Both wait for a running flush or compaction step. Once one resolves, the records never come back, even after a power loss. A crash before that leaves the database as if it had not run, or empty.
+`destroyDb` waits for a running flush or compaction step. Once it resolves, the records never come back, even after a power loss. A crash before that leaves the database as if it had not run, or empty.
 
 `destroyDb` keeps one small row per removed name in the IndexedDB database `opfs-lsm-destroyed`. Opening the name after `destroyDb` finished deletes it. That row is what keeps a power loss from bringing the removed rows back.
 

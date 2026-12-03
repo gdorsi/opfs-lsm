@@ -359,11 +359,11 @@ const RANGE_DELETE: Step[] = [
   { deleteRange: "a", end: "c" }, put("g", "g1"),
 ];
 
-const DESTROY: Step[] = [
+const CLEAR: Step[] = [
   put("a", "a1"), put("b", "b1"), flush,
   put("c", "c1"), flush,
   put("f", "f1"),
-  { destroy: true },
+  { clear: true },
   put("a", "a9"), flush,
   put("g", "g1"),
 ];
@@ -379,7 +379,7 @@ const CHUNKED: Step[] = [
 const RECOVERED: [string, Step[], number | undefined][] = [
   ["compaction", COMPACTION, undefined],
   ["range delete", RANGE_DELETE, undefined],
-  ["destroy", DESTROY, undefined],
+  ["range delete of every key", CLEAR, undefined],
   ["chunked flush", CHUNKED, 64],
 ];
 

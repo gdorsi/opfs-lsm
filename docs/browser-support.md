@@ -44,11 +44,11 @@ This path has run in Chrome ([Versions and tests](#versions-and-tests)). No Safa
 
 A host writes no file where the browser refuses OPFS, as in a [private window](#private-windows), or where it has neither `createWritable()` nor a sync access handle that writes the scratch file. MDN lists one of the two in a dedicated Worker of every browser with OPFS, so the second happens where the scratch file fails.
 
-A host that writes no file still serves every tab. Each write lands in the IndexedDB WAL, so the data persists and every tab of the origin sees it, and `dangerousDestroy` and recovery work as with a writing host. Nothing flushes or compacts, which costs:
+A host that writes no file still serves every tab. Each write lands in the IndexedDB WAL, so the data persists and every tab of the origin sees it, and recovery works as with a writing host. Nothing flushes or compacts, which costs:
 
 - Each tab holds the whole database in its memtable.
 - The WAL grows with every write, overwrite and delete, and each `openDb` replays all of it.
-- A delete frees no space. `dangerousDestroy` and `destroyDb` do, with the run files a writing host left, and so does the first open in a browser whose host writes, which flushes the whole WAL.
+- A delete frees no space, not even a range delete of every key. `destroyDb` does, with the run files a writing host left, and so does the first open in a browser whose host writes, which flushes the whole WAL.
 - No [large value](large-values.md) is freed, not even one that was overwritten or deleted. `destroyDb` frees them all.
 - It keeps no reserve. A write the browser refuses rejects with `StorageFullError` after one more try. `onStorageFull` is called only when a writing host in another context keeps a reserve, which the refusal releases.
 

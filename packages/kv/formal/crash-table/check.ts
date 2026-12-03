@@ -22,7 +22,7 @@
  *   manifest that OPFS kept with all its runs, whatever IndexedDB lost.
  *
  * Every workload runs with reclaim and with a tab holding the reclaim lock.
- * Destroys are left out: DestroyHolds in formal/power-loss owns their rows.
+ * Removals are left out: DestroyHolds in formal/power-loss owns their rows.
  *
  * Large values: every workload runs again with each write a large put of one
  * key, so a write a newer one shadows counts as read. One row then promises

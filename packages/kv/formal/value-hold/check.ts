@@ -4,9 +4,9 @@
  *
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/value-hold/check.ts
  *
- * One tab opens, syncs and holds a view while appends land, a host flushes,
- * compacts, destroys and once repairs to an older manifest, and passes free
- * values, every await a step (model.ts). Properties:
+ * One tab opens, syncs and holds a view while appends that put or delete
+ * land, a host flushes, compacts and twice repairs to an older manifest,
+ * and passes free values, every await a step (model.ts). Properties:
  * - ValueHold, in every state: the value the tab reads, and the value an
  *   open view reads, is stored;
  * - NoLeak, in every state where the tab is at rest on the recorded state:
@@ -26,7 +26,7 @@ import { copy, enabled, encode, initial, leak, step, violation, type Action, typ
 const BOUNDS: Bounds = {
   appends: Number(process.env.FORMAL_VALUE_APPENDS ?? 3),
   installs: Number(process.env.FORMAL_VALUE_INSTALLS ?? 2),
-  repairs: 1,
+  repairs: Number(process.env.FORMAL_VALUE_REPAIRS ?? 2),
   syncs: Number(process.env.FORMAL_VALUE_SYNCS ?? 1),
   views: 1,
   passes: Number(process.env.FORMAL_VALUE_PASSES ?? 3),
@@ -115,7 +115,7 @@ function sourceSync(): string[] {
     /const same = recorded === generation && through === ingestedThrough;\s*if \(same\) for \(const key of keys\) tx\.objectStore\(WAL_STORE\)\.delete\(/,
     "the delete reads the recorded state again in its own transaction",
   );
-  need("idb/wal.ts", /records\.delete\(IDBKeyRange\.upperBound\(now\.head\)\);/, "a destroy drops the records and leaves the large values to the passes");
+  need("host/compact.ts", /if \(plan\.kind === "drop"\) return \{ inputs, outputs: \[\] \};/, "a compaction drops the runs a delete covers whole");
   const host = read("host/engine-host.ts");
   if ((host.match(/await freeValues\(fs, wal\);/g)?.length ?? 0) !== 1) out.push("host/engine-host.ts: a pass runs at other sites than the end of sweepAt");
   need(
@@ -135,7 +135,7 @@ if (drift.length > 0) {
   process.exit(1);
 }
 
-console.log(`bound: ${BOUNDS.appends} appends, ${BOUNDS.installs} installs (flush, compaction or destroy), ${BOUNDS.repairs} repair, the open and ${BOUNDS.syncs} more sync(s), ${BOUNDS.views} view, ${BOUNDS.passes} passes`);
+console.log(`bound: ${BOUNDS.appends} appends (puts or deletes), ${BOUNDS.installs} installs (flush or compaction), ${BOUNDS.repairs} repairs, the open and ${BOUNDS.syncs} more sync(s), ${BOUNDS.views} view, ${BOUNDS.passes} passes`);
 const broken: [string, Variant][] = [
   ["a pass does not count a tab inside openDb", { openUnpinned: true }],
   ["a pass reads only the pins that are held", { ignorePending: true }],

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName } from "../src/check.js";
 import { forgetDestroyed, readDestroyed, recordDestroyed } from "../src/idb/destroyed.js";
 import { holdingFiles } from "../src/locks.js";
@@ -144,90 +144,27 @@ async function fill(db: Db, prefix: string, n: number): Promise<void> {
   await ingest(db);
 }
 
-describe("dangerousDestroy", () => {
-  it("removes rows in runs and in the WAL, removes every file, and keeps the handle usable", async () => {
-    const { fs, open } = storage();
-    const db = await open();
-    await fill(db, "run", 50);
-    await db.put(enc.encode("wal-only"), enc.encode("y"));
-    expect(fs.publishedPaths().length).toBeGreaterThan(0);
+const clear = (db: Db) => db.batch((tx) => tx.deleteRange({}));
+const runFiles = (fs: MemoryFs) => fs.publishedPaths().filter((path) => !path.startsWith("m/"));
 
-    await db.dangerousDestroy();
-
-    expect(fs.publishedPaths()).toEqual([]);
-    expect(await db.get(enc.encode("wal-only"))).toBeUndefined();
-    expect(await keys(db)).toEqual([]);
-    await db.put(enc.encode("new"), enc.encode("1"));
-    expect(await keys(db)).toEqual(["new"]);
-    expect(await keys(await open())).toEqual(["new"]);
-  });
-
-  it("empties the other handles, which keep reading and writing", async () => {
+describe("a range delete of every key", () => {
+  it("empties the other handles, which see it as one append and keep reading and writing", async () => {
     const { open } = storage();
     const a = await open();
     const b = await open();
     await fill(a, "old", 20);
     await b.sync();
-    const events: ChangeEvent["kind"][] = [];
-    b.changes((event) => events.push(event.kind));
+    const events: ChangeEvent[] = [];
+    b.changes((event) => events.push(event));
 
-    await a.dangerousDestroy();
+    const seq = await clear(a);
     await b.sync();
 
     expect(await keys(b)).toEqual([]);
-    expect(events).toContain("gap");
+    expect(events).toEqual([{ kind: "append", seq, ops: [expect.objectContaining({ type: "deleteRange" })] }]);
     await b.put(enc.encode("after"), enc.encode("1"));
     await a.sync();
     expect(await keys(a)).toEqual(["after"]);
-  });
-
-  it("empties a handle whose open it crosses", async () => {
-    const mem = new MemoryFs();
-    const client = createLocalIngestClient(new EngineHost(() => mem));
-    const options = { name: "destroy-crossing", fs: mem as AsyncFs, ingest: client, maxWalBytes: 1 << 30 };
-    const a = await openHarnessDb(options);
-    opened.push(a);
-    await fill(a, "old", 20);
-
-    // The open reads its tail and opens the runs while recovery lists `m/`.
-    let runsOpened = 0;
-    let listing = false;
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const opening = openHarnessDb({
-      ...options,
-      fs: {
-        read: (path, offset, length) => mem.read(path, offset, length),
-        open: async (path) => {
-          const file = await mem.open(path);
-          if (file) runsOpened += 1;
-          return file;
-        },
-        list: async (dir) => {
-          if (dir === "m") {
-            listing = true;
-            await held;
-          }
-          return mem.list(dir);
-        },
-        remove: (path) => mem.remove(path),
-        removeUnlessOpen: (path) => mem.removeUnlessOpen(path),
-        create: (path) => mem.create(path),
-      },
-    });
-    await vi.waitFor(() => expect(listing && runsOpened > 0).toBe(true));
-
-    await a.dangerousDestroy();
-    // The destroy's message reaches the opening handle before recovery returns.
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    release();
-    const b = await opening;
-    opened.push(b);
-    await b.sync();
-
-    expect(await keys(b)).toEqual([]);
-    await ingest(b);
-    expect(mem.publishedPaths()).toEqual([]);
   });
 
   it("keeps the runs a view in another tab reads, and removes them once it ends", async () => {
@@ -236,25 +173,25 @@ describe("dangerousDestroy", () => {
     const b = await open();
     await fill(a, "old", 20);
     await b.sync();
-    const runs = fs.publishedPaths().filter((path) => !path.startsWith("m/"));
+    const runs = runFiles(fs);
 
     await b.view(async (snap) => {
-      await a.dangerousDestroy();
-      expect(fs.publishedPaths()).toEqual(runs);
+      await clear(a);
+      await ingest(a);
+      expect(runFiles(fs)).toEqual(runs);
       expect(dec.decode(await snap.get(enc.encode("old-3")))).toBe("x");
     });
     await b.sync();
     await ingest(b);
 
-    expect(fs.publishedPaths()).toEqual([]);
+    expect(runFiles(fs)).toEqual([]);
   });
 
-  it("removes the runs at the next pass when a tab held the reclaim lock during the destroy", async () => {
+  it("removes the runs at the next pass when a tab held the reclaim lock during the flush", async () => {
     const { fs, open } = storage();
     const a = await open();
     await fill(a, "k", 20);
-    const runs = () => fs.publishedPaths().filter((path) => !path.startsWith("m/"));
-    expect(runs().length).toBeGreaterThan(0);
+    expect(runFiles(fs).length).toBeGreaterThan(0);
     let release!: () => void;
     let granted!: () => void;
     const held = new Promise<void>((resolve) => (granted = resolve));
@@ -264,44 +201,14 @@ describe("dangerousDestroy", () => {
     });
     await held;
 
-    await a.dangerousDestroy();
+    await clear(a);
+    await ingest(a);
     expect(await keys(a)).toEqual([]);
     release();
     await holding;
     await ingest(a);
 
-    expect(runs()).toEqual([]);
-  });
-
-  it("empties the database when removing its files fails, and removes them at a later flush", async () => {
-    let failing = true;
-    const { fs, open } = storage((inner) => ({
-      read: (path, offset, length) => inner.read(path, offset, length),
-      open: (path) => inner.open(path),
-      list: (dir) => inner.list(dir),
-      remove: async (path) => {
-        if (failing) throw new Error("disk gone");
-        return inner.remove(path);
-      },
-      removeUnlessOpen: async (path) => {
-        if (failing) throw new Error("disk gone");
-        return inner.removeUnlessOpen(path);
-      },
-      create: (path) => inner.create(path),
-    }));
-    const a = await open();
-    await fill(a, "k", 20);
-    await a.put(enc.encode("wal-only"), enc.encode("y"));
-
-    await a.dangerousDestroy();
-
-    expect(await keys(a)).toEqual([]);
-    expect(fs.publishedPaths().length).toBeGreaterThan(0);
-    failing = false;
-    await a.put(enc.encode("new"), enc.encode("1"));
-    await ingest(a);
-    expect(await keys(await open())).toEqual(["new"]);
-    expect(fs.publishedPaths()).toHaveLength(2);
+    expect(runFiles(fs)).toEqual([]);
   });
 });
 
@@ -377,7 +284,6 @@ describe("destroyDb", () => {
     expect(events.at(-1)).toEqual({ kind: "closed", reason: "destroyed" });
     await expect(b.put(enc.encode("x"), enc.encode("1"))).rejects.toBeInstanceOf(ClosedError);
     await expect(a.get(enc.encode("k-1"))).rejects.toBeInstanceOf(ClosedError);
-    await expect(a.dangerousDestroy()).rejects.toBeInstanceOf(ClosedError);
   });
 
   it("fails a view's read of a removed file with ClosedError", async () => {
@@ -668,7 +574,6 @@ describe("destroyDb", () => {
     await expect(host.ingest(name, true)).rejects.toBeInstanceOf(ClosedError);
     await expect(compactHost(host, name)).rejects.toBeInstanceOf(ClosedError);
     await expect(host.stats(name)).rejects.toBeInstanceOf(ClosedError);
-    await expect(host.destroy(name)).rejects.toBeInstanceOf(ClosedError);
     host.watch(name, { maxWalBytes: 1, compactionMemoryBytes: 32 << 20, reserveBytes: 1 });
     host.unwatch(name);
     await new Promise((resolve) => setTimeout(resolve, 20));

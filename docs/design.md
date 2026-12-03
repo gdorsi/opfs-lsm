@@ -95,7 +95,7 @@ fails every write in it. A group the browser refuses for space is added once mor
 `readwrite` transactions that share a store, so two tabs cannot take the same seq. An aborted transaction reverts the key generator, so committed seqs stay gapless.
 
 Nothing stores the head, the seq of the last committed batch. It is the last key in `wal`, or
-`ingestedThrough` when no record is past it. Only recovery and destroy move the head past the last
+`ingestedThrough` when no record is past it. Only recovery and `destroyDb` move the head past the last
 key: they add and delete a record at the new head, which moves the key generator to `head + 1`. A
 power loss that loses commits also loses what they did to the key generator, and this is what keeps
 the next append from taking a seq that a manifest already holds.
@@ -329,7 +329,7 @@ such tries the tab throws `CorruptDatabaseError`.
 
 A tab keeps its generation when a tail has a lower `ingestedThrough` than the installed one, or
 names a lower generation and is not ahead of its memtable: it was read before that generation was
-recorded. A lower generation ahead of the memtable follows a destroy or a repair, and is installed.
+recorded. A lower generation ahead of the memtable follows a repair, and is installed.
 
 ## Ingest
 
@@ -476,34 +476,10 @@ The host looks 2 s after the last of these events: a tab of the host opens the d
 
 ## Destroy
 
-Seen from the log, a destroy is one entry that deletes every key: the writes acked before it are
-gone, and the writes after it land in the empty database. `db.dangerousDestroy()` empties the
-database and keeps it. `destroyDb(name)` removes it, without opening it, so it also removes one
-that `openDb` refuses as corrupt.
-
-### Emptying
-
-For `dangerousDestroy`, the host:
-
-1. Takes the compaction lock, then the ingest lock: the order a compaction pass takes them in.
-   No flush or merge publishes while it holds them. A merge already running in this host stops
-   after its current step, and the pass of another host runs to its end first.
-2. Commits in one IndexedDB transaction at durability `"strict"`, which completes only once it
-   is on disk. It drops every WAL record and records generation 0, with `ingestedThrough` one
-   past every seq a manifest on disk names and past the head the transaction reads, so a tab that
-   keeps writing never delays it, and `topGeneration` and `destroyedTop` at the top manifest number.
-3. Removes every manifest, then sweeps: against generation 0, every run goes. Both skip while a
-   tab holds the reclaim lock, and the sweep skips each run a tab still holds open. A tab holds
-   its runs until it installs generation 0, or until a `view` that started before the destroy ends.
-4. Posts `{ kind: "ingest" }`. Each tab installs generation 0 at its next `sync` or append, and
-   its memtable drops every row. Handles stay open, and each reports a `gap` change event.
-
-`dangerousDestroy` then syncs its tab and asks for a flush, whose pass sweeps the runs the tab has let go. The rest go with the sweep the host [owes](#installing).
-
-The transaction is the commit point. After it, recovery adopts no manifest on disk: rule 1
-needs a `through` past `head`, rule 2 keeps the recorded generation, and rule 3 skips every
-manifest numbered up to `destroyedTop`. Since the commit is on disk before step 3 starts, no
-power loss keeps a remove and loses the commit.
+`destroyDb(name)` removes a database, without opening it, so it also removes one that `openDb`
+refuses as corrupt. Seen from the log, it is one entry that deletes every key: the writes acked
+before it are gone, and the next open starts an empty database past it. An app that keeps the
+database empties it with `deleteRange({})`, an ordinary write.
 
 ### Removing
 
@@ -516,7 +492,12 @@ power loss keeps a remove and loses the commit.
    a `closed` event whose `reason` is `"destroyed"`, and no write by an earlier connection commits after this step. Before its
    connection closes, a handle has the read worker close its sync access handles, which would stop step 5. No other open names a
    version. If neither store of the database exists, it stops here and creates nothing.
-3. Commits as in [Emptying](#emptying), step 2.
+3. Commits in one IndexedDB transaction at durability `"strict"`, which completes only once it is
+   on disk. It drops every WAL record and records generation 0, with `ingestedThrough` one past
+   every seq the WAL or a manifest on disk names, and `topGeneration` and `destroyedTop` at the top
+   manifest number. This is the commit point: after it, recovery adopts no manifest on disk. Rule 1
+   needs a `through` past `head`, rule 2 keeps the recorded generation, and rule 3 skips every
+   manifest numbered up to `destroyedTop`.
 4. Writes that `ingestedThrough` and `destroyedTop` under `<name>` in `opfs-lsm-destroyed`, as
    `head` and `top`, at durability `"strict"`, never below a row already there.
 5. Removes `m/`, then the folder `opfs-lsm/<name>/`.
@@ -556,7 +537,7 @@ A manifest is **intact** when every run it lists is on disk and, unless it is th
 
 1. **Every intact manifest is a log prefix.** Its runs hold the fold of exactly the seqs
    `1..through`. A run is written before any manifest lists it, and a path that a manifest lists never gets other rows.
-2. **WAL records are log entries.** `head` never moves down, and recovery and destroy move it
+2. **WAL records are log entries.** `head` never moves down, and recovery and `destroyDb` move it
    past every seq that any manifest on disk names. New manifests number past `topGeneration`.
 
 So any intact manifest, followed by the WAL records `through + 1..head` with no gap, is a log
@@ -567,7 +548,7 @@ prefix. Without those records, the manifest alone is one.
 `reconcile` picks the manifest to record:
 
 0. **Nothing recorded, and `opfs-lsm-destroyed` has a row for the name.** `destroyDb` removed a
-   database of this name. Record generation 0 as a destroy does, at durability `"strict"`, with
+   database of this name. Record generation 0 as `destroyDb` does, at durability `"strict"`, with
    `ingestedThrough` at least the row's `head` and `destroyedTop` at least its `top`, then delete
    the row. A manifest numbered past the row's `top` was written by a database born after the
    removal, whose WAL database was then lost: record generation 0 at the row's own `head` and
@@ -634,7 +615,7 @@ A **process crash** keeps every completed write of both stores. Every acked writ
 | Manifest written, before the IndexedDB commit | The manifest is ignored. The records are in the WAL, and the next flush folds them again. |
 | IndexedDB commit, before reclaim | Old manifests and runs stay until a later pass removes them. |
 | Compaction outputs written, before install | The outputs are garbage. |
-| A destroy's transaction, before its removes finish | The database is empty. A sweep, or the next `destroyDb`, removes what is left. |
+| The commit of a `destroyDb`, before its removes finish | The database is empty. A sweep, or the next `destroyDb`, removes what is left. |
 
 A sweep removes the run files that no tab holds open and that neither the recorded manifest nor a newer one past `destroyedTop` lists.
 Such a manifest is one whose IndexedDB commit failed or never ran, and it keeps its runs until a later flush removes it.
@@ -649,8 +630,8 @@ of OPFS, independently.
 | Some appends, not the flush after them | The manifest of that flush | Rule 1. `head` moves to its `through`. |
 | Nothing | Some manifests | Rule 1 records the newest intact one, and `head` moves past its seqs. One that lists a large value is not intact: the values were in IndexedDB. |
 | The delete of a large value | Not the manifest that stopped listing it | Rule 3 skips each manifest that lists the value and records the newest intact one before it, or generation 0. The host deletes a value 60 s after its last reference went, so the files lost are older than that. |
-| A destroy's transaction | Any prefix of its removes and of later ops | No manifest from before the destroy is adopted. The database holds a prefix of the writes after it, or none. |
-| Not a destroy's transaction | None of its removes | The commit was not on disk, so no remove had started. As if the destroy had not run. |
+| The commit of a `destroyDb` | Any prefix of its removes and of later ops | No manifest from before it is adopted. The database holds a prefix of the writes after it, or none. |
+| Not the commit of a `destroyDb` | None of its removes | The commit was not on disk, so no remove had started. As if it had not run. |
 | The deletion of a `destroyDb` | Any prefix of its removes | Rule 0. No manifest from before it is adopted. |
 
 ## Limits
@@ -682,7 +663,7 @@ when `getDirectory()` rejects with `SecurityError` or `UnknownError` on 3 tries 
 writes no file, `opfs-lsm/<name>/` reads as empty and refuses every file call, and `destroyDb` removes only the WAL database. Only
 a database whose recorded generation is 0 or none opens, on its WAL alone; any other rejects with `StorageUnavailableError` with
 nothing written. A tab ends its dedicated Worker host at a `pagehide` into the back/forward cache and starts another at
-`pageshow`, which gets the tab's watches and unanswered calls. An unanswered `dangerousDestroy` rejects instead, since it may have run.
+`pageshow`, which gets the tab's watches and unanswered calls.
 
 ## Assumptions about the platform
 

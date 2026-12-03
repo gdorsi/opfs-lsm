@@ -1,7 +1,8 @@
 /**
  * Abstract model of how one tab follows the log (design.md, "Memtable",
  * "Installing a generation", "Change events"): the tab under test, another
- * tab that appends, and a host that flushes, compacts and destroys.
+ * tab that appends puts and full-range deletes, and a host that flushes,
+ * compacts and repairs.
  *
  * The tab (`DbImpl` in src/db.ts) runs several calls at once, and every
  * await is a step of its own:
@@ -20,15 +21,21 @@
  * transcribed; regex guards in check.ts hold them to the source.
  *
  * The log writes two keys: seq `s` puts key `s % 2` with value `s`, and a
- * destroy is one entry at its seq that deletes both. A generation reads the
+ * full-range delete (`deleteRange({})`) is one entry at its seq that deletes
+ * both. In the memtable it is a range tombstone: a row of each key that
+ * reads absent and hides the installed generation. A generation reads the
  * state after its `through`; generation 0 reads empty. One IndexedDB
  * transaction of the host is one step: a flush records `ingestedThrough`
  * and `generation` together (`advanceIngested`), a compaction a new number
- * with the same `through`, a destroy generation 0 past the head. Files are
- * never removed for good: a load of a generation that is no longer recorded
- * may find one gone on a first attempt (the host reclaimed it), never on a
- * retry, which holds the reclaim lock (ReclaimHold owns that). Omits
- * repair, `boot`, views and range deletes.
+ * with the same `through`. A repair (`reconcile` once the recorded
+ * manifest's file is missing and no older manifest stands in) records
+ * generation 0: it drops the records and records `ingestedThrough` one past
+ * the head (`adopt`), a log entry after which the state is empty. It is the
+ * one way a running database records a lower generation. Files are never removed for
+ * good: a load of a generation that is no longer recorded may find one gone
+ * on a first attempt (the host reclaimed it), never on a retry, which holds
+ * the reclaim lock (ReclaimHold owns that). Omits `boot`, views and range
+ * deletes over part of the keys.
  */
 
 export type Variant = {
@@ -47,7 +54,7 @@ export type Variant = {
 export type Bounds = {
   /** Appends of the other tab. */
   readonly appends: number;
-  /** Flushes, compactions and destroys of the host. */
+  /** Flushes, compactions and repairs of the host. */
   readonly installs: number;
   /** `sync` calls of the tab, besides the ones its messages and landings make. */
   readonly syncs: number;
@@ -57,7 +64,7 @@ export type Bounds = {
   readonly writes: number;
 };
 
-/** The value of each key: the seq that last put it, 0 for none. */
+/** The value of each key: the seq that last put it, 0 for none. A memtable row of -s is the tombstone of the delete at seq s. */
 type Keys = [number, number];
 const keyOf = (seq: number): 0 | 1 => (seq % 2) as 0 | 1;
 
@@ -85,7 +92,7 @@ export type Tab = {
   applied: number;
   /** `Memtable.ingestedThrough`. */
   ingested: number;
-  /** The memtable row of each key: the seq that put it, 0 for none. */
+  /** The memtable row of each key: the seq that put it, -seq for a full-range delete, 0 for none. */
   rows: Keys;
   installed: Layers;
   loaded: Layers | null;
@@ -104,8 +111,11 @@ export type Tab = {
 };
 
 export type State = {
-  /** `log[s]` for s >= 1: "p" a put, "d" a destroy. Its last index is the head. */
-  log: ("p" | "d")[];
+  /**
+   * `log[s]` for s >= 1: "p" a put, "d" a full-range delete, "r" a repair
+   * that recorded generation 0. Its last index is the head.
+   */
+  log: ("p" | "d" | "r")[];
   ingested: number;
   gen: number;
   top: number;
@@ -121,8 +131,9 @@ export type State = {
 };
 
 export type Action =
-  | { readonly who: "other"; readonly type: "append" }
-  | { readonly who: "host"; readonly type: "flushAll" | "flushOldest" | "recordGen" | "compact" | "destroy" }
+  | { readonly who: "other"; readonly type: "append" | "deleteAll" }
+  | { readonly who: "host"; readonly type: "flushAll" | "flushOldest" | "recordGen" | "compact" }
+  | { readonly who: "host"; readonly type: "repair" }
   | { readonly who: "bus"; readonly type: "deliver" | "drop" }
   | { readonly who: "tab"; readonly type: "callSync" | "callPut" | "callWrite" | "syncStep" | "writeStep" | "putStep" | "syncLoadGone" | "writeLoadGone" };
 
@@ -178,8 +189,17 @@ export function copy(s: State): State {
   };
 }
 
+/** The state as arrays, without the key names, which would take most of the memory of the states seen. */
 export function encode(s: State): string {
-  return JSON.stringify(s);
+  const t = s.tab;
+  const layers = (l: Layers | null) => l && [l.gen, l.through, l.content];
+  const task = (w: WriteTask | SyncTask) => Object.values(w);
+  return JSON.stringify([
+    s.log, s.ingested, s.gen, s.top, s.manifests, s.pendingGen, s.bus.map((m) => (m.kind === "rows" ? m.seq : 0)), s.appendsLeft, s.installsLeft, s.fault,
+    t.applied, t.ingested, t.rows, layers(t.installed), layers(t.loaded), t.unannounced.map((e) => (e.kind === "append" ? e.seq : -e.through)),
+    t.mirror, t.announced, t.sync.at === "loading" ? [t.sync.at, t.sync.tail, t.sync.ahead, t.sync.retry, t.sync.tries] : task(t.sync), t.again, task(t.write), task(t.put),
+    t.syncsLeft, t.putsLeft, t.writesLeft,
+  ]);
 }
 
 const head = (s: State): number => s.log.length - 1;
@@ -188,8 +208,8 @@ const head = (s: State): number => s.log.length - 1;
 function stateAt(s: State, at: number): Keys {
   const v: Keys = [0, 0];
   for (let i = 1; i <= at; i++) {
-    if (s.log[i] === "d") v[0] = v[1] = 0;
-    else v[keyOf(i)] = i;
+    if (s.log[i] === "p") v[keyOf(i)] = i;
+    else v[0] = v[1] = 0;
   }
   return v;
 }
@@ -200,9 +220,14 @@ function layersOf(s: State, gen: number): Layers {
   return { gen, through, content: stateAt(s, through) };
 }
 
-/** What a `get` of each key returns: the memtable row over the installed generation. */
+/** What a `get` of key `k` returns: its memtable row, a tombstone reading absent, over the installed generation. */
+function readKey(t: Tab, k: 0 | 1): number {
+  const row = t.rows[k];
+  return row > 0 ? row : row < 0 ? 0 : t.installed.content[k];
+}
+
 function read(t: Tab): Keys {
-  return [t.rows[0] || t.installed.content[0], t.rows[1] || t.installed.content[1]];
+  return [readKey(t, 0), readKey(t, 1)];
 }
 
 function readTail(s: State, since: number): Tail {
@@ -214,10 +239,14 @@ function readTail(s: State, since: number): Tail {
 
 // --- The tab, transcribed from src/db.ts and src/store/memtable.ts.
 
-function applyRecord(t: Tab, seq: number): "applied" | "already" | "gap" {
+function applyRecord(s: State, seq: number): "applied" | "already" | "gap" {
+  const t = s.tab;
   if (seq <= t.applied) return "already";
   if (seq !== t.applied + 1) return "gap";
-  t.rows[keyOf(seq)] = seq;
+  if (s.log[seq] === "d") {
+    reached.add("a full-range delete applies to the memtable");
+    t.rows[0] = t.rows[1] = -seq;
+  } else t.rows[keyOf(seq)] = seq;
   t.applied = seq;
   t.unannounced.push({ kind: "append", seq });
   return "applied";
@@ -228,7 +257,7 @@ function advance(t: Tab, through: number, v: Variant): void {
   t.ingested = through;
   const jumped = through > t.applied;
   t.applied = Math.max(t.applied, through);
-  for (const k of [0, 1] as const) if (jumped || t.rows[k] <= through) t.rows[k] = 0;
+  for (const k of [0, 1] as const) if (jumped || Math.abs(t.rows[k]) <= through) t.rows[k] = 0;
   if (jumped) reached.add("the memtable jumps past seqs it never read");
   if (jumped && !v.jumpNoGap) t.unannounced.push({ kind: "gap", through: t.applied });
 }
@@ -260,7 +289,7 @@ function catchUp(s: State, tail: Tail, v: Variant): number | undefined {
   if (t.loaded && (t.loaded.gen <= t.installed.gen || t.loaded === layers)) t.loaded = null;
   if (v.advanceAlways || t.installed.gen === tail.gen) advance(t, tail.ingested, v);
   for (const seq of tail.records) {
-    if (applyRecord(t, seq) === "gap") {
+    if (applyRecord(s, seq) === "gap") {
       s.fault ??= `WalGap: a catch-up read a tail whose seq ${seq} does not follow the memtable at ${t.applied}: CommitError on a healthy database`;
       return undefined;
     }
@@ -275,7 +304,8 @@ function announce(s: State): void {
     if (e.kind === "append") {
       if (e.seq <= t.announced) s.fault ??= `FeedOnce: seq ${e.seq} announced again, after the events reached seq ${t.announced}`;
       else if (e.seq > t.announced + 1) s.fault ??= `FeedNoLoss: an append of seq ${e.seq} follows events that reach seq ${t.announced}, with no gap for the seqs between`;
-      t.mirror[keyOf(e.seq)] = e.seq;
+      if (s.log[e.seq] === "d") t.mirror = [0, 0];
+      else t.mirror[keyOf(e.seq)] = e.seq;
       t.announced = Math.max(t.announced, e.seq);
     } else {
       reached.add("a gap is announced");
@@ -345,7 +375,7 @@ function mayBeGone(s: State, gen: number, retry: boolean): boolean {
 function landed(s: State, task: "write" | "put", seq: number, v: Variant): void {
   const t = s.tab;
   announce(s);
-  if (applyRecord(t, seq) === "gap") {
+  if (applyRecord(s, seq) === "gap") {
     reached.add("a row of the tab lands past a gap");
     requestSync(t);
     t[task] = { at: "waitSync", seq };
@@ -366,12 +396,16 @@ export function enabled(s: State): Action[] {
   const out: Action[] = [];
   const t = s.tab;
   if (s.appendsLeft > 0) out.push({ who: "other", type: "append" });
+  // One full-range delete: a second adds states, not branches.
+  if (s.appendsLeft > 0 && !s.log.includes("d")) out.push({ who: "other", type: "deleteAll" });
   if (s.pendingGen !== null) out.push({ who: "host", type: "recordGen" });
-  else if (s.installsLeft > 0) {
-    if (head(s) > s.ingested) out.push({ who: "host", type: "flushAll" });
-    if (head(s) > s.ingested + 1) out.push({ who: "host", type: "flushOldest" });
-    if (s.gen !== 0) out.push({ who: "host", type: "compact" });
-    if (s.gen !== 0 || head(s) > s.ingested) out.push({ who: "host", type: "destroy" });
+  else {
+    if (s.installsLeft > 0) {
+      if (head(s) > s.ingested) out.push({ who: "host", type: "flushAll" });
+      if (head(s) > s.ingested + 1) out.push({ who: "host", type: "flushOldest" });
+      if (s.gen !== 0) out.push({ who: "host", type: "compact" });
+      if (s.gen !== 0) out.push({ who: "host", type: "repair" });
+    }
   }
   if (s.bus.length > 0) out.push({ who: "bus", type: "deliver" }, { who: "bus", type: "drop" });
   if (t.syncsLeft > 0) out.push({ who: "tab", type: "callSync" });
@@ -414,6 +448,12 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
       s.bus.push({ kind: "rows", seq: head(s) });
       return `other tab: appends seq ${head(s)} (key ${keyOf(head(s))}) and posts its row`;
     }
+    case "deleteAll": {
+      s.appendsLeft--;
+      s.log.push("d");
+      s.bus.push({ kind: "rows", seq: head(s) });
+      return `other tab: appends a full-range delete at seq ${head(s)} and posts its row`;
+    }
     case "flushAll":
       return flush(s, head(s), v);
     case "flushOldest":
@@ -431,13 +471,14 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
       s.bus.push({ kind: "ingest" });
       return `host: compaction records generation ${gen} through ${s.manifests[gen]}`;
     }
-    case "destroy": {
+    case "repair": {
       s.installsLeft--;
-      s.log.push("d");
+      const from = s.gen;
+      s.log.push("r");
       s.ingested = head(s);
       s.gen = 0;
       s.bus.push({ kind: "ingest" });
-      return `host: destroy records generation 0 with ingestedThrough ${head(s)}`;
+      return `host: a repair records generation 0 in place of ${from}, with ingestedThrough ${head(s)}`;
     }
     case "deliver": {
       const m = s.bus.shift()!;
@@ -445,7 +486,7 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
         requestSync(t);
         return "tab: hears ingest, syncs";
       }
-      const r = applyRecord(t, m.seq);
+      const r = applyRecord(s, m.seq);
       if (r === "gap") requestSync(t);
       announce(s);
       return `tab: hears the row of seq ${m.seq}: ${r}${r === "gap" ? ", syncs" : ""}`;

@@ -910,25 +910,19 @@ export async function recordNew(wal: IdBWal, expect: WalMeta): Promise<boolean> 
  * `meta` still reads `expect`. Resolves once the commit is on disk
  * (durability "strict"), so no power loss keeps a file removed after it and
  * loses it. Returns the head it recorded.
- *
- * `pastAppends` is for a destroy that open handles keep writing through:
- * appends since `expect` was read are no change, and the head goes past
- * them too. Without it a steady writer would make every attempt stale.
  */
 export async function emptyWal(
   wal: IdBWal,
-  emptied: { readonly expect: WalMeta; readonly head: Seq; readonly top: Generation; readonly pastAppends?: boolean },
+  emptied: { readonly expect: WalMeta; readonly head: Seq; readonly top: Generation },
 ): Promise<Seq | undefined> {
-  const { expect, top, pastAppends = false } = emptied;
+  const { expect, head, top } = emptied;
   const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite", { durability: "strict" });
   const done = txDone(tx);
   const now = await readMeta(tx);
-  const appended = pastAppends && now.head > expect.head;
-  if (!sameMeta(now, appended ? { ...expect, head: now.head } : expect)) {
+  if (!sameMeta(now, expect)) {
     await done;
     return undefined;
   }
-  const head = appended ? asSeq(Math.max(emptied.head, nextSeq(now.head))) : emptied.head;
   const meta = tx.objectStore(META_STORE);
   const records = tx.objectStore(WAL_STORE);
   records.delete(IDBKeyRange.upperBound(now.head));

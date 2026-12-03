@@ -4,8 +4,8 @@
  * each `gap`, equals what a view of the handle reads at the same seq. It
  * holds with several calls in flight on the handle at once, a second handle
  * writing, background flushes from a small `maxWalBytes`, writes that wait
- * at the memtable limit, and `dangerousDestroy` from either handle. The
- * copy is compared at every point where no call is in flight, and the
+ * at the memtable limit, and range deletes of every key from either handle.
+ * The copy is compared at every point where no call is in flight, and the
  * listener hears each put, delete and batch of its handle before it resolves.
  *
  * A wider sweep, and a replay of one seed:
@@ -172,7 +172,7 @@ async function run(seed: number): Promise<void> {
       const k = key();
       return db.update([k], ([cur], tx) => tx.put(k, utf(`${cur ? text(cur).slice(0, 12) : ""}|u${i}`)));
     }
-    return db.dangerousDestroy();
+    return db.batch((tx) => tx.deleteRange({})).then(mine(`clear ${i}`));
   };
 
   const call = (): Promise<unknown> => {
@@ -226,7 +226,7 @@ async function run(seed: number): Promise<void> {
 }
 
 describe("a copy kept from changes() with several calls in flight", () => {
-  it("equals a view at the same seq at every quiet point, under a second writer, flushes, the memtable limit and destroys", async () => {
+  it("equals a view at the same seq at every quiet point, under a second writer, flushes, the memtable limit and range deletes of every key", async () => {
     for (let seed = FIRST; seed < FIRST + SEEDS; seed++) await run(seed);
     expect(gaps, "the runs met gaps").toBeGreaterThan(0);
   }, 900_000);

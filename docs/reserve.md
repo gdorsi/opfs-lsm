@@ -39,7 +39,7 @@ for held. A pair with no row changes nothing.
 
 A fill the browser refuses leaves the file as it was, so a held file that is too small stays. An
 offered database gets no fill, and no second offer from a settle: the handlers still need the room. An answer
-counts only once a flush holds what the handlers wrote, or `dangerousDestroy` dropped it. An answer
+counts only once a flush holds what the handlers wrote. An answer
 with no new write over a fully ingested WAL starts no flush, so the host asks the handlers again
 at most once per settle, and never in a loop.
 

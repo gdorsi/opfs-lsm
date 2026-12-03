@@ -157,8 +157,8 @@ function sameSpec(a: IndexInfo, b: IndexInfo): boolean {
 /**
  * The stored bytes are a revision, then the JSON. Each encoding draws a new
  * random revision, so two catalogs with the same revision are the same write,
- * and a catalog written after `dangerousDestroy` never matches one a handle
- * still holds.
+ * and a catalog written after a range delete that removed the catalog never
+ * matches one a handle still holds.
  */
 const REV_BYTES = 8;
 

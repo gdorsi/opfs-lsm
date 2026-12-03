@@ -17,6 +17,13 @@ export async function openStore(from: { readonly name: string } | { readonly db:
   return { db: docs.db, issues: issuesOf(docs), details: detailsOf(docs) };
 }
 
+/**
+ * Deletes every issue and description. One kv range delete over the whole database is one write, however many
+ * issues there are, and compaction drops the run files it covers without reading them. The live lists of every tab
+ * follow it and empty.
+ */
+export const deleteAll = ({ db }: Store) => db.batch((tx) => tx.deleteRange({}));
+
 /** One write: the issue with `patch` over it and a new `modified`. An issue deleted meanwhile stays deleted. */
 export const editIssue = ({ issues }: Store, id: string, patch: Partial<Pick<Issue, "title" | "status" | "priority">>) =>
   issues.modify(id, (issue) => ({ ...issue, ...patch, modified: Date.now() }));
@@ -38,7 +45,7 @@ const BATCH = 2000;
 const FIRST = 200;
 
 /** Generates `count` issues in a dedicated WebWorker and yields each batch as it arrives. Returns the time generating took. */
-async function* seed(count: number, from: number): AsyncGenerator<Issue[], number> {
+export async function* generateIssues(count: number, from: number): AsyncGenerator<Issue[], number> {
   const worker = new Worker(new URL("./seed-worker.ts", import.meta.url), { type: "module" });
   const arrived: SeedMessage[] = [];
   let failure: Error | undefined;
@@ -66,23 +73,23 @@ async function* seed(count: number, from: number): AsyncGenerator<Issue[], numbe
 }
 
 /**
- * Writes `count` generated issues, each batch as the worker hands it over, and calls `written` after each with the
+ * Writes each batch of `batches` as it arrives, such as `generateIssues`', and calls `written` after each with the
  * number stored so far. Each issue is its document plus an entry in every index. `writeMs` is the time the writes
- * took, from each call to its acknowledgement. The ids follow from `from`, the generator's seed, so two calls with
- * different seeds write different issues.
+ * took, from each call to its acknowledgement. Once `stop` is aborted it writes no further batch and rejects with its
+ * reason, so a write it waits for is the last.
  */
 export async function writeIssues(
   { issues }: Store,
-  count: number,
-  from: number,
+  batches: AsyncGenerator<Issue[], number>,
   written: (issues: number) => void,
+  stop?: AbortSignal,
 ): Promise<{ generateMs: number; writeMs: number }> {
-  const batches = seed(count, from);
   let writeMs = 0;
   let stored = 0;
   try {
     for (;;) {
       const next = await batches.next();
+      stop?.throwIfAborted();
       if (next.done) return { generateMs: next.value, writeMs };
       const t0 = performance.now();
       await issues.putMany(next.value);

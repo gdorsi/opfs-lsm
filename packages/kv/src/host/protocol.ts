@@ -88,7 +88,6 @@ export const HOST_CALLS: { readonly [M in HostCall]: ReturnType<HostCalls[M]> ex
   unwatch: false,
   makeRoom: true,
   repair: true,
-  destroy: true,
   stats: true,
 };
 
@@ -138,8 +137,6 @@ export type IngestClient = {
    * recorded one does not. Resolves once it is recorded.
    */
   repair(name: string): Promise<void>;
-  /** Delete every file and WAL record of `name`. See `Db.dangerousDestroy`. */
-  destroy(name: string): Promise<void>;
   /** Host counters for `name`. Test and bench only. */
   stats(name: string): Promise<HostStats>;
   close(): void;

@@ -1,6 +1,6 @@
 /**
  * Abstract model of the three stores and the write order of ingest,
- * compaction install, reclaim, destroy, removal and recovery (design.md,
+ * compaction install, reclaim, removal and recovery (design.md,
  * "Recovery"), and of a flush or an install whose IndexedDB commit fails
  * on a host that goes on.
  *
@@ -16,7 +16,10 @@
  * set of writes folded into it, and a merge is their union. A manifest
  * carries the marks of the range deletes folded so far and the size and key
  * range of each run, so it reads right only over the writes its runs held
- * when it was written (`holds`). Each engine
+ * when it was written (`holds`). A full-range delete (`deleteRange({})`) is
+ * a write that hides every write acked before it (`visible`): a run drops
+ * the writes a delete of its own hides, as the flush and the merge drop
+ * them, and keeps the delete. Each engine
  * action runs against live stores and records its durable ops in order, one
  * IndexedDB commit, database deletion or OPFS file op each. A crash state
  * replays a prefix of each store's ops (`replay`), and keeps every strict op
@@ -40,22 +43,34 @@ export type Write = { readonly seq: number; readonly id: number };
 
 /** Write ids from here up are large puts of one key. Ids below it are writes of keys of their own. */
 const LARGE = 1_000_000;
-export const isLarge = (id: number): boolean => id >= LARGE;
+/** Write ids from here up are full-range deletes. */
+const CLEAR = 2 * LARGE;
+export const isLarge = (id: number): boolean => id >= LARGE && id < CLEAR;
+const isClear = (id: number): boolean => id >= CLEAR;
+/** The ack order of a write: every kind takes its id from one counter. */
+const order = (id: number): number => id % LARGE;
 
-/** What a read of the writes `ids` shows: all of them but the large puts a newer large put shadows. */
+/** What a read of the writes `ids` shows: those after the newest full-range delete, less the large puts a newer large put shadows. */
 export function visible(ids: Iterable<number>): Set<number> {
   const all = [...ids];
-  const newest = Math.max(0, ...all.filter(isLarge));
-  return new Set(all.filter((id) => !isLarge(id) || id === newest));
+  const cleared = Math.max(0, ...all.filter(isClear).map(order));
+  const left = all.filter((id) => !isClear(id) && order(id) > cleared);
+  const newest = Math.max(0, ...left.filter(isLarge));
+  return new Set(left.filter((id) => !isLarge(id) || id === newest));
 }
 
-/** The writes a run of `writes` holds: a large put shadowed by a newer one of the run is dropped, as the encoder and the merge drop it. */
+/**
+ * The writes a run of `writes` holds: a large put shadowed by a newer one of
+ * the run, and a write a full-range delete of the run hides, are dropped, as
+ * the encoder and the merge drop them. The newest delete stays.
+ */
 function fold(writes: readonly Write[]): Write[] {
   const shown = visible(writes.map((w) => w.id));
-  return writes.filter((w) => shown.has(w.id));
+  const cleared = Math.max(0, ...writes.filter((w) => isClear(w.id)).map((w) => order(w.id)));
+  return writes.filter((w) => shown.has(w.id) || (isClear(w.id) && order(w.id) === cleared));
 }
 
-/** In `Sys.acked`, a destroy: the writes before it are gone. Write ids start at 1. */
+/** In `Sys.acked`, a removal: the writes before it are gone. Write ids start at 1. */
 export const DESTROYED = 0;
 export type Manifest = {
   readonly gen: number;
@@ -111,7 +126,7 @@ export type Op =
       readonly drop?: true;
       /** Durability "strict": on disk before the next op of any store starts. */
       readonly strict?: boolean;
-      /** The commit point of a destroy or a removal: a `DESTROYED` log entry. */
+      /** The commit point of a removal: a `DESTROYED` log entry. */
       readonly destroys?: true;
     }
   | {
@@ -134,7 +149,7 @@ export type Variant = {
   readonly noHeadRaise?: boolean;
   /** Adopt moves the head past the rows and leaves the key generator behind. */
   readonly adoptKeepsGenerator?: boolean;
-  /** Destroy moves the head past the rows and leaves the key generator behind. */
+  /** `recordEmpty` moves the head past the rows and leaves the key generator behind. */
   readonly destroyKeepsGenerator?: boolean;
   /** No fallback when the recorded manifest is gone: the open fails. */
   readonly noFallback?: boolean;
@@ -148,11 +163,9 @@ export type Variant = {
    * recovery records an older manifest or generation 0 and drops the WAL.
    */
   readonly lossyRecovery?: boolean;
-  /** Destroy removes the files before its IndexedDB commit. */
-  readonly destroyFilesFirst?: boolean;
   /** Rule 3 may fall back to a manifest numbered at or below `destroyedTop`. */
   readonly fallBehindDestroy?: boolean;
-  /** Destroy commits at the default durability, so its removes can reach the disk first. */
+  /** `recordEmpty` commits at the default durability, so the removes after it can reach the disk first. */
   readonly destroyRelaxed?: boolean;
   /** `destroyDb` deletes the WAL database and writes no row. */
   readonly removeNoRow?: boolean;
@@ -322,7 +335,7 @@ const ZERO: Manifest = { gen: 0, through: 0, runs: [], holds: [] };
 /** Live stores plus the trace of durable ops the engine wrote to them. */
 export class Sys implements Disk {
   readonly ops: Op[] = [];
-  /** Write ids in the order they were acked, and `DESTROYED` for each destroy and removal. */
+  /** Write ids in the order they were acked, and `DESTROYED` for each removal. */
   readonly acked: number[] = [];
   idb: Idb | undefined;
   reg: Floor | undefined;
@@ -448,9 +461,9 @@ export class Sys implements Disk {
   }
 
   /** One commit: the record, and the value beside it when the write is a large put. */
-  private put(seq: number, how: string): void {
-    const large = this.v.large === true;
-    const id = (large ? LARGE : 0) + this.nextId++;
+  private put(seq: number, how: string, clear = false): void {
+    const large = !clear && this.v.large === true;
+    const id = (clear ? CLEAR : large ? LARGE : 0) + this.nextId++;
     this.write({ store: "idb", label: `append ${seq}${how}`, put: [[seq, id]], ...(large ? { values: [seq] } : {}) });
     this.acked.push(id);
   }
@@ -458,6 +471,11 @@ export class Sys implements Disk {
   /** `TabWal.append`: the record takes the seq the key generator hands out. */
   append(): void {
     this.put(this.wal().next, "");
+  }
+
+  /** `db.batch((tx) => tx.deleteRange({}))`: an append like any other, whose write hides every earlier one. */
+  clear(): void {
+    this.put(this.wal().next, ", a full-range delete", true);
   }
 
   /**
@@ -536,22 +554,6 @@ export class Sys implements Disk {
     const next = this.v.destroyKeepsGenerator ? undefined : floor.head + 1;
     this.write({ store: "idb", label, deleteTo: head, ingested: floor.head, generation: 0, next, top: floor.top, destroyedTop: floor.top, strict: !this.v.destroyRelaxed, destroys: true });
     return floor;
-  }
-
-  /**
-   * `HostedDb.destroy`: `recordEmpty`, then, unless a tab holds the reclaim
-   * lock, every manifest in an unspecified order (newest first here), then a
-   * sweep, which against generation 0 removes every run.
-   */
-  destroy(): void {
-    const removeAll = () => {
-      if (this.v.held) return;
-      for (const n of this.numbers()) this.write({ store: "opfs", label: `remove m/${n}`, rmManifest: n });
-      this.sweep();
-    };
-    if (this.v.destroyFilesFirst) removeAll();
-    this.recordEmpty("destroy", undefined);
-    if (!this.v.destroyFilesFirst) removeAll();
   }
 
   /**

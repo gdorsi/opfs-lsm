@@ -3,8 +3,8 @@ import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableErro
 import { decodeOps, measureUningested, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, type IdBWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
-import { reconcile, recordEmpty, standing, type Trusted } from "../recover.js";
-import { asGeneration, GENERATION_NONE, type Generation } from "../seq.js";
+import { reconcile, standing, type Trusted } from "../recover.js";
+import { GENERATION_NONE, type Generation } from "../seq.js";
 import { loadGeneration } from "../store/generation.js";
 import { REF_BYTES } from "../store/sst.js";
 import { marksOf } from "../store/fold.js";
@@ -196,11 +196,6 @@ export class EngineHost implements HostCalls {
   async repair(name: string): Promise<void> {
     await this.db(name).repair();
   }
-
-  /** Delete every record and file of `name`. See `Db.dangerousDestroy`. */
-  async destroy(name: string): Promise<void> {
-    await this.db(name).destroy();
-  }
 }
 
 /**
@@ -243,8 +238,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * records another generation makes the host check again.
    */
   let trusted: Trusted;
-  /** Set while `destroy` waits for the locks, so a compaction pass stops at its next step. */
-  let destroying = false;
   /** The large values no recorded state referred to when this host last looked, and since when (`collectValues`). */
   const doomed: Doomed = new Map();
   /** Starts the pass that frees the first of them to have waited long enough, at `valuesDueAt` (`performance.now`). */
@@ -286,12 +279,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     }, throwDestroyed);
   }
 
-  /**
-   * A host that writes no run file answers with the recorded generation.
-   * With `waitForCompaction` it first removes the files no generation
-   * needs, as a compaction pass does at its end: `dangerousDestroy` asks so
-   * once its tab let go of its runs, and no pass of this host follows.
-   */
+  /** A host that writes no run file answers with the recorded generation. */
   async function ingest(waitForCompaction: boolean): Promise<{ generation: Generation }> {
     if (writes) {
       const generation = await fold();
@@ -301,15 +289,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         return { generation };
       }
       await compaction;
-    } else if (waitForCompaction) {
-      await withLock(
-        compactLock(name),
-        async () => {
-          const fs = await folder();
-          if (fs) await exclusive(() => withWal((wal) => reclaim(fs, wal), () => undefined));
-        },
-        "exclusive",
-      );
     }
     return {
       generation: (await walMetaOrDestroyed()).generation ?? GENERATION_NONE,
@@ -561,38 +540,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   /**
-   * Empty the database, then remove the files no tab holds
-   * (design.md, "Emptying"). `dangerousDestroy` only: the storage
-   * stays. Holds the compaction and ingest locks, so no flush or merge
-   * publishes meanwhile, and a merge running when it is called stops
-   * after its current step. `recordEmpty` is the commit point. Tabs
-   * follow it like any new generation, and the runs a tab still holds
-   * go once it lets go, at a later reclaim.
-   */
-  async function destroy(): Promise<void> {
-    destroying = true;
-    try {
-      await withLock(
-        compactLock(name),
-        () =>
-          exclusive(() =>
-            withStores(async ({ wal, fs }) => {
-              await recordEmpty(wal, fs, undefined);
-              trusted = GENERATION_NONE;
-              if (watching) watching.pendingBytes = 0;
-              await unlessHeld(name, () => reclaimManifests(fs, asGeneration(Number.POSITIVE_INFINITY)));
-              await reclaim(fs, wal);
-            }),
-          ),
-        "exclusive",
-      );
-    } finally {
-      destroying = false;
-      announceGeneration(name);
-    }
-  }
-
-  /**
    * `reconcile` for a tab, with no generation trusted: the tab asks because
    * the recorded one did not load, or because its open found a manifest to
    * adopt.
@@ -645,7 +592,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     let installed = false;
     let steps = 0;
     try {
-      for (let i = 0; i < MAX_COMPACTION_STEPS && !destroying; i++) {
+      for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
         const meta = await walMeta();
         if (!meta) return "done";
         const base = await loadGeneration(fs, meta.generation ?? GENERATION_NONE);
@@ -677,12 +624,12 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         installLanded();
         announceGeneration(name);
       }
-      return steps === MAX_COMPACTION_STEPS && !destroying ? "more" : "done";
+      return steps === MAX_COMPACTION_STEPS ? "more" : "done";
     } finally {
       // A pass that installed nothing sweeps once, for the files an earlier
       // pass had to leave. Last, so it never delays a merge that a full L0
       // waits for, and best-effort: the next pass sweeps again.
-      if (!installed && !destroying) {
+      if (!installed) {
         await exclusive(() => withWal((wal) => sweepIdle(fs, wal), () => undefined)).catch(() => undefined);
       }
     }
@@ -989,7 +936,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     unwatch: removeWatcher,
     refused,
     repair,
-    destroy,
     // Reached by tests: compact-host.ts and the idle step of io-error-crash.test.ts.
     compactOnly,
     compact,

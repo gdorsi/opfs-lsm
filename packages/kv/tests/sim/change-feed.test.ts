@@ -8,7 +8,7 @@
  *
  * The copy of each handle is checked against what the handle reads, under
  * random puts, deletes, batches, range deletes, updates, flushes, syncs,
- * `dangerousDestroy` and reopen, from three handles, one of them without
+ * range deletes of every key and reopen, from three handles, one of them without
  * BroadcastChannel.
  *
  * The copy also checks `update` (README "Read-modify-write"): each update
@@ -206,7 +206,7 @@ async function run(seed: number, steps: number): Promise<void> {
     if (roll < 0.8) return db.update([key()], () => undefined);
     if (roll < 0.9) return db.sync();
     if (roll < 0.95) return ingest(db);
-    if (roll < 0.975) return db.dangerousDestroy();
+    if (roll < 0.975) return db.batch((tx) => tx.deleteRange({}));
     return (async () => {
       slot.mirror.close();
       await db.close();
@@ -236,7 +236,7 @@ async function run(seed: number, steps: number): Promise<void> {
 }
 
 describe("a copy kept from changes() and a view at each gap", () => {
-  it("equals what its handle reads, and every update extends the value before it, under random writes, flushes and destroys from three handles", async () => {
+  it("equals what its handle reads, and every update extends the value before it, under random writes, flushes and range deletes of every key from three handles", async () => {
     const seeds = Number(process.env.KV_FEED_SEEDS ?? 40);
     for (let seed = 1; seed <= seeds; seed++) {
       await run(seed, Number(process.env.KV_FEED_STEPS ?? 60));
