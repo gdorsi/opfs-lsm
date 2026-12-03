@@ -3,8 +3,7 @@
 A [TanStack DB](https://tanstack.com/db/latest/docs/overview) collection stored in an [`@opfs-lsm/docstore`](../docstore/README.md) collection. Writes from every tab arrive live.
 
 ```sh
-pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv \
-  @tanstack/db
+pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @tanstack/db
 ```
 
 ```ts

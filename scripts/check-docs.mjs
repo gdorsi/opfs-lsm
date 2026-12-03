@@ -61,6 +61,25 @@ for (const page of new Set(pages.trim().split("\n").filter((page) => page && exi
   }
 }
 
+// Ad blockers hide these names on every site: EasyList alone hides .ad-panel, .ad-tabs and hundreds more.
+const blocked = /^(?:ads?|advert\w*|sponsor\w*|banner|promo)(?:[-_]|$)/i;
+const styled = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--", "site/*.vue", "site/*.css", "site/*.md"], {
+  cwd: root,
+  encoding: "utf8",
+});
+for (const file of new Set(styled.trim().split("\n").filter((file) => file && existsSync(join(root, file))))) {
+  const text = readFileSync(join(root, file), "utf8");
+  const names = file.endsWith(".css")
+    ? [...text.matchAll(/[.#]([a-zA-Z][\w-]*)/g)].map((m) => [m[1], m.index])
+    : [...text.matchAll(/\b(?:class|id|aria-controls)="([^"]*)"|`([\w-]+)\$\{|'([\w-]+)'\s*:/g)].flatMap((m) =>
+        (m[1] ?? m[2] ?? m[3]).split(/\s+/).map((name) => [name, m.index]),
+      );
+  for (const [name, at] of names) {
+    if (!blocked.test(name)) continue;
+    errors.push(`${file}:${text.slice(0, at).split("\n").length}: the class or id "${name}" is one that ad blockers hide.`);
+  }
+}
+
 const research = "docs/research";
 const maxResearchBytes = 20 * 1024;
 const statusLine = /^Status: (shipped|rejected|open|reference)\b/m;
@@ -94,5 +113,5 @@ if (errors.length > 0) {
   console.error(errors.join("\n"));
   process.exit(1);
 }
-console.log(`docs/design.md: ${lines.length}/${maxLines} lines, every citation resolves, every figure is registered`);
+console.log(`docs/design.md: ${lines.length}/${maxLines} lines, every citation resolves, every figure is registered, no class an ad blocker hides`);
 console.log(`${research}: ${researchFiles.length} files, each at most ${maxResearchBytes} bytes, every note has a status and a README row`);

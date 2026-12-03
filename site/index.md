@@ -25,15 +25,6 @@ adapters:
     example:
       name: LinearLite
       link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/linearlite-tanstackdb
-  - name: Automerge
-    detail: Documents that merge edits from every device, saved in the browser so they open offline.
-    replaces: IndexedDBStorageAdapter
-    bench: "Automerge: cold load of 500 notes"
-    slot: automerge
-    guide: /automerge/
-    example:
-      name: Notes
-      link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/notes-manager-automerge
   - name: Yjs
     detail: Shared text and drawings, saved in the browser so they open offline and load faster.
     replaces: y-indexeddb
@@ -43,11 +34,15 @@ adapters:
     example:
       name: Whiteboard
       link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/whiteboard-yjs
-  - name: Build your own
-    detail: kv is an ordered key-value store shared by every tab. Build your own adapter or sync engine on it.
-    bench: Random point reads
-    slot: kv
-    guide: /kv/
+  - name: Automerge
+    detail: Documents that merge edits from every device, saved in the browser so they open offline.
+    replaces: IndexedDBStorageAdapter
+    bench: "Automerge: cold load of 500 notes"
+    slot: automerge
+    guide: /automerge/
+    example:
+      name: Notes
+      link: https://github.com/gdorsi/opfs-lsm/tree/main/examples/notes-manager-automerge
 bench:
   - title: Against IndexedDB
     theirs: IndexedDB
@@ -98,24 +93,24 @@ bench:
       - title: Opening a screen
         versus: docstore against SQLite on OPFS
         stores: [docstore, SQLite on OPFS]
-        setup: The same tracker at 20,000 issues, timed to the last answer. Medians of 4 runs on an Apple M5 Max
-        note: Read one at a time, docstore is faster than SQLite on 7 of the 11 screens in a warm tab and slower on 3. In a fresh tab it is faster on 7 and slower on 4, down to 0.66×.
+        setup: The same tracker at 200,000 issues, timed to the last answer. Medians of 4 runs on an Apple M2 Pro
+        note: Read one at a time, docstore is faster than SQLite on 10 of the 11 screens in a fresh tab, and the runs do not separate the other. In a warm tab it is faster on 8, slower on 1, at 0.76×, and the runs do not separate 2.
         rows:
-          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 5.61 ms, theirs: 7.15 ms, ratio: 1.3× }
-          - { measure: "The same board, read again", ours: 0.564 ms, theirs: 0.992 ms, ratio: 1.8× }
-          - { measure: "An issue with its comments, in a fresh tab", ours: 4.25 ms, theirs: 4.73 ms, ratio: 1.1× }
-          - { measure: "The same issue, read again", ours: 0.0813 ms, theirs: 0.242 ms, ratio: 3.0× }
+          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 6.29 ms, theirs: 10.0 ms, ratio: 1.6× }
+          - { measure: "The same board, read again", ours: 0.829 ms, theirs: 1.52 ms, ratio: 1.8× }
+          - { measure: "An issue with its comments, in a fresh tab", ours: 2.84 ms, theirs: 6.56 ms, ratio: 2.3× }
+          - { measure: "The same issue, read again", ours: 0.0900 ms, theirs: 0.284 ms, ratio: 3.2× }
       - title: Edits and sync
         versus: docstore against SQLite on OPFS
         stores: [docstore, SQLite on OPFS]
-        setup: 20,000 issues, 24,000 comments, 120 people. Medians of 4 runs on an Apple M5 Max
+        setup: The same tracker at 200,000 issues, 600 people and 120 projects. Medians of 4 runs on an Apple M2 Pro
         note: SQLite waits for each commit to be crash-safe before returning, its default. docstore returns sooner, with Chrome's relaxed durability.
         rows:
-          - { measure: "Opening the store in a fresh tab", ours: 14.0 ms, theirs: 27.2 ms, ratio: 1.9× }
-          - { measure: "One edit", ours: 0.173 ms, theirs: 2.90 ms, ratio: 17× }
-          - { measure: "Sync, mean of 751 batches of about 50 changes", ours: 1.68 ms, theirs: 10.3 ms, ratio: 6.1× }
-          - { measure: "Import, mean of 34 batches of up to 1,000 rows", ours: 11.1 ms, theirs: 16.0 ms, ratio: 1.4× }
-          - { measure: "Re-reading the 50 latest issues during the sync", ours: 0.405 ms, theirs: 0.398 ms, ratio: 0.98× ‡ }
+          - { measure: "Opening the store in a fresh tab", ours: 32.3 ms, theirs: 30.3 ms, ratio: 0.94× ‡ }
+          - { measure: "One edit", ours: 0.281 ms, theirs: 1.21 ms, ratio: 4.3× }
+          - { measure: "Sync, mean of 7,536 batches of about 50 changes", ours: 3.72 ms, theirs: 17.0 ms, ratio: 4.6× }
+          - { measure: "Import, mean of 310 batches of up to 1,000 rows", ours: 22.2 ms, theirs: 80.9 ms, ratio: 3.6× }
+          - { measure: "Re-reading the 50 latest issues during the sync", ours: 0.419 ms, theirs: 0.616 ms, ratio: 1.5× }
       - title: Sync under open screens
         versus: TanStack DB live queries, docstore against SQLite
         stores: [docstore, SQLite]
@@ -130,7 +125,7 @@ demo:
   count: 100,000
 ---
 
-## Adapters
+## Use one of the available adapters
 
 Keep your library's API. Its adapter stores the data in opfs-lsm instead of IndexedDB.
 
@@ -138,7 +133,7 @@ Keep your library's API. Its adapter stores the data in opfs-lsm instead of Inde
 <template v-slot:tanstack-db>
 
 ```sh
-pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv
+pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore
 ```
 
 ```ts
@@ -186,7 +181,86 @@ await persistence.whenSynced;
 ```
 
 </template>
-<template v-slot:kv>
+</Adapters>
+
+## Or use our document DB
+
+<BenchClaim measure="A board, 6 reads at once, in a fresh tab" :against="['Dexie', 'SQLite on OPFS']">
+
+Opening a project board starts six queries at once, in a tab that has not opened the database yet.
+
+</BenchClaim>
+
+<div class="home-features">
+<div>
+
+### Schema definitions
+
+Typed, validated documents with Zod, Valibot or any Standard Schema library
+
+```ts
+import { z } from "zod";
+
+const Todo = z.object({
+  id: z.string(),
+  title: z.string().min(1),
+  done: z.boolean().default(false),
+  createdAt: z.number(),
+  tags: z.array(z.string()),
+});
+const User = z.object({
+  id: z.string(),
+  email: z.email(),
+});
+```
+
+</div>
+<div>
+
+### Indexes
+
+Sorted, multi-value, full-text and unique. New indexes are built from your existing data
+
+```ts
+const store = await openDocStore({
+  name: "app",
+  version: 1,
+  collections: {
+    todos: collection(Todo)
+      .index("open", ["done", "createdAt"])
+      .index("byTag", "tags[]")
+      .text("search", "createdAt", "title"),
+    users: collection(User)
+      .unique("byEmail", "email"),
+  },
+});
+```
+
+</div>
+<div>
+
+### Live queries
+
+Results update on every write, from any tab, and only the changed rows re-render
+
+```ts
+const stop = todos
+  .where({ done: false })
+  .orderBy("createdAt", "desc")
+  .limit(50)
+  .watch((docs) => render(docs));
+```
+
+</div>
+</div>
+
+[Read the docstore guide](../packages/docstore/README.md)
+
+## Or build your own DB
+
+kv is an ordered key-value store, shared by every tab. Build your own adapter, sync engine or database on it.
+
+<BenchClaim measure="Random point reads" :against="['IndexedDB']" />
 
 ```sh
 pnpm add @opfs-lsm/kv
@@ -204,70 +278,7 @@ for await (const { key, value } of db.range({ limit: 50 })) {
 }
 ```
 
-</template>
-</Adapters>
-
-## What kv gives you
-
-<div class="home-features">
-<div>
-
-### Lightweight
-
-The wasm engine loads in parallel with the open, outside your main bundle
-
-```ts
-// 20.1 kB gzip in your main bundle
-import { openDb } from "@opfs-lsm/kv";
-// the SharedWorker loads here, but you
-// can already do everything without it
-const db = await openDb({ name: "app" });
-```
-
-</div>
-<div>
-
-### Quota management
-
-A reserve gives space back when the browser refuses a write, and your app picks what to drop
-
-```ts
-const db = await openDb({ name: "app" });
-db.onStorageFull(({ need }) => evict(need));
-```
-
-</div>
-<div>
-
-### Live subscriptions
-
-Every write, from any tab, in order
-
-```ts
-db.changes((event) => {
-  if (event.kind !== "append") return;
-  render(event.seq, event.ops);
-});
-```
-
-</div>
-<div>
-
-### Snapshot reads
-
-Reads that later writes cannot change
-
-```ts
-await db.view(async (snap) => {
-  const issue = await snap.get(issueKey);
-  for await (const { key, value } of snap.range(ofIssue)) {
-    render(key, value);
-  }
-});
-```
-
-</div>
-</div>
+[Read the kv guide](../packages/kv/README.md)
 
 ## Under the hood
 

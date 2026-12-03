@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { withBase } from "vitepress";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { Chart } from "./bench.ts";
+import { benchRow, type Chart } from "./bench.ts";
 
 /**
  * The home page's adapters: a tab per library. The card shows what the adapter is for, one measured speedup, and
@@ -12,8 +12,8 @@ import type { Chart } from "./bench.ts";
 type Adapter = {
   name: string;
   detail: string;
-  /** The library's own IndexedDB storage, which the diff removes. None for your own adapter on kv. */
-  replaces?: string;
+  /** The library's own IndexedDB storage, which the diff removes. */
+  replaces: string;
   /** The `measure` of a row in the page's benchmarks. */
   bench: string;
   slot: string;
@@ -23,13 +23,11 @@ type Adapter = {
 
 const props = defineProps<{ adapters: Adapter[]; charts: Chart[] }>();
 
-const rows = new Map(props.charts.flatMap((c) => c.groups.flatMap((g) => g.rows)).map((r) => [r.measure, r]));
 /** "Yjs: cold load of 500 notes" reads "faster cold load of 500 notes than", then the storage it replaces. */
 const numbers = props.adapters.map((a) => {
-  const row = rows.get(a.bench);
-  if (!row) throw new Error(`No benchmark row "${a.bench}" for the ${a.name} adapter`);
+  const row = benchRow(props.charts, a.bench);
   const measure = a.bench.replace(/^[^:]+: /, "").replace(/^./, (c) => c.toLowerCase());
-  return { ratio: row.ratio, text: `faster ${measure} than`, than: a.replaces ?? "IndexedDB" };
+  return { ratio: row.ratio, text: `faster ${measure} than`, than: a.replaces };
 });
 
 const active = ref(0);
@@ -82,18 +80,18 @@ onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
-  <div class="ad">
-    <div ref="list" class="ad-tabs" role="tablist" aria-label="Adapters" :data-ready="ready || undefined" @keydown="onKey">
-      <span ref="pill" class="ad-pill" aria-hidden="true" />
+  <div class="adapters">
+    <div ref="list" class="adapters-tabs" role="tablist" aria-label="Adapters" :data-ready="ready || undefined" @keydown="onKey">
+      <span ref="pill" class="adapters-pill" aria-hidden="true" />
       <button
         v-for="(a, i) in adapters"
-        :id="`ad-tab-${i}`"
+        :id="`adapters-tab-${i}`"
         :key="a.slot"
         :ref="(el) => (tabs[i] = el as HTMLButtonElement)"
-        class="ad-tab"
+        class="adapters-tab"
         role="tab"
         type="button"
-        aria-controls="ad-panel"
+        aria-controls="adapters-panel"
         :aria-selected="i === active"
         :tabindex="i === active ? 0 : -1"
         @click="pick(i)"
@@ -102,27 +100,27 @@ onBeforeUnmount(() => observer?.disconnect());
       </button>
     </div>
 
-    <div id="ad-panel" class="ad-panel" role="tabpanel" :aria-labelledby="`ad-tab-${active}`">
-      <div :key="active" class="ad-copy" :class="{ 'ad-in': picked }">
-        <p class="ad-detail">{{ shown.detail }}</p>
-        <p class="ad-number">
+    <div id="adapters-panel" class="adapters-panel" role="tabpanel" :aria-labelledby="`adapters-tab-${active}`">
+      <div :key="active" class="adapters-copy" :class="{ 'adapters-in': picked }">
+        <p class="adapters-detail">{{ shown.detail }}</p>
+        <p class="home-claim">
           <strong>{{ number.ratio }}</strong>
-          <span>{{ number.text }} <span class="ad-than">{{ number.than }}</span></span>
+          <span>{{ number.text }} <span class="home-claim-than">{{ number.than }}</span></span>
         </p>
-        <p class="ad-links">
-          <a class="ad-guide" :href="withBase(shown.guide)">
-            Read the {{ shown.replaces ? shown.name : "kv" }} guide
+        <p class="adapters-links">
+          <a class="adapters-guide" :href="withBase(shown.guide)">
+            Read the {{ shown.name }} guide
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
               <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" />
             </svg>
           </a>
-          <a v-if="shown.example" class="ad-example" :href="shown.example.link">Example: {{ shown.example.name }}</a>
+          <a v-if="shown.example" class="adapters-example" :href="shown.example.link">Example: {{ shown.example.name }}</a>
         </p>
       </div>
 
-      <div class="ad-code">
-        <div class="ad-code-bar">{{ shown.replaces ? `Replaces ${shown.replaces}` : "Your adapter, on kv" }}</div>
-        <div :key="shown.slot" class="ad-snippet" :class="{ 'ad-in': picked }">
+      <div class="adapters-code">
+        <div class="adapters-code-bar">Replaces {{ shown.replaces }}</div>
+        <div :key="shown.slot" class="adapters-snippet" :class="{ 'adapters-in': picked }">
           <slot :name="shown.slot" />
         </div>
       </div>

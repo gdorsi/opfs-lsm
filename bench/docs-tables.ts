@@ -182,6 +182,41 @@ export const TABLES: readonly Table[] = [
     ],
   },
   {
+    id: "goals-large-sqlite",
+    file: "2026-12-03T10-26-59-apple-m2-pro",
+    size: "large",
+    workload: "tracker/goals",
+    unit: null,
+    columns: [
+      { head: "Goal" },
+      { head: "SQLite on OPFS", at: "tracker/sqlite" },
+      { head: "docstore", at: "tracker/docstore" },
+      { head: "docstore vs SQLite", ratio: { of: "docstore", over: "SQLite on OPFS" } },
+    ],
+    rows: [
+      ...SCREENS,
+      { label: "Opening the store in a fresh tab, before the backlog issues goal", phase: "statusPage", metric: "mean:open" },
+    ],
+  },
+  {
+    id: "writes-large-sqlite",
+    file: "2026-12-03T10-26-59-apple-m2-pro",
+    size: "large",
+    workload: "tracker/goals",
+    columns: [
+      { head: "Writes" },
+      { head: "SQLite on OPFS", at: "tracker/sqlite" },
+      { head: "docstore", at: "tracker/docstore" },
+      { head: "docstore vs SQLite", ratio: { of: "docstore", over: "SQLite on OPFS" } },
+    ],
+    rows: [
+      { label: "Import, mean of 310 batches of up to 1,000 rows", phase: "replay", metric: "mean:import" },
+      { label: "Sync, mean of 7,536 batches of about 50 changes", phase: "replay", metric: "mean:sync" },
+      { label: "One edit", phase: "recent", metric: "mean:edit" },
+      { label: "The 50 latest issues, read again after every 10th sync batch", phase: "replay", metric: "mean:read" },
+    ],
+  },
+  {
     id: "writes",
     file: "2026-12-01T08-03-23-apple-m5-max",
     workload: "tracker/goals",
