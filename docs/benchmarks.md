@@ -1,6 +1,6 @@
 # Benchmarks
 
-These tables compare opfs-lsm with the storage a web app would otherwise use: IndexedDB, the IndexedDB option of each framework, and SQLite on OPFS. [bench/README.md](../bench/README.md) describes each workload and how to run it. The storage-call and framework tables ran on an Apple M2 Pro, and the goal and live-query tables on an Apple M5 Max. Each table names its machine and commit below it. Runs differ in load, so compare numbers inside one table, not across two.
+These tables compare opfs-lsm with the storage a web app would otherwise use: IndexedDB, the IndexedDB option of each framework, and SQLite on OPFS. [bench/README.md](../bench/README.md) describes each workload and how to run it. The storage-call and framework tables ran on an Apple M2 Pro, and the goal and live-query tables on an Apple M5 Max, except the SQLite tables at 200,000 issues, from the M2 Pro. Each table names its machine and commit below it. Runs differ in load, so compare numbers inside one table, not across two.
 
 ## Storage calls
 
@@ -193,6 +193,48 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 <!-- /bench:table -->
 
 The whole replay runs at 24.9k changes a second on docstore against 7,619 on Dexie. It writes faster than kv compacts, so a few batches wait for a compaction step: the slowest 0.1% of docstore's sync batches take 303 ms or more, and its slowest took 572 ms, against 39.9 ms and 81.1 ms on Dexie. [The research note](research/compaction-file-waits.md) has what such a batch waits for.
+
+### At 200,000 issues, against SQLite
+
+The same 200,000-issue workspace against SQLite on OPFS, run on an Apple M2 Pro. Each cell is cold / warm in ms, as above. The last column is SQLite's time over docstore's: above 1×, docstore is faster.
+
+<!-- bench:table goals-large-sqlite -->
+| Goal | SQLite on OPFS | docstore | docstore vs SQLite |
+| --- | ---: | ---: | ---: |
+| Issues per status in a project | 5.95 / 0.222 | 2.45 / 0.169 | 2.4× / 1.3× |
+| First 50 backlog issues, with assignee and label names | 7.45 / 0.755 | 2.83 / 0.221 | 2.6× / 3.4× |
+| The backlog a bulk cancel just emptied | 6.58 / 0.288 | 4.75 / 1.48 | 1.4× ‡ / 0.19× ‡ |
+| Rows at 90% of a project's list | 6.95 / 0.486 | 6.04 / 0.441 | 1.2× / 1.1× ‡ |
+| An issue with its comments and their authors | 6.56 / 0.284 | 2.84 / 0.0900 | 2.3× / 3.2× |
+| First 50 open issues by priority, with comment counts | 7.91 / 0.683 | 6.53 / 0.555 | 1.2× / 1.2× |
+| First 50 open issues with a label | 14.2 / 4.46 | 5.40 / 0.337 | 2.6× / 13× |
+| First 50 open issues assigned to a person | 8.36 / 0.796 | 3.64 / 0.305 | 2.3× / 2.6× |
+| The 50 most recently updated issues | 7.40 / 0.842 | 3.08 / 0.498 | 2.4× / 1.7× |
+| Open issues per person, top 10 | 7.48 / 0.345 | 4.31 / 0.454 | 1.7× / 0.76× |
+| First 20 issues whose title contains a word | 6.52 / 0.352 | 4.34 / 0.265 | 1.5× / 1.3× |
+| A project's board, 6 reads started together | 10.0 / 1.52 | 6.29 / 0.829 | 1.6× / 1.8× |
+| The same 6 reads, one after the other | 10.7 / 1.60 | 6.34 / 0.799 | 1.7× / 2.0× |
+| Opening the store in a fresh tab, before the backlog issues goal | 30.3 | 32.3 | 0.94× ‡ |
+
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.1 to 2.1, commit 1481773f. Full results: [2026-12-03T10-26-59-apple-m2-pro](results/2026-12-03T10-26-59-apple-m2-pro.md).
+
+‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+
+No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
+<!-- /bench:table -->
+
+<!-- bench:table writes-large-sqlite -->
+| Writes | SQLite on OPFS | docstore | docstore vs SQLite |
+| --- | ---: | ---: | ---: |
+| Import, mean of 310 batches of up to 1,000 rows | 80.9 ms | 22.2 ms | 3.6× |
+| Sync, mean of 7,536 batches of about 50 changes | 17.0 ms | 3.72 ms | 4.6× |
+| One edit | 1.21 ms | 0.281 ms | 4.3× |
+| The 50 latest issues, read again after every 10th sync batch | 0.616 ms | 0.419 ms | 1.5× |
+
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.1 to 2.1, commit 1481773f. Full results: [2026-12-03T10-26-59-apple-m2-pro](results/2026-12-03T10-26-59-apple-m2-pro.md).
+
+No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
+<!-- /bench:table -->
 
 ### TanStack DB live queries
 

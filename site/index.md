@@ -93,24 +93,24 @@ bench:
       - title: Opening a screen
         versus: docstore against SQLite on OPFS
         stores: [docstore, SQLite on OPFS]
-        setup: The same tracker at 20,000 issues, timed to the last answer. Medians of 4 runs on an Apple M5 Max
-        note: Read one at a time, docstore is faster than SQLite on 7 of the 11 screens in a warm tab and slower on 3. In a fresh tab it is faster on 7 and slower on 4, down to 0.66×.
+        setup: The same tracker at 200,000 issues, timed to the last answer. Medians of 4 runs on an Apple M2 Pro
+        note: Read one at a time, docstore is faster than SQLite on 10 of the 11 screens in a fresh tab, and the runs do not separate the other. In a warm tab it is faster on 8, slower on 1, at 0.76×, and the runs do not separate 2.
         rows:
-          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 5.61 ms, theirs: 7.15 ms, ratio: 1.3× }
-          - { measure: "The same board, read again", ours: 0.564 ms, theirs: 0.992 ms, ratio: 1.8× }
-          - { measure: "An issue with its comments, in a fresh tab", ours: 4.25 ms, theirs: 4.73 ms, ratio: 1.1× }
-          - { measure: "The same issue, read again", ours: 0.0813 ms, theirs: 0.242 ms, ratio: 3.0× }
+          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 6.29 ms, theirs: 10.0 ms, ratio: 1.6× }
+          - { measure: "The same board, read again", ours: 0.829 ms, theirs: 1.52 ms, ratio: 1.8× }
+          - { measure: "An issue with its comments, in a fresh tab", ours: 2.84 ms, theirs: 6.56 ms, ratio: 2.3× }
+          - { measure: "The same issue, read again", ours: 0.0900 ms, theirs: 0.284 ms, ratio: 3.2× }
       - title: Edits and sync
         versus: docstore against SQLite on OPFS
         stores: [docstore, SQLite on OPFS]
-        setup: 20,000 issues, 24,000 comments, 120 people. Medians of 4 runs on an Apple M5 Max
+        setup: The same tracker at 200,000 issues, 600 people and 120 projects. Medians of 4 runs on an Apple M2 Pro
         note: SQLite waits for each commit to be crash-safe before returning, its default. docstore returns sooner, with Chrome's relaxed durability.
         rows:
-          - { measure: "Opening the store in a fresh tab", ours: 14.0 ms, theirs: 27.2 ms, ratio: 1.9× }
-          - { measure: "One edit", ours: 0.173 ms, theirs: 2.90 ms, ratio: 17× }
-          - { measure: "Sync, mean of 751 batches of about 50 changes", ours: 1.68 ms, theirs: 10.3 ms, ratio: 6.1× }
-          - { measure: "Import, mean of 34 batches of up to 1,000 rows", ours: 11.1 ms, theirs: 16.0 ms, ratio: 1.4× }
-          - { measure: "Re-reading the 50 latest issues during the sync", ours: 0.405 ms, theirs: 0.398 ms, ratio: 0.98× ‡ }
+          - { measure: "Opening the store in a fresh tab", ours: 32.3 ms, theirs: 30.3 ms, ratio: 0.94× ‡ }
+          - { measure: "One edit", ours: 0.281 ms, theirs: 1.21 ms, ratio: 4.3× }
+          - { measure: "Sync, mean of 7,536 batches of about 50 changes", ours: 3.72 ms, theirs: 17.0 ms, ratio: 4.6× }
+          - { measure: "Import, mean of 310 batches of up to 1,000 rows", ours: 22.2 ms, theirs: 80.9 ms, ratio: 3.6× }
+          - { measure: "Re-reading the 50 latest issues during the sync", ours: 0.419 ms, theirs: 0.616 ms, ratio: 1.5× }
       - title: Sync under open screens
         versus: TanStack DB live queries, docstore against SQLite
         stores: [docstore, SQLite]
