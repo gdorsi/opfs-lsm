@@ -1,5 +1,67 @@
 # @opfs-lsm/docstore
 
+## 0.5.0
+
+### Minor Changes
+
+- ad9a8e3: Each change of `changes()` has `before(index)`: the entries the document had in that index before the write, as `queryEntries` gives them, or none when it did not exist or was not in the index. It comes from the index entries the write removed and added, which the kv record already holds, and from the document for an index the write left alone, so nothing is read and nothing more is stored. It works across tabs. It takes a sorted or multi index that is not unique and includes no field. `DocChange` and `CollectionChange` take the collection's indexes as a second type parameter.
+- dabe760: `clear` deletes the collection's documents and index entries with one kv range delete, in the transaction that updates the catalog, and keeps the collection's id. Removing an index, dropping a collection and a failed backfill delete their keys the same way, in the write that changes the catalog, so no background sweep is left to run and `whenIdle` waits only for backfills. A clear no longer uses up a collection id, so clearing often cannot run out of them. A backfill of a cleared collection stops at its next chunk, since the clear marks its index ready. A cursor made before a `clear` now stays valid and resumes after its position, instead of throwing `"cursor"`; documents written since that sort at or before it are skipped. Like any kv range delete, a clear makes every tab rebuild its memtable once.
+  
+  The stored catalog format is now 3. A database written by an earlier version fails to open with `DocStoreError` `"schema"`, so open a new database name after you upgrade.
+- 9442fff: A document can be up to 64 MiB, as a kv value can now. `changes()` reports the write of a document over 1 MiB as an append with the document, read from a snapshot in the turn the kv event arrives. When another record landed before that snapshot, it sends a gap for that write and the listener reads again.
+- 6e2c4c5: A `match` with no words, such as `""` or `" - "`, keeps every entry, as a query without `match` does. Before, it threw `DocStoreError` `"query"`, so a search box had to drop the option until the user typed a word.
+- 77950b1: A sorted index that is not unique, and a text index, read a field a document lacks as `null`, so each holds every document of its collection. Before, a document without a field of `by`, or without the text field, had no entry. A unique index still holds only the documents that have every field of `by`, and a multi index still has no entry for an empty or missing array. Whether a document is in an index is now decided before its values are checked: a unique index no longer refuses a document for a value it cannot hold when another field of `by` is missing.
+  
+  The stored catalog format is now 5. A database written by an earlier version fails to open with `DocStoreError` `"schema"`, so open a new database name after you upgrade.
+- 62b9b05: The stored catalog keeps each index as `indexes` describes it, with `kind` (`"sorted"`, `"multi"` or `"text"`), `by` as declared, `unique`, `text` and `include`. The declaration API and `IndexInfo` do not change.
+  
+  The stored catalog format is now 4. A database written by an earlier version fails to open with `DocStoreError` `"schema"`, so open a new database name after you upgrade.
+- 9fbcc21: `openDocStore` takes one options object, and opens kv itself: `openDocStore({ name: "app", version: 1, collections })`. The options also take kv's other open options. An app that already holds a kv handle passes it as `db` instead of `name`: `openDocStore({ db, version: 1, collections })`. A schema declared with `defineSchema` spreads in: `openDocStore({ name: "app", ...schema })`. A store has `db`, the kv handle to share with other packages, and `close()`, which closes kv when the store opened it and leaves a `db` the app passed open. When an open fails after it opened kv, it closes kv before it rejects. A `name` and a `db` together, or neither, reject with a `"schema"` error.
+  
+  `openDocStore(kv, schema)` is gone: write `openDocStore({ db: kv, ...schema })`.
+- 32d17bf: A query whose `index` is a union, such as a sort the user picks, type-checks when it suits every index in the union, with no cast. `queryEntries` on such a union returns a union of pages, so `fields` is typed only when every index in it declares `include`. Types only: nothing changes at runtime.
+- 788b33d: A snapshot lists the declared indexes it can read: `snap.indexes`, by name, leaves out one that is building, failed, or redefined by a newer schema. A read planned over it does not meet an index read that throws.
+- eeea983: A query has `watch` and `watchCount`. `watch(next, error?)` hands `next` the documents after the first read, then each time they change, from this tab's writes and from other tabs'. `watchCount` does the same for the count. Both return the function that stops them. A watcher reads again only for a change that can alter its result, once per burst of writes, and a document that did not change is the same object as in the result before, so a keyed list redraws only the rows that changed. A count that a sorted index answers alone follows each change with no read. `error` gets what ended the watch: a `ClosedError` when kv closes, or the failure of a read.
+- 3937554: A collection has `where` and `orderBy`, which build a query that says what to read and leaves the index to docstore: `todos.where({ done: false, tags: "home" }).orderBy("createdAt", "desc").limit(50).docs()`. A condition is a value, a list of values, a range of one type (`gt`, `gte`, `lt`, `lte`), or `match` for the words of a string field. On an array field a value matches an element, and `null` matches a field that is `null` or missing. A query is immutable, and has `limit`, `offset`, `docs`, `first`, `count` and `explain`, which shows the index `docs` and `count` each read. It reads through the declared index that suits it, filters what the index cannot decide, and sorts when no index yields the order. An index also serves a query that gives no value to one of its first fields, when that field holds few values. On one collection handle, a count starts after the documents asked with it.
+  
+  The type of an index-addressed query, `Query<T, Ix>`, is now `IndexQuery<T, Ix>`. `Query<T>` is the new query.
+
+### Patch Changes
+
+- 5f2f45a: A rows query whose bound makes a key of exactly 8 KiB reads like any other. A `by` field deeper than four segments throws `DocStoreError` `"schema"` at runtime, as the types already refused it.
+- 761d8cb: Every write of rows runs one plan inside kv's `update`. `modify` and `modifyMany` on a collection with a unique index read each row once, in the transaction that writes it, as they already did without one. They read a unique key only for a value that `fn`'s document did not hold before, with `tx.read`. While a unique index builds, a write to a document whose old value another document holds no longer throws `"unique"` unless it takes that value anew.
+- 09bdfbe: A text index matches a Greek word whatever the case of its sigma. Text entries written before this release keep the final sigma, so write those documents again.
+- 288fb5f: Smaller bundles, from checks that could not fire or that another layer repeats. kv's main-thread chunk is 158 gzip bytes smaller and its SharedWorker chunk 195. The docstore chunk is 353 gzip bytes smaller, and the automerge adapter 111. Four behaviors change. kv reports a block whose record starts past the block's end as `sst record OOB`, no longer as `sst truncated`, with the same `CorruptDatabaseError`. The SharedWorker takes a database name as `openDb` checked it. docstore trusts the catalog and the documents it stored: a catalog or a value that another program wrote under docstore's keys throws a `SyntaxError` or a `TypeError`, or is returned as it is, where it threw `CorruptDatabaseError`. A catalog of another format still throws `DocStoreError` `"schema"`. automerge refuses a key segment over 65,535 bytes as kv refuses any key over 8 KiB, with `ConstraintError` from the read or the write that uses it.
+- fda08de: Smaller bundles and one less branch per change event, from checks that could not fire. kv after open is 39 brotli bytes smaller and docstore 41. No behavior changes. The run-file writer no longer checks for a write after `finish` or `abort`, or a second `finish`, which no caller makes. tanstack-db's eager sync no longer tests a phase that its change listener never sees.
+- 2d61014: kv: `@opfs-lsm/kv/internal` exports the key and batch limits. docstore and yjs use them instead of their own copies.
+- Updated dependencies [288fb5f]
+- Updated dependencies [fda08de]
+- Updated dependencies [45a4c54]
+- Updated dependencies [3c85ba0]
+- Updated dependencies [1f8a983]
+- Updated dependencies [4495cb1]
+- Updated dependencies [f3f2772]
+- Updated dependencies [63a1f5a]
+- Updated dependencies [2d61014]
+- Updated dependencies [5f2f45a]
+- Updated dependencies [9442fff]
+- Updated dependencies [b1c0a34]
+- Updated dependencies [c443397]
+- Updated dependencies [147387f]
+- Updated dependencies [1eeea4a]
+- Updated dependencies [f8fb677]
+- Updated dependencies [2196171]
+- Updated dependencies [999222d]
+- Updated dependencies [a887127]
+- Updated dependencies [71f146f]
+- Updated dependencies [901139c]
+- Updated dependencies [082a174]
+- Updated dependencies [219bc51]
+- Updated dependencies [d41ba3d]
+- Updated dependencies [79b6b33]
+- Updated dependencies [f5a1d19]
+  - @opfs-lsm/kv@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes

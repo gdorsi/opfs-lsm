@@ -1,5 +1,43 @@
 # @opfs-lsm/automerge
 
+## 0.5.0
+
+### Minor Changes
+
+- 37f069b: automerge: the package exports only `kvStorage`. `encodeKey` and `decodeKey` are no longer public.
+
+### Patch Changes
+
+- 5f2f45a: yjs: `destroy()` stores a pending update on a doc over 8 MiB. automerge: `loadRange([])` and `removeRange([])` stay within automerge's keys on a shared db.
+- 288fb5f: Smaller bundles, from checks that could not fire or that another layer repeats. kv's main-thread chunk is 158 gzip bytes smaller and its SharedWorker chunk 195. The docstore chunk is 353 gzip bytes smaller, and the automerge adapter 111. Four behaviors change. kv reports a block whose record starts past the block's end as `sst record OOB`, no longer as `sst truncated`, with the same `CorruptDatabaseError`. The SharedWorker takes a database name as `openDb` checked it. docstore trusts the catalog and the documents it stored: a catalog or a value that another program wrote under docstore's keys throws a `SyntaxError` or a `TypeError`, or is returned as it is, where it threw `CorruptDatabaseError`. A catalog of another format still throws `DocStoreError` `"schema"`. automerge refuses a key segment over 65,535 bytes as kv refuses any key over 8 KiB, with `ConstraintError` from the read or the write that uses it.
+- Updated dependencies [288fb5f]
+- Updated dependencies [fda08de]
+- Updated dependencies [45a4c54]
+- Updated dependencies [3c85ba0]
+- Updated dependencies [1f8a983]
+- Updated dependencies [4495cb1]
+- Updated dependencies [f3f2772]
+- Updated dependencies [63a1f5a]
+- Updated dependencies [2d61014]
+- Updated dependencies [5f2f45a]
+- Updated dependencies [9442fff]
+- Updated dependencies [b1c0a34]
+- Updated dependencies [c443397]
+- Updated dependencies [147387f]
+- Updated dependencies [1eeea4a]
+- Updated dependencies [f8fb677]
+- Updated dependencies [2196171]
+- Updated dependencies [999222d]
+- Updated dependencies [a887127]
+- Updated dependencies [71f146f]
+- Updated dependencies [901139c]
+- Updated dependencies [082a174]
+- Updated dependencies [219bc51]
+- Updated dependencies [d41ba3d]
+- Updated dependencies [79b6b33]
+- Updated dependencies [f5a1d19]
+  - @opfs-lsm/kv@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes
