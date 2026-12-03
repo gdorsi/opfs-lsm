@@ -20,7 +20,7 @@ const MAX_FIELDS = 8;
 const MAX_INCLUDE = 16;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Ends the first field of `by` when it holds an array. */
-const ARRAY_MARK = "[]";
+export const ARRAY_MARK = "[]";
 const OPTIONS = ["by", "unique", "text", "include"];
 
 export type StoredCatalog = {
