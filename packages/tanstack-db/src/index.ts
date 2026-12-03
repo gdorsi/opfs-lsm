@@ -1,5 +1,4 @@
 import type { Collection, CollectionChange, DocChange, JsonDoc } from "@opfs-lsm/docstore";
-import { ClosedError } from "@opfs-lsm/kv";
 import { withCollectionConfigFactory } from "@tanstack/db";
 import type {
   BaseCollectionConfig,
@@ -11,10 +10,9 @@ import type {
   SyncConfig,
   UtilsRecord,
 } from "@tanstack/db";
+import { closedError } from "@opfs-lsm/docstore/internal";
 import { compile, planLoad, type Order } from "./plan.js";
 import { atOrBefore, boundaryOf, read, type Boundary, type Snapshot } from "./read.js";
-
-const closedError = (reason: "close" | "destroyed") => new ClosedError(reason === "destroyed" ? "database was destroyed" : "database is closed");
 
 /**
  * A TanStack collection config without the parts this adapter owns: it keys

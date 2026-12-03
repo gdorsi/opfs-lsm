@@ -3,6 +3,7 @@
  */
 import { ClosedError } from "@opfs-lsm/kv";
 import type { CollectionChange, DocChange } from "./changes.js";
+import { closedError } from "./errors.js";
 import { entryInRanges, type Ranges, type ReadPlan } from "./plan.js";
 import type { Source } from "./query.js";
 import { readCount, readDocs, type Compiled, type Reads } from "./run.js";
@@ -93,7 +94,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
 
   try {
     off = source.follow((event) => {
-      if (event.kind === "closed") end(new ClosedError(event.reason === "destroyed" ? "database was destroyed" : "database is closed"));
+      if (event.kind === "closed") end(closedError(event.reason));
       else if (held) held.push(event);
       else {
         take(event);

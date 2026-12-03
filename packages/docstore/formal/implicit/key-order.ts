@@ -21,7 +21,7 @@
  */
 import { bind, normalizeSchema, reconcile, type IndexPlan } from "../../src/catalog.js";
 import { indexEntries, type StoredDoc } from "../../src/derive.js";
-import { compareBytes, decodeEntries, entryRowKey, idBytes, keyId } from "../../src/keys.js";
+import { compareBytes, decodeEntries, entryRowKey, keyId, utf8Bytes } from "../../src/keys.js";
 import { compareCodePoints, compareTuple, stored, type Scalar } from "./lib/oracle.js";
 import { schemaAt } from "./lib/schema.js";
 
@@ -41,7 +41,7 @@ const fail = (what: string, ctx: unknown): never => {
 type Made = { key: Uint8Array; value: Uint8Array; values: Scalar[]; id: string };
 function entries(p: IndexPlan, doc: Record<string, unknown>): Made[] {
   const d = stored(doc) as StoredDoc;
-  const es = indexEntries(p, idBytes(d.id), d);
+  const es = indexEntries(p, utf8Bytes(d.id), d);
   if (!Array.isArray(es)) return fail("an indexable document has no entries", { doc, es });
   return es.map((e) => ({ key: e.key.slice(), value: e.value.slice(), values: [], id: d.id }));
 }
@@ -70,7 +70,7 @@ let keys = 0;
     const [dec] = decodeEntries(p.target, [{ key: m.key, value: undefined }], 0);
     if (show(dec) !== show({ id, values })) fail("decodeEntries gives back the values and the id", { got: dec, want: { id, values } });
     if (keyId(p.target, m.key) !== id) fail("keyId gives back the id", { values, id });
-    if (compareBytes(entryRowKey(p.target, m.key, m.value), new Uint8Array([...coll.rows.prefix, ...idBytes(id)])) !== 0) fail("entryRowKey is the row of the id", { values, id });
+    if (compareBytes(entryRowKey(p.target, m.key, m.value), new Uint8Array([...coll.rows.prefix, ...utf8Bytes(id)])) !== 0) fail("entryRowKey is the row of the id", { values, id });
     made.push(m);
   }
   sameOrder("sorted [a, b]", made, (x, y) => compareTuple(x.values, y.values) || compareCodePoints(x.id, y.id));

@@ -16,7 +16,7 @@ export const FOOTER_BYTES: usize = 24;
 const TAG_PUT: u8 = 1;
 export const TAG_DEL: u8 = 2;
 /** A put whose value is stored apart: the record's value is the u32 `at` of its reference. */
-export const TAG_LARGE: u8 = 3;
+const TAG_LARGE: u8 = 3;
 /** Bytes of a run head (abi.md, "Wire formats"). */
 export const RUN_HEAD: usize = 20;
 /** Bytes of a reference: u64 seq, u32 at. */

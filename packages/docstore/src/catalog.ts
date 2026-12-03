@@ -8,7 +8,7 @@
  * decides what the bytes mean and what the next catalog is.
  */
 import { isObject } from "./derive.js";
-import { DocStoreError } from "./errors.js";
+import { badSchema, DocStoreError } from "./errors.js";
 import { collectionPrefix, fromUtf8, indexPrefix, rowPrefix, utf8, type CollectionId, type IndexId, type IndexTarget, type ScanTarget } from "./keys.js";
 import type { IndexInfo, Schema } from "./schema.js";
 
@@ -20,7 +20,9 @@ const MAX_FIELDS = 8;
 const MAX_INCLUDE = 16;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Ends the first field of `by` when it holds an array. */
-export const ARRAY_MARK = "[]";
+const ARRAY_MARK = "[]";
+/** The path of a field of `by`. */
+export const withoutArrayMark = (field: string): string => (field.endsWith(ARRAY_MARK) ? field.slice(0, -ARRAY_MARK.length) : field);
 const OPTIONS = ["by", "unique", "text", "include"];
 
 export type StoredCatalog = {
@@ -66,10 +68,6 @@ export type DeclaredSchema = {
   /** Collections whose documents and indexes a higher version deletes. */
   readonly drop: ReadonlySet<string>;
 };
-
-function badSchema(message: string): never {
-  throw new DocStoreError("schema", message);
-}
 
 /** The deepest dot path the types of `by` accept. */
 const MAX_SEGMENTS = 4;
@@ -126,7 +124,7 @@ export function normalizeSchema(decl: Schema): DeclaredSchema {
       if (by.length === 0 || by.length > MAX_FIELDS) badSchema(`${where}: by takes 1 to ${MAX_FIELDS} fields`);
       const first = by[0];
       const multi = typeof first === "string" && first.endsWith(ARRAY_MARK);
-      const paths = by.map((f, i) => checkField(multi && i === 0 ? first.slice(0, -ARRAY_MARK.length) : f, where));
+      const paths = by.map((f, i) => checkField(multi && i === 0 ? withoutArrayMark(first) : f, where));
       if (new Set(paths).size !== paths.length) badSchema(`${where}: by repeats a field`);
       const { unique = false, text, include } = d;
       if (typeof unique !== "boolean") badSchema(`${where}: unique is a boolean`);
@@ -373,7 +371,7 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
 
 function compile(collection: CollectionId, rows: Uint8Array, name: string, i: StoredIndex): IndexPlan {
   const { spec } = i;
-  const paths = spec.by.map((f) => (f.endsWith(ARRAY_MARK) ? f.slice(0, -ARRAY_MARK.length) : f).split("."));
+  const paths = spec.by.map((f) => withoutArrayMark(f).split("."));
   const target = { ...spec, prefix: indexPrefix(collection, i.id), rowPrefix: rows };
   return { name, id: i.id, state: i.state, target, paths, text: spec.text?.split(".") };
 }

@@ -31,7 +31,7 @@ import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { bind, encodeCatalog, normalizeSchema, reconcile, type BoundCollection } from "../../src/catalog.js";
 import { diffEntries, entriesOf, indexEntries, type StoredDoc, type StoredEntry } from "../../src/derive.js";
 import { collection, defineSchema, openDocStore } from "../../src/index.js";
-import { idBytes, keyString } from "../../src/keys.js";
+import { keyString, utf8Bytes } from "../../src/keys.js";
 
 const RUNS = Number(process.argv[2] ?? 10000);
 const SEED = Number(process.argv[3] ?? 20261129);
@@ -51,7 +51,7 @@ function boundOf(d: unknown): BoundCollection {
   return bind(encodeCatalog(catalog), catalog, declared).collections.get("d")!;
 }
 
-const ID = idBytes("x");
+const ID = utf8Bytes("x");
 let boundary = 0;
 {
   const sizes = boundOf(collection<any>().index("s", "k", { include: ["f"] }).index("m", "tags[]", { include: ["f"] }));

@@ -11,7 +11,7 @@
  * - `exact`: the plan reaches only documents the `where` accepts.
  * - `ordered`: the plan yields documents in the query's order.
  */
-import { ARRAY_MARK } from "./catalog.js";
+import { withoutArrayMark } from "./catalog.js";
 import { isDocId, MAX_RANGES } from "./keys.js";
 import { keyOnly, type IndexInfo, type QueryInput, type Scalar } from "./schema.js";
 import { compareValues, sameValue, type Bound, type Clause, type OrderKey, type QuerySpec, type RangeType } from "./where.js";
@@ -26,8 +26,8 @@ export type Ranges = {
   readonly eq: readonly (readonly Scalar[] | undefined)[];
   /** The slots of `eq` read one value at a time, in the query's order: one range per combination. One index query merges the lists of the others. */
   readonly split: readonly number[];
-  /** What every range shares: the index, the bound on the field after `eq`, the words and the direction. */
-  readonly rest: QueryInput;
+  /** What every range shares: the bound on the field after `eq`, the words and the direction. */
+  readonly rest: Omit<QueryInput, "index">;
   readonly ordered: boolean;
   readonly exact: boolean;
   /**
@@ -154,7 +154,7 @@ type Candidate = Ranges & { readonly open: number; readonly first: readonly numb
 function candidate(index: Index | undefined, k: number, facts: Facts, order: OrderKey, count: boolean): Candidate | undefined {
   const info = index?.info;
   const multi = info?.kind === "multi";
-  const by = info ? info.by.map((field, i) => (multi && i === 0 ? field.slice(0, -ARRAY_MARK.length) : field)) : ["id"];
+  const by = info ? info.by.map(withoutArrayMark) : ["id"];
   const { pins, bands } = facts;
 
   // The index must hold every document the `where` accepts. A unique index lacks a document without one of its fields,
@@ -198,7 +198,7 @@ function candidate(index: Index | undefined, k: number, facts: Facts, order: Ord
     ...(index && { index }),
     eq,
     split: ordered ? split.map((field) => by.indexOf(field)) : [],
-    rest: { ...(index && { index: index.name }), ...(bound && boundsOf(bound)), ...(words && { match: words.words }), ...(desc && ordered && { reverse: true }) },
+    rest: { ...(bound && boundsOf(bound)), ...(words && { match: words.words }), ...(desc && ordered && { reverse: true }) },
     ordered,
     exact,
     open,
@@ -211,11 +211,11 @@ function candidate(index: Index | undefined, k: number, facts: Facts, order: Ord
  * The index queries of a plan whose fields have the values `eq`: one per combination of the values of its split
  * fields, in the order of the combinations. Without `eq`, of a plan that leaves no field open.
  */
-export function rangesOf({ eq: fixed, split, rest }: Ranges, eq = fixed as readonly (readonly Scalar[])[]): QueryInput[] {
+export function rangesOf({ index, eq: fixed, split, rest }: Ranges, eq = fixed as readonly (readonly Scalar[])[]): QueryInput[] {
   let combos = [eq];
   for (const i of split) combos = combos.flatMap((combo) => combo[i]!.map((v) => combo.with(i, [v])));
   if (rest.reverse) combos.reverse();
-  return combos.map((combo) => ({ ...rest, ...(combo.length > 0 && { eq: combo.map((slot) => (slot.length === 1 ? slot[0]! : slot)) }) }));
+  return combos.map((combo) => ({ ...(index && { index: index.name }), ...rest, ...(combo.length > 0 && { eq: combo.map((slot) => (slot.length === 1 ? slot[0]! : slot)) }) }));
 }
 
 /**

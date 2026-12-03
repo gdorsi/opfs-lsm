@@ -8,12 +8,12 @@ import {
   compareBytes,
   decodeEntries,
   hasPrefix,
-  idBytes,
   idOf,
   keyId,
   keyString,
   rowPrefix,
   touches,
+  utf8Bytes,
   type CollectionId,
 } from "./keys.js";
 import { keyOnly, type EntryOf, type IndexEntry, type JsonDoc, type KeyOnlyIndex } from "./schema.js";
@@ -78,7 +78,7 @@ class Run {
     const mine = ops.get(id);
     const keys = mine ? mine.removed.slice() : [];
     if (slot !== undefined) {
-      const now = indexEntries(plan, idBytes(id), this.doc(slot));
+      const now = indexEntries(plan, utf8Bytes(id), this.doc(slot));
       const added = new Set(mine?.added.map(keyString));
       if (Array.isArray(now)) for (const e of now) if (!added.has(keyString(e.key))) keys.push(e.key);
     }
@@ -286,8 +286,8 @@ export function followCollection<T extends JsonDoc, Ix>(
             return resync(after);
           }
           let next = 0;
-          const isRow = (op: ChangeOp) => op.type === "putLarge" && keys.includes(op.key);
-          append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: (op as { key: Uint8Array }).key, value: values[next++]! } : op)));
+          const isRow = (op: ChangeOp): op is Extract<ChangeOp, { type: "putLarge" }> => op.type === "putLarge" && keys.includes(op.key);
+          append(seq, ops.map((op) => (isRow(op) ? { type: "put", key: op.key, value: values[next++]! } : op)));
           for (const event of after) deliver(event);
         }),
     );

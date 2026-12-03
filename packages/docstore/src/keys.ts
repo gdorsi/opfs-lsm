@@ -18,7 +18,7 @@
 import type { ChangeOp, Range } from "@opfs-lsm/kv";
 import { asciiAt, LIMITS, skipTuple, stringPrefixBounds } from "@opfs-lsm/kv/internal";
 import { decodeTuple, encodeTuple, tupleBounds } from "@opfs-lsm/kv/tuple";
-import { DocStoreError } from "./errors.js";
+import { badQuery, DocStoreError } from "./errors.js";
 import type { Cursor, IndexInfo, QueryInput, Scalar } from "./schema.js";
 
 export const ROOT = 0x64;
@@ -97,7 +97,7 @@ export function rowKey(prefix: Uint8Array, s: string): Uint8Array {
 }
 
 /** The same bytes as `utf8.encode`. */
-export function idBytes(s: string): Uint8Array {
+export function utf8Bytes(s: string): Uint8Array {
   return rowKey(EMPTY, s);
 }
 export const EMPTY = new Uint8Array(0);
@@ -169,10 +169,6 @@ export function compareBytes(a: Uint8Array, b: Uint8Array, from = 0, to = 0): nu
   return a.length - from - (b.length - to);
 }
 
-export function badQuery(message: string): never {
-  throw new DocStoreError("query", message);
-}
-
 export function checkQueryValue(value: unknown): Scalar {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "string" && value.isWellFormed()) return value;
@@ -194,7 +190,7 @@ export function wordsOf(text: string): string[] {
 
 /** A text entry's value. Words hold no space, so a typed word occurs in it iff it occurs inside one word. */
 export function textValue(text: string): Uint8Array {
-  return idBytes(wordsOf(text).join(" "));
+  return utf8Bytes(wordsOf(text).join(" "));
 }
 
 /**
@@ -204,7 +200,7 @@ export function textValue(text: string): Uint8Array {
  */
 function matchPatterns(match: string | readonly string[]): Uint8Array[] | undefined {
   const words = typeof match === "string" ? wordsOf(match) : match;
-  return words.length === 0 ? undefined : words.map(idBytes);
+  return words.length === 0 ? undefined : words.map(utf8Bytes);
 }
 
 /** An index as declared, and where its entries and rows are. */

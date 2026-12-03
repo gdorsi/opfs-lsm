@@ -1,7 +1,7 @@
 import { CorruptDatabaseError, type Decode, type Entry, type Range, type ViewSnapshot } from "@opfs-lsm/kv";
 import { readableTarget, type BoundCollection } from "./catalog.js";
 import { JsonBatch, decodeDoc } from "./derive.js";
-import { DocStoreError } from "./errors.js";
+import { intAtLeast } from "./errors.js";
 import { compareBytes, decodeEntries, encodeCursor, entryRowKey, idOf, keyId, parseId, rowKey, scanPlan, type ScanPlan, type ScanTarget } from "./keys.js";
 import type { Cursor, EntryPageOf, IdPage, IndexInfo, IndexQuery, JsonDoc, Page, QueryInput } from "./schema.js";
 
@@ -31,11 +31,6 @@ export interface CollectionSnapshot<T extends JsonDoc, Ix> {
   ): Promise<EntryPageOf<T, Ix, I>>;
   /** How many results `query` would return, from `offset` and stopping at `limit` if given. */
   count(q: IndexQuery<T, Ix>): Promise<number>;
-}
-
-function intOf(v: unknown, min: number, name: string): number | undefined {
-  if (v === undefined || (Number.isInteger(v) && (v as number) >= min)) return v as number | undefined;
-  throw new DocStoreError("query", `${name} must be an integer of at least ${min}`);
 }
 
 /** `hits` holds one entry past the page iff another page follows: drop it and name the cursor. */
@@ -213,9 +208,9 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   /** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
   private plan(q: IndexQuery<T, Ix>, peek: number) {
     const input = q as QueryInput;
-    const limit = intOf(input.limit, 1, "limit");
+    const limit = input.limit === undefined ? undefined : intAtLeast(input.limit, 1, "limit");
     const target = input.index === undefined ? this.coll.rows : readableTarget(this.coll, input.index);
-    const offset = intOf(input.offset, 0, "offset") ?? 0;
+    const offset = input.offset === undefined ? 0 : intAtLeast(input.offset, 0, "offset");
     const { ranges, repeats } = scanPlan(target, input);
     const want = limit && limit + peek;
     const range: Range | undefined = ranges.length === 1 ? { ...ranges[0]!.range, ...(want && { limit: want }), ...(offset && { offset }) } : undefined;

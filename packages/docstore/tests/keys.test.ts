@@ -7,11 +7,11 @@ import {
   encodeCursor,
   entryRowKey,
   keyId,
-  idBytes,
   indexPrefix,
   rowPrefix,
   scanPlan,
   textValue,
+  utf8Bytes,
   type DocId,
   type CollectionId,
   type IndexId,
@@ -248,7 +248,7 @@ describe("scanPlan", () => {
   });
 });
 
-describe("idBytes and textValue", () => {
+describe("utf8Bytes and textValue", () => {
   const unit = fc.constantFrom("a", "Z", "0", "-", "\0", "é", "\u07ff", "日", "\u{ffff}", "😀", "\ud800", "\udfff");
   const stringOfAnyLength = fc.oneof(
     fc.string({ unit: "grapheme-ascii", maxLength: 40 }),
@@ -257,22 +257,22 @@ describe("idBytes and textValue", () => {
     fc.constantFrom(0, 1, 340, 341, 1023, 1024, 1025, 1026, 3000).chain((n) => fc.string({ unit: fc.constantFrom("a", "é", "😀"), minLength: n, maxLength: n })),
   );
 
-  it("idBytes is the UTF-8 of the id, lone surrogates as U+FFFD, for ids of any length and with a non-ASCII unit anywhere", () => {
+  it("utf8Bytes is the UTF-8 of the id, lone surrogates as U+FFFD, for ids of any length and with a non-ASCII unit anywhere", () => {
     fc.assert(
       fc.property(stringOfAnyLength, (id) => {
-        expect(idBytes(id as DocId)).toEqual(utf8.encode(id));
+        expect(utf8Bytes(id as DocId)).toEqual(utf8.encode(id));
       }),
       { numRuns: RUNS },
     );
   });
 
   it("hands out a buffer of its own, which a later call does not change", () => {
-    const first = idBytes("abc" as DocId);
-    const second = idBytes("xyz-longer" as DocId);
+    const first = utf8Bytes("abc" as DocId);
+    const second = utf8Bytes("xyz-longer" as DocId);
     expect(Array.from(first)).toEqual([0x61, 0x62, 0x63]);
     expect(first.buffer.byteLength).toBeGreaterThanOrEqual(3);
     expect(Array.from(second.subarray(0, 3))).toEqual([0x78, 0x79, 0x7a]);
-    expect(Array.from(idBytes("é" as DocId))).toEqual([0xc3, 0xa9]);
+    expect(Array.from(utf8Bytes("é" as DocId))).toEqual([0xc3, 0xa9]);
     expect(Array.from(first)).toEqual([0x61, 0x62, 0x63]);
   });
 
