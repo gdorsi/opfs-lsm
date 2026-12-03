@@ -207,62 +207,80 @@ for await (const { key, value } of db.range({ limit: 50 })) {
 </template>
 </Adapters>
 
-## What kv gives you
+## What docstore gives you
 
 <div class="home-features">
 <div>
 
-### Lightweight
+### Queries through your indexes
 
-The wasm engine loads in parallel with the open, outside your main bundle
-
-```ts
-// 20.1 kB gzip in your main bundle
-import { openDb } from "@opfs-lsm/kv";
-// the SharedWorker loads here, but you
-// can already do everything without it
-const db = await openDb({ name: "app" });
-```
-
-</div>
-<div>
-
-### Quota management
-
-A reserve gives space back when the browser refuses a write, and your app picks what to drop
+Declare the indexes, then say which documents you want
 
 ```ts
-const db = await openDb({ name: "app" });
-db.onStorageFull(({ need }) => evict(need));
-```
-
-</div>
-<div>
-
-### Live subscriptions
-
-Every write, from any tab, in order
-
-```ts
-db.changes((event) => {
-  if (event.kind !== "append") return;
-  render(event.seq, event.ops);
+const store = await openDocStore({
+  name: "app",
+  version: 1,
+  collections: {
+    todos: collection<Todo>()
+      .index("open", ["done", "createdAt"]),
+  },
 });
+const todos = store.collection("todos");
+await todos
+  .where({ done: false })
+  .orderBy("createdAt", "desc")
+  .limit(50)
+  .docs();
 ```
 
 </div>
 <div>
 
-### Snapshot reads
+### Live queries
 
-Reads that later writes cannot change
+A result that follows every write, from any tab. Rows that did not change keep their object, so a keyed list redraws only the rows that did
 
 ```ts
-await db.view(async (snap) => {
-  const issue = await snap.get(issueKey);
-  for await (const { key, value } of snap.range(ofIssue)) {
-    render(key, value);
-  }
+const stop = todos
+  .where({ done: false })
+  .orderBy("createdAt", "desc")
+  .limit(50)
+  .watch((docs) => render(docs));
+```
+
+</div>
+<div>
+
+### Safe updates
+
+Read and write with no other write in between, even from another tab
+
+```ts
+// two tabs vote at once, and both count
+await posts.modify(id, (p) => ({
+  ...p,
+  votes: p.votes + 1,
+}));
+// every document lands, or none does
+await todos.putMany(imported);
+```
+
+</div>
+<div>
+
+### Schema versions
+
+Bump the version to add an index, and the store fills it from the documents you already have
+
+```ts
+await openDocStore({
+  name: "app",
+  version: 2,
+  collections: {
+    todos: collection<Todo>()
+      .index("open", ["done", "createdAt"])
+      .text("search", "createdAt", "title"),
+  },
 });
 ```
 
