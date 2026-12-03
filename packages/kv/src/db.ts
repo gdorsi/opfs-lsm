@@ -102,19 +102,14 @@ export type OpenKnobs = {
 const MIN_CACHE_BYTES = 1024 * 1024;
 
 /**
- * What an open runs on: where this tab reads the run files, who flushes
- * them, and the handle's settings. `openDb` passes the browser's, and
- * `@opfs-lsm/kv/testing` builds one from a test's options.
+ * What an open runs on: where this tab reads the run files and who flushes
+ * them. `openDb` passes the browser's, and `@opfs-lsm/kv/testing` builds one
+ * from a test's options.
  */
 type OpenParts = {
   readonly fs: ReadFs;
   /** Closed with the handle. */
   readonly ingest: IngestClient;
-  readonly writerId: WriterId;
-  /** See `ROW_POST_MS`. */
-  readonly rowPostMs: number;
-  /** See `DEFAULT_MAX_WAL_BYTES`. The host uses the smallest limit across tabs. */
-  readonly maxWalBytes: number;
 };
 
 export type Range = {
@@ -314,9 +309,6 @@ export async function openDb(options: OpenOptions): Promise<Db> {
         return {
           ingest: workerIngest(name),
           fs: openWorkerReadFs(name, parent),
-          writerId: newWriterId(),
-          rowPostMs: ROW_POST_MS,
-          maxWalBytes: DEFAULT_MAX_WAL_BYTES,
         };
       } finally {
         preloaded();
@@ -425,19 +417,19 @@ async function openStores(
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
     const db = new DbImpl(
       name,
-      parts.writerId,
+      (options.writerId ?? newWriterId()) as WriterId,
       wal,
       tabFs,
       cache,
       ingest,
       caps,
-      parts.rowPostMs,
+      options.rowPostMs ?? ROW_POST_MS,
     );
     heldDb = db;
     await db.boot(recovering, head);
     // The host takes the smallest limit across tabs, so this tab's soft cap counts as one.
     db.watch({
-      maxWalBytes: Math.min(parts.maxWalBytes, caps.soft),
+      maxWalBytes: Math.min(options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES, caps.soft),
       compactionMemoryBytes: compactionMemoryOf(options.compactionMemoryBytes),
       reserveBytes,
     });
@@ -1070,9 +1062,14 @@ class DbImpl implements Db {
     const read = () => attempt(layers.levels);
     const first = held ? held.attempt(read) : read();
     if (!(first instanceof Miss)) return first;
+    return this.holding(layers, () => (held ?? new ReadSet()).settle(read, first));
+  }
+
+  /** Runs `read` holding `layers`. A read that fails on a handle closed meanwhile throws ClosedError. */
+  private async holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
     this.retain(layers);
     try {
-      return await (held ?? new ReadSet()).settle(read, first);
+      return await read();
     } catch (err) {
       this.ensureOpen();
       throw err;
@@ -1260,15 +1257,7 @@ class DbImpl implements Db {
     this.ensureOpen();
     const layers = this.installed;
     const step = scanStep(this.mem, layers.levels, this.point(), range);
-    this.retain(layers);
-    try {
-      return await countOf(step);
-    } catch (err) {
-      this.ensureOpen();
-      throw err;
-    } finally {
-      this.release(layers);
-    }
+    return this.holding(layers, () => countOf(step));
   }
 
   range(range?: Range): AsyncIterable<Entry> {

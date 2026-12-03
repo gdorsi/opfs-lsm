@@ -12,10 +12,8 @@ import {
   type OpenKnobs,
   type OpenOptions,
 } from "./db.js";
-import { checkDbName, newWriterId, type DbName, type WriterId } from "./check.js";
+import { checkDbName, type DbName } from "./check.js";
 import { StorageUnavailableError } from "./errors.js";
-import { ROW_POST_MS } from "./row-post.js";
-import { DEFAULT_MAX_WAL_BYTES } from "./host/budget.js";
 import { createLocalIngestClient } from "./host/engine-host.js";
 import { MeteredHost } from "./host/metered-host.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
@@ -52,9 +50,6 @@ export async function openDbWith(options: OpenWithOptions): Promise<Db> {
         return {
           fs: options.wrapFs?.(fs) ?? fs,
           ingest,
-          writerId: (options.writerId ?? newWriterId()) as WriterId,
-          rowPostMs: options.rowPostMs ?? ROW_POST_MS,
-          maxWalBytes: options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES,
         };
       } finally {
         preloaded?.();

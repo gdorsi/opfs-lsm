@@ -13,6 +13,11 @@ import type { FromReader, ToReader } from "./read-protocol.js";
  */
 
 type Reply = [resolve: (m: FromReader) => void, reject: (e: unknown) => void];
+/** A message that has an answer. */
+type Asked = Extract<ToReader, { id: number }>;
+/** The answer to each kind of message. */
+type AnswerTo = { open: "opened"; read: "read"; quiesce: "done" };
+type Answer<K extends Asked["kind"]> = Extract<FromReader, { kind: AnswerTo[K] }>;
 type Reader = ReturnType<typeof startReader>;
 
 /** Microtask turns with no new read or close before a batch is sent. Callers that woke on the same promise reach their read a turn or two apart. */
@@ -39,20 +44,20 @@ function startReader() {
   /** Files closed since the batch began. They close after its reads, which were issued first. */
   let closes: number[] = [];
   /** The answer to the batch, once a read or a close started one. */
-  let batch: Promise<FromReader> | undefined;
+  let batch: Promise<Answer<"read">> | undefined;
 
   /** Posts a message that has an answer, and resolves with it. */
-  const ask = (message: ToReader & { id: number }): Promise<FromReader> =>
+  const ask = <M extends Asked>(message: M): Promise<Answer<M["kind"]>> =>
     state instanceof Error
       ? Promise.reject(state)
       : new Promise((resolve, reject) => {
-          waiting.set(message.id, [resolve, reject]);
+          waiting.set(message.id, [resolve as Reply[0], reject]);
           worker.postMessage(message);
         });
 
   const queued = () => at.length + closes.length;
 
-  function send(): Promise<FromReader> {
+  function send(): Promise<Answer<"read">> {
     if (batch) return batch;
     batch = (async () => {
       for (let quiet = 0, seen = queued(); quiet < QUIET_TURNS; ) {
@@ -90,7 +95,7 @@ function startReader() {
     read(file: number, offset: number, length: number): Promise<Uint8Array> {
       const i = at.push(file, offset, length) / 3 - 1;
       return send().then((m) => {
-        const b = (m as Extract<FromReader, { kind: "read" }>).bytes[i];
+        const b = m.bytes[i];
         if (b instanceof Uint8Array) return b;
         throw b;
       });
@@ -154,9 +159,9 @@ export function openWorkerReadFs(name: DbName, parent: Promise<FileSystemDirecto
       const file = nextId++;
       opened = true;
       hold(1);
-      const m = (await reader
+      const m = await reader
         .ask({ kind: "open", id: file, fs: id, sync: !quiesced, db: name, path })
-        .catch((error: unknown) => ({ size: -1, error }))) as Extract<FromReader, { kind: "opened" }>;
+        .catch((error: unknown) => ({ size: -1, error }));
       if (m.size < 0) {
         hold(-1);
         if (m.error) throw m.error;

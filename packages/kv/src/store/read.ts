@@ -106,12 +106,17 @@ export function keysReader<T = Uint8Array>(
     for (let j = 0; j < count; j++) {
       const i = missed ? missed[j]! : j;
       const put = livePut(mems[i], levels, keys[i]!, marks);
+      if (put instanceof Miss) {
+        misses.push(put);
+        still.push(i);
+        continue;
+      }
       // A large value is one more thing a key waits for, so they load together and before `decode` runs on any value.
-      const miss = put instanceof Miss ? put : put?.large?.();
+      const miss = put?.large?.();
       if (miss instanceof Miss) {
         misses.push(miss);
         still.push(i);
-      } else found[i] = put as MemRow | RecordWalker | undefined;
+      } else found[i] = put;
     }
     missed = still;
     if (misses.length) return allMissed(misses);
