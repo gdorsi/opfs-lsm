@@ -190,7 +190,7 @@ await persistence.whenSynced;
 
 ### Schema definitions
 
-Declare each collection with Zod, or any Standard Schema validator. A write it rejects stores nothing
+Typed, validated documents with Zod, Valibot or any Standard Schema library
 
 ```ts
 import { z } from "zod";
@@ -213,7 +213,7 @@ const User = z.object({
 
 ### Indexes
 
-Sorted, multi-value, full-text and unique, declared in the schema. Add one in a new version, and the store fills it from your documents
+Sorted, multi-value, full-text and unique. New indexes are built from your existing data
 
 ```ts
 const store = await openDocStore({
@@ -235,7 +235,7 @@ const store = await openDocStore({
 
 ### Live queries
 
-A result that follows every write, from any tab. Rows that did not change keep their object, so a keyed list redraws only the rows that did
+Results update on every write, from any tab, and only the changed rows re-render
 
 ```ts
 const stop = todos
@@ -250,7 +250,7 @@ const stop = todos
 
 ### Transactions
 
-Read and write with no other write in between, even from another tab
+Atomic updates, safe across tabs
 
 ```ts
 // two tabs vote at once, and both count
