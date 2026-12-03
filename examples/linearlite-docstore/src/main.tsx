@@ -1,4 +1,4 @@
-import { destroyDb, preloadEngine } from "@opfs-lsm/kv";
+import { destroyDb, OpfsLsmError, preloadEngine } from "@opfs-lsm/kv";
 import { render } from "@solidjs/web";
 import { createEffect, createSignal, Errored, isPending, latest, Loading, onSettled, Show } from "solid-js";
 import { createApp, type App, type Generating } from "./app.ts";
@@ -34,19 +34,49 @@ const width = (g: Generating) => `${(g.written / g.count) * 100}%`;
 
 const Frame = () => <div class="topbar" />;
 
+/** An error that stops the app: the open failed, or a write of generated issues did. */
+const [failure, setFailure] = createSignal<{ error: unknown }>();
+const fail = (error: unknown) => setFailure({ error });
+
+type Said = { title: string; text: string; action: { label: string; run: () => void } };
+
+const reload = { label: "Reload", run: () => location.reload() };
+
+/** What the app says for each kv error code it can meet before the list is up. Any other error shows its message. */
+const FAILURES: Partial<Record<OpfsLsmError["code"], Said>> = {
+  unavailable: {
+    title: "This browser can't store the issues",
+    text: "The app keeps its issues in this browser, and the browser refused the storage it needs.",
+    action: reload,
+  },
+  quota: {
+    title: "This browser is out of space for the issues",
+    text: "Delete them to free the space and start again.",
+    // Earlier builds' databases go too: they can fill the space before this one opens.
+    action: { label: "Delete the data", run: () => void Promise.all([destroyDb(NAME), dropRetired()]).finally(() => location.reload()) },
+  },
+};
+
 /** The page. Until the database is open and the first list is read, the page shows its frame only. */
 function Page(props: { app: App | undefined }) {
   return (
     <div class="app">
       <main class="main">
-        <Show when={props.app} fallback={<Frame />}>
-          {(app) => (
-            <Errored fallback={(error) => <Failed error={error()} />}>
-              <Loading fallback={<Frame />}>
-                <Issues app={app()} />
-              </Loading>
-            </Errored>
-          )}
+        <Show
+          when={failure()}
+          fallback={
+            <Show when={props.app} fallback={<Frame />}>
+              {(app) => (
+                <Errored fallback={(error) => <Failed error={error()} />}>
+                  <Loading fallback={<Frame />}>
+                    <Issues app={app()} />
+                  </Loading>
+                </Errored>
+              )}
+            </Show>
+          }
+        >
+          {(stopped) => <Failed error={stopped().error} />}
         </Show>
       </main>
     </div>
@@ -55,7 +85,26 @@ function Page(props: { app: App | undefined }) {
 
 function Failed(props: { error: unknown }) {
   createEffect(() => props.error, failed);
-  return <Frame />;
+  const said = (): Said =>
+    (props.error instanceof OpfsLsmError && FAILURES[props.error.code]) || {
+      title: "Something went wrong",
+      text: props.error instanceof Error ? props.error.message : String(props.error),
+      action: reload,
+    };
+  return (
+    <>
+      <Frame />
+      <div class="empty" role="alert">
+        <div>
+          <h2>{said().title}</h2>
+          <p>{said().text}</p>
+          <button class="btn" onClick={() => said().action.run()}>
+            {said().action.label}
+          </button>
+        </div>
+      </div>
+    </>
+  );
 }
 
 function Issues(props: { app: App }) {
@@ -63,7 +112,7 @@ function Issues(props: { app: App }) {
   const empty = live(() => props.app.empty());
   const [composing, setComposing] = createSignal(false);
   const [createMore, setCreateMore] = createSignal(false);
-  const generate = () => void props.app.generate(COUNT).catch(failed);
+  const generate = () => void props.app.generate(COUNT).catch(fail);
   const data: Item[] = [
     { label: () => <span>Generate {n(COUNT)} more</span>, on: false, pick: generate },
     { label: () => <span>Delete the data</span>, on: false, pick: () => props.app.destroy() },
@@ -143,7 +192,7 @@ async function main() {
 
   addEventListener("message", (e: MessageEvent<ToDemo & { source?: string }>) => {
     if (e.origin !== location.origin || e.data?.source !== SOURCE) return;
-    if (e.data.type === "generate") void app.generate(e.data.count).catch(failed);
+    if (e.data.type === "generate") void app.generate(e.data.count).catch(fail);
     else if (e.data.type === "delete") app.destroy();
   });
   void dropRetired();
@@ -164,4 +213,4 @@ async function dropRetired(): Promise<void> {
   for (const name of RETIRED) await destroyDb(name).catch(() => undefined);
 }
 
-main().catch(failed);
+main().catch(fail);

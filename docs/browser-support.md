@@ -1,6 +1,6 @@
 # Browser support
 
-`@opfs-lsm/kv` needs a worker, OPFS, IndexedDB and WebAssembly in the page. Its host runs in a SharedWorker, or in a dedicated Worker where the page has no SharedWorker or OPFS has no `createWritable()`. Either host flushes and compacts when it can write OPFS files: through `createWritable()`, or [without it](#without-createwritable) where a sync access handle works there. Where neither works, `openDb` still opens, and the host [writes no file](#where-the-host-cannot-write). Where OPFS or a worker of either kind is missing, the browser refuses to start the worker, or the wasm engine or the IndexedDB store fails to load, `openDb` rejects with `StorageUnavailableError`. It never falls back to memory.
+`@opfs-lsm/kv` needs a worker, OPFS, IndexedDB and WebAssembly in the page. Its host runs in a SharedWorker, or in a dedicated Worker where the page has no SharedWorker or OPFS has no `createWritable()`. Either host flushes and compacts when it can write OPFS files: through `createWritable()`, or [without it](#without-createwritable) where a sync access handle works there. Where neither works, or the browser refuses OPFS as in a [private window](#private-windows), `openDb` still opens, and the host [writes no file](#where-the-host-cannot-write). Where OPFS or a worker of either kind is missing, the browser refuses to start the worker, or the wasm engine or the IndexedDB store fails to load, `openDb` rejects with `StorageUnavailableError`. It never falls back to memory.
 
 Four APIs set the minimum version at which the host writes through `createWritable()` in every browser. Everything else kv uses shipped earlier, including Web Locks, BroadcastChannel and the WebAssembly features in the engine.
 
@@ -42,7 +42,7 @@ This path has run in Chrome ([Versions and tests](#versions-and-tests)). No Safa
 
 ## Where the host cannot write
 
-A host writes no file where it has neither `createWritable()` nor a sync access handle that writes the scratch file. MDN lists one of the two in a dedicated Worker of every browser with OPFS, so this happens where the scratch file fails.
+A host writes no file where the browser refuses OPFS, as in a [private window](#private-windows), or where it has neither `createWritable()` nor a sync access handle that writes the scratch file. MDN lists one of the two in a dedicated Worker of every browser with OPFS, so the second happens where the scratch file fails.
 
 A host that writes no file still serves every tab. Each write lands in the IndexedDB WAL, so the data persists and every tab of the origin sees it, and `dangerousDestroy` and recovery work as with a writing host. Nothing flushes or compacts, which costs:
 
@@ -52,7 +52,25 @@ A host that writes no file still serves every tab. Each write lands in the Index
 - No [large value](large-values.md) is freed, not even one that was overwritten or deleted. `destroyDb` frees them all.
 - It keeps no reserve. A write the browser refuses rejects with `StorageFullError` after one more try. `onStorageFull` is called only when a writing host in another context keeps a reserve, which the refusal releases.
 
-Node tests on fake-indexeddb cover this path. No browser run covers it.
+Node tests on fake-indexeddb cover this path, and so do the private window runs below.
+
+## Private windows
+
+```ts
+// The same call in every window. In a private window of Safari or Firefox,
+// the rows live in IndexedDB until the window closes.
+const db = await openDb({ name: "notes" });
+```
+
+| Private window of | `getDirectory()` there | kv |
+| --- | --- | --- |
+| Chrome | works | flushes and compacts, as in any window |
+| Firefox | rejects with `SecurityError` | opens on the IndexedDB WAL alone: the host [writes no file](#where-the-host-cannot-write) |
+| Safari | rejects with `UnknownError` | the same |
+
+kv reads those two names as the browser refusing OPFS once `getDirectory()` meets one on 3 tries in a row, because Safari also names a transient failure `UnknownError`. There, `destroyDb` removes the IndexedDB database and leaves any files a normal window wrote. A database whose IndexedDB already records flushed files does not open there: `openDb` rejects with `StorageUnavailableError` and changes nothing, and the rows read back once OPFS works again.
+
+These ran in Playwright 1.65.2 on an M2 Pro: an incognito context of Chromium 159, an ephemeral context of WebKit 27.2, and Firefox 159 with private browsing on. In WebKit and Firefox the LinearLite demo stored 100,000 issues and showed them again after a reload, which replayed the WAL in 0.6 to 0.8 s in WebKit and 1.3 to 1.7 s in Firefox, against 0.15 s in a normal Firefox window. Real Safari and Firefox private windows have not run.
 
 ## Versions and tests
 

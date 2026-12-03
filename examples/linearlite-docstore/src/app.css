@@ -90,7 +90,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 
 .empty { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 40px; }
 .empty h2 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
-.empty p { margin: 0 0 14px; }
+.empty p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .demo-progress { width: min(320px, 100%); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); }
 .btn:hover { background: var(--hover); }

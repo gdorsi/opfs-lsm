@@ -24,17 +24,17 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
-    budget: 39_019,
-    // The main chunk stays at 20,037 gzip bytes, plus this row's 62-byte entry. Raise it only as a decision: the last
-    // raise, 38 bytes, starts the read worker before the open lock, 9.8 ms off a cold open on a Pixel 4a.
-    importBudget: 20_099,
+    budget: 39_128,
+    // At import, this row measures 20,214 gzip bytes. Raise it only as a decision: the last raise, 115 bytes, opens a
+    // database in a Safari or Firefox private window, where the browser refuses OPFS, once the refusal repeats.
+    importBudget: 20_214,
   },
   {
     id: "docstore",
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
     note: "collection, defineSchema and openDocStore, which opens kv",
-    budget: 54_651,
+    budget: 54_746,
   },
   { id: "dexie", source: `export { default } from "dexie";`, note: "Dexie" },
   { id: "yjs", source: `export * as Y from "yjs";`, note: "yjs alone, to subtract from the two rows below" },

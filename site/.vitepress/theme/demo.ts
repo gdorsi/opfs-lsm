@@ -14,7 +14,8 @@ export type Visit =
   | { kind: "reopened"; ms: number }
   /** The app found issues an earlier visit stored. */
   | { kind: "returning"; ms: number }
-  | { kind: "failed"; message: string };
+  /** The app failed, and says why itself. */
+  | { kind: "failed" };
 
 export const ms = (n: number) => (n < 1000 ? `${Math.round(n)} ms` : `${(n / 1000).toFixed(2)} s`);
 export const n = (x: number) => Math.round(x).toLocaleString("en-US");

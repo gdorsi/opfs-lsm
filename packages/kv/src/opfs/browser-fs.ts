@@ -1,6 +1,6 @@
 import type { AsyncFs, FileWrites, FileWriter, FolderFs, OpenFile, RemovableFolder } from "./async-fs.js";
 import { checkDbName, type DbName } from "../check.js";
-import { hasErrorName } from "../errors.js";
+import { hasErrorName, StorageUnavailableError, unavailable } from "../errors.js";
 import { runLock } from "../locks.js";
 import { coalesceReads } from "./coalesce-reads.js";
 
@@ -93,7 +93,8 @@ export class BrowserReadFs implements FolderFs {
       }
       return names;
     } catch (err) {
-      if (hasErrorName(err, "NotFoundError")) return [];
+      // A folder where the browser refuses OPFS (`opfsRoot`) holds no file.
+      if (hasErrorName(err, "NotFoundError") || err instanceof StorageUnavailableError) return [];
       throw err;
     }
   }
@@ -266,18 +267,21 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
 }
 
 /**
- * How this worker writes an OPFS file. With `createWritable()` it answers
- * without a file call. Without, it writes one scratch file in `opfs-lsm/` as
- * the host would, and answers "staged" only when the byte reads back under
- * the final name. The spec gives sync access handles to dedicated Workers
- * only and Safari 18.6 also gives them to a SharedWorker, so whether one
- * works here is found by trying. The scratch name is this worker's own: a
- * second handle on one file is refused.
+ * How this worker writes an OPFS file. Where the browser refuses OPFS, it
+ * writes none. With `createWritable()` it writes that way. Without, it
+ * writes one scratch file in `opfs-lsm/` as the host would, and answers
+ * "staged" only when the byte reads back under the final name. The spec
+ * gives sync access handles to dedicated Workers only and Safari 18.6 also
+ * gives them to a SharedWorker, so whether one works here is found by
+ * trying. The scratch name is this worker's own: a second handle on one
+ * file is refused.
  */
 export async function fileWrites(): Promise<FileWrites> {
+  const parent = openParent();
+  if (await parent.then(() => false, (err: unknown) => err instanceof StorageUnavailableError)) return undefined;
   const writable: unknown = globalThis.FileSystemFileHandle?.prototype.createWritable;
   if (writable) return "writable";
-  const fs = new BrowserFs(openParent(), "" as DbName, "staged");
+  const fs = new BrowserFs(parent, "" as DbName, "staged");
   const name = `probe-${Math.random()}`;
   try {
     const writer = await fs.create(name);
@@ -292,9 +296,36 @@ export async function fileWrites(): Promise<FileWrites> {
   return undefined;
 }
 
+/** The refusal that counted, with the `navigator.storage` it came from. */
+let refusal: { storage: StorageManager; error: StorageUnavailableError } | undefined;
+
+/**
+ * The OPFS root. Where the browser refuses OPFS to the context, as Firefox
+ * (`SecurityError`) and Safari (`UnknownError`) do in a private window, it
+ * rejects with `StorageUnavailableError`. A folder under a refused root is
+ * there and holds no file: it lists nothing, and every file call rejects.
+ * Safari also names a transient failure `UnknownError`, and a refusal opens a
+ * database without the files it may have, so a refusal counts only when
+ * every one of `tries` meets one, and then for the rest of the context.
+ */
+async function opfsRoot(tries = 3): Promise<FileSystemDirectoryHandle> {
+  const storage = navigator.storage;
+  if (refusal?.storage === storage) throw refusal.error;
+  try {
+    return await storage.getDirectory();
+  } catch (err) {
+    if (!hasErrorName(err, "SecurityError") && !hasErrorName(err, "UnknownError")) throw err;
+    if (--tries) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return opfsRoot(tries);
+    }
+    throw (refusal = { storage, error: unavailable("OPFS", err) }).error;
+  }
+}
+
 /** `opfs-lsm/`, the folder that holds every database's folder, created when missing. It names no database. */
 export async function openParent(): Promise<FileSystemDirectoryHandle> {
-  return (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm", { create: true });
+  return (await opfsRoot()).getDirectoryHandle("opfs-lsm", { create: true });
 }
 
 /** The full adapter, creating the folder as `openDb` does. Tests and proofs only: the host finds the folder with `findBrowserFs`. */
@@ -306,7 +337,7 @@ export async function openBrowserFs(name: string): Promise<BrowserFs> {
 /** `opfs-lsm/` and `opfs-lsm/<name>/`, or undefined when either does not exist. Creates nothing. */
 async function findFolder(dbName: DbName): Promise<[FileSystemDirectoryHandle, FileSystemDirectoryHandle] | undefined> {
   try {
-    const lsm = await (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm");
+    const lsm = await (await opfsRoot()).getDirectoryHandle("opfs-lsm");
     return [lsm, await lsm.getDirectoryHandle(dbName)];
   } catch (err) {
     if (hasErrorName(err, "NotFoundError")) return undefined;
@@ -316,12 +347,20 @@ async function findFolder(dbName: DbName): Promise<[FileSystemDirectoryHandle, F
 
 /**
  * `opfs-lsm/<name>/` if it exists, else undefined. Creates nothing, not even
- * `opfs-lsm/`. The SharedWorker resolves the folder with it at the start of
+ * `opfs-lsm/`. Where the browser refuses OPFS, the folder is there, on the
+ * refused root. The SharedWorker resolves the folder with it at the start of
  * every operation.
  */
 export async function findBrowserFs(dbName: DbName, writes?: FileWrites): Promise<BrowserFs | undefined> {
-  const found = await findFolder(dbName);
-  return found && new BrowserFs(found[1], dbName, writes);
+  try {
+    const found = await findFolder(dbName);
+    return found && new BrowserFs(found[1], dbName, writes);
+  } catch (err) {
+    if (!(err instanceof StorageUnavailableError)) throw err;
+    const root = Promise.reject(err);
+    root.catch(() => undefined);
+    return new BrowserFs(root, dbName, writes);
+  }
 }
 
 async function ignoreNotFound(removal: Promise<void>): Promise<void> {
@@ -348,8 +387,11 @@ class RemovableBrowserFs extends BrowserReadFs implements RemovableFolder {
   }
 }
 
-/** The folder `destroyDb` removes, found as `findBrowserFs` finds it. */
+/** The folder `destroyDb` removes, found as `findBrowserFs` finds it. Where the browser refuses OPFS, there is none. */
 export async function findRemovableBrowserFs(dbName: DbName): Promise<RemovableFolder | undefined> {
-  const found = await findFolder(dbName);
+  const found = await findFolder(dbName).catch((err: unknown) => {
+    if (err instanceof StorageUnavailableError) return undefined;
+    throw err;
+  });
   return found && new RemovableBrowserFs(found[0], found[1], dbName);
 }
