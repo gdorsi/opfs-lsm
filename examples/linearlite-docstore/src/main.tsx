@@ -52,7 +52,8 @@ const FAILURES: Partial<Record<OpfsLsmError["code"], Said>> = {
   quota: {
     title: "This browser is out of space for the issues",
     text: "Delete them to free the space and start again.",
-    action: { label: "Delete the data", run: () => void destroyDb(NAME).finally(() => location.reload()) },
+    // Earlier builds' databases go too: they can fill the space before this one opens.
+    action: { label: "Delete the data", run: () => void Promise.all([destroyDb(NAME), dropRetired()]).finally(() => location.reload()) },
   },
 };
 
