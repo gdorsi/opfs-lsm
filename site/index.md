@@ -246,23 +246,6 @@ const stop = todos
 ```
 
 </div>
-<div>
-
-### Atomic updates
-
-No write lost between tabs, and a batch lands whole
-
-```ts
-// two tabs vote at once, and both count
-await posts.modify(id, (p) => ({
-  ...p,
-  votes: p.votes + 1,
-}));
-// every todo lands, or none does
-await todos.putMany(imported);
-```
-
-</div>
 </div>
 
 [Read the docstore guide](../packages/docstore/README.md)

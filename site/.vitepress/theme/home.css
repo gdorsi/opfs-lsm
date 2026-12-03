@@ -5,12 +5,18 @@
   border-top: 0;
 }
 
-/* What kv offers: a card per feature, each a name, one line and a few lines of code. */
+/* What docstore offers: a card per feature, each a name, one line and a few lines of code. */
 .vp-doc .home-features {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin: 8px 0 16px;
+}
+
+@media (min-width: 1280px) {
+  .vp-doc .home-features {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .vp-doc .home-features > div {
