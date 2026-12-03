@@ -121,10 +121,6 @@ bench:
           - { measure: "First answer: a project's backlog column", ours: 16.9 ms, theirs: 21.2 ms, ratio: 1.3× }
           - { measure: "First answer: the 50 latest issues", ours: 6.43 ms, theirs: 6.42 ms, ratio: 1.0× ‡ }
           - { measure: "A sync batch, four screens open", ours: 3.51 ms, theirs: 32.6 ms, ratio: 9.3× }
-sizes:
-  docstore: 59.8 kB
-  Dexie: 31.3 kB
-  SQLite on OPFS: 571 kB
 demo:
   count: 100,000
 ---
@@ -189,11 +185,9 @@ await persistence.whenSynced;
 
 ## Or use our document DB
 
-<BenchClaim measure="A board, 6 reads at once, in a fresh tab" :against="['Dexie', 'SQLite on OPFS']" size>
+<BenchClaim measure="A board, 6 reads at once, in a fresh tab" :against="['Dexie', 'SQLite on OPFS']">
 
 Opening a project board starts six queries at once, in a tab that has not opened the database yet.
-
-The **kB** figures are the size to interactive, everything a page downloads before the store answers its first read: JS, workers and wasm, gzip.
 
 </BenchClaim>
 

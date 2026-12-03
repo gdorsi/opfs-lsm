@@ -4,24 +4,20 @@ import { useId } from "vue";
 import { benchGroup, pairText, type Chart } from "./bench.ts";
 
 /**
- * A section's measured speedup against each store in `against`, quoted from the page's benchmarks and, with `size`,
- * its bundle sizes, so the two never disagree. The default slot, when given, explains the benchmark in a tooltip.
+ * A section's measured speedup against each store in `against`, quoted from the page's benchmarks so the two never
+ * disagree. The default slot, when given, explains the benchmark in a tooltip.
  */
-const props = defineProps<{ measure: string; against: string[]; size?: boolean }>();
+const props = defineProps<{ measure: string; against: string[] }>();
 const { frontmatter } = useData();
-const sizes = (frontmatter.value.sizes ?? {}) as Record<string, string>;
 const tip = useId();
 
 const claims = props.against.map((against) => {
   const group = benchGroup(frontmatter.value.bench as Chart[], props.measure, against);
   const row = group.rows.find((r) => r.measure === props.measure)!;
-  const ours = group.stores[0];
-  if (props.size && !(sizes[ours] && sizes[against])) throw new Error(`No bundle size for ${ours} or ${against}`);
   return {
     against,
     ratio: row.ratio,
     times: pairText(row.ours, row.theirs),
-    size: props.size ? pairText(sizes[ours]!, sizes[against]!) : undefined,
     setup: group.setup,
   };
 });
@@ -50,7 +46,7 @@ const close = (e: KeyboardEvent) => (e.currentTarget as HTMLElement).blur();
       <div v-for="c in claims" :key="c.against" class="claim-row">
         <strong>{{ c.ratio }}</strong>
         <span>faster than {{ c.against }}</span>
-        <span class="claim-detail">{{ c.times }}<template v-if="c.size"> · {{ c.size }}</template></span>
+        <span class="claim-detail">{{ c.times }}</span>
       </div>
     </div>
   </div>
