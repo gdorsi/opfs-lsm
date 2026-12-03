@@ -190,23 +190,22 @@ await persistence.whenSynced;
 
 ### Schema definitions
 
-Typed collections, with a version to bump when they change
+Declare each collection with Zod, or any Standard Schema validator. A write it rejects stores nothing
 
 ```ts
-type Todo = {
-  id: string;
-  title: string;
-  done: boolean;
-  createdAt: number;
-};
-const store = await openDocStore({
-  name: "app",
-  version: 1,
-  collections: {
-    todos: collection<Todo>(),
-  },
+import { z } from "zod";
+
+const Todo = z.object({
+  id: z.string(),
+  title: z.string().min(1),
+  done: z.boolean().default(false),
+  createdAt: z.number(),
+  tags: z.array(z.string()),
 });
-const todos = store.collection("todos");
+const User = z.object({
+  id: z.string(),
+  email: z.email(),
+});
 ```
 
 </div>
@@ -214,18 +213,21 @@ const todos = store.collection("todos");
 
 ### Indexes
 
-Declare them in the schema, and queries read through them. Add one later, and the store fills it from the documents you already have
+Sorted, multi-value, full-text and unique, declared in the schema. Add one in a new version, and the store fills it from your documents
 
 ```ts
-collection<Todo>()
-  .index("open", ["done", "createdAt"])
-  .text("search", "createdAt", "title");
-
-await todos
-  .where({ done: false })
-  .orderBy("createdAt", "desc")
-  .limit(50)
-  .docs();
+const store = await openDocStore({
+  name: "app",
+  version: 1,
+  collections: {
+    todos: collection(Todo)
+      .index("open", ["done", "createdAt"])
+      .index("byTag", "tags[]")
+      .text("search", "createdAt", "title"),
+    users: collection(User)
+      .unique("byEmail", "email"),
+  },
+});
 ```
 
 </div>
@@ -256,10 +258,11 @@ await posts.modify(id, (p) => ({
   ...p,
   votes: p.votes + 1,
 }));
-// every document lands, or none does
-await todos.modifyMany(["a", "b"], (ts) =>
-  ts.map((t) => t && { ...t, done: true }),
-);
+// both land, or neither does
+await todos.modifyMany(ids, ([a, b]) => [
+  a && { ...a, done: true },
+  b && { ...b, done: true },
+]);
 ```
 
 </div>
