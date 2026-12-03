@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { withBase } from "vitepress";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { Chart } from "./bench.ts";
+import { benchRow, type Chart } from "./bench.ts";
 
 /**
  * The home page's adapters: a tab per library. The card shows what the adapter is for, one measured speedup, and
@@ -23,11 +23,9 @@ type Adapter = {
 
 const props = defineProps<{ adapters: Adapter[]; charts: Chart[] }>();
 
-const rows = new Map(props.charts.flatMap((c) => c.groups.flatMap((g) => g.rows)).map((r) => [r.measure, r]));
 /** "Yjs: cold load of 500 notes" reads "faster cold load of 500 notes than", then the storage it replaces. */
 const numbers = props.adapters.map((a) => {
-  const row = rows.get(a.bench);
-  if (!row) throw new Error(`No benchmark row "${a.bench}" for the ${a.name} adapter`);
+  const row = benchRow(props.charts, a.bench);
   const measure = a.bench.replace(/^[^:]+: /, "").replace(/^./, (c) => c.toLowerCase());
   return { ratio: row.ratio, text: `faster ${measure} than`, than: a.replaces };
 });
@@ -105,9 +103,9 @@ onBeforeUnmount(() => observer?.disconnect());
     <div id="adapters-panel" class="adapters-panel" role="tabpanel" :aria-labelledby="`adapters-tab-${active}`">
       <div :key="active" class="adapters-copy" :class="{ 'adapters-in': picked }">
         <p class="adapters-detail">{{ shown.detail }}</p>
-        <p class="adapters-number">
+        <p class="home-claim">
           <strong>{{ number.ratio }}</strong>
-          <span>{{ number.text }} <span class="adapters-than">{{ number.than }}</span></span>
+          <span>{{ number.text }} <span class="home-claim-than">{{ number.than }}</span></span>
         </p>
         <p class="adapters-links">
           <a class="adapters-guide" :href="withBase(shown.guide)">

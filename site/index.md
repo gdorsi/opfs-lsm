@@ -185,6 +185,8 @@ await persistence.whenSynced;
 
 ## Or use our document DB
 
+<BenchClaim measure="The same board, read again" against="Dexie" text="faster to show a board again than" />
+
 <div class="home-features">
 <div>
 
@@ -253,6 +255,8 @@ const stop = todos
 ## Or build your own DB
 
 kv is an ordered key-value store, shared by every tab. Build your own adapter, sync engine or database on it.
+
+<BenchClaim measure="Random point reads" against="IndexedDB" text="faster random reads than" />
 
 ```sh
 pnpm add @opfs-lsm/kv

@@ -1300,12 +1300,14 @@
   line-height: 24px;
 }
 
-.vp-doc .adapters-number {
+/* A measured speedup: the ratio, then what was measured against what. */
+.vp-doc .home-claim {
   display: grid;
   gap: 2px;
+  margin: 8px 0 20px;
 }
 
-.adapters-number strong {
+.home-claim strong {
   color: var(--vp-c-brand-1);
   font-size: 32px;
   font-weight: 700;
@@ -1314,13 +1316,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-.adapters-number span {
+.home-claim span {
   color: var(--vp-c-text-2);
   font-size: 13px;
   line-height: 18px;
 }
 
-.adapters-number .adapters-than {
+.home-claim .home-claim-than {
   white-space: nowrap;
 }
 
