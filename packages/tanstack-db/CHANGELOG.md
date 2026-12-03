@@ -1,5 +1,58 @@
 # @opfs-lsm/tanstack-db
 
+## 0.5.0
+
+### Patch Changes
+
+- fda08de: Smaller bundles and one less branch per change event, from checks that could not fire. kv after open is 39 brotli bytes smaller and docstore 41. No behavior changes. The run-file writer no longer checks for a write after `finish` or `abort`, or a second `finish`, which no caller makes. tanstack-db's eager sync no longer tests a phase that its change listener never sees.
+- 9e734cb: tanstack-db: a collection whose database is destroyed fails with "database was destroyed", not "database is closed".
+- 5dcc86f: An on-demand load plans over the indexes its snapshot can read. When the index it would pick is building or failed, it reads the next index that fits, where it read every document before. It reads every document only when no readable index fits.
+- 3ba6ca6: An on-demand load reads a unique index only when its `where` pins each field of the index to a value or bounds it, as docstore's own query does. Before, it read any unique index and missed the documents without one of its fields: with a unique index on `["org", "email"]`, `eq(org, 1)` and `orderBy(org).limit(10)` skipped a document with no `email`. Documents no longer need every field of a unique index.
+- 5f2f45a: On-demand loads no longer reject when an index failed its backfill or still builds, and accept `limit(Infinity)`.
+- 1a74290: An on-demand query no longer fails when its `where` compares against an empty id or a string longer than 256 UTF-16 units. The filter checks such a value instead of an index range.
+- Updated dependencies [ad9a8e3]
+- Updated dependencies [dabe760]
+- Updated dependencies [5f2f45a]
+- Updated dependencies [9442fff]
+- Updated dependencies [6e2c4c5]
+- Updated dependencies [77950b1]
+- Updated dependencies [62b9b05]
+- Updated dependencies [9fbcc21]
+- Updated dependencies [761d8cb]
+- Updated dependencies [32d17bf]
+- Updated dependencies [788b33d]
+- Updated dependencies [09bdfbe]
+- Updated dependencies [eeea983]
+- Updated dependencies [3937554]
+- Updated dependencies [288fb5f]
+- Updated dependencies [fda08de]
+- Updated dependencies [45a4c54]
+- Updated dependencies [3c85ba0]
+- Updated dependencies [1f8a983]
+- Updated dependencies [4495cb1]
+- Updated dependencies [f3f2772]
+- Updated dependencies [63a1f5a]
+- Updated dependencies [2d61014]
+- Updated dependencies [5f2f45a]
+- Updated dependencies [9442fff]
+- Updated dependencies [b1c0a34]
+- Updated dependencies [c443397]
+- Updated dependencies [147387f]
+- Updated dependencies [1eeea4a]
+- Updated dependencies [f8fb677]
+- Updated dependencies [2196171]
+- Updated dependencies [999222d]
+- Updated dependencies [a887127]
+- Updated dependencies [71f146f]
+- Updated dependencies [901139c]
+- Updated dependencies [082a174]
+- Updated dependencies [219bc51]
+- Updated dependencies [d41ba3d]
+- Updated dependencies [79b6b33]
+- Updated dependencies [f5a1d19]
+  - @opfs-lsm/docstore@0.5.0
+  - @opfs-lsm/kv@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes
