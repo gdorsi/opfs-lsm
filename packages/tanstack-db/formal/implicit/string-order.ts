@@ -1,8 +1,8 @@
 /**
- * The differential half of string-order.py: the real `compareStrings`, read
+ * The differential half of string-order.py: docstore's `compareStrings`, read
  * through `atOrBefore`, against UTF-8 byte order (S1) and, when one side has
  * no unit from U+D800 up, against UTF-16 unit order (S2). It also checks that
- * read.ts and plan.ts still hold the rule the z3 model encodes.
+ * docstore's where.ts and plan.ts still hold the rule the z3 model encodes.
  *
  * Exhaustive over every pair of strings of one or two code points from a set
  * of 21 boundary code points (462 strings, 213,444 pairs), then IMPLICIT_STRING_RUNS
@@ -14,20 +14,20 @@ import fc from "fast-check";
 import { comparesAsUtf16 } from "../../src/plan.ts";
 import { atOrBefore, type Boundary } from "../../src/read.ts";
 
-const source = (file: string) => readFileSync(new URL(`../../src/${file}`, import.meta.url), "utf8");
+const source = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 for (const [file, line] of [
-  ["read.ts", "if (x >= 0xd800 && y >= 0xd800) {"],
-  ["read.ts", "x += x >= 0xe000 ? -0x800 : 0x2000;"],
-  ["read.ts", "y += y >= 0xe000 ? -0x800 : 0x2000;"],
-  ["read.ts", "return a.length - b.length;"],
-  ["plan.ts", "!/[\\uD800-\\uFFFF]/.test(s)"],
+  ["../docstore/src/where.ts", "if (x >= 0xd800 && y >= 0xd800) {"],
+  ["../docstore/src/where.ts", "x += x >= 0xe000 ? -0x800 : 0x2000;"],
+  ["../docstore/src/where.ts", "y += y >= 0xe000 ? -0x800 : 0x2000;"],
+  ["../docstore/src/where.ts", "return a.length - b.length;"],
+  ["src/plan.ts", "!/[\\uD800-\\uFFFF]/.test(s)"],
 ] as const) {
   assert.ok(source(file).includes(line), `${file} no longer holds the line string-order.py models: ${line}`);
 }
 
 const order = (reverse: boolean): Boundary["order"] => ({ path: "v", reverse, nulls: "first", lexical: true });
 
-/** The sign of read.ts `compareStrings(x, y)`, from `atOrBefore` in both directions. */
+/** The sign of docstore's `compareStrings(x, y)`, from `atOrBefore` in both directions. */
 function compareStrings(x: string, y: string): number {
   const le = atOrBefore({ id: "i", v: x }, { order: order(false), value: y });
   const ge = atOrBefore({ id: "i", v: x }, { order: order(true), value: y });

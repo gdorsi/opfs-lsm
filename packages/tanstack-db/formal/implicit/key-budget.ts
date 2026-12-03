@@ -1,7 +1,7 @@
 /**
  * K1. Every query the planner builds fits docstore's 8 KiB key limit, so no
  * load fails on a key: plan.ts pins or bounds only strings of at most
- * MAX_STRING_UNITS (256) units, and docstore caps an index at 8 fields.
+ * 256 units (docstore's `queryable`), and docstore caps an index at 8 fields.
  *
  * Exhaustive over index arity 1 to 8, the worst strings per UTF-16 unit
  * (U+FFFF, U+0800 and U+D7FF at 3 bytes a unit, U+0000 escaped, U+10FFFF at

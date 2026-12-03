@@ -13,11 +13,11 @@
  * It calls docstore and the planner directly, with no live query, so it runs
  * thousands of loads. Its domain stays inside the README's preconditions (one
  * type plus null per field, NFC text) and widens everything else the
- * live-query differentials fix: long strings past MAX_STRING_UNITS, `in` lists
- * past MAX_RANGES, equal and inverted bounds, ids no document can have, a
- * unique index whose field some documents lack, a three-field index, two text
- * indexes, a multi index, nested and/or/not, orders on every field, and the
- * two reads of a cursor as TanStack's utils/cursor.js builds them.
+ * live-query differentials fix: long strings past `queryable`'s 256 units,
+ * `in` lists past MAX_RANGES, equal and inverted bounds, ids no document can
+ * have, a unique index whose field some documents lack, a three-field index,
+ * two text indexes, a multi index, nested and/or/not, orders on every field,
+ * and the two reads of a cursor as TanStack's utils/cursor.js builds them.
  *
  * IMPLICIT_PLAN_RUNS (default 2,000 document sets, 40 loads each) and
  * IMPLICIT_PLAN_SEED replay or widen it.
