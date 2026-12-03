@@ -1420,43 +1420,9 @@
   line-height: 18px;
 }
 
-/* Undo VitePress's table: no borders, stripes or block display, just two aligned columns of values. */
-.vp-doc .claim-table {
-  display: table;
-  margin: 8px 0 0;
-  border: 0;
-  border-collapse: collapse;
-  font-size: 12px;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
-}
-
-.vp-doc .claim-table tr {
-  border: 0;
-  background: none;
-}
-
-.vp-doc .claim-table th,
-.vp-doc .claim-table td {
-  padding: 1px 0 1px 16px;
-  border: 0;
-  background: none;
-  color: var(--vp-c-text-2);
-  font-size: 12px;
-  font-weight: 400;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.vp-doc .claim-table th:first-child,
-.vp-doc .claim-table td:first-child {
-  padding-left: 0;
-  text-align: left;
-}
-
-.vp-doc .claim-table thead th,
-.vp-doc .claim-table tbody th {
+.claim-row .claim-detail {
   color: var(--vp-c-text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {
