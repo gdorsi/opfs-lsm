@@ -1,4 +1,4 @@
-import type { AsyncFs, FileWriter, OpenFile } from "./async-fs.js";
+import type { AsyncFs, FileWriter, OpenFile, ReadFs } from "./async-fs.js";
 import { levelOfDir } from "../store/levels.js";
 
 /** Calls and bytes for one path class. */
@@ -34,12 +34,12 @@ function add(into: Record<string, IoCount>, path: string, bytes: number): void {
   count.bytes += bytes;
 }
 
-/** Counts every IO call of `inner` by path class. Integer adds per call, never per key. */
-export class CountingFs implements AsyncFs {
-  private readonly inner: AsyncFs;
+/** Counts every read of `inner` by path class. Integer adds per call, never per key. */
+export class CountingReadFs<F extends ReadFs = ReadFs> implements ReadFs {
+  protected readonly inner: F;
   readonly counters: IoCounters;
 
-  constructor(inner: AsyncFs, counters: IoCounters = emptyIoCounters()) {
+  constructor(inner: F, counters: IoCounters = emptyIoCounters()) {
     this.inner = inner;
     this.counters = counters;
   }
@@ -75,6 +75,10 @@ export class CountingFs implements AsyncFs {
   quiesce(): Promise<unknown> | undefined {
     return this.inner.quiesce?.();
   }
+}
+
+/** A `CountingReadFs` that also counts writes and removes. */
+export class CountingFs extends CountingReadFs<AsyncFs> implements AsyncFs {
 
   async remove(path: string): Promise<void> {
     await this.inner.remove(path);

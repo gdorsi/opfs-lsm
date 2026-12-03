@@ -1,7 +1,7 @@
 import { dbInternals, type Db } from "./db.js";
 import type { HostStats } from "./host/protocol.js";
 import { watchAppends, type TabWal } from "./idb/wal.js";
-import { CountingFs, type IoCounters } from "./opfs/counting-fs.js";
+import { CountingReadFs, type IoCounters } from "./opfs/counting-fs.js";
 
 /** Counters are monotonic since the tab Db opened / the host started; callers diff snapshots. */
 export type KvStats = {
@@ -33,7 +33,7 @@ export async function readStats(db: Db): Promise<KvStats> {
     tab: {
       walAppends: records,
       walBytes: bytes,
-      ...(fs instanceof CountingFs ? { fs: structuredClone(fs.counters) } : {}),
+      ...(fs instanceof CountingReadFs ? { fs: structuredClone(fs.counters) } : {}),
     },
     host,
   };

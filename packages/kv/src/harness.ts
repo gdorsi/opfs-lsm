@@ -23,7 +23,7 @@ import type { IngestClient } from "./host/protocol.js";
 import type { AsyncFs, RemovableFs } from "./opfs/async-fs.js";
 import { openParent } from "./opfs/browser-fs.js";
 import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
-import { CountingFs } from "./opfs/counting-fs.js";
+import { CountingReadFs } from "./opfs/counting-fs.js";
 import { MemoryFs } from "./opfs/memory-fs.js";
 
 /**
@@ -134,8 +134,7 @@ function backingOf(options: HarnessOpenOptions): Backing {
 /** `reserveBytes` is 0 unless given, so a test or a bench writes no reserve file it did not ask for. */
 export async function openHarnessDb(options: HarnessOpenOptions): Promise<Db> {
   const { fs: _fs, ingest: _ingest, forceMemory: _forceMemory, ...rest } = options;
-  // The tab only reads its fs, so a read-only one counts like a full one.
-  return openDbWith({ wrapFs: (fs) => new CountingFs(fs as AsyncFs), reserveBytes: 0, ...rest, ...backingOf(options) });
+  return openDbWith({ wrapFs: (fs) => new CountingReadFs(fs), reserveBytes: 0, ...rest, ...backingOf(options) });
 }
 
 /** `destroyDb` on the harness's storage: `fs`, or the memory fs of `forceMemory`, is the folder to remove. */

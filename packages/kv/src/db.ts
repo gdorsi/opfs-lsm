@@ -73,7 +73,7 @@ export type OpenKnobs = {
   readonly maxWalBytes?: number;
   /** Replaces `ROW_POST_MS`. At 0 every row is posted when it lands, so a simulation owns all the timing. */
   readonly rowPostMs?: number;
-  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingFs`, so `readStats` can count the tab's IO. */
+  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingReadFs`, so `readStats` can count the tab's IO. */
   readonly wrapFs?: (fs: ReadFs) => ReadFs;
   /**
    * Bytes this tab's memtable may hold: the rows written and not yet flushed
