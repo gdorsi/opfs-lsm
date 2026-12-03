@@ -11,16 +11,17 @@ export type Group = {
 };
 export type Chart = { title: string; theirs: string; groups: Group[] };
 
-/** The row a claim quotes, by its measure, in a group measured against `against`, or in any group without it. */
-export function benchRow(charts: Chart[], measure: string, against?: string): Row {
-  const row = charts
+/** The group a claim quotes: the one with a row of this measure, measured against `against`, or any without it. */
+export function benchGroup(charts: Chart[], measure: string, against?: string): Group {
+  const group = charts
     .flatMap((c) => c.groups)
-    .filter((g) => against === undefined || g.stores[1] === against)
-    .flatMap((g) => g.rows)
-    .find((r) => r.measure === measure);
-  if (!row) throw new Error(`No benchmark row "${measure}"${against === undefined ? "" : ` against ${against}`}`);
-  return row;
+    .find((g) => (against === undefined || g.stores[1] === against) && g.rows.some((r) => r.measure === measure));
+  if (!group) throw new Error(`No benchmark row "${measure}"${against === undefined ? "" : ` against ${against}`}`);
+  return group;
 }
+
+export const benchRow = (charts: Chart[], measure: string, against?: string): Row =>
+  benchGroup(charts, measure, against).rows.find((r) => r.measure === measure)!;
 
 // The scale: how many times faster opfs-lsm is, on a log axis from 0.1× to 100×.
 const LO = -1;

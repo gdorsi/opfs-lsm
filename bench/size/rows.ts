@@ -37,6 +37,11 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     budget: 54_746,
   },
   { id: "dexie", source: `export { default } from "dexie";`, note: "Dexie" },
+  {
+    id: "sqlite",
+    source: `export { openBrowserWASQLiteOPFSDatabase } from "@tanstack/browser-db-sqlite-persistence";`,
+    note: "SQLite on OPFS (wa-sqlite), as the tracker's SQLite contender opens it",
+  },
   { id: "yjs", source: `export * as Y from "yjs";`, note: "yjs alone, to subtract from the two rows below" },
   {
     id: "yjs+kv",

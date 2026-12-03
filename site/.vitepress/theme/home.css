@@ -1304,7 +1304,134 @@
 .vp-doc .home-claim {
   display: grid;
   gap: 2px;
+}
+
+/* A section's speedups: what was measured, then a ratio per store it was measured against. The tooltip explains the
+   benchmark, under the measure and as wide as the claim, so it stays on a phone's screen. */
+.claim {
+  position: relative;
   margin: 8px 0 20px;
+}
+
+.claim-measure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.claim-info-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--vp-c-text-3);
+  transition: color 150ms ease-out;
+}
+
+.claim-info-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.claim-info:hover .claim-info-button,
+.claim-info-button:focus-visible {
+  color: var(--vp-c-text-1);
+}
+
+.claim-info-button:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+}
+
+.claim-tip {
+  position: absolute;
+  top: 28px;
+  left: 0;
+  z-index: 10;
+  width: min(100%, 440px);
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--vp-c-bg-elv);
+  box-shadow: var(--vp-shadow-3);
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 20px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px);
+  transition:
+    opacity 150ms ease-out,
+    transform 150ms ease-out,
+    visibility 0s 150ms;
+}
+
+.claim-info:hover .claim-tip,
+.claim-info:focus-within .claim-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 150ms ease-out,
+    transform 150ms ease-out;
+}
+
+.vp-doc .claim-tip p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.vp-doc .claim-tip p + p {
+  margin-top: 6px;
+}
+
+.claim-tip strong {
+  color: var(--vp-c-text-1);
+}
+
+.claim-rows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 40px;
+  margin-top: 2px;
+}
+
+.claim-row {
+  display: grid;
+}
+
+.claim-row strong {
+  color: var(--vp-c-brand-1);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 36px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.claim-row span {
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.claim-row .claim-detail {
+  color: var(--vp-c-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .claim-tip,
+  .claim-info:hover .claim-tip,
+  .claim-info:focus-within .claim-tip {
+    transform: none;
+    transition: none;
+  }
 }
 
 .home-claim strong {

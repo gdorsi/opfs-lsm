@@ -121,6 +121,10 @@ bench:
           - { measure: "First answer: a project's backlog column", ours: 16.9 ms, theirs: 21.2 ms, ratio: 1.3× }
           - { measure: "First answer: the 50 latest issues", ours: 6.43 ms, theirs: 6.42 ms, ratio: 1.0× ‡ }
           - { measure: "A sync batch, four screens open", ours: 3.51 ms, theirs: 32.6 ms, ratio: 9.3× }
+sizes:
+  docstore: 59.8 kB
+  Dexie: 31.3 kB
+  SQLite on OPFS: 571 kB
 demo:
   count: 100,000
 ---
@@ -185,7 +189,15 @@ await persistence.whenSynced;
 
 ## Or use our document DB
 
-<BenchClaim measure="The same board, read again" against="Dexie" text="faster to show a board again than" />
+<BenchClaim measure="A board, 6 reads at once, in a fresh tab" hot="The same board, read again" :against="['Dexie', 'SQLite on OPFS']" size>
+
+Opening a project board starts six queries at once.
+
+**Cold** is a fresh tab. The database opens with nothing in memory. **Hot** is the same board again in that tab, as when you navigate back to it.
+
+**Size** is what a page downloads to open the store, gzip.
+
+</BenchClaim>
 
 <div class="home-features">
 <div>
@@ -256,7 +268,7 @@ const stop = todos
 
 kv is an ordered key-value store, shared by every tab. Build your own adapter, sync engine or database on it.
 
-<BenchClaim measure="Random point reads" against="IndexedDB" text="faster random reads than" />
+<BenchClaim measure="Random point reads" :against="['IndexedDB']" />
 
 ```sh
 pnpm add @opfs-lsm/kv
