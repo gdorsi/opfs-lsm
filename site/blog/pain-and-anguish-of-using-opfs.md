@@ -150,11 +150,9 @@ The fix is to kill the dedicated WebWorker that runs flush and compaction on `pa
 
 My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
 
-It can't work. In Chrome the `quota` it returns is just the current `usage` plus 10 GiB, whatever the real limit is. Chrome does it on purpose. The number used to give away incognito mode and helped fingerprinting, so they announced the fake value for version 133 ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). A check like "we are at 90% of the quota" never fires.
+It doesen't work. Browsers have reduced the API precision in order to block incognito detection and fingerprinting ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). In Chrome for example the `quota` returns the current `usage` plus 10 GiB, whatever the real limit is.
 
-Safari isn't much better. On Safari 26 `usage` hadn't dropped two seconds after I deleted a 64 MiB file.
-
-So I've switched to use a [reserve file](../../docs/research/storage-estimate.md), that keeps a slot of 24 MiB booked so when QuotaExceeded comes I know I have at least 24 MiB more to use before actually exhausting the space.
+So I've changed approach to use a [reserve file](../../docs/research/storage-estimate.md) in order to detect when space is almost full. It's a file that keeps a slot of 24 MiB booked so when `QuotaExceeded` comes I know I have at least 24 MiB more to use before actually exhausting the space.
 
 I don't know why the API is still there, they should just mark it deprecated.
 
@@ -174,7 +172,7 @@ It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. 
 
 All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
 
-## The current design
+## How opfs-lsm works now
 
 After all these surprises, this is where opfs-lsm stands today:
 
