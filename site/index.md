@@ -133,7 +133,7 @@ Keep your library's API. Its adapter stores the data in opfs-lsm instead of Inde
 <template v-slot:tanstack-db>
 
 ```sh
-pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore @opfs-lsm/kv
+pnpm add @opfs-lsm/tanstack-db @opfs-lsm/docstore
 ```
 
 ```ts
