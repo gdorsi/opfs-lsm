@@ -189,13 +189,11 @@ await persistence.whenSynced;
 
 ## Or use our document DB
 
-<BenchClaim measure="A board, 6 reads at once, in a fresh tab" hot="The same board, read again" :against="['Dexie', 'SQLite on OPFS']" size>
+<BenchClaim measure="A board, 6 reads at once, in a fresh tab" label="Board" :against="['Dexie', 'SQLite on OPFS']" size>
 
-Opening a project board starts six queries at once.
+Opening a project board starts six queries at once, in a tab that has not opened the database yet.
 
-**Cold** is a fresh tab. The database opens with nothing in memory. **Hot** is the same board again in that tab, as when you navigate back to it.
-
-**Size to interactive** is what a page downloads before the store answers its first read: JS, workers and wasm, gzip.
+**Bundle** is the size to interactive, everything a page downloads before the store answers its first read: JS, workers and wasm, gzip.
 
 </BenchClaim>
 
@@ -268,7 +266,7 @@ const stop = todos
 
 kv is an ordered key-value store, shared by every tab. Build your own adapter, sync engine or database on it.
 
-<BenchClaim measure="Random point reads" :against="['IndexedDB']" />
+<BenchClaim measure="Random point reads" label="Reads" :against="['IndexedDB']" />
 
 ```sh
 pnpm add @opfs-lsm/kv
