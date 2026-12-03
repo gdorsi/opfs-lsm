@@ -16,7 +16,7 @@
  * puts and batches, flushes, gets and getManys on a cold cache, counts, range
  * iterators left open, read further, ended by `return()` or run to the end,
  * views that leave a snapshot iterator open past their callback, syncs,
- * `dangerousDestroy`, a close and reopen. Properties:
+ * a full-range delete, a close and reopen. Properties:
  * - NoReadAfterClose: no read reaches a file after the handle closed it;
  * - CloseOnce: the handle closes each file it opened at most once;
  * - OnePerPath: between rounds, a handle has at most one file open per path;
@@ -187,7 +187,7 @@ async function run(seed: number): Promise<string[]> {
       return (end ? (random() < 0.5 ? it.return!() : consume(it, 1000)) : consume(it, 2)).catch(expected);
     }
     if (roll < 0.92) return db.sync().catch(expected);
-    if (roll < 0.95) return db.dangerousDestroy().catch(expected);
+    if (roll < 0.95) return db.batch((tx) => tx.deleteRange({})).catch(expected);
     handles[i] = undefined;
     return db
       .close()

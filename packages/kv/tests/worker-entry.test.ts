@@ -153,7 +153,7 @@ describe("the worker entry", () => {
     const db = await writeAndFlush(startDedicated());
     expect(runs().length).toBeGreaterThan(0);
     expect(dec.decode(await db.get(enc.encode("k")))).toBe("v");
-    await db.dangerousDestroy();
+    await db.batch((tx) => tx.deleteRange({}));
     expect(await db.get(enc.encode("k"))).toBeUndefined();
   });
 });

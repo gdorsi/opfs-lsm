@@ -266,19 +266,6 @@ export interface Db {
    */
   sync(): Promise<void>;
   close(): Promise<void>;
-  /**
-   * Delete every record of this database, in every tab. Seen from the log,
-   * it is one write that deletes every key: writes acked before it are
-   * gone, and writes after it land in the empty database. Every handle
-   * stays open, and so does the storage; this one reads empty once it
-   * resolves, other tabs at their next `sync`, and each reports a `gap`
-   * change event. One IndexedDB transaction, on disk before the removes
-   * start, empties the database. Then the host removes every run file no
-   * tab still reads, and the rest once their tabs move on. Waits for a
-   * flush or compaction step already running. `destroyDb` removes the
-   * database instead, and closes every handle on it.
-   */
-  dangerousDestroy(): Promise<void>;
 }
 
 /** A page with SharedWorker also has Worker, which `openDb` starts where SharedWorker is missing. */
@@ -1349,15 +1336,6 @@ class DbImpl implements Db {
     const result = await this.ingestClient.ingest(this.name, waitForCompaction);
     await this.sync();
     return result;
-  }
-
-  async dangerousDestroy(): Promise<void> {
-    this.ensureOpen();
-    await this.ingestClient.destroy(this.name);
-    // Moving to the empty generation lets go of this tab's runs, and the
-    // ingest reclaims them.
-    await this.sync();
-    await this.ingestClient.ingest(this.name, true);
   }
 
   /**

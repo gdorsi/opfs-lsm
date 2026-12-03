@@ -74,7 +74,6 @@ type Handle = {
   ): Promise<T>;
   sync(): Promise<void>;
   close(): Promise<void>;
-  dangerousDestroy(): Promise<void>;
 };
 
 type Rows = [string, string][];
@@ -88,7 +87,6 @@ type OtherTab = {
   ingest(name?: string): Promise<number>;
   /** Every row of `name`, after a `sync`. Opens `name` in that tab when it is not open yet. */
   rows(name: string): Promise<Rows>;
-  destroy(name: string): Promise<void>;
   watchFull(name: string, mode: FullMode): Promise<FullReport>;
 };
 
@@ -97,7 +95,6 @@ type PeerCmd =
   | { id: number; op: "get" | "size"; key: string; name?: string }
   | { id: number; op: "ingest"; name?: string }
   | { id: number; op: "rows"; name: string }
-  | { id: number; op: "destroy"; name: string }
   | { id: number; op: "full"; key: string; value: FullMode };
 
 /** A handle opened with a reserve, with a handler that range-deletes the older three quarters of the rows or with none. */
@@ -774,9 +771,6 @@ function tabOf(first: Handle, open: (name: string) => Promise<Handle>): Omit<Oth
     async rows(name) {
       return rowsOf(await handle(name));
     },
-    async destroy(name) {
-      await (await handle(name)).dangerousDestroy();
-    },
   };
 }
 
@@ -814,8 +808,9 @@ async function opfsFiles(name: string): Promise<string[]> {
  * Opens a second database name next to the first, in both tabs. Both names
  * get the same keys with different values, and the other tab reads in each
  * only its own. Each name has its own IndexedDB database and OPFS folder.
- * Emptying the second with `dangerousDestroy`, and then removing it with
- * `destroyDb`, leaves the first reading and writing every row, in both tabs.
+ * Emptying the second with a range delete of every key, and then removing it
+ * with `destroyDb`, leaves the first reading and writing every row, in both
+ * tabs.
  * `destroyDb` closes the second's handles in both tabs and no handle on the
  * first, and removes only the second's IndexedDB database and OPFS folder.
  */
@@ -861,20 +856,20 @@ async function twoDatabases(
     log(`opfs-lsm-wal/${name} and opfs-lsm/${name}/ (${files.length} files) exist`);
   }
 
-  await second.dangerousDestroy();
-  sameRows(`tab A in ${SECOND} after the destroy`, await rowsOf(second), []);
-  sameRows(`tab B in ${SECOND} after the destroy`, await other.rows(SECOND), []);
+  await second.batch((tx) => tx.deleteRange({}));
+  sameRows(`tab A in ${SECOND} after the delete`, await rowsOf(second), []);
+  sameRows(`tab B in ${SECOND} after the delete`, await other.rows(SECOND), []);
   const kept = [await rowsOf(first), await other.rows(DB_NAME)];
   for (const rows of kept) {
-    sameRows(`${DB_NAME} after the destroy`, dupsOf(rows), dupRows(DB_NAME, true));
+    sameRows(`${DB_NAME} after the delete`, dupsOf(rows), dupRows(DB_NAME, true));
     const byKey = new Map(rows);
     must(byKey.get("seed") === "s" && byKey.get("k") === "v" && byKey.get("after") === "yes", `${DB_NAME} lost a row`);
   }
   await other.put("dup/c", `${DB_NAME}:c`);
   await other.ingest();
   await first.sync();
-  must(text(await first.get(enc.encode("dup/c"))) === `${DB_NAME}:c`, `${DB_NAME} lost a write after the destroy`);
-  log(`${SECOND} destroyed, ${DB_NAME} reads its ${kept[0]!.length} rows in both tabs`);
+  must(text(await first.get(enc.encode("dup/c"))) === `${DB_NAME}:c`, `${DB_NAME} lost a write after the delete`);
+  log(`${SECOND} emptied, ${DB_NAME} reads its ${kept[0]!.length} rows in both tabs`);
 
   const mod = await import("../dist/index.js");
   const closed = new Map<string, string>();
@@ -1131,7 +1126,7 @@ function parseCmd(value: unknown): PeerCmd | null {
   if (typeof rec.id !== "number") return null;
   const name = typeof rec.name === "string" ? { name: rec.name } : {};
   if (rec.op === "ingest") return { id: rec.id, op: "ingest", ...name };
-  if ((rec.op === "rows" || rec.op === "destroy") && typeof rec.name === "string") {
+  if (rec.op === "rows" && typeof rec.name === "string") {
     return { id: rec.id, op: rec.op, name: rec.name };
   }
   if (rec.op === "full" && typeof rec.key === "string" && (rec.value === "oldest" || rec.value === "none")) {
@@ -1207,10 +1202,6 @@ async function servePeer(tab: Omit<OtherTab, "watchFull">): Promise<void> {
           await postResult({ id: cmd.id, ok: true, value, generation: null, error: null });
           break;
         }
-        case "destroy":
-          await tab.destroy(cmd.name);
-          await postResult({ id: cmd.id, ok: true, value: null, generation: null, error: null });
-          break;
         case "full": {
           const value = JSON.stringify(await watchFull(cmd.key, cmd.value));
           await postResult({ id: cmd.id, ok: true, value, generation: null, error: null });
@@ -1254,9 +1245,6 @@ async function remoteOther(): Promise<OtherTab> {
     },
     async rows(name) {
       return JSON.parse((await callPeer({ op: "rows", name })).value!) as Rows;
-    },
-    async destroy(name) {
-      await callPeer({ op: "destroy", name });
     },
     async watchFull(name, mode) {
       return JSON.parse((await callPeer({ op: "full", key: name, value: mode })).value!) as FullReport;

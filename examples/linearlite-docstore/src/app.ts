@@ -4,7 +4,7 @@ import { anyIssue, issueOf, pageOf, totalOf } from "./list.ts";
 import type { Watch } from "./live.ts";
 import { DEFAULT_FILTER, describe, type Filter, type Issue } from "./model.ts";
 import { failed, post } from "./protocol.ts";
-import { createIssue, detailOf, editIssue, writeIssues, type Draft, type Store } from "./store.ts";
+import { createIssue, deleteAll, detailOf, editIssue, writeIssues, type Draft, type Store } from "./store.ts";
 
 /** A run of generated issues: the first ones into the empty database, or more beside the ones it holds. */
 export type Generating = { readonly written: number; readonly count: number };
@@ -132,12 +132,9 @@ export function createApp(store: Store, opening: { readonly from: number; readon
       }
     },
 
-    /** Deletes every issue. Other tabs then show an empty list. */
-    destroy() {
-      store.db.dangerousDestroy().then(() => {
-        if (parent === window) location.reload();
-        else post({ type: "deleted" });
-      }, failed);
+    /** Deletes every issue. Every open tab's list follows and empties. */
+    deleteAll() {
+      deleteAll(store).then(() => post({ type: "deleted" }), failed);
     },
   };
 }

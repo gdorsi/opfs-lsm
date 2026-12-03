@@ -107,7 +107,7 @@ async function run(seed: number): Promise<void> {
     return out;
   };
 
-  const destroyAt = 8 + below(ROUNDS - 16);
+  const clearAt = 8 + below(ROUNDS - 16);
   for (let round = 0; round < ROUNDS; round++) {
     const what = `round ${round}`;
     const writes: Promise<Batch>[] = [];
@@ -123,10 +123,11 @@ async function run(seed: number): Promise<void> {
       apply(model, ops);
     }
 
-    if (round === destroyAt) {
+    if (round === clearAt) {
       // Both hosts flush and compact while one of them empties the database.
       flushes.push(...dbs.map((db) => ingest(db)));
-      await settled(`${what}, the destroy`, [dbs[below(2)]!.dangerousDestroy()]);
+      const [cleared] = await settled(`${what}, the range delete of every key`, [dbs[below(2)]!.batch((tx) => tx.deleteRange({}))]);
+      head = cleared!;
       model.clear();
     }
     await settled(`${what}, the flushes`, flushes);
@@ -136,7 +137,7 @@ async function run(seed: number): Promise<void> {
       await dbs[i]!.close();
       dbs[i] = await open();
     }
-    if (round % 6 === 5 || round === destroyAt) {
+    if (round % 6 === 5 || round === clearAt) {
       for (const [i, db] of dbs.entries()) expect(await rowsOf(db), `seed ${seed}, ${what}: handle ${i}`).toEqual(sorted(model));
     }
   }
@@ -166,7 +167,7 @@ async function run(seed: number): Promise<void> {
 
 // Cross-host exclusion is the Web Lock, which Node has from 24.
 describe.skipIf(!navigator.locks)("two writing hosts on one database", () => {
-  it(`keep every acked write, through a destroy and host changes: seeds ${FIRST} to ${FIRST + SEEDS - 1}`, async () => {
+  it(`keep every acked write, through a range delete of every key and host changes: seeds ${FIRST} to ${FIRST + SEEDS - 1}`, async () => {
     for (let seed = FIRST; seed < FIRST + SEEDS; seed++) await run(seed);
     expect(tally.flushes, "the runs met flushes").toBeGreaterThan(0);
     expect(tally.stops, "the runs met a flush that waited on a full L0").toBeGreaterThan(0);

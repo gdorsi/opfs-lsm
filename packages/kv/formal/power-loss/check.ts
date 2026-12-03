@@ -8,8 +8,9 @@
  * appends, ingests (of every waiting record, or of the oldest one: a chunk
  * of a flush), compactions (alone, or with a flush between the merge and
  * the install), an ingest or a compaction whose IndexedDB commit fails
- * while the host goes on, sweeps with no install before them, destroys and
- * removals (`destroyDb`, then an open). Workloads that write the same
+ * while the host goes on, sweeps with no install before them, full-range
+ * deletes (`deleteRange({})`, an append) and removals (`destroyDb`, then an
+ * open). Workloads that write the same
  * durable ops leave the same crash states, so each list of ops is checked
  * once.
  * For every triple (WAL database prefix, destroyed-row prefix, OPFS prefix)
@@ -17,7 +18,8 @@
  * compact), keep writing, and crash again at every triple of the recovery's
  * ops. Properties:
  * - PowerPrefix: every read is the state after one log prefix (the writes
- *   since its last destroy), and the database always opens. A read through
+ *   since its last removal or full-range delete), and the database always
+ *   opens. A read through
  *   a manifest whose runs hold other writes than it was written over is no
  *   prefix. At the crash during or after a recovery, the browser may also
  *   throw away both IndexedDB databases: each OPFS prefix alone is a crash
@@ -32,7 +34,7 @@
  * Every workload runs twice: once with reclaim, and once with a tab holding
  * the reclaim lock throughout, so the host removes no manifest or run.
  * - DestroyHolds: a crash that keeps any op after the commit point of a
- *   destroy or a removal reads the state after it or later. The commit is
+ *   removal reads the state after it or later. The commit is
  *   strict, so no power loss keeps such an op without it (`possibleCut`).
  * - RemoveClean: from every crash state, `destroyDb` leaves no WAL database
  *   and no OPFS file, and an open after it reads empty.
@@ -47,9 +49,9 @@
  * picked for them (`LARGE_WORKLOADS`). A read that reaches a large put whose
  * value is not stored is no prefix.
  * Broken variants (build on the newest manifest, no head raise, an adopt or
- * a destroy that moves the head and not the key generator, no fallback, no
- * newer-manifest adoption, destroy files before its commit, a destroy
- * commit at the default durability, six wrong removals or births, and a
+ * a removal's empty commit that moves the head and not the key generator,
+ * no fallback, no newer-manifest adoption, a removal's empty commit at the
+ * default durability, six wrong removals or births, and a
  * sweep that removes the runs of a manifest numbered past the recorded
  * one, with HeadPast and by its reads alone, a recovery that takes a
  * manifest without looking for the values it lists, alone and after a flush
@@ -73,8 +75,8 @@ import { cloneDisk, cloneOpfs, count, type Cut, Dangling, DESTROYED, type Disk, 
 const MAX_CMDS = Number(process.env.FORMAL_POWER_CMDS ?? 6);
 /** Power losses in a row: the first, then one during or after each recovery. */
 const CRASHES = Number(process.env.FORMAL_POWER_CRASHES ?? 2);
-type Cmd = "append" | "update" | "ingest" | "ingestOne" | "ingestFail" | "compact" | "compactFlush" | "compactFail" | "sweep" | "destroy" | "remove";
-const CMDS: Cmd[] = ["append", "ingest", "ingestOne", "ingestFail", "compact", "compactFlush", "compactFail", "sweep", "destroy", "remove"];
+type Cmd = "append" | "update" | "clear" | "ingest" | "ingestOne" | "ingestFail" | "compact" | "compactFlush" | "compactFail" | "sweep" | "remove";
+const CMDS: Cmd[] = ["append", "ingest", "ingestOne", "ingestFail", "compact", "compactFlush", "compactFail", "sweep", "clear", "remove"];
 /** Writes after the first recovery, before the second crash. */
 const AFTER: Cmd[] = ["append", "ingest", "update", "compact"];
 
@@ -84,12 +86,14 @@ class Violation extends Error {}
  * Longer than the bound, for large values. The first: a value two flushes
  * and a compaction left unreferenced is freed, with the record that replaced
  * it truncated, so a crash state that keeps the delete and only the first
- * manifest has that manifest refer to a value that is gone.
+ * manifest has that manifest refer to a value that is gone. The third: a
+ * full-range delete leaves every value unreferenced once a compaction folds
+ * it over them.
  */
 const LARGE_WORKLOADS: Cmd[][] = [
   ["append", "ingest", "append", "ingest", "append", "ingest", "compact"],
   ["append", "append", "ingestOne", "ingest", "compact", "append", "ingest", "sweep"],
-  ["append", "ingest", "append", "ingest", "compact", "destroy", "append", "ingest"],
+  ["append", "ingest", "append", "ingest", "clear", "ingest", "compact", "append"],
   ["append", "ingest", "append", "ingestFail", "ingest", "compactFail", "compact", "sweep"],
 ];
 
@@ -110,18 +114,18 @@ function run(sys: Sys, cmd: Cmd): void {
   if (cmd !== "remove" && sys.idb === undefined) sys.reconcile();
   if (cmd === "append") sys.append();
   else if (cmd === "update") sys.appendAfter();
+  else if (cmd === "clear") sys.clear();
   else if (cmd === "ingest") sys.ingest();
   else if (cmd === "ingestOne") sys.ingest(true);
   else if (cmd === "ingestFail") sys.ingest(false, true);
   else if (cmd === "compactFlush") sys.compact(true);
   else if (cmd === "compactFail") sys.compact(false, true);
   else if (cmd === "sweep") sys.sweep();
-  else if (cmd === "destroy") sys.destroy();
   else if (cmd === "remove") sys.remove();
   else sys.compact();
 }
 
-/** The writes `log[0..k)` leaves: those since its last destroy, less the large puts a newer one shadows. */
+/** The writes `log[0..k)` leaves: those since its last removal or full-range delete, less the large puts a newer one shadows. */
 function stateAt(log: readonly number[], k: number): Set<number> {
   const prefix = log.slice(0, k);
   return visible(prefix.slice(prefix.lastIndexOf(DESTROYED) + 1));
@@ -201,7 +205,7 @@ function committed(ops: readonly Op[], cut: Cut): number[] {
 
 /**
  * DestroyHolds: the log entries a crash that keeps `cut` must read past. A
- * destroy or removal whose commit point came before a kept op of any store
+ * removal whose commit point came before a kept op of any store
  * stays done, so the read is the state after it or later.
  */
 function destroyedBefore(ops: readonly Op[], cut: Cut): number {
@@ -260,7 +264,7 @@ function recover(st: Disk, log: readonly number[], mustHold: number | undefined,
   const opened = read(sys, `${where}: open`);
   const k = prefixOf(opened, log, `${where}: open`);
   if (k < destroyedThrough) {
-    throw new Violation(`${where}: a destroy undone after its removes began: read the state after ${k} of ${destroyedThrough} log entries`);
+    throw new Violation(`${where}: a removal undone after its removes began: read the state after ${k} of ${destroyedThrough} log entries`);
   }
   if (mustHold !== undefined && !same(opened, stateAt(log, mustHold))) {
     throw new Violation(`${where}: a process crash lost acked writes: read the state after ${k} of ${mustHold}`);
@@ -287,7 +291,7 @@ function recover(st: Disk, log: readonly number[], mustHold: number | undefined,
     const proc = isProcessCut(sys.ops, cut) ? kept.length + committed(sys.ops, cut).length : undefined;
     recover(replay(st, sys.ops, cut), full, proc, depth + 1, v, `${where} → recovery crash (${describe(cut, sys.ops)})`, destroyedThrough);
   }
-  // With both databases gone the row is gone too, so no destroy is held: a log prefix is all that is left to promise.
+  // With both databases gone the row is gone too, so no removal is held: a log prefix is all that is left to promise.
   const n = count(sys.ops).opfs;
   for (let opfs = 0; opfs <= n; opfs++) {
     const files = replay(st, sys.ops, { idb: 0, reg: 0, opfs }).opfs;
@@ -408,7 +412,7 @@ function sourceSync(): string[] {
   need("idb/wal.ts", /const nextHead = follows \? head : asSeq\(Math\.max\(past, nextSeq\(head\)\)\);/, "an adopt that drops the records moves the head by at least one, so no seq names the state before the drop and the state after");
   need("idb/wal.ts", /const records = group\.tx\.objectStore\(WAL_STORE\);\s*const add = records\.add\(entry\.record\);/, "an append takes the seq the key generator hands out");
   need("idb/wal.ts", /const seq = nextSeq\(tail\.head\);\s*const record = encodeOps\(decision\.ops\);\s*const records = tx\.objectStore\(WAL_STORE\);\s*records\.add\(record, seq\);/, "update appends at the explicit key head + 1");
-  need("idb/wal.ts", /if \(head > now\.head\) passKeyGenerator\(records, head\);\s*meta\.put\(head, META_INGESTED\);/, "destroy moves the key generator with the head, and ingestedThrough holds the head");
+  need("idb/wal.ts", /if \(head > now\.head\) passKeyGenerator\(records, head\);\s*meta\.put\(head, META_INGESTED\);/, "the empty commit moves the key generator with the head, and ingestedThrough holds the head");
   need("idb/wal.ts", /meta\.put\(Math\.max\(knownTop, top, generation\), META_TOP\)/, "adopt keeps the highest manifest number seen");
   need("recover.ts", /Math\.max\(numbers\[0\] \?\? GENERATION_NONE, meta\.top, meta\.generation \?\? GENERATION_NONE\)/, "new manifests number past every number in use");
   need("recover.ts", /m\.through > meta\.head && \(await intact\(m\)\)/, "reconcile adopts an intact manifest past the head first");
@@ -431,15 +435,14 @@ function sourceSync(): string[] {
   need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(fs, wal, async \(\) => \(await reconcile\(wal, fs, trusted\)\)\.generation\);/, "reclaim sweeps after reconciling");
   need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(fs, wal, \(\) => standing\(wal, fs, trusted\)\);/, "the sweep of a pass that installed nothing runs only for a recorded generation that reconcile would keep");
   need("recover.ts", /export async function standing\([^)]*\): Promise<Generation \| undefined> \{\s*const \[meta, numbers\] = await Promise\.all\(\[wal\.meta\(\), manifestNumbers\(fs\)\]\);\s*if \(meta\.generation === undefined \|\| \(await choose\(wal, fs, meta, numbers, trusted\)\)\) return undefined;\s*return meta\.generation;/, "standing answers with the recorded generation only when reconcile would write nothing");
-  need("host/engine-host.ts", /trusted = await installStep\(fs, wal, next, trusted\);\s*await reclaim\(fs, wal\);\s*return true;[\s\S]*?installed = true;[\s\S]*?if \(!installed && !destroying\) \{\s*await exclusive\(\(\) => withWal\(\(wal\) => sweepIdle\(fs, wal\)/, "an install whose commit fails removes no file, and a pass that installed nothing sweeps");
+  need("host/engine-host.ts", /trusted = await installStep\(fs, wal, next, trusted\);\s*await reclaim\(fs, wal\);\s*return true;[\s\S]*?installed = true;[\s\S]*?if \(!installed\) \{\s*await exclusive\(\(\) => withWal\(\(wal\) => sweepIdle\(fs, wal\)/, "an install whose commit fails removes no file, and a pass that installed nothing sweeps");
   need("host/engine-host.ts", /async function sweep\(fs: AsyncFs, generation: Generation, destroyedTop: Generation\): Promise<void> \{\s*const live = await liveRuns\(fs, generation, destroyedTop\);\s*await reclaimManifests\(fs, generation\);\s*if \(!\(await reclaimRuns\(fs, await listRuns\(fs\), live\)\)\) swept = \{ generation, destroyedTop \};\s*\}/, "a sweep reads the live runs, then removes the older manifests, then the runs that are not live");
   need("host/reclaim.ts", /const runs = \(await loadRecorded\(fs, recorded\)\)\.runs;[\s\S]*?for \(const n of await manifestNumbers\(fs\)\) \{\s*if \(n <= recorded \|\| n <= destroyedTop\) break;\s*const m = await readManifest\(fs, n\);\s*if \(typeof m === "object"\) newer\.push\(\.\.\.m\.runs\);\s*\}\s*return \[\.\.\.runs, \.\.\.newer\]\.map\(/, "the live runs are those of the recorded manifest and of every manifest numbered past it and past destroyedTop");
   need("host/engine-host.ts", /const folded = await ingestChunk\([^;]*;\s*(\/\/[^\n]*\n\s*)*await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\);[\s\S]*?recycleEngine\(budget\.wasmRecycleBytes\);\s*pastStop = false;\s*trusted = chunk\.generation;/, "a flush whose commit fails removes no manifest and leaves the generation the host trusts");
   need("host/compact.ts", /await raiseGeneration\(wal, generation, manifest\);\s*return generation;/, "install removes no file");
-  need("recover.ts", /export async function recordEmpty[\s\S]*?const floor = atLeast\(known, \{ head: nextSeq\(await highestThrough\(fs, numbers, meta\.head\)\), top \}\);\s*const head = await emptyWal\(wal, \{ expect: meta, \.\.\.floor, pastAppends: true \}\);/, "destroy records generation 0 past every seq the WAL or a manifest names, and past a row already there");
-  need("idb/wal.ts", /async function emptyWal\([\s\S]*?durability: "strict"[\s\S]*?const head = appended \? asSeq\(Math\.max\(emptied\.head, nextSeq\(now\.head\)\)\) : emptied\.head;[\s\S]*?meta\.put\(top, META_DESTROYED_TOP\)/, "the destroy commit is strict and records destroyedTop");
+  need("recover.ts", /export async function recordEmpty[\s\S]*?const floor = atLeast\(known, \{ head: nextSeq\(await highestThrough\(fs, numbers, meta\.head\)\), top \}\);\s*const head = await emptyWal\(wal, \{ expect: meta, \.\.\.floor \}\);/, "the empty commit records generation 0 past every seq the WAL or a manifest names, and past a row already there");
+  need("idb/wal.ts", /async function emptyWal\([\s\S]*?const \{ expect, head, top \} = emptied;[\s\S]*?durability: "strict"[\s\S]*?meta\.put\(head, META_INGESTED\);[\s\S]*?meta\.put\(top, META_DESTROYED_TOP\)/, "the empty commit is strict and records destroyedTop");
   need("recover.ts", /for \(const n of numbers\) \{\s*if \(n <= meta\.destroyedTop\) break;\s*const m = await readManifest\(fs, n\);\s*if \(m === "corrupt"\)[^\n]*\n\s*if \(m !== "missing" && \(await intact\(m\)\)\) return m;/, "rule 3 adopts no manifest from before a destroy, and skips one whose runs are gone");
-  need("host/engine-host.ts", /await recordEmpty\(wal, fs, undefined\);[\s\S]*?await unlessHeld\(name, \(\) => reclaimManifests\(fs, asGeneration\(Number\.POSITIVE_INFINITY\)\)\);\s*await reclaim\(fs, wal\);/, "destroy commits, then removes the manifests and sweeps, each unless a tab holds the reclaim lock");
   need("destroy.ts", /withLock\(\s*openLock\(name\),[\s\S]*?withLock\(\s*compactLock\(name\),[\s\S]*?withLock\(\s*ingestLock\(name\),[\s\S]*?const files = await findFiles\(\);\s*const wal = await openAlone\(name\);[\s\S]*?if \(!wal && !files\) return;\s*const known = await readDestroyed\(name\);\s*const floor = wal \? await recordEmpty\(wal, files, known\) : await floorOfFiles\(files!, known\);\s*if \(floor\) await recordDestroyed\(name, floor\);\s*await files\?\.removeFolder\(\);\s*if \(wal\) await deleteWal\(wal\);/, "destroyDb fences, commits empty, writes the row, removes the files, then deletes the WAL database");
   need("idb/destroyed.ts", /export async function recordDestroyed[\s\S]*?durability: "strict"[\s\S]*?Math\.max\(old\?\.head \?\? 0, floor\.head\), top: Math\.max\(old\?\.top \?\? 0, floor\.top\)/, "the row is written strict and never moves down");
   need("destroy.ts", /async function openAlone[\s\S]*?openUpgraded\(idbName\(name\), version \+ 1\)[\s\S]*?function openUpgraded[\s\S]*?indexedDB\.open\(name, version\)/, "destroyDb opens the WAL database one version up, which closes every other connection");
@@ -470,7 +473,7 @@ function sourceSync(): string[] {
 }
 
 function main(): void {
-  console.log(`bound: workloads of up to ${MAX_CMDS} appends/ingests/compactions/failed commits/sweeps/destroys/removals, every (WAL database, row, OPFS) prefix triple,`);
+  console.log(`bound: workloads of up to ${MAX_CMDS} appends/ingests/compactions/failed commits/sweeps/full-range deletes/removals, every (WAL database, row, OPFS) prefix triple,`);
   console.log(`       then recovery + [${AFTER.join(", ")}] and every triple of the next crash, ${CRASHES} crashes deep`);
   console.log(`       and again with every write a large put, up to ${MAX_CMDS - 1} commands and ${LARGE_WORKLOADS.length} longer workloads`);
   console.log("property: PowerPrefix, HeadPast, ProcessAll, RecoveryStable, DestroyHolds, RemoveClean, WalLost");
@@ -486,13 +489,12 @@ function main(): void {
     ["ingest builds on the newest manifest file", { buildOnNewest: true }],
     ["adopting a manifest leaves head where it was", { noHeadRaise: true }],
     ["adopt moves the head and leaves the key generator behind", { adoptKeepsGenerator: true }],
-    ["destroy moves the head and leaves the key generator behind", { destroyKeepsGenerator: true }],
+    ["the empty commit of destroyDb moves the head and leaves the key generator behind", { destroyKeepsGenerator: true }],
     ["no fallback when the recorded manifest is gone", { noFallback: true }],
     ["a newer manifest past the head is never adopted", { noNewerAdopt: true }],
     ["a manifest number is reused after recovery records an older one", { reuseNumbers: true }],
-    ["destroy removes the files before its commit", { destroyFilesFirst: true }],
-    ["destroy commits at the default durability", { destroyRelaxed: true }],
-    ["recovery falls back to a manifest from before a destroy", { fallBehindDestroy: true }],
+    ["the empty commit of destroyDb is at the default durability", { destroyRelaxed: true }],
+    ["recovery falls back to a manifest from before a removal", { fallBehindDestroy: true }],
     ["destroyDb writes no row", { removeNoRow: true }],
     ["destroyDb writes the row at the default durability", { rowRelaxed: true }],
     ["recovery ignores the row", { birthIgnoresRow: true }],

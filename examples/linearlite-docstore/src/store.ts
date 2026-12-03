@@ -17,6 +17,9 @@ export async function openStore(from: { readonly name: string } | { readonly db:
   return { db: docs.db, issues: issuesOf(docs), details: detailsOf(docs) };
 }
 
+/** Deletes every issue and description in one write. The live lists of every tab follow it and empty. */
+export const deleteAll = ({ db }: Store) => db.batch((tx) => tx.deleteRange({}));
+
 /** One write: the issue with `patch` over it and a new `modified`. An issue deleted meanwhile stays deleted. */
 export const editIssue = ({ issues }: Store, id: string, patch: Partial<Pick<Issue, "title" | "status" | "priority">>) =>
   issues.modify(id, (issue) => ({ ...issue, ...patch, modified: Date.now() }));

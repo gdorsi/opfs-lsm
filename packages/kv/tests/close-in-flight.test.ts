@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClosedError, destroyDb } from "../src/index.js";
-import { attachEngineHostPort, EngineHost, findBrowserFs, openDbWith } from "../src/testing.js";
+import { ClosedError, destroyDb, type Db } from "../src/index.js";
+import { attachEngineHostPort, EngineHost, findBrowserFs, ingest, openDbWith } from "../src/testing.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -103,6 +103,12 @@ afterEach(async () => {
   await deleteWal();
 });
 
+/** A range delete of every key, then a flush and compaction over the port: the host's longest call. */
+async function clear(db: Db): Promise<void> {
+  await db.batch((tx) => tx.deleteRange({}));
+  await ingest(db);
+}
+
 /** How a call ended: "resolved", "ClosedError" (README, "Errors"), or the error it rejected with. */
 function outcome(call: Promise<unknown>): Promise<unknown> {
   return call.then(
@@ -116,41 +122,41 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
     const db = await openDbWith({ name: NAME, reserveBytes: 0 });
     await db.put(b("k"), b("v"));
     expect(dec.decode((await db.get(b("k")))!)).toBe("v");
-    await db.dangerousDestroy();
+    await clear(db);
     expect(await db.get(b("k"))).toBeUndefined();
     await db.close();
   });
 
-  it("rejects a dangerousDestroy that close() overtakes with ClosedError", async () => {
+  it("rejects a flush that close() overtakes with ClosedError", async () => {
     const db = await openDbWith({ name: NAME, reserveBytes: 0 });
     await db.put(b("k"), b("v"));
-    const destroying = outcome(db.dangerousDestroy());
+    const flushing = outcome(clear(db));
     await db.close();
-    expect(await destroying).toBe("ClosedError");
+    expect(await flushing).toBe("ClosedError");
   });
 
-  it("ends a dangerousDestroy that races destroyDb done or with ClosedError", async () => {
+  it("ends a flush that races destroyDb done or with ClosedError", async () => {
     const db = await openDbWith({ name: NAME, reserveBytes: 0 });
     await db.put(b("k"), b("v"));
     const closed = new Promise<string>((resolve) => db.changes((e) => e.kind === "closed" && resolve(e.reason)));
-    const destroying = outcome(db.dangerousDestroy());
+    const flushing = outcome(clear(db));
     await destroyDb(NAME);
     expect(await closed).toBe("destroyed");
-    expect(["resolved", "ClosedError"]).toContain(await destroying);
+    expect(["resolved", "ClosedError"]).toContain(await flushing);
   });
 
-  it("settles a dangerousDestroy whatever step of it close() or destroyDb lands on", async () => {
+  it("settles a flush whatever step of it close() or destroyDb lands on", async () => {
     const turn = () => new Promise((resolve) => setImmediate(resolve));
     for (const end of ["close", "destroyDb"] as const) {
       for (let turns = 0; turns < 12; turns++) {
         NAME = `close-in-flight-${++n}`;
         const db = await openDbWith({ name: NAME, reserveBytes: 0 });
         await db.put(b("k"), b("v"));
-        const destroying = outcome(db.dangerousDestroy());
+        const flushing = outcome(clear(db));
         for (let i = 0; i < turns; i++) await turn();
         await (end === "close" ? db.close() : destroyDb(NAME));
         const hung = new Promise((resolve) => setTimeout(resolve, 2000, `never settled: ${end} after ${turns} turns`));
-        expect(["resolved", "ClosedError"]).toContain(await Promise.race([destroying, hung]));
+        expect(["resolved", "ClosedError"]).toContain(await Promise.race([flushing, hung]));
         await db.close();
         await deleteWal();
       }

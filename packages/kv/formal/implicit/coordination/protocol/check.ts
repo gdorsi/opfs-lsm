@@ -65,7 +65,6 @@ function scriptedHost(wire: Wire, script: (name: string) => Behavior, gates: Map
     unwatch: log("unwatch"),
     makeRoom: async () => undefined,
     repair: async () => undefined,
-    destroy: async () => undefined,
     stats: async () => undefined,
   } as unknown as EngineHost;
 }

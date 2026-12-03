@@ -153,7 +153,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
       await expect(client.ingest("port-db")).rejects.toBeInstanceOf(ClosedError);
       await expect(client.ingest("port-db", true)).rejects.toBeInstanceOf(ClosedError);
       await expect(client.repair("port-db")).rejects.toBeInstanceOf(ClosedError);
-      await expect(client.destroy("port-db")).rejects.toBeInstanceOf(ClosedError);
       await expect(client.stats("port-db")).rejects.toBeInstanceOf(ClosedError);
       await expect(client.makeRoom("port-db")).resolves.toBeUndefined();
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -236,21 +235,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     ingest.close();
     port1.close();
     port2.close();
-  });
-
-  it("destroys over the port", async () => {
-    const fs = new MemoryFs();
-    const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => fs));
-    const client = createPortIngestClient(port2);
-    const db = await openHarnessDb({ name: "port-db", fs, ingest: client });
-    await db.put(utf("k"), utf("v"));
-    await ingestDb(db);
-    await db.dangerousDestroy();
-    expect(await db.get(utf("k"))).toBeUndefined();
-    await db.close();
-    client.close();
-    port1.close();
   });
 
   it("stops holding the host to a tab's maxWalBytes once the last tab closes", async () => {

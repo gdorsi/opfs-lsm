@@ -70,22 +70,6 @@ describe("a dedicated Worker host and the back/forward cache", () => {
     expect(workers).toHaveLength(2);
   });
 
-  it("rejects a destroy left unanswered by the cache instead of posting it again, which would drop later writes", async () => {
-    stubPage();
-    const workers: ReturnType<typeof fakeWorker>[] = [];
-    const client = createPortIngestClient(() => {
-      const w = fakeWorker();
-      workers.push(w);
-      return w;
-    });
-    const destroyed = client.destroy("a");
-    transition("pagehide", true);
-    transition("pageshow", true);
-    await expect(destroyed).rejects.toThrow("it may have run");
-    expect(workers[1]!.posted).toEqual([]);
-    client.close();
-  });
-
   it("starts no second worker for a client made after the pagehide it would have handled", () => {
     stubPage();
     const workers: ReturnType<typeof fakeWorker>[] = [];

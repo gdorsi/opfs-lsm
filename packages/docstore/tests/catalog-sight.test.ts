@@ -136,14 +136,16 @@ describe("a reader and the catalog", () => {
   });
 });
 
-describe("a store held across dangerousDestroy", () => {
-  it("reads empty and keeps writing after another handle's destroy, before any store writes a catalog", async () => {
+const clear = (kv: Db) => kv.batch((tx) => tx.deleteRange({}));
+
+describe("a store held across a range delete of every key", () => {
+  it("reads empty and keeps writing after another handle's delete, before any store writes a catalog", async () => {
     const name = freshName();
     const heldKv = await kvOn(name);
     const held = (await openDocStore({ db: heldKv, ...v1 })).collection("todos");
     await held.putMany([{ id: "a", title: "x" }, { id: "b", title: "y" }]);
 
-    await (await kvOn(name)).dangerousDestroy();
+    await clear(await kvOn(name));
     await heldKv.sync();
     expect(await held.get("a")).toBeUndefined();
     expect(await held.count({ index: "byTitle" })).toBe(0);
@@ -153,23 +155,23 @@ describe("a store held across dangerousDestroy", () => {
     expect((await held.query({ index: "byTitle" })).docs.map((d) => d.id)).toEqual(["c"]);
   });
 
-  it("keeps writing after its own handle's destroy", async () => {
+  it("keeps writing after its own handle's delete", async () => {
     const kv = await kvOn(freshName());
     const held = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await held.put({ id: "a", title: "x" });
 
-    await kv.dangerousDestroy();
+    await clear(kv);
     expect(await held.count({ index: "byTitle" })).toBe(0);
     await held.put({ id: "b", title: "y" });
     expect((await held.query({ index: "byTitle" })).docs.map((d) => d.id)).toEqual(["b"]);
   });
 
-  it("refuses a collection the reopened database does not have", async () => {
+  it("refuses a collection the emptied database does not have", async () => {
     const kv = await kvOn(freshName());
     const held = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await held.put({ id: "a", title: "x" });
 
-    await kv.dangerousDestroy();
+    await clear(kv);
     await openDocStore({ db: kv, ...other });
     expect(await codeOf(held.count({ index: "byTitle" }))).toBe("schema");
   });
@@ -179,7 +181,7 @@ describe("a store held across dangerousDestroy", () => {
     const held = (await openDocStore({ db: kv, ...v1 })).collection("todos");
     await held.putMany([{ id: "a", title: "x", done: true }]);
 
-    await kv.dangerousDestroy();
+    await clear(kv);
     const fresh = (await openDocStore({ db: kv, ...byDone })).collection("todos");
     await fresh.putMany([{ id: "b", title: "y", done: true }, { id: "c", title: "z", done: false }]);
     expect(await codeOf(held.count({ index: "byTitle" }))).toBe("schema");

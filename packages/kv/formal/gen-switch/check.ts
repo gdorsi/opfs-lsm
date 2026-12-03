@@ -1,20 +1,21 @@
 /**
- * GenSwitch: a tab that follows the log through flushes, compactions and
- * destroys reads one log prefix, never goes back, and its `changes()` feed
- * names every seq it applies once, in order, whichever way its calls, its
- * messages and the host interleave.
+ * GenSwitch: a tab that follows the log through flushes, compactions,
+ * repairs and full-range deletes reads one log prefix, never goes back, and
+ * its `changes()` feed names every seq it applies once, in order, whichever
+ * way its calls, its messages and the host interleave.
  *
  * Run: pnpm --filter @opfs-lsm/kv formal:gen-switch
  *
  * One tab with a `sync`, a `put` and a `write` (the `appendAfter` of
  * `update`) in flight at once, BroadcastChannel messages that come in order
- * or never, another tab that appends, and a host that flushes (every
- * waiting record, or the oldest), compacts and destroys (model.ts).
+ * or never, another tab that appends puts and full-range deletes, and a
+ * host that flushes (every waiting record, or the oldest), compacts and
+ * repairs to an older manifest (model.ts).
  * Properties, in every state:
  * - PrefixExact (design.md, "Memtable": "the memtable is therefore always one
  *   exact prefix of the log. Every read depends on this"): each key reads
- *   the state after `appliedThrough`, with a destroy as one entry that
- *   deletes every key;
+ *   the state after `appliedThrough`, with a full-range delete as one entry
+ *   that deletes every key;
  * - Monotone: `appliedThrough` never goes back;
  * - WalGap: no catch-up of a healthy database throws `wal gap`;
  * - FeedOnce, FeedNoLoss, FeedComplete, FeedRebuild (design.md, "Change
@@ -133,7 +134,7 @@ if (drift.length > 0) {
   process.exit(1);
 }
 
-console.log(`bound: ${BOUNDS.appends} appends of another tab, ${BOUNDS.installs} flushes/compactions/destroys, one sync, one put and one write of the tab, messages in order or lost`);
+console.log(`bound: ${BOUNDS.appends} appends (puts or full-range deletes) of another tab, ${BOUNDS.installs} flushes/compactions/repairs, one sync, one put and one write of the tab, messages in order or lost`);
 
 const broken: [string, Variant][] = [
   ["a flush records ingestedThrough before its generation", { splitAdvance: true }],
@@ -163,6 +164,7 @@ const BRANCHES = [
   "a stale tail names a higher generation than the installed one",
   "a lower generation ahead of the memtable is installed",
   "a higher generation is installed",
+  "a full-range delete applies to the memtable",
   "a catch-up names a generation to load",
   "a load ends with the generation held already",
   "a load finds a file reclaimed",

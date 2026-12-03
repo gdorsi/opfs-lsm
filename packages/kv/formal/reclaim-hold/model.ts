@@ -25,8 +25,10 @@
  * - a compaction install records one that replaces the recorded runs with
  *   its output, then sweeps (`reclaim`, `sweep`): the older manifests, then
  *   every run outside the recorded generation;
- * - a destroy records generation 0, which has no file, removes every
- *   manifest, then sweeps;
+ * - a drop step records one that leaves out the recorded runs a range
+ *   delete covers whole, with no output file, then sweeps (`nextStep`, a
+ *   plan of kind "drop"): after `deleteRange({})` it leaves only the run
+ *   that holds the delete;
  * - a pass that installed nothing sweeps (`sweepIdle`). A quiet database
  *   gets such a pass while its host owes a sweep, so several can follow one
  *   install.
@@ -36,7 +38,7 @@
  * `reclaimRuns`): under its run lock taken exclusively when available. Each
  * removal is a step of its own, so the tab can move between any two. The
  * files of a generation are on disk before IndexedDB records it, so a record
- * is one step. A destroy's two `unlessHeld` sections are one here.
+ * is one step.
  */
 
 /** Product decisions a broken variant flips, to show the check catches each. */
@@ -67,7 +69,7 @@ type Removal = { readonly manifest: number } | { readonly run: number };
 type Host =
   | { at: "idle" }
   /** Recorded a generation; its `unlessHeld` has not asked for the lock yet. */
-  | { at: "reclaim"; what: "manifests" | "sweep" | "destroy" }
+  | { at: "reclaim"; what: "manifests" | "sweep" }
   /** Holds the reclaim lock exclusively, with these removals left. */
   | { at: "removing"; left: Removal[] };
 
@@ -106,7 +108,7 @@ export type State = {
   /** The highest manifest number in use. */
   top: number;
   nextRun: number;
-  /** The runs each generation lists. Generation 0 lists none and has no file. */
+  /** The runs each generation lists, newest first. */
   gens: Record<number, number[]>;
   manifests: number[];
   files: number[];
@@ -118,7 +120,7 @@ export type State = {
 };
 
 export type Action =
-  | { readonly who: "host"; readonly type: "flush" | "compact" | "destroy" | "sweepIdle" | "unlessHeld" | "remove" }
+  | { readonly who: "host"; readonly type: "flush" | "compact" | "drop" | "sweepIdle" | "unlessHeld" | "remove" }
   | { readonly who: "tab"; readonly type: "sync" | "step" | "openView" | "closeView" };
 
 export function initial(b: Bounds): State {
@@ -126,7 +128,7 @@ export function initial(b: Bounds): State {
     recorded: 1,
     top: 1,
     nextRun: 2,
-    gens: { 0: [], 1: [1] },
+    gens: { 1: [1] },
     manifests: [1],
     files: [1],
     host: { at: "idle" },
@@ -169,7 +171,7 @@ export function enabled(s: State): Action[] {
     if (s.installsLeft > 0) {
       out.push({ who: "host", type: "flush" });
       if (s.gens[s.recorded]!.length > 0) out.push({ who: "host", type: "compact" });
-      if (s.recorded !== 0) out.push({ who: "host", type: "destroy" });
+      if (s.gens[s.recorded]!.length > 1) out.push({ who: "host", type: "drop" });
     }
     if (s.idleSweepsLeft > 0) out.push({ who: "host", type: "sweepIdle" });
   } else if (h.at === "reclaim") out.push({ who: "host", type: "unlessHeld" });
@@ -252,11 +254,15 @@ export function step(s: State, act: Action, v: Variant): string {
       case "compact":
         record(s, [], "sweep");
         return `host: compaction records ${s.recorded} = [${s.gens[s.recorded]!.join(",")}]`;
-      case "destroy":
+      case "drop": {
         s.installsLeft--;
-        s.recorded = 0;
-        s.host = { at: "reclaim", what: "destroy" };
-        return "host: destroy records generation 0";
+        const gen = ++s.top;
+        s.gens[gen] = s.gens[s.recorded]!.slice(0, 1);
+        s.manifests = add(s.manifests, gen);
+        s.recorded = gen;
+        s.host = { at: "reclaim", what: "sweep" };
+        return `host: a drop step records ${gen} = [${s.gens[gen]!.join(",")}], with no new file`;
+      }
       case "sweepIdle":
         s.idleSweepsLeft--;
         s.host = { at: "reclaim", what: "sweep" };
@@ -269,7 +275,7 @@ export function step(s: State, act: Action, v: Variant): string {
           return "host: a tab holds the reclaim lock, the removal is skipped";
         }
         const left: Removal[] = [];
-        for (const n of s.manifests) if (h.what === "destroy" || n < s.recorded) left.push({ manifest: n });
+        for (const n of s.manifests) if (n < s.recorded) left.push({ manifest: n });
         if (h.what !== "manifests") {
           const live = s.gens[s.recorded]!;
           for (const r of s.files) if (!live.includes(r)) left.push({ run: r });

@@ -6,7 +6,7 @@ import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { anyIssue, issueOf, PAGE, pageOf, totalOf } from "./list.ts";
 import { DEFAULT_FILTER, SORTS, type Filter, type Issue } from "./model.ts";
 import { generate } from "./seed.ts";
-import { createIssue, detailOf, editIssue, openStore, type Store } from "./store.ts";
+import { createIssue, deleteAll, detailOf, editIssue, openStore, type Store } from "./store.ts";
 
 /** Two handles on one database, as two tabs have. */
 let dbs: Db[] = [];
@@ -148,5 +148,36 @@ describe("the writes", () => {
     assert.equal(await anyIssue(empty.issues).first(), undefined);
     await empty.db.close();
     assert.notEqual(await anyIssue(here.issues).first(), undefined);
+  });
+});
+
+describe("deleting the data", () => {
+  it("empties the watched list of another tab, which then takes new issues", async (t) => {
+    const name = `linearlite-docstore-delete-${process.pid}`;
+    const tabs = [await openHarnessDb({ name, forceMemory: true }), await openHarnessDb({ name, forceMemory: true })];
+    t.after(() => Promise.all(tabs.map((db) => db.close())));
+    const [mine, other] = (await Promise.all(tabs.map((db) => openStore({ db })))) as [Store, Store];
+    await mine.issues.putMany([...generate(120, 5)]);
+    const totals: number[] = [];
+    const pages: Issue[][] = [];
+    t.after(totalOf(other.issues, DEFAULT_FILTER).watchCount((n) => totals.push(n)));
+    t.after(pageOf(other.issues, DEFAULT_FILTER, 0).watch((rows) => pages.push(rows)));
+    const until = async (done: () => boolean) => {
+      const deadline = Date.now() + 2000;
+      while (!done()) {
+        assert.ok(Date.now() < deadline, `the other tab reads ${totals.at(-1)} issues`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    await until(() => totals.at(-1) === 120);
+
+    await deleteAll(mine);
+    await until(() => totals.at(-1) === 0);
+    assert.deepEqual(pages.at(-1), []);
+    assert.equal(await anyIssue(other.issues).first(), undefined);
+
+    await createIssue(mine, "after", { title: "Written after", status: 0, priority: 0, description: "" });
+    await until(() => totals.at(-1) === 1);
+    assert.deepEqual((pages.at(-1) ?? []).map((i) => i.id), ["after"]);
   });
 });

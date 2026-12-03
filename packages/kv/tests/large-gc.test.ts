@@ -154,12 +154,13 @@ describe("freeing a large value nothing refers to", () => {
     expect(await reader.get(utf("k"))).toBeDefined();
   });
 
-  it("frees the values of a database emptied by dangerousDestroy, once its handles read the empty state", async () => {
+  it("frees the values of a database emptied by a range delete of every key, once its runs are gone", async () => {
     const { name, clock, open } = setup();
     const db = await open();
     await db.put(utf("k"), bytesOf(LARGE, 1));
     await pass(db);
-    await db.dangerousDestroy();
+    await db.batch((tx) => tx.deleteRange({}));
+    await pass(db);
     expect(await valueKeys(name)).toHaveLength(1);
     expect(await db.get(utf("k"))).toBeUndefined();
     clock.now = GRACE;
@@ -291,9 +292,11 @@ describe("a handle's pins", () => {
     const seq = await db.put(utf("k"), utf("v"));
     await pass(db);
     await vi.waitFor(async () => expect(await pinsOf(name)).toEqual([`1.${seq}`]), WAIT);
-    await db.dangerousDestroy();
-    const { ingestedThrough } = await storedValues((await openExistingWal(checkDbName(name)))!);
-    await vi.waitFor(async () => expect(await pinsOf(name)).toEqual([`0.${ingestedThrough}`]), WAIT);
+    const cleared = await db.batch((tx) => tx.deleteRange({}));
+    await pass(db);
+    const { generation, ingestedThrough } = await storedValues((await openExistingWal(checkDbName(name)))!);
+    expect(ingestedThrough).toBe(cleared);
+    await vi.waitFor(async () => expect(await pinsOf(name)).toEqual([`${generation}.${cleared}`]), WAIT);
     await db.close();
     opened.pop();
     await vi.waitFor(async () => expect(await pinsOf(name)).toEqual([]), WAIT);

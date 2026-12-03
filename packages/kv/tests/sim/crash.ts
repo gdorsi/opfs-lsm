@@ -48,7 +48,7 @@ import { compactHost } from "../compact-host.js";
  */
 export class Traced {
   readonly faults = new Faults();
-  /** Each destroy and removal `runSteps` ran: its seq in the log, and the ops it traced, `from < i <= to`. */
+  /** Each removal `runSteps` ran: its seq in the log, and the ops it traced, `from < i <= to`. */
   readonly destroys: Destroyed[] = [];
   readonly mem = new MemoryFs();
   readonly fs = new FaultFs(this.mem, this.faults);
@@ -137,7 +137,8 @@ export type Step =
   | { readonly ingest: true }
   /** The wait before an unreferenced large value is freed goes by, then the host runs a pass. */
   | { readonly free: true }
-  | { readonly destroy: true }
+  /** `deleteRange({})`: a range delete of every key. */
+  | { readonly clear: true }
   /** `destroyDb`, then open again. With `walLost`, the browser first threw the WAL database away. */
   | { readonly remove: true; readonly walLost?: true }
   | { readonly reopen: true };
@@ -184,18 +185,15 @@ export async function runSteps(t: Traced, steps: readonly Step[], log: Oracle): 
         t.clock += VALUE_GRACE_MS;
         await db.sync();
         await ingest(db);
-      } else if ("destroy" in step) {
-        // Destroy takes one seq: a delete of every key written before it.
-        const from = t.faults.ops.length;
-        await db.dangerousDestroy();
-        log.append(log.keys().map((key) => ({ type: "del" as const, key })));
-        t.destroys.push({ seq: log.head, from, to: t.faults.ops.length });
+      } else if ("clear" in step) {
+        await db.batch((tx) => tx.deleteRange({}));
+        log.append([{ type: "deleteRange", start: new Uint8Array(0) }]);
       } else if ("remove" in step) {
         if (step.walLost) {
           await db.close();
           await deleteWal(t.name);
         }
-        // So does a removal: the next open starts one past its head.
+        // A removal takes one seq, a delete of every key written before it: the next open starts one past its head.
         const from = t.faults.ops.length;
         await destroyHarnessDb({ name: t.name, fs: t.fs, ingest: createLocalIngestClient(t.host) });
         log.append(log.keys().map((key) => ({ type: "del" as const, key })));
@@ -215,9 +213,9 @@ export type Cut = { readonly idb: number; readonly opfs: number };
 export type Destroyed = { readonly seq: number; readonly from: number; readonly to: number };
 
 /**
- * The seq of the last destroy or removal whose remove OPFS kept in `cut`.
- * Each commits at durability "strict" before it removes a file (design.md,
- * "Destroy"), so a power loss that keeps a remove keeps the destroy, and no
+ * The seq of the last removal whose remove OPFS kept in `cut`. Each
+ * commits at durability "strict" before it removes a file (design.md,
+ * "Removing"), so a power loss that keeps a remove keeps the removal, and no
  * state before it is read.
  */
 export function destroyedThrough(ops: readonly DurableOp[], destroys: readonly Destroyed[], cut: Cut): number {
@@ -302,7 +300,7 @@ export function describeCut(ops: readonly DurableOp[], cut: Cut): string {
 /**
  * The log the trace committed: every WAL row an IndexedDB commit added, by
  * seq. Throws unless the seqs are 1..n with no gap. A row deleted by its
- * own key is not a record: recovery and destroy add and delete one to move
+ * own key is not a record: recovery and `destroyDb` add and delete one to move
  * the key generator.
  */
 export function committedLog(ops: readonly DurableOp[]): Oracle {

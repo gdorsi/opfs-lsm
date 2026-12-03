@@ -21,9 +21,7 @@ export const dedicatedHost = (): boolean =>
  * Given a function, the client starts a dedicated Worker with it. A page in
  * the back/forward cache keeps that worker and the locks it holds, so the
  * client terminates it on `pagehide` and starts another on `pageshow`, which
- * gets the watches in force and the calls not answered yet. A `destroy` not
- * answered yet rejects instead: it may have run, and running it again would
- * drop what other tabs wrote since.
+ * gets the watches in force and the calls not answered yet.
  */
 export function createPortIngestClient(open: Port | (() => Port)): IngestClient {
   let nextId = 1;
@@ -47,13 +45,7 @@ export function createPortIngestClient(open: Port | (() => Port)): IngestClient 
     port.start?.();
     for (const msg of watches.values()) port.postMessage(msg);
     // Only a restart finds calls pending.
-    for (const [id, p] of pending) {
-      if (p.msg.method !== "destroy") port.postMessage(p.msg);
-      else {
-        pending.delete(id);
-        p.reject(new Error("the page entered the back/forward cache before dangerousDestroy answered; it may have run"));
-      }
-    }
+    for (const p of pending.values()) port.postMessage(p.msg);
   };
   const lifecycle = ((ev: PageTransitionEvent) => {
     if (!ev.persisted) return;

@@ -37,7 +37,6 @@ type ClientCmd =
   | { op: "get" | "size"; key: string; name?: string }
   | { op: "ingest"; name?: string }
   | { op: "rows"; name: string }
-  | { op: "destroy"; name: string }
   | { op: "full"; key: string; value: string };
 
 type PeerCmd = ClientCmd & { id: number };
@@ -112,7 +111,7 @@ function parseClientCmd(value: unknown): ClientCmd | null {
   const rec = value as { op?: unknown; key?: unknown; value?: unknown; name?: unknown };
   const name = typeof rec.name === "string" ? { name: rec.name } : {};
   if (rec.op === "ingest") return { op: "ingest", ...name };
-  if ((rec.op === "rows" || rec.op === "destroy") && typeof rec.name === "string") {
+  if (rec.op === "rows" && typeof rec.name === "string") {
     return { op: rec.op, name: rec.name };
   }
   if (rec.op === "full" && typeof rec.key === "string" && typeof rec.value === "string") {

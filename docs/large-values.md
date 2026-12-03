@@ -109,7 +109,7 @@ A manifest other than the recorded one is intact only when every value it lists 
 kept a delete while OPFS lost the manifest that dropped the reference. Recovery skips such a
 manifest and takes the newest intact one before it.
 
-`dangerousDestroy` leaves the values to the next passes. `destroyDb` deletes them with the WAL database.
+`destroyDb` deletes the values with the WAL database.
 
 ## Costs
 

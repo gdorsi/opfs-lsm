@@ -638,7 +638,6 @@ async function expectClosed(db: Db): Promise<void> {
     changes: () => db.changes(() => {}),
     onStorageFull: () => db.onStorageFull(async () => {}),
     sync: () => db.sync(),
-    dangerousDestroy: () => db.dangerousDestroy(),
   };
   for (const [name, call] of Object.entries(calls)) {
     let failed: unknown;

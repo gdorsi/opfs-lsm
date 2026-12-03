@@ -76,31 +76,6 @@ function events(db: Db): ChangeEvent[] {
   return seen;
 }
 
-function nextGap(db: Db): Promise<void> {
-  return new Promise((resolve) => {
-    const stop = db.changes((event) => {
-      if (event.kind !== "gap") return;
-      stop();
-      resolve();
-    });
-  });
-}
-
-/** The seqs in the WAL database, as IndexedDB holds them. */
-function walSeqs(): Promise<number[]> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(`opfs-lsm-wal/${name}`);
-    req.onerror = () => reject(req.error);
-    req.onsuccess = () => {
-      const keys = req.result.transaction("wal").objectStore("wal").getAllKeys();
-      keys.onsuccess = () => {
-        req.result.close();
-        resolve(keys.result as number[]);
-      };
-    };
-  });
-}
-
 describe("a host that writes no run file", () => {
   it("keeps every row past memtableBytes in the WAL, and reads them all after a reopen", async () => {
     const db = await withoutWrites({ memtableBytes: MiB });
@@ -138,23 +113,21 @@ describe("a host that writes no run file", () => {
     expect(await read(quiet, 1)).toBe("one");
   });
 
-  it("empties the database in every handle on dangerousDestroy, and takes writes after it", async () => {
+  it("empties the database in every handle on a range delete of every key, and takes writes after it", async () => {
     const a = await withoutWrites();
     const b = await withoutWrites();
     await a.put(key(1), enc.encode("one"));
     await b.put(key(2), enc.encode("two"));
     await a.sync();
     await b.sync();
-    const seenA = events(a);
-    const gapB = nextGap(b);
+    const seenB = events(b);
 
-    await a.dangerousDestroy();
+    const seq = await a.batch((tx) => tx.deleteRange({}));
+    await b.sync();
 
-    expect(seenA.some((event) => event.kind === "gap")).toBe(true);
     expect(await count(a)).toBe(0);
-    await gapB;
     expect(await count(b)).toBe(0);
-    expect(await walSeqs()).toEqual([]);
+    expect(seenB).toEqual([{ kind: "append", seq, ops: [expect.objectContaining({ type: "deleteRange" })] }]);
 
     await a.put(key(3), enc.encode("three"));
     await b.sync();
@@ -237,21 +210,7 @@ describe("a host that writes no run file", () => {
     }
   });
 
-  it("removes the run files a writing host left when it empties the database", async () => {
-    const hosted = await withWrites();
-    for (let i = 0; i < 50; i++) await hosted.put(key(i), enc.encode("v"));
-    await ingest(hosted);
-    await close(hosted);
-    expect(fs.publishedPaths().some((path) => path.endsWith(".sst"))).toBe(true);
-
-    const db = await withoutWrites();
-    expect(await db.get(key(7))).toBeDefined();
-    await db.dangerousDestroy();
-    expect(await db.count()).toBe(0);
-    expect(fs.publishedPaths().filter((path) => path.endsWith(".sst"))).toEqual([]);
-  });
-
-  it("serves a database beside a writing host, through writes, a flush and a destroy", async () => {
+  it("serves a database beside a writing host, through writes, a flush and a range delete of every key", async () => {
     const hosted = await withWrites();
     const other = await withoutWrites();
     await other.put(key(1), enc.encode("other"));
@@ -261,7 +220,7 @@ describe("a host that writes no run file", () => {
     expect(dec.decode(await other.get(key(1)))).toBe("other");
     expect(dec.decode(await other.get(key(2)))).toBe("hosted");
 
-    await other.dangerousDestroy();
+    await other.batch((tx) => tx.deleteRange({}));
     await hosted.sync();
     expect(await hosted.count()).toBe(0);
     await other.put(key(3), enc.encode("after"));

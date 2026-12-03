@@ -38,9 +38,9 @@ import { compactHost } from "../compact-host.js";
  * - power loss: every pair (IndexedDB prefix, OPFS prefix). The database
  *   opens and holds some log prefix (design.md, "Recovery").
  *
- * Fixed workloads cover ingest, compaction install and reclaim, destroy and
- * removal; random histories reuse the single-handle commands of
- * model.test.ts.
+ * Fixed workloads cover ingest, compaction install and reclaim, a range
+ * delete of every key, and removal; random histories reuse the
+ * single-handle commands of model.test.ts.
  *
  *   KV_CRASH_RUNS=200 pnpm exec vitest run tests/sim/crash-enum.test.ts
  *   KV_MODEL_SEED=<seed> KV_MODEL_PATH=<path> KV_MODEL_REPLAY=<replayPath> pnpm exec vitest run tests/sim/crash-enum.test.ts
@@ -101,14 +101,14 @@ const CASCADE: Step[] = [
   put("a", "a3"), ingest,
 ];
 
-/** A destroy over runs at two levels and a WAL tail, then writes and flushes on the emptied database, and a second destroy. */
-const DESTROY: Step[] = [
+/** A range delete of every key over runs at two levels and a WAL tail, flushed with writes after it, then a second one. */
+const CLEAR: Step[] = [
   ...COMPACTION,
   put("f", "f1"),
-  { destroy: true },
+  { clear: true },
   put("a", "a9"), ingest,
   put("g", "g1"),
-  { destroy: true },
+  { clear: true },
   put("h", "h1"), ingest,
 ];
 
@@ -172,7 +172,7 @@ const WORKLOADS: [string, Step[]][] = [
   ["ingest", INGEST],
   ["compaction", COMPACTION],
   ["cascade", CASCADE],
-  ["destroy", DESTROY],
+  ["range delete of every key", CLEAR],
   ["remove", REMOVE],
   ["remove after the WAL is lost", REMOVE_WAL_LOST],
   ["range delete", RANGE_DELETE],
@@ -300,7 +300,7 @@ describe("large values", () => {
 });
 
 describe("power loss: every (IndexedDB prefix, OPFS prefix) pair", () => {
-  it.each(WORKLOADS)("%s: reopens to a log prefix, past every destroy whose remove it kept", async (_name, steps) => {
+  it.each(WORKLOADS)("%s: reopens to a log prefix, past every removal whose remove it kept", async (_name, steps) => {
     const { ops, log, destroys } = await trace(steps);
     const cuts = powerCuts(ops, 5_000, mulberry32(1));
     await expect(checkAll(ops, log, cuts, "power", destroys)).resolves.toBe(cuts.length);

@@ -268,10 +268,10 @@ describe("a full origin", () => {
       expect(calls).toBe(1);
     });
 
-    it("writes the reserve once a handler frees space with dangerousDestroy", async () => {
+    it("writes the reserve once a handler frees space with a range delete of every key", async () => {
       const db = await open(RESERVE);
       db.onStorageFull(async () => {
-        await db.dangerousDestroy();
+        await db.batch((tx) => tx.deleteRange({}));
         budget.limit = BUDGET;
       });
       await db.put(keyOf(0), enc.encode("v"));

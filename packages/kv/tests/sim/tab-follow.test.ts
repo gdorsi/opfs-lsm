@@ -4,18 +4,17 @@
  *
  * The formal checks model the disk, the files a tab holds and one key under
  * `update`. This runs what they leave out, exhaustively at a small bound: a
- * tab's generation installs, `dangerousDestroy` with a second handle open,
- * and `changes()` on a handle that is not the only writer.
+ * tab's generation installs, a range delete of every key with a second
+ * handle open, and `changes()` on a handle that is not the only writer.
  *
  * Commands run one at a time. BroadcastChannel is a queue that only the
  * `deliver` command empties, so a handle lags the other until it hears or
  * syncs. After every command, on every handle:
  *
- * - TabPrefix: a `view` reads exactly `fold(log[1..snap.seq])`, where a
- *   `dangerousDestroy` is one log entry that deletes every key (design.md,
- *   "Destroy"), and `get`, `range` and `count` outside it read the same.
- *   `snap.seq` is at or past the handle's last read, its last ack, the
- *   destroy it called, and every seq acked before its last `sync` or open.
+ * - TabPrefix: a `view` reads exactly `fold(log[1..snap.seq])`, and `get`,
+ *   `range` and `count` outside it read the same. `snap.seq` is at or past
+ *   the handle's last read, its last ack, and every seq acked before its
+ *   last `sync` or open.
  * - UpdateExact: an `update` that committed at seq `s` read `fold(log[1..s-1])`.
  * - ViewStable: a view held open across the next commands reads at its
  *   close what it read at its start.
@@ -42,7 +41,7 @@ import { compareBytes } from "../../src/bytes.js";
 import type { ChangeEvent, Db, ViewSnapshot } from "../../src/index.js";
 import * as walModule from "../../src/idb/wal.js";
 import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb } from "../../src/testing.js";
-import { checkDatabase, deleteWal, walMeta } from "./check-database.js";
+import { checkDatabase, deleteWal } from "./check-database.js";
 import { keyToString, Oracle, show, type OracleEntry, type OracleOp } from "./oracle.js";
 
 const DEPTH = Number(process.env.KV_FOLLOW_DEPTH ?? 3);
@@ -166,8 +165,8 @@ type Tab = {
   held: { readonly release: () => void; readonly done: Promise<{ seq: number; first: Read; second: Read }> } | undefined;
 };
 
-type Cmd = "A.put" | "B.put" | "A.deleteAll" | "A.destroy" | "A.sync" | "B.sync" | "flush" | "deliver" | "B.update" | "B.view" | "B.reopen";
-const CMDS: readonly Cmd[] = ["A.put", "B.put", "A.deleteAll", "A.destroy", "A.sync", "B.sync", "flush", "deliver", "B.update", "B.view", "B.reopen"];
+type Cmd = "A.put" | "B.put" | "A.deleteAll" | "A.sync" | "B.sync" | "flush" | "deliver" | "B.update" | "B.view" | "B.reopen";
+const CMDS: readonly Cmd[] = ["A.put", "B.put", "A.deleteAll", "A.sync", "B.sync", "flush", "deliver", "B.update", "B.view", "B.reopen"];
 /** Twice in a row, the second does nothing the first did not. */
 const IDEMPOTENT = new Set<Cmd>(["A.sync", "B.sync", "flush", "deliver"]);
 
@@ -188,7 +187,7 @@ class World {
   private static count = 0;
   readonly name = `tab-follow-${World.count++}`;
   readonly fs = new MemoryFs();
-  // No flush or compaction pass on a timer: only the `flush` command and a destroy start one.
+  // No flush or compaction pass on a timer: only the `flush` command starts one.
   readonly host = new EngineHost(() => this.fs, { idleFlushMs: 1_000_000_000, idleFlushDueMs: 1_000_000_000 });
   readonly oracle = new Oracle();
   readonly tabs = new Map<"A" | "B", Tab>();
@@ -291,15 +290,6 @@ class World {
       case "A.deleteAll": {
         const seq = await tab!.db.batch((tx) => tx.deleteRange({}));
         tab!.floor = Math.max(tab!.floor, seq);
-        break;
-      }
-      case "A.destroy": {
-        const at = this.oracle.head + 1;
-        await tab!.db.dangerousDestroy();
-        const meta = await walMeta(this.name);
-        expect([meta.head, meta.ingestedThrough, meta.generation], "a destroy takes the next seq and records generation 0").toEqual([at, at, 0]);
-        this.oracle.appendRow([{ type: "deleteRange", start: new Uint8Array(0) }]);
-        tab!.floor = at;
         break;
       }
       case "A.sync":
@@ -510,17 +500,10 @@ async function dbProto(): Promise<Proto> {
   return proto;
 }
 
+// No command records a lower generation (only a repair does), so none breaks `has` counting a lower generation as held.
 type Variant = { readonly name: string; readonly method: string; readonly broken: (original: (...args: never[]) => unknown) => (this: never, ...args: never[]) => unknown };
 
 const VARIANTS: readonly Variant[] = [
-  {
-    name: "a tab keeps a generation above the one a destroy recorded",
-    method: "has",
-    broken: (has) =>
-      function (this: never, generation: never) {
-        return (has as (this: never, g: never, ahead: boolean) => unknown).call(this, generation, false);
-      },
-  },
   {
     name: "a generation install that jumps the memtable announces no gap",
     method: "advance",

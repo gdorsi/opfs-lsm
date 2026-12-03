@@ -344,8 +344,8 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     await reads(idle);
   });
 
-  it("after a destroy by a tab that then closed, once a view of another host's tab ends", async () => {
-    // A host that waits long enough to hear the flush and the destroy before it looks again.
+  it("after a range delete of every key by a tab that then closed, once a view of another host's tab ends", async () => {
+    // A host that waits long enough to hear the flush and the delete before it looks again.
     const other = await tab(newHost(300), "a");
     await new Promise((resolve) => setTimeout(resolve, 400));
     const db = await tab(newHost(), "b");
@@ -355,7 +355,8 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const files = runs("l");
     expect(files).toHaveLength(1);
     await other.view(async (snap) => {
-      await db.dangerousDestroy();
+      await db.batch((tx) => tx.deleteRange({}));
+      await ingest(db);
       await db.close();
       expect(runs("l")).toEqual(files);
       expect(dec.decode((await snap.get(utf("k0")))!)).toBe("v0");

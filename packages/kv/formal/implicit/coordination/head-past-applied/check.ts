@@ -14,7 +14,7 @@
  * in-process host that flushes at a small `maxWalBytes`, BroadcastChannel on):
  * random rounds of two to four calls in flight at once over three handles
  * (puts, batches with range deletes, updates, syncs, flushes, a
- * `dangerousDestroy`, a close and reopen), each round ending in a probe
+ * full-range delete, a close and reopen), each round ending in a probe
  * that reads every open handle's `appliedThrough` (a view's `seq`), then the
  * WAL database itself. Properties at each probe:
  * - HeadPastApplied: every handle's `appliedThrough` is at or below the head;
@@ -106,7 +106,7 @@ async function run(seed: number): Promise<string | undefined> {
     if (roll < 0.65) return db.update([k()], ([v], tx) => tx.put(k(), bytes(`${v ? v.length : 0}-${++id}`))).catch(expected);
     if (roll < 0.78) return db.sync().catch(expected);
     if (roll < 0.9) return import("../../../../src/testing.js").then(({ ingest }) => ingest(db)).catch(expected);
-    if (roll < 0.95) return db.dangerousDestroy().catch(expected);
+    if (roll < 0.95) return db.batch((tx) => tx.deleteRange({})).catch(expected);
     handles[i] = undefined;
     return db
       .close()
