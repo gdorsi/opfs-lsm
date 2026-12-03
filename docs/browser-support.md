@@ -68,7 +68,7 @@ const db = await openDb({ name: "notes" });
 | Firefox | rejects with `SecurityError` | opens on the IndexedDB WAL alone: the host [writes no file](#where-the-host-cannot-write) |
 | Safari | rejects with `UnknownError` | the same |
 
-kv reads those two names as the browser refusing OPFS. A database whose IndexedDB already records flushed files does not open there: `openDb` rejects with `StorageUnavailableError` and changes nothing, and the rows read back once OPFS works again.
+kv reads those two names as the browser refusing OPFS once `getDirectory()` meets one on 3 tries in a row, because Safari also names a transient failure `UnknownError`. There, `destroyDb` removes the IndexedDB database and leaves any files a normal window wrote. A database whose IndexedDB already records flushed files does not open there: `openDb` rejects with `StorageUnavailableError` and changes nothing, and the rows read back once OPFS works again.
 
 These ran in Playwright 1.65.2 on an M2 Pro: an incognito context of Chromium 159, an ephemeral context of WebKit 27.2, and Firefox 159 with private browsing on. In WebKit and Firefox the LinearLite demo stored 100,000 issues and showed them again after a reload, which replayed the WAL in 0.6 to 0.8 s in WebKit and 1.3 to 1.7 s in Firefox, against 0.15 s in a normal Firefox window. Real Safari and Firefox private windows have not run.
 

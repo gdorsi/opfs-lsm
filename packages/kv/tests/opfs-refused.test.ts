@@ -195,4 +195,17 @@ describe("openDb where the browser refuses OPFS, as in a private window", () => 
     await browser(async () => root);
     expect(await rows(await open(true))).toEqual(written(100, 3));
   });
+
+  it("writes files when getDirectory fails twice with UnknownError and then works, as a transient Safari error does", async () => {
+    const root = fakeOpfs();
+    let failures = 2;
+    await browser(async () => {
+      if (failures-- > 0) throw new DOMException(PRIVATE_WINDOWS[1][2], "UnknownError");
+      return root;
+    });
+    const db = await open(true);
+    await writeRows(db, 10, 0);
+    expect((await ingest(db)).generation).toBeGreaterThan(0);
+    expect(Object.keys(root.files()).length).toBeGreaterThan(0);
+  });
 });

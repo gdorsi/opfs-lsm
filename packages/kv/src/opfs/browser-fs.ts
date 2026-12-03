@@ -93,7 +93,7 @@ export class BrowserReadFs implements FolderFs {
       }
       return names;
     } catch (err) {
-      // A folder where the browser refuses OPFS (`refused`) holds no file.
+      // A folder where the browser refuses OPFS (`opfsRoot`) holds no file.
       if (hasErrorName(err, "NotFoundError") || err instanceof StorageUnavailableError) return [];
       throw err;
     }
@@ -296,20 +296,36 @@ export async function fileWrites(): Promise<FileWrites> {
   return undefined;
 }
 
+/** The refusal that counted, with the `navigator.storage` it came from. */
+let refusal: { storage: StorageManager; error: StorageUnavailableError } | undefined;
+
 /**
- * What a rejected `getDirectory()` throws. Where the browser refuses OPFS to
- * the context, as Firefox (`SecurityError`) and Safari (`UnknownError`) do in
- * a private window, it is `StorageUnavailableError`. A folder under a refused
- * root is there and holds no file: it lists nothing, and every file call
- * rejects.
+ * The OPFS root. Where the browser refuses OPFS to the context, as Firefox
+ * (`SecurityError`) and Safari (`UnknownError`) do in a private window, it
+ * rejects with `StorageUnavailableError`. A folder under a refused root is
+ * there and holds no file: it lists nothing, and every file call rejects.
+ * Safari also names a transient failure `UnknownError`, and a refusal opens a
+ * database without the files it may have, so a refusal counts only when
+ * every one of `tries` meets one, and then for the rest of the context.
  */
-function refused(err: unknown): never {
-  throw hasErrorName(err, "SecurityError") || hasErrorName(err, "UnknownError") ? unavailable("OPFS", err) : err;
+async function opfsRoot(tries = 3): Promise<FileSystemDirectoryHandle> {
+  const storage = navigator.storage;
+  if (refusal?.storage === storage) throw refusal.error;
+  try {
+    return await storage.getDirectory();
+  } catch (err) {
+    if (!hasErrorName(err, "SecurityError") && !hasErrorName(err, "UnknownError")) throw err;
+    if (--tries) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return opfsRoot(tries);
+    }
+    throw (refusal = { storage, error: unavailable("OPFS", err) }).error;
+  }
 }
 
 /** `opfs-lsm/`, the folder that holds every database's folder, created when missing. It names no database. */
 export async function openParent(): Promise<FileSystemDirectoryHandle> {
-  return (await navigator.storage.getDirectory().catch(refused)).getDirectoryHandle("opfs-lsm", { create: true });
+  return (await opfsRoot()).getDirectoryHandle("opfs-lsm", { create: true });
 }
 
 /** The full adapter, creating the folder as `openDb` does. Tests and proofs only: the host finds the folder with `findBrowserFs`. */
@@ -321,7 +337,7 @@ export async function openBrowserFs(name: string): Promise<BrowserFs> {
 /** `opfs-lsm/` and `opfs-lsm/<name>/`, or undefined when either does not exist. Creates nothing. */
 async function findFolder(dbName: DbName): Promise<[FileSystemDirectoryHandle, FileSystemDirectoryHandle] | undefined> {
   try {
-    const lsm = await (await navigator.storage.getDirectory().catch(refused)).getDirectoryHandle("opfs-lsm");
+    const lsm = await (await opfsRoot()).getDirectoryHandle("opfs-lsm");
     return [lsm, await lsm.getDirectoryHandle(dbName)];
   } catch (err) {
     if (hasErrorName(err, "NotFoundError")) return undefined;

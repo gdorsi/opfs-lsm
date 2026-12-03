@@ -677,12 +677,12 @@ with `mode: "read-only"` where the browser takes that option (Chromium), so seve
 elsewhere. The host writes each file through `createWritable()`. Where OPFS has none, the host runs in a dedicated Worker and
 writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a scratch file in `opfs-lsm/`
 written that way at worker start reads back. A host that can do neither writes no file: it answers a flush with the recorded
-generation, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)). Where the browser refuses
-OPFS (`getDirectory()` rejects with `SecurityError` or `UnknownError`, as in a private window), the host writes no file either,
-and `opfs-lsm/<name>/` reads as empty and refuses every file call: only a database whose recorded generation is 0 or none opens,
-on its WAL alone, and any other rejects with `StorageUnavailableError` with nothing written. A tab ends its dedicated Worker host
-at a `pagehide` into the back/forward cache and starts another at `pageshow`, which gets the tab's watches and unanswered calls.
-An unanswered `dangerousDestroy` rejects instead, since it may have run.
+generation, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)). The browser refuses OPFS
+when `getDirectory()` rejects with `SecurityError` or `UnknownError` on 3 tries in a row, as in a private window. The context then
+writes no file, `opfs-lsm/<name>/` reads as empty and refuses every file call, and `destroyDb` removes only the WAL database. Only
+a database whose recorded generation is 0 or none opens, on its WAL alone; any other rejects with `StorageUnavailableError` with
+nothing written. A tab ends its dedicated Worker host at a `pagehide` into the back/forward cache and starts another at
+`pageshow`, which gets the tab's watches and unanswered calls. An unanswered `dangerousDestroy` rejects instead, since it may have run.
 
 ## Assumptions about the platform
 
