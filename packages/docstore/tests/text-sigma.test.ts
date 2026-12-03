@@ -1,5 +1,5 @@
 /**
- * A text index matches case-insensitively (README "Text"). `toLowerCase`
+ * A text index matches case-insensitively (README "Indexes"). `toLowerCase`
  * maps a Greek capital sigma to the final form at the end of a word and to
  * the plain one inside, so the match must treat the two as one letter.
  */

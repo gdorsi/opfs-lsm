@@ -1,5 +1,5 @@
 /**
- * Audit gap: `offset` passes over results (README "Offsets") for every read,
+ * Audit gap: `offset` passes over results (README "Index reads") for every read,
  * but the model test and the other suites check it on query, queryIds and
  * count only. queryEntries decodes values per entry, so an entry the offset
  * passes must neither appear nor take a slot of the page.

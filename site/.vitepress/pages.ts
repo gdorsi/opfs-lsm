@@ -20,8 +20,6 @@ const sections: Section[] = [
     nav: "Guide",
     pages: [
       { label: "Overview", source: "README.md", route: "guide", sidebarSections: true },
-      { label: "How it works", source: "docs/how-it-works.md", route: "how-it-works" },
-      { label: "Benchmarks", source: "docs/benchmarks.md", route: "benchmarks", sidebarSections: true },
       { label: "Browser support", source: "docs/browser-support.md", route: "browser-support" },
     ],
   },
@@ -39,17 +37,6 @@ const sections: Section[] = [
       { label: "TanStack DB", source: "packages/tanstack-db/README.md", route: "tanstack-db", sidebarSections: true },
       { label: "Yjs", source: "packages/yjs/README.md", route: "yjs", sidebarSections: true },
       { label: "Automerge", source: "packages/automerge/README.md", route: "automerge", sidebarSections: true },
-    ],
-  },
-  {
-    title: "Internals",
-    nav: "Internals",
-    pages: [
-      { label: "Engine design", source: "docs/design.md", route: "internals/design" },
-      { label: "Manifest format", source: "docs/manifest-format.md", route: "internals/manifest-format" },
-      { label: "SST file format", source: "docs/sst-format.md", route: "internals/sst-format" },
-      { label: "Large values", source: "docs/large-values.md", route: "internals/large-values" },
-      { label: "Reserve", source: "docs/reserve.md", route: "internals/reserve" },
     ],
   },
 ];
