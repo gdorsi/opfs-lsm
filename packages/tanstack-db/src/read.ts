@@ -1,11 +1,11 @@
 import type { Cursor, IndexInfo, JsonDoc } from "@opfs-lsm/docstore";
-import { compareValues, readPath } from "@opfs-lsm/docstore/internal";
+import { compareValues, LAST_PAGE, readPath, type QueryInput } from "@opfs-lsm/docstore/internal";
 import { comparesAsUtf16, type DocstoreQuery, type Order, type Plan } from "./plan.js";
 
 /** What a read needs of a docstore snapshot. */
 export interface Snapshot {
   readonly indexes: ReadonlyMap<string, IndexInfo>;
-  query(q: object): Promise<{ readonly docs: JsonDoc[]; readonly next?: Cursor }>;
+  query(q: QueryInput): Promise<{ readonly docs: JsonDoc[]; readonly next?: Cursor }>;
   getMany(ids: readonly string[]): Promise<(JsonDoc | undefined)[]>;
 }
 
@@ -18,7 +18,6 @@ export type Boundary = { readonly order: Order; readonly value: unknown };
 type Found = { readonly docs: readonly JsonDoc[]; readonly boundary?: Boundary };
 
 const FIRST_PAGE = 16;
-const LAST_PAGE = 4096;
 
 export async function read(snap: Snapshot, plan: Plan, match: (doc: JsonDoc) => boolean): Promise<Found> {
   switch (plan.kind) {

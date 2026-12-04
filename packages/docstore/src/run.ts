@@ -26,7 +26,7 @@ export type Reads = {
 };
 
 /** The most documents one page of a filtered read holds. */
-const LAST_PAGE = 4096;
+export const LAST_PAGE = 4096;
 
 const present = (docs: readonly (JsonDoc | undefined)[], matches: Matcher) => docs.filter((d): d is JsonDoc => d !== undefined && matches(d));
 

@@ -1,20 +1,11 @@
 import type { IndexInfo, JsonDoc, Scalar } from "@opfs-lsm/docstore";
-import { isDocId, MAX_RANGES, queryable } from "@opfs-lsm/docstore/internal";
+import { isDocId, MAX_RANGES, queryable, type QueryInput } from "@opfs-lsm/docstore/internal";
 import { and, compileSingleRowExpression, toBooleanPredicate, type IR, type LoadSubsetOptions } from "@tanstack/db";
 
 type BasicExpression<T = any> = IR.BasicExpression<T>;
 
 /** One docstore query without its page fields: an index, the values of its first components, and one bound. */
-export type DocstoreQuery = {
-  readonly index: string;
-  readonly eq: readonly Scalar[];
-  readonly gt?: Scalar;
-  readonly gte?: Scalar;
-  readonly lt?: Scalar;
-  readonly lte?: Scalar;
-  readonly match?: string;
-  readonly reverse?: boolean;
-};
+export type DocstoreQuery = Omit<QueryInput, "limit" | "after" | "offset">;
 
 /**
  * TanStack's order of one path: values in index order, `reverse` for desc,
