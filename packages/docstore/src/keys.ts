@@ -69,11 +69,11 @@ export function indexIdOf(key: Uint8Array): number {
   return key[3]!;
 }
 
-/** Up to this many UTF-16 units `rowKey` encodes into `scratch`. */
+/** Up to this many UTF-16 units `withUtf8` encodes into `scratch`. */
 const SCRATCH_UNITS = 1024;
 const scratch = new Uint8Array(SCRATCH_UNITS * 3);
 
-/** Past this many UTF-16 units `encodeInto` beats the loop in `rowKey`. */
+/** Past this many UTF-16 units `encodeInto` beats the loop in `withUtf8`. */
 const ASCII_LOOP_MAX = 64;
 
 /**
@@ -83,7 +83,7 @@ const ASCII_LOOP_MAX = 64;
  * more than encoding a short string, so any other string that fits is
  * encoded into `scratch` and copied out.
  */
-export function rowKey(prefix: Uint8Array, s: string): Uint8Array {
+export function withUtf8(prefix: Uint8Array, s: string): Uint8Array {
   const n = s.length;
   const p = prefix.length;
   if (n <= ASCII_LOOP_MAX) {
@@ -98,7 +98,7 @@ export function rowKey(prefix: Uint8Array, s: string): Uint8Array {
 
 /** The same bytes as `utf8.encode`. */
 export function utf8Bytes(s: string): Uint8Array {
-  return rowKey(EMPTY, s);
+  return withUtf8(EMPTY, s);
 }
 export const EMPTY = new Uint8Array(0);
 
@@ -307,13 +307,13 @@ const rowEnd = (k: Uint8Array) => (k.length === LIMITS.keyBytes ? past(k) : afte
 /** The id is raw UTF-8 with no terminator, so the keys equal to `x` end at `x ++ 00`. */
 function rowBounds(prefix: Uint8Array, q: QueryInput, eq: readonly unknown[]): [Uint8Array, Uint8Array] {
   const at = (v: unknown) =>
-    typeof v === "string" && v.isWellFormed() ? rowKey(prefix, v) : badQuery("an id bound must be a well-formed string");
+    typeof v === "string" && v.isWellFormed() ? withUtf8(prefix, v) : badQuery("an id bound must be a well-formed string");
   if (eq.length === 1) {
     const k = at(eq[0]);
     return [k, rowEnd(k)];
   }
   if (q.startsWith !== undefined) {
-    const { start, endExclusive } = tupleBounds(rowKey(prefix, q.startsWith as string));
+    const { start, endExclusive } = tupleBounds(withUtf8(prefix, q.startsWith as string));
     return [start, endExclusive];
   }
   const lower = q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? rowEnd(at(q.gt)) : prefix;

@@ -3,7 +3,7 @@ import type { BoundCollection } from "./catalog.js";
 import { followCollection, type CollectionChange } from "./changes.js";
 import { decodeDocs, deletable, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
 import { DocStoreError } from "./errors.js";
-import { bytesEqual, concat, idOf, indexIdOf, keyString, parseId, rowKey, utf8Bytes, type DocId } from "./keys.js";
+import { bytesEqual, concat, idOf, indexIdOf, keyString, parseId, utf8Bytes, withUtf8, type DocId } from "./keys.js";
 import { QueryImpl, type Query, type Source, type Where } from "./query.js";
 import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
 import { SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
@@ -158,7 +158,7 @@ function planRows(
   const indexed = coll.maintained.length > 0;
   // A blind write derives no entry, so it needs no id apart from its row key.
   const idbs = blind ? [] : ids.map(utf8Bytes);
-  const rowKeys = blind ? ids.map((id) => rowKey(coll.rows.prefix, id)) : idbs.map((b) => concat(coll.rows.prefix, b));
+  const rowKeys = blind ? ids.map((id) => withUtf8(coll.rows.prefix, id)) : idbs.map((b) => concat(coll.rows.prefix, b));
   const uniques = coll.maintained.filter((p) => p.target.unique);
   /** The unique index `key` is an entry of, if it is one. */
   const uniqueOf = (key: Uint8Array) => uniques.find((p) => p.id === indexIdOf(key));

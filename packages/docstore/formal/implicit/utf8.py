@@ -7,7 +7,7 @@ U+FFFD (3 bytes), and any other unit u is 1, 2 or 3 bytes. For every step
 (every unit u, every next unit v, and the step at the end of the string):
 
   L1  bytes <= 3 * units. So a string of n units is at most 3n bytes:
-      idBytes/rowKey encode into a 3072-byte scratch for up to 1024 units,
+      idBytes/withUtf8 encode into a 3072-byte scratch for up to 1024 units,
       utf8Pooled and kv's writeEscaped reserve 3n, and parseId skips the
       encode when 3n <= 1024. Without it encodeInto would truncate silently.
   L2  bytes >= units, with equality iff the step is one ASCII unit. So
