@@ -248,20 +248,23 @@ type OpenHow = {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
   readonly onAskedToClose?: AskedToClose | undefined;
+  /** Opens the database at this version, with an empty upgrade when it exists. */
+  readonly version?: number;
 };
 
 /**
- * Open IndexedDB database `name`. It takes the database at
- * whatever version a fence left it. An open without `create` that would
+ * Open IndexedDB database `name`. Without `version`, it takes the database
+ * at whatever version a fence left it. An open without `create` that would
  * create the database aborts its upgrade, so the browser drops it, and
  * resolves undefined. The connection closes on `versionchange`, so it never
  * blocks another context's upgrade or delete.
  */
 export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | undefined> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name);
+    const req = indexedDB.open(name, how.version);
     let refused = false;
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (ev) => {
+      if (ev.oldVersion !== 0) return;
       if (how.create) return how.create(req.result);
       refused = true;
       req.transaction!.abort();

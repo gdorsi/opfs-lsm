@@ -1,5 +1,4 @@
 import type { DbName } from "./check.js";
-import { unavailable } from "./errors.js";
 import { readDestroyed, recordDestroyed } from "./idb/destroyed.js";
 import { idbName, idbWal, openDatabase, type IdBWal } from "./idb/wal.js";
 import { compactLock, ingestLock, openLock, withLock } from "./locks.js";
@@ -71,27 +70,9 @@ async function openAlone(name: DbName): Promise<IdBWal | undefined> {
   const version = probe.version;
   // Our own probe would block the upgrade.
   probe.close();
-  const db = await openUpgraded(idbName(name), version + 1);
+  // Undefined when the database was deleted since the probe.
+  const db = await openDatabase(idbName(name), { version: version + 1 });
   return db && idbWal(name, db);
-}
-
-/** Open `name` at `version`, with an empty upgrade. Undefined when the database was deleted since the probe. */
-function openUpgraded(name: string, version: number): Promise<IDBDatabase | undefined> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name, version);
-    let deleted = false;
-    req.onupgradeneeded = (ev) => {
-      if (ev.oldVersion !== 0) return;
-      deleted = true;
-      req.transaction!.abort();
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = db.onclose = () => db.close();
-      resolve(db);
-    };
-    req.onerror = () => (deleted ? resolve(undefined) : reject(unavailable("IndexedDB", req.error)));
-  });
 }
 
 /** Close `wal` and delete `opfs-lsm-wal/<name>`. Resolves once it is gone. */
