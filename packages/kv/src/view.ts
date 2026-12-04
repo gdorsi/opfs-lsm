@@ -262,17 +262,20 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   }
 
   /**
-   * What `each` makes of every entry of `range`, in scan order and once each, then what `after`
-   * makes of that. Holds the readers until `after` settles.
+   * What `each` makes of every entry of `range`, in scan order and once each.
+   * Runs `after` once the scan ends, and holds the readers until it settles.
    */
-  private scan<R, O = R[]>(range: Range, each: (e: LayerEntry) => R, after?: (out: R[]) => Promise<O>): Promise<O> {
+  private scan<R>(range: Range, each: (e: LayerEntry) => R, after?: () => Promise<void>): Promise<R[]> {
     return this.withScan(range, async (bare) => {
       const step = withValues(bare);
       const out: R[] = [];
       for (;;) {
         let e = step();
         if (e instanceof Miss) e = await untilHit(step, e);
-        if (!e) return await (after ? after(out) : (out as O));
+        if (!e) {
+          await after?.();
+          return out;
+        }
         out.push(each(e));
       }
     });
@@ -292,10 +295,9 @@ export class ViewSnapshotImpl implements ViewSnapshot {
         }
         return hit;
       },
-      async (out) => {
+      async () => {
         // One read for every key, so the pages they lack load together.
         (await this.read(keys, decode)).forEach((value, i) => (owners[i]!.joined = value));
-        return out;
       },
     );
   }
