@@ -1,12 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { encodeRunIn, packPatterns, scanBlockContainsIn } from "../src/store/engine.js";
-import { asSeq } from "../src/seq.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
-import { SstReader } from "../src/store/sst-reader.js";
 import { readFooter, SST_FOOTER_BYTES, type RunEnd } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, sstRunEnd } from "../tests/oracle/sst-ref.js";
-import { bytesFile, loadsDone, mergeRuns, runGet } from "../tests/runs.js";
+import { bytesFile, loadsDone, mergeRuns, runGet, readerOf } from "../tests/runs.js";
 import { blocksOf, bounded, fixIndexCrc, fixSstCrc, RuleBroken } from "./targets.js";
 import { loadWasm, type FlatEngine } from "./wasm.js";
 
@@ -40,7 +38,7 @@ const recorded = sstRunEnd(encodeSstRef(entries));
  */
 async function tabGet(buf: Uint8Array, key: Uint8Array, run: RunEnd = recorded) {
   const cache = new PageCache(DEFAULT_CACHE_BYTES);
-  const reader = new SstReader(bytesFile(buf), cache, { ...run, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+  const reader = readerOf(bytesFile(buf), run, cache);
   await runGet(reader, key);
   await loadsDone(cache);
   return runGet(reader, key);

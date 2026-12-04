@@ -18,9 +18,8 @@ import { untilHit } from "../../../src/store/cursor.js";
 import { encodeRun } from "../../../src/store/engine.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { blockBytes, decodeIndex, RecordWalker, type SstEntry } from "../../../src/store/sst.js";
-import { SstReader } from "../../../src/store/sst-reader.js";
-import { asSeq, type Seq } from "../../../src/seq.js";
-import { bytesFile, ownedEntry } from "../../../tests/runs.js";
+import { type Seq } from "../../../src/seq.js";
+import { bytesFile, ownedEntry, readerOf } from "../../../tests/runs.js";
 import { fail, pass } from "./lib.ts";
 
 const KEY_LIMIT = 8 * 1024;
@@ -42,7 +41,7 @@ async function check(entries: SstEntry[], what: string): Promise<void> {
       read.push(w.isPut() ? { kind: "put", key, value: w.valueInPlace().slice(), seq: w.seq() } : { kind: "del", key, seq: w.seq() });
     }
   }
-  const reader = new SstReader(bytesFile(body), cache, { ...run.end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+  const reader = readerOf(bytesFile(body), run.end, cache);
   for (let i = 0; i < entries.length; i++) {
     const want = entries[i]!;
     for (const got of [read[i], await untilHit(() => ownedEntry(reader.get(want.key, bloomHash(want.key)), want.key))]) {

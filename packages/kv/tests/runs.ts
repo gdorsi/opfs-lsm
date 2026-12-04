@@ -10,7 +10,7 @@ import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import type { LargeOf } from "../src/store/memtable.js";
 import type { ScanStep } from "../src/store/read.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
-import { TAG_LARGE, type EncodedRun, type RecordWalker, type SstEntry } from "../src/store/sst.js";
+import { TAG_LARGE, type EncodedRun, type RecordWalker, type RunEnd, type SstEntry } from "../src/store/sst.js";
 import { indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader, type RunFile } from "../src/store/sst-reader.js";
 
@@ -45,9 +45,14 @@ export async function loadsDone(cache: PageCache): Promise<void> {
   while (cacheUsage(cache).inFlight) await new Promise((resolve) => setTimeout(resolve));
 }
 
+/** A lazy reader over `file` with the manifest entry `end`, under no range delete. */
+export function readerOf(file: RunFile, end: RunEnd, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
+  return new SstReader(file, cache, { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+}
+
 /** A lazy reader over a run held in memory, with the range and the index its manifest entry would record. */
 export function readerOfBytes(buf: Uint8Array, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
-  return new SstReader(bytesFile(buf), cache, { ...sstRunEnd(buf), marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+  return readerOf(bytesFile(buf), sstRunEnd(buf), cache);
 }
 
 /** What a run's `get` found, as an entry that owns its value. A Miss passes through. */

@@ -22,11 +22,9 @@ import { compareBytes } from "../../../src/bytes.js";
 import { bloomHash } from "../../../src/store/bloom.js";
 import { untilHit } from "../../../src/store/cursor.js";
 import { encodeRunIn } from "../../../src/store/engine.js";
-import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
-import { SstReader } from "../../../src/store/sst-reader.js";
 import type { EncodedRun, SstEntry } from "../../../src/store/sst.js";
 import { asSeq } from "../../../src/seq.js";
-import { bytesFile } from "../../../tests/runs.js";
+import { bytesFile, readerOf } from "../../../tests/runs.js";
 import { checkSeparators, fail, proveWithZ3, shipped } from "./harness.ts";
 
 proveWithZ3("en3-separators.py");
@@ -49,7 +47,7 @@ const hex = (k: Uint8Array) => Buffer.from(k).toString("hex");
 const put = (key: Uint8Array, size: number, seq: number): SstEntry => ({ kind: "put", key, value: new Uint8Array(size).fill(seq & 0xff), seq: asSeq(seq) });
 
 async function getsAgree(run: EncodedRun, held: Uint8Array[], what: unknown): Promise<void> {
-  const reader = new SstReader(bytesFile(run.body), new PageCache(DEFAULT_CACHE_BYTES), { ...run.end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+  const reader = readerOf(bytesFile(run.body), run.end);
   const set = new Set(held.map(hex));
   for (const k of PROBES) {
     const hit = await untilHit(() => reader.get(k, bloomHash(k)));

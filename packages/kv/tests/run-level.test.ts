@@ -1,5 +1,4 @@
 import fc from "fast-check";
-import { asSeq } from "../src/seq.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { compareBytes, containsAll } from "../src/bytes.js";
 import { Miss, untilHit, type LayerCursor, type ScanBounds } from "../src/store/cursor.js";
@@ -10,7 +9,7 @@ import type { SstEntry } from "../src/store/sst.js";
 import { encodeSstRef, sstBlockIndex, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
-import { bytesFile, entries, loadsDone, ownedEntry, readerOfBytes, runGet } from "./runs.js";
+import { bytesFile, entries, loadsDone, ownedEntry, readerOfBytes, runGet, readerOf } from "./runs.js";
 import { coversRun, NO_MARKS, type Mark, type Marks } from "../src/store/marks.js";
 import { preloadEngine } from "../src/store/engine.js";
 
@@ -67,7 +66,7 @@ function countedReader(body: Uint8Array, reads: Reads, cache = new PageCache(DEF
   const index = sstBlockIndex(body);
   const dataEnd = index.blockStart[index.sepEnd.length]!;
   const read = (offset: number, length: number) => (reads[offset < dataEnd ? "blocks" : "tails"]++, file.read(offset, length));
-  return new SstReader({ size: file.size, read }, cache, { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+  return readerOf({ size: file.size, read }, end, cache);
 }
 
 function range(from: number, to: number, step: number): number[] {
@@ -167,7 +166,7 @@ describe("runLevels", () => {
     const broken = new Error("unreadable run");
     const open = () => runLevels([0, 1], [
       readerOfBytes(newer),
-      new SstReader({ size: older.byteLength, read: () => Promise.reject(broken) }, new PageCache(DEFAULT_CACHE_BYTES), { ...sstRunEnd(older), marksThrough: asSeq(Number.POSITIVE_INFINITY) }),
+      readerOf({ size: older.byteLength, read: () => Promise.reject(broken) }, sstRunEnd(older)),
     ]);
     const levels = open();
     const got = await untilHit(() => ownedEntry(latestSstEntry(levels, key(1)), key(1)));
