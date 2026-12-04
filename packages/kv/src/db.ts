@@ -374,12 +374,11 @@ export async function openOn(
   const reserveBytes = reserveOf(options.reserveBytes);
   // Started first, so the module loads while the rest of open runs, and awaited last.
   const engine = preloadEngine();
-  const caps = memtableCaps(options.memtableBytes);
   // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
   // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
     const connect = prepare();
-    return await withLock(openLock(name), () => openStores(name, options, caps, reserveBytes, engine, connect(name)), "shared");
+    return await withLock(openLock(name), () => openStores(name, options, reserveBytes, engine, connect(name)), "shared");
   } catch (cause) {
     // What is left raw is a browser API that is there and refused: OPFS, the SharedWorker or IndexedDB.
     if (!(cause instanceof DOMException)) throw cause;
@@ -390,12 +389,12 @@ export async function openOn(
 async function openStores(
   name: DbName,
   options: OpenOptions & OpenKnobs,
-  caps: MemtableCaps,
   reserveBytes: number,
   engine: Promise<unknown>,
   parts: OpenParts,
 ): Promise<Db> {
   const { fs: tabFs, ingest } = parts;
+  const caps = memtableCaps(options.memtableBytes);
   // What the catch below closes: the Db once it exists, else the WAL and an owned port.
   let heldWal: TabWal | undefined;
   let heldDb: DbImpl | undefined;
