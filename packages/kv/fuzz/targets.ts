@@ -211,7 +211,7 @@ export type ReadResult = {
 export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<ReadResult> {
   return bounded("a tab read of a run", async () => {
     const cache = new PageCache(DEFAULT_CACHE_BYTES);
-    const reader = new SstReader(bytesFile(buf), cache, probe.run, asSeq(Number.POSITIVE_INFINITY));
+    const reader = new SstReader(bytesFile(buf), cache, { ...probe.run, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
     const max = buf.byteLength;
     const one = async <T>(what: string, run: () => Promise<T>): Promise<T | "error"> => {
       try {

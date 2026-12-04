@@ -74,7 +74,7 @@ describe("SstReader.scanContains", () => {
     const head = new DataView(body.buffer, body.byteOffset);
     head.setUint32(0, head.getUint32(0, true) + 1, true);
     // The run's manifest entry is its encoder's: only the file changed.
-    const reader = new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), end, asSeq(Number.POSITIVE_INFINITY));
+    const reader = new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
     await expect(drain(reader.scanContains(pats(" w3")))).rejects.toThrow(CorruptDatabaseError);
   });
 

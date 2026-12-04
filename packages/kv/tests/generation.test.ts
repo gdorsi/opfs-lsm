@@ -148,7 +148,7 @@ describe("manifest", () => {
       const body = encodeSstRef([{ kind: "put", key: utf("k"), value: utf("v"), seq: 1 }]);
       const good = { path: "l0/1-1.sst", ...sstRunEnd(body), marksThrough: 1 };
       const meta = { generation: 2, runs: [{ ...good, path: "l0/2-2.sst", index: bad }, good], through: 1, marks: NO_MARKS };
-      const runs = decodeGeneration(encodeGeneration(meta)).runs.map((r) => new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), r, asSeq(Number.POSITIVE_INFINITY)));
+      const runs = decodeGeneration(encodeGeneration(meta)).runs.map((r) => new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), { ...r, marksThrough: asSeq(Number.POSITIVE_INFINITY) }));
       expect(() => runs[0]!.get(utf("k"), bloomHash(utf("k")))).toThrow(CorruptDatabaseError);
       expect(() => runs[0]!.cursor()).toThrow(CorruptDatabaseError);
       expect((await runGet(runs[1]!, utf("k")))?.seq).toBe(1);

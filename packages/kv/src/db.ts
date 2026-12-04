@@ -812,7 +812,7 @@ class DbImpl implements Db {
       const meta = (await manifest.catch(() => undefined))?.runs[i];
       run = this.runs.get(path);
       if (run || !meta) file.close();
-      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, meta.marksThrough, this.largeOf), layers: 0 }));
+      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, this.largeOf), layers: 0 }));
       if (!run) return undefined;
     }
     run.layers += 1;

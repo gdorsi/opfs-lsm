@@ -49,7 +49,7 @@ const hex = (k: Uint8Array) => Buffer.from(k).toString("hex");
 const put = (key: Uint8Array, size: number, seq: number): SstEntry => ({ kind: "put", key, value: new Uint8Array(size).fill(seq & 0xff), seq: asSeq(seq) });
 
 async function getsAgree(run: EncodedRun, held: Uint8Array[], what: unknown): Promise<void> {
-  const reader = new SstReader(bytesFile(run.body), new PageCache(DEFAULT_CACHE_BYTES), run.end, asSeq(Number.POSITIVE_INFINITY));
+  const reader = new SstReader(bytesFile(run.body), new PageCache(DEFAULT_CACHE_BYTES), { ...run.end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
   const set = new Set(held.map(hex));
   for (const k of PROBES) {
     const hit = await untilHit(() => reader.get(k, bloomHash(k)));

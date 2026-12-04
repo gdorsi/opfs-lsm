@@ -41,7 +41,7 @@ export async function loadsDone(cache: PageCache): Promise<void> {
 
 /** A lazy reader over a run held in memory, with the range and the index its manifest entry would record. */
 export function readerOfBytes(buf: Uint8Array, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
-  return new SstReader(bytesFile(buf), cache, sstRunEnd(buf), asSeq(Number.POSITIVE_INFINITY));
+  return new SstReader(bytesFile(buf), cache, { ...sstRunEnd(buf), marksThrough: asSeq(Number.POSITIVE_INFINITY) });
 }
 
 /** What a run's `get` found, as an entry that owns its value. A Miss passes through. */

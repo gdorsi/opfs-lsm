@@ -72,7 +72,7 @@ for (let code = 0; code < 4 ** KEYS; code++) {
   mem.advanceTo(asSeq(1));
   mem.apply({ seq: asSeq(2), ops });
   const buf = runEntries.length > 0 ? encodeSstRef(runEntries, 1) : undefined;
-  const levels = () => (buf ? runLevels([0], [new SstReader(bytesFile(buf), new PageCache(DEFAULT_CACHE_BYTES), sstRunEnd(buf), asSeq(Number.POSITIVE_INFINITY))]) : []);
+  const levels = () => (buf ? runLevels([0], [new SstReader(bytesFile(buf), new PageCache(DEFAULT_CACHE_BYTES), { ...sstRunEnd(buf), marksThrough: asSeq(Number.POSITIVE_INFINITY) })]) : []);
   for (const reverse of [false, true]) {
     for (const valueContains of [undefined, PATTERN]) {
       const base = { reverse, ...(valueContains ? { valueContains } : {}) };

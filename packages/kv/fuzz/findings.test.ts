@@ -40,7 +40,7 @@ const recorded = sstRunEnd(encodeSstRef(entries));
  */
 async function tabGet(buf: Uint8Array, key: Uint8Array, run: RunEnd = recorded) {
   const cache = new PageCache(DEFAULT_CACHE_BYTES);
-  const reader = new SstReader(bytesFile(buf), cache, run, asSeq(Number.POSITIVE_INFINITY));
+  const reader = new SstReader(bytesFile(buf), cache, { ...run, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
   await runGet(reader, key);
   await loadsDone(cache);
   return runGet(reader, key);

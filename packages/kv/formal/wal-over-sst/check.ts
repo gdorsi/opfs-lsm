@@ -53,7 +53,7 @@ function readers(kind: Kind): RunLevel[] {
           seq: SST_SEQ,
         };
   const body = encodeSstRef([entry]);
-  return runLevels([0], [new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), sstRunEnd(body), asSeq(Number.POSITIVE_INFINITY))]);
+  return runLevels([0], [new SstReader(bytesFile(body), new PageCache(DEFAULT_CACHE_BYTES), { ...sstRunEnd(body), marksThrough: asSeq(Number.POSITIVE_INFINITY) })]);
 }
 
 function marks(mark: Mark): Marks {
@@ -125,7 +125,7 @@ async function run(seq: number, kind: Kind, warmth: Warmth): Promise<SstReader> 
   const read = (offset: number, length: number) =>
     warmth === "block" && offset >= blocksEnd ? Promise.reject(new Error("tail unreadable")) : file.read(offset, length);
   const cache = new PageCache(DEFAULT_CACHE_BYTES);
-  const reader = new SstReader({ size: file.size, read }, cache, end, asSeq(Number.POSITIVE_INFINITY));
+  const reader = new SstReader({ size: file.size, read }, cache, { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
   const probe = warmth === "filter" ? BEFORE : KEY;
   if (warmth !== "cold") await untilHit(() => reader.get(probe, bloomHash(probe)));
   // A get does not wait for the filter it started loading.

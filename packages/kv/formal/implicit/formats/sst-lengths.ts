@@ -42,7 +42,7 @@ async function check(entries: SstEntry[], what: string): Promise<void> {
       read.push(w.isPut() ? { kind: "put", key, value: w.valueInPlace().slice(), seq: w.seq() } : { kind: "del", key, seq: w.seq() });
     }
   }
-  const reader = new SstReader(bytesFile(body), cache, run.end, asSeq(Number.POSITIVE_INFINITY));
+  const reader = new SstReader(bytesFile(body), cache, { ...run.end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
   for (let i = 0; i < entries.length; i++) {
     const want = entries[i]!;
     for (const got of [read[i], await untilHit(() => ownedEntry(reader.get(want.key, bloomHash(want.key)), want.key))]) {

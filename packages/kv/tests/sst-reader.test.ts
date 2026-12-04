@@ -36,8 +36,7 @@ function openRun(body: Uint8Array, cache: PageCache, reads = new Reads(), tail: 
       },
     },
     cache,
-    end,
-    asSeq(Number.POSITIVE_INFINITY),
+    { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) },
   );
 }
 
@@ -209,7 +208,7 @@ describe("lazy sst reader", () => {
         if (offset + length > dataEnd) reads.tails++;
         return body.slice(offset, offset + length).buffer;
       });
-      return new SstReader({ size: body.byteLength, read }, new PageCache(DEFAULT_CACHE_BYTES), end, asSeq(Number.POSITIVE_INFINITY));
+      return new SstReader({ size: body.byteLength, read }, new PageCache(DEFAULT_CACHE_BYTES), { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
     }
 
     for (const reverse of [false, true]) {

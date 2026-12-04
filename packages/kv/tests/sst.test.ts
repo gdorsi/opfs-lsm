@@ -65,7 +65,7 @@ describe("sst", () => {
     view.setUint32(body.byteLength - 8, 2, true);
     expect(() => decodeSst(body)).toThrow(/unsupported sst version 2/);
     const cache = new PageCache(DEFAULT_CACHE_BYTES);
-    const reader = new SstReader(bytesFile(body), cache, end, asSeq(Number.POSITIVE_INFINITY));
+    const reader = new SstReader(bytesFile(body), cache, { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
     expect(await runGet(reader, utf("a"))).toEqual({ kind: "put", key: utf("a"), value: utf("1"), seq: 7 });
     await loadsDone(cache);
     expect(cacheUsage(cache).metadata).toBe(0);
@@ -76,7 +76,7 @@ describe("sst", () => {
     for (const size of [body.byteLength - 1, body.byteLength + 1]) {
       let reads = 0;
       const file = { size, read: async () => (reads++, body) };
-      const reader = new SstReader(file, new PageCache(DEFAULT_CACHE_BYTES), sstRunEnd(body), asSeq(Number.POSITIVE_INFINITY));
+      const reader = new SstReader(file, new PageCache(DEFAULT_CACHE_BYTES), { ...sstRunEnd(body), marksThrough: asSeq(Number.POSITIVE_INFINITY) });
       await expect(runGet(reader, utf("a"))).rejects.toThrow(CorruptDatabaseError);
       await expect(drain(reader.cursor())).rejects.toThrow(CorruptDatabaseError);
       expect(reads).toBe(0);

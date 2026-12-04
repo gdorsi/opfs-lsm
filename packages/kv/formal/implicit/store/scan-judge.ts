@@ -181,7 +181,7 @@ async function sj4(): Promise<{ layouts: number; scans: number }> {
       const readers = runs.map((r) => {
         const entries: SstEntry[] = r.keys.map((key) => ({ kind: "put", key: k(key), value: k(key), seq: asSeq(r.mt) }));
         const buf = encodeSstRef(entries, key8(r.keys.length));
-        return new SstReader(bytesFile(buf), cache, sstRunEnd(buf), asSeq(r.mt));
+        return new SstReader(bytesFile(buf), cache, { ...sstRunEnd(buf), marksThrough: asSeq(r.mt) });
       });
       const level = new RunLevel(readers);
       await drain(level.cursor(undefined, false, NO_MARKS));
