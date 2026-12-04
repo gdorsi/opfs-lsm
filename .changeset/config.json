@@ -10,6 +10,7 @@
       "@opfs-lsm/kv",
       "@opfs-lsm/docstore",
       "@opfs-lsm/tanstack-db",
+      "@opfs-lsm/tanstack-query",
       "@opfs-lsm/yjs",
       "@opfs-lsm/automerge"
     ]

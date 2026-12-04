@@ -9,6 +9,7 @@ A database for web apps that lives in the browser. Every tab of your site shares
 |---|---|
 | Your own data model | [docstore](packages/docstore): typed documents, indexes and live queries |
 | TanStack DB | [@opfs-lsm/tanstack-db](packages/tanstack-db), in place of `indexedDBCollectionOptions` |
+| TanStack Query | [@opfs-lsm/tanstack-query](packages/tanstack-query), in place of `experimental_createQueryPersister` |
 | Yjs | [@opfs-lsm/yjs](packages/yjs), in place of `y-indexeddb` |
 | Automerge | [@opfs-lsm/automerge](packages/automerge), in place of `IndexedDBStorageAdapter` |
 | Your own storage layer | [kv](packages/kv): ordered bytes, batches and snapshots |
