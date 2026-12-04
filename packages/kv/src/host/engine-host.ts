@@ -222,9 +222,14 @@ export class EngineHost implements HostCalls {
  * reserve's answer never meet a reused number.
  */
 function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, meter: Meter) {
-  const writes = options.writes !== false;
-  const valueGraceMs = options.valueGraceMs ?? VALUE_GRACE_MS;
-  const now = options.now ?? (() => performance.now());
+  const {
+    writes = true,
+    valueGraceMs = VALUE_GRACE_MS,
+    now = () => performance.now(),
+    idleFlushMs = IDLE_FLUSH_MS,
+    idleFlushDueMs = IDLE_FLUSH_DUE_MS,
+    ...budgetOverrides
+  } = options;
   const publishTurn = serial();
   const foldTurn = serial();
   /** A flush waits on a full L0 for the next compaction install. */
@@ -261,7 +266,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
 
   function currentBudget(): HostBudget {
     const asked = watching?.compactionMemoryBytes ?? DEFAULT_COMPACTION_MEMORY_BYTES;
-    return { ...hostBudget(asked), ...options };
+    return { ...hostBudget(asked), ...budgetOverrides };
   }
 
   /** The folder as it is now. Every fs the host uses goes through the meter, so ingest and compaction need no hooks for IO. */
@@ -500,11 +505,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       maybeIngest(watch, true);
       // A flush's compaction pass writes the reserve and sweeps. Without a flush, the quiet pass does.
       if (watch.state === "idle") settleQuiet(watch).catch(() => undefined);
-    }, options.idleFlushMs ?? IDLE_FLUSH_MS);
+    }, idleFlushMs);
     watch.due ??= setTimeout(() => {
       watch.due = undefined;
       maybeIngest(watch, true);
-    }, options.idleFlushDueMs ?? IDLE_FLUSH_DUE_MS);
+    }, idleFlushDueMs);
   }
 
   /**
