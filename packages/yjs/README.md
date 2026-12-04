@@ -27,4 +27,4 @@ await persistence.clearData(); // destroys it, then deletes this doc's updates
 
 - A persistence loads once. To see other tabs' edits live, add a Yjs provider that syncs open tabs.
 - Many docs can share one db. No persistence closes it, so close it after you destroy every persistence on it.
-- An update over 8 MiB throws `ConstraintError`.
+- An update over 64 MiB, the most kv stores in one value, rejects `flush` and `destroy` with `ConstraintError`.
