@@ -23,12 +23,12 @@ Before you finish, run `pnpm verify:plan` and the checks it lists, `pnpm test` a
 
 ## Benchmarks
 
-`bench/` measures the packages. A new access pattern becomes a goal on a dataset, with one workload owning it ([bench/README.md](bench/README.md), "Goal workloads"). Run one bench at a time, on a quiet machine.
+`bench/` measures the packages. A new access pattern becomes a goal on a dataset, with one workload owning it (`bench/README.md`, "Goal workloads"). Run one bench at a time, on a quiet machine.
 
 ## Docs
 
 Docs show more than they tell. Start each section with an example a reader can copy and run, draw a mechanism as a figure (`<!-- figure: name -->`) instead of a paragraph, and write one or two sentences between code blocks. A change that adds text cuts text elsewhere on the page.
 
-[docs/design.md](docs/design.md) describes the kv engine as it is, for a reimplementer: the formats on disk, the protocols, the invariants. Name only what a user or the disk sees, say each fact once in the section that owns it, and rewrite a paragraph instead of adding one next to it.
+`docs/design.md` describes the kv engine as it is, for a reimplementer: the formats on disk, the protocols, the invariants. Name only what a user or the disk sees, say each fact once in the section that owns it, and rewrite a paragraph instead of adding one next to it.
 
-Read [docs/research/README.md](docs/research/README.md) before a performance experiment or a design change: it lists what was tried. A note is dated evidence, so when it disagrees with the code, the note is stale. A change of verdict updates the note's `Status:` line and its row.
+Read `docs/research/README.md` before a performance experiment or a design change: it lists what was tried. A note is dated evidence, so when it disagrees with the code, the note is stale. A change of verdict updates the note's `Status:` line and its row.
