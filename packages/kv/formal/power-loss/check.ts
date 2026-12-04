@@ -413,7 +413,7 @@ function sourceSync(): string[] {
   need("idb/wal.ts", /const seq = nextSeq\(tail\.head\);\s*const record = encodeOps\(decision\.ops\);\s*const records = tx\.objectStore\(WAL_STORE\);\s*records\.add\(record, seq\);/, "update appends at the explicit key head + 1");
   need("idb/wal.ts", /if \(head > expect\.head\) passKeyGenerator\(records, head\);\s*meta\.put\(head, META_INGESTED\);/, "the empty commit moves the key generator with the head, and ingestedThrough holds the head");
   need("idb/wal.ts", /meta\.put\(Math\.max\(knownTop, top, generation\), META_TOP\)/, "adopt keeps the highest manifest number seen");
-  need("recover.ts", /Math\.max\(numbers\[0\] \?\? GENERATION_NONE, meta\.top, meta\.generation \?\? GENERATION_NONE\)/, "new manifests number past every number in use");
+  need("recover.ts", /Math\.max\(numbers\[0\] \?\? GENERATION_NONE, meta\.top, recordedGeneration\(meta\)\)/, "new manifests number past every number in use");
   need("recover.ts", /m\.through > meta\.head && \(await intact\(m\)\)/, "reconcile adopts an intact manifest past the head first");
   need("recover.ts", /if \(m === "corrupt"\) throw new CorruptDatabaseError\(`manifest \$\{recorded\} does not decode`\);\s*if \(m !== "missing"\) \{\s*if \(await isIntact\(fs, m\)\) return undefined;[\s\S]*?other\.through >= meta\.ingestedThrough && \(await intact\(other\)\)\) return other;\s*\}\s*throw new CorruptDatabaseError/, "a recorded manifest that is there but broken is replaced only by one that holds every ingested seq, else recovery throws");
   need("host/engine-host.ts", /reconcile\(wal, fs, trusted\)[\s\S]*liveRuns\(fs, generation, destroyedTop\)/, "reclaim sweeps against the reconciled generation's runs");

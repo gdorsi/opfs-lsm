@@ -1,10 +1,10 @@
 import { FLUSH_LARGE_BYTES, flushBytes, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { decodeOps, measureUningested, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, type IdbWal, type WalMeta } from "../idb/wal.js";
+import { decodeOps, measureUningested, openExistingWal, readAsks, readReserve, recordedGeneration, saveAsks, saveReserve, type IdbWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, standing, type Trusted } from "../recover.js";
-import { GENERATION_NONE, type Generation } from "../seq.js";
+import type { Generation } from "../seq.js";
 import { loadGeneration } from "../store/generation.js";
 import { REF_BYTES } from "../store/sst.js";
 import { marksOf } from "../store/fold.js";
@@ -296,7 +296,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       await compaction;
     }
     return {
-      generation: (await walMetaOrDestroyed()).generation ?? GENERATION_NONE,
+      generation: recordedGeneration(await walMetaOrDestroyed()),
     };
   }
 
@@ -600,7 +600,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
         const meta = await walMeta();
         if (!meta) return "done";
-        const base = await loadGeneration(fs, meta.generation ?? GENERATION_NONE);
+        const base = await loadGeneration(fs, recordedGeneration(meta));
         // Gone when a flush installed a newer generation since: plan again.
         if (!base) continue;
         const budget = currentBudget();
@@ -721,7 +721,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    */
   async function hiddenBytes(watch: IngestWatch, meta: WalMeta): Promise<number> {
     const fs = await folder();
-    const base = fs && (await loadGeneration(fs, meta.generation ?? GENERATION_NONE));
+    const base = fs && (await loadGeneration(fs, recordedGeneration(meta)));
     if (!base || watch.triggerAt !== watch.maxWalBytes) return 0;
     const waiting = watch.heardMarks.filter((m) => m.at > base.through);
     let bytes = 0;
@@ -820,7 +820,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function offerOf(fs: AsyncFs, wal: IdbWal, need: number): Promise<BusMessage> {
     const recorded = await wal
       .meta()
-      .then((meta) => loadGeneration(fs, meta.generation ?? GENERATION_NONE))
+      .then((meta) => loadGeneration(fs, recordedGeneration(meta)))
       .catch(() => undefined);
     return { kind: "full", full: { bytes: (recorded?.runs ?? []).reduce((n, run) => n + run.bytes, 0), need } };
   }

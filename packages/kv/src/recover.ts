@@ -1,7 +1,7 @@
 import { CorruptDatabaseError } from "./errors.js";
 import { forgetDestroyed, hasDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
 import type { IdbWal, WalMeta } from "./idb/wal.js";
-import { adopt, emptyWal, hasValues, recordNew } from "./idb/wal.js";
+import { adopt, emptyWal, hasValues, recordedGeneration, recordNew } from "./idb/wal.js";
 import type { FolderFs } from "./opfs/async-fs.js";
 import { asGeneration, asSeq, GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
 import {
@@ -203,7 +203,7 @@ async function untilAdopted<T>(
 ): Promise<T> {
   for (let attempt = 0; attempt < RECONCILE_TRIES; attempt++) {
     const [meta, numbers] = await Promise.all([wal.meta(), fs ? manifestNumbers(fs) : []]);
-    const top = asGeneration(Math.max(numbers[0] ?? GENERATION_NONE, meta.top, meta.generation ?? GENERATION_NONE));
+    const top = asGeneration(Math.max(numbers[0] ?? GENERATION_NONE, meta.top, recordedGeneration(meta)));
     const out = await record({ meta, numbers, top });
     if (out !== undefined) return out;
   }

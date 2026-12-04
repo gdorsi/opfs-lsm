@@ -75,6 +75,11 @@ export type WalMeta = {
   readonly destroyedTop: Generation;
 };
 
+/** The generation `meta` records, `GENERATION_NONE` before any. */
+export function recordedGeneration(meta: Pick<WalMeta, "generation">): Generation {
+  return meta.generation ?? GENERATION_NONE;
+}
+
 /** What a tab needs to bring its memtable up to the WAL head. */
 export type WalTail = {
   readonly head: Seq;
