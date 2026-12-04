@@ -20,7 +20,7 @@ import {
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
-import { DocStoreError } from "./errors.js";
+import { badSchema } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
@@ -51,7 +51,7 @@ export type DocStoreOptions = Schema & KvSource;
  */
 export async function openDocStore<S extends DocStoreOptions>(options: S): Promise<DocStore<S>> {
   const { db, version: _version, collections, drop: _drop, ...open } = options;
-  if (!db === !open.name) throw new DocStoreError("schema", "openDocStore takes a name or a db");
+  if (!db === !open.name) badSchema("openDocStore takes a name or a db");
   const declared = normalizeSchema(options);
   const kv = db ?? (await openDb(open as OpenOptions));
   try {
@@ -114,7 +114,7 @@ const BACKFILL_BYTES = 4 * 1024 * 1024;
 
 function collectionOf(bound: BoundCatalog, name: string): BoundCollection {
   const coll = bound.collections.get(name);
-  if (!coll) throw new DocStoreError("schema", `the stored catalog has no collection "${name}"`);
+  if (!coll) badSchema(`the stored catalog has no collection "${name}"`);
   return coll;
 }
 
