@@ -86,11 +86,11 @@ function planRead(
   if ([...facts.pins.values()].some((values) => values.length === 0)) return { kind: "ranges", ranges: [] };
   const ids = facts.pins.get("id");
   if (ids) return { kind: "ids", ids: ids.filter(isDocId) };
-  const order = limit === undefined ? undefined : orderOf(clause);
-  if (order) {
+  const order = orderOf(clause);
+  if (order && limit !== undefined) {
     if (limit === 0) return { kind: "ranges", ranges: [] };
     const ordered = orderedRanges(facts, order, indexes);
-    if (ordered) return { kind: "ranges", ranges: ordered, first: { order, limit: limit! } };
+    if (ordered) return { kind: "ranges", ranges: ordered, first: { order, limit } };
   }
   return unorderedRanges(facts, indexes) ?? { kind: "scan" };
 }
