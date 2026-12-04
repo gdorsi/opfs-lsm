@@ -113,7 +113,7 @@ function sj2(): number {
           n++;
           let i = 0;
           const cursor: LayerCursor = { peek: () => rows[i], next: () => void i++ };
-          const step = liveStep([cursor], ms, false, b);
+          const step = liveStep([cursor], ms, b);
           const got: number[] = [];
           for (let e = step(); e; e = step()) {
             if (e instanceof Miss) fail("SJ2 MarksIn: a row cursor missed");

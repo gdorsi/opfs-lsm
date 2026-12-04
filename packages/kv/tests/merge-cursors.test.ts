@@ -60,7 +60,7 @@ describe("a merge of cursors", () => {
     await fc.assert(
       fc.asyncProperty(sourcesArb, fc.boolean(), async (sources, reverse) => {
         const cursors = sources.map((s, i) => coldCursor(entriesOf(s.cells, i, reverse), new Set(s.cold)));
-        const step = liveStep(cursors.map((c) => c.cursor), NO_MARKS, reverse);
+        const step = liveStep(cursors.map((c) => c.cursor), NO_MARKS, undefined, reverse);
         const got: string[] = [];
         for (;;) {
           const e = step();

@@ -69,7 +69,7 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
   const step =
     patterns && patterns.length > 0
       ? matchingStep(rows, levels, patterns, marks, bounds, reverse)
-      : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, reverse, bounds);
+      : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, bounds, reverse);
   const limit = range?.limit ?? Number.POSITIVE_INFINITY;
   let skip = range?.offset ?? 0;
   // A whole number or Infinity, which has no remainder to compare.

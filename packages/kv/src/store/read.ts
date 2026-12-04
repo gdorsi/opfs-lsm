@@ -421,7 +421,7 @@ export function withValues(step: ScanStep, keep?: (value: Uint8Array) => boolean
  * cursor runs backward and so does the merge. Tombstones and covered
  * versions are skipped.
  */
-export function liveStep(cursors: readonly LayerCursor[], marks: Marks, reverse = false, bounds?: ScanBounds): ScanStep {
+export function liveStep(cursors: readonly LayerCursor[], marks: Marks, bounds?: ScanBounds, reverse = false): ScanStep {
   const merge = new Merge(cursors, reverse, boundsPrefix(bounds));
   const inside = marksIn(marks, bounds);
   return () => {

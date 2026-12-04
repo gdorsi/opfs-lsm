@@ -77,7 +77,7 @@ function range(from: number, to: number, step: number): number[] {
 }
 
 function mergeCursors(cursors: readonly LayerCursor[], marks: Marks, limit?: number, reverse = false) {
-  return entries(liveStep(cursors, marks, reverse), limit);
+  return entries(liveStep(cursors, marks, undefined, reverse), limit);
 }
 
 async function scan(cursors: readonly LayerCursor[], limit?: number, reverse?: boolean): Promise<string[]> {
