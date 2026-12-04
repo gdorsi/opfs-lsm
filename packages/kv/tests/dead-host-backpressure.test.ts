@@ -3,7 +3,7 @@
  * A SharedWorker that never answers is such a host: its script did not load
  * (a CSP, a bundler that emitted no worker chunk), or the browser killed it.
  * `openDbWith` with no backing runs the path of `openDb` here, on an OPFS
- * held in memory and a SharedWorker whose port nothing reads. A known gap (docs/verification.md, "Gaps"): the
+ * held in memory and a SharedWorker whose port nothing reads. A known gap: the
  * write at the limit waits for a flush that never ends, and a fix needs a
  * deadline on that wait.
  */

@@ -6,6 +6,11 @@
 cd "$(dirname "$0")/.." || exit 1
 root=$(pwd)
 tsx="$root/packages/kv/node_modules/.bin/tsx"
+if ! python3 -I -c 'import z3' 2>/dev/null; then
+  echo "formal:implicit needs python3 with the z3 module. It runs python3 -I, which ignores the user site:"
+  echo "  python3 -m venv .scratch/z3 && .scratch/z3/bin/pip install z3-solver && PATH=\"\$PWD/.scratch/z3/bin:\$PATH\" pnpm formal:implicit"
+  exit 1
+fi
 failed=""
 
 if [ "${1:-}" = "--cex" ]; then

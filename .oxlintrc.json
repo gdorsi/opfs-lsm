@@ -41,6 +41,13 @@
                   "fake-indexeddb/*"
                 ],
                 "message": "Benchmarks must run on the browser's real IndexedDB."
+              },
+              {
+                "group": [
+                  "**/examples/**",
+                  "@opfs-lsm/example-*"
+                ],
+                "message": "bench/ measures the packages, never the example apps."
               }
             ]
           }
@@ -73,6 +80,13 @@
                   "**/datasets/*/index*"
                 ],
                 "message": "A contender sees only its dataset's types.ts: the history and the oracle stay out of contender code."
+              },
+              {
+                "group": [
+                  "**/examples/**",
+                  "@opfs-lsm/example-*"
+                ],
+                "message": "bench/ measures the packages, never the example apps."
               }
             ]
           }
@@ -104,6 +118,52 @@
                   "@tanstack/*"
                 ],
                 "message": "A dataset's history and oracle share no code with a contender and import no storage library."
+              },
+              {
+                "group": [
+                  "**/examples/**",
+                  "@opfs-lsm/example-*"
+                ],
+                "message": "bench/ measures the packages, never the example apps."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "examples/*/src/**"
+      ],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "**/*.test.tsx"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "indexedDB",
+            "message": "An example stores its data with our packages only."
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "dexie",
+                  "idb",
+                  "idb-keyval",
+                  "localforage",
+                  "y-indexeddb",
+                  "@automerge/automerge-repo-storage-indexeddb",
+                  "sql.js",
+                  "wa-sqlite",
+                  "@sqlite.org/*"
+                ],
+                "message": "An example stores its data with our packages only."
               }
             ]
           }

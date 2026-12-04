@@ -1,6 +1,6 @@
 # kv on an Android phone: what runs, what does not, and how to drive it
 
-Status: reference. In Chromium 160 on a Pixel 4a, kv passed the two-tab proofs, every bench workload and every recovery check. It did not open in the phone's WebView. Which browsers kv supports is in [Browser support](../browser-support.md), and how to rerun this is in [verification.md](../verification.md#run-on-an-android-device).
+Status: reference. In Chromium 160 on a Pixel 4a, kv passed the two-tab proofs, every bench workload and every recovery check. It did not open in the phone's WebView. Which browsers kv supports is in [Browser support](../browser-support.md), and how to rerun this is in [run.mjs](android-device-run/run.mjs).
 
 Date: 2026-11-13, at `d71e997`, on a Pixel 4a (8 cores, 6 GB of RAM) with LineageOS 23.2 (Android 16), a `userdebug` image, over adb from a Mac:
 - Chromium 160.0.8160.0, the official snapshot builds 1744029 and 1744109 for Android arm64, installed for the run.

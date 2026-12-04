@@ -1,0 +1,28 @@
+# What killing real Chrome showed
+
+Status: reference. `pnpm --filter @opfs-lsm/kv kill-chrome` (usage in the header of `packages/kv/scripts/kill-chrome.ts`) kills Chrome under a write workload and checks every acked write. Chrome 156 on macOS. Code that depends on a behaviour below cites this note.
+
+What the loop showed on Chrome 156 on macOS (CI runs it on Linux):
+
+- An IndexedDB commit that fired `complete` survives `Page.crash`, `kill -9` of a renderer or of the browser, and `Browser.crash`, unless Chrome then throws away its whole IndexedDB store (below).
+- An OPFS `createWritable` that a tab or the browser abandons leaves the target file as it was, and recovery opens every state these kills leave.
+- Web Locks of a crashed tab and of a closed SharedWorker are released at once.
+- `Target.closeTarget` closes a SharedWorker. A new tab gets a new one, and it ingests.
+- `Storage.overrideQuotaForOrigin` makes OPFS writes fail. Ingest fails with `StorageFullError`, the database stays clean, and ingest works again once the quota is back. Any other error under the quota fails the iteration.
+
+What it does not show:
+
+- Power loss. A process kill keeps whatever reached the OS, so the loop never sees a write lost after its ack, or IndexedDB and OPFS reaching disk out of order. `crash-enum.test.ts` and `formal:power-loss` model that, and `power-loss-chrome` makes some of those states in real Chrome (below). The loop cannot.
+- Unacked writes. A write the harness never saw acked may be in the log or not. Losing one is allowed, so the loop cannot tell a lost unacked write from one that never committed.
+- Interleavings it does not hit. Kill times are seeded, but scheduling inside Chrome is not.
+- Quota on IndexedDB. Chrome 156 applies `Storage.overrideQuotaForOrigin` to OPFS writes only. IndexedDB commits and `navigator.storage.estimate()` ignore it, so a WAL append never meets a quota error here.
+- Other browsers.
+
+Five behaviours it found:
+
+- After `kill -9` of the browser or `Browser.crash`, Chrome sometimes damages its own IndexedDB store for the origin: the LevelDB directory gets a `corruption_info.json` ("Internal error opening backing store for indexedDB.open.") and `CURRENT` names a `MANIFEST` file that is gone. In 13 of 149 browser kills, a later launch failed `indexedDB.open` with that `UnknownError`, and then Chrome deleted every IndexedDB database of the origin. OPFS was untouched. Once, Chrome kept failing every `indexedDB.open` on that profile for the rest of the run instead. To the engine a deleted WAL is an IndexedDB power loss: recovery records the newest intact manifest and moves `head` past it, so the database is a log prefix and only the WAL tail is lost. Every such iteration since the harness drains Chrome's helpers passed. Two iterations from before the drain lost data after such a wipe, and are not explained ([corruption-hardening-test-suite.md](corruption-hardening-test-suite.md), "Phase 5 results"). An `openDb` that meets the failed open rejects with `StorageUnavailableError`, and the `UnknownError` is its `cause`.
+
+- After `kill -9` of the browser or `Browser.crash`, Chrome can lose the OPFS files the next session creates. Chrome keeps OPFS names in a LevelDB database in the profile (`File System/<n>/t/Paths`), and the kill can tear the last record of its log. The next launch ignores a torn record at the end of the log and appends after it. The launch after that reads it as a corrupt record and drops the rest of its 32 KiB block, with what the session in between wrote there. Its `LOG` says `dropping <n> bytes; Corruption: checksum mismatch`, and the files that session created and closed are gone. A page with no engine shows it: create OPFS files, `kill -9` the browser, relaunch and create 10 more, close Chrome normally, relaunch. All 10 were gone in 2 of 60 tries, and in every try with a torn record appended to the log by hand. The session after the drop appends into the same block, so its files go at the next launch too. In the loop the session in between is the check, so the files of its last flush and compaction go. Recovery then finds the recorded manifest missing and records an older one or the empty generation 0, and the probe key, which only the check writes, reads back missing (2 of about 190 browser kills). When the same launch also deletes the IndexedDB databases, nothing names the old head, and the database starts again at seq 1. Before the workload the loop notes `OPFS changed since the last check ended` and each such line of Chrome's OPFS and IndexedDB logs. The iteration still fails.
+- After `kill -9` of the browser mid-`createWritable`, the writer's swap file stays in OPFS as `<name>.crswap`, visible to directory listings. Chrome does not remove it after a relaunch. In a level directory, reclaim takes it for an orphan run and removes it. In `m/`, manifest reclaim removes it once the recorded generation reaches its number, which is the next flush. A swap file numbered past the recorded generation can belong to a write in progress, so it stays. `checkDatabase` lists these as `swapFiles`, not as problems. The loop prints `swap files in the database directory` when it sees one, and the summary prints the most it saw.
+- While DevTools is attached to the SharedWorker, a tab that opens the database after `Target.closeTarget` gets no working SharedWorker, and its `ingest()` never settles. Detached, a new one starts. The `worker-locks` probe detaches before it closes the worker.
+- Under the OPFS quota, `ingest()` rejects in the tab with `StorageFullError` (code `quota`), whose message is Chrome's `QuotaExceededError` text. The host maps the `QuotaExceededError` name to the code before the reply (`codeOfError`).

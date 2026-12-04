@@ -526,8 +526,7 @@ describe("the next write after adopt empties the wal", () => {
 
 /**
  * Chrome sometimes deletes every IndexedDB database of an origin after a
- * browser crash, and leaves OPFS alone (docs/verification.md, "Kill real
- * Chrome"). To the engine that is an IndexedDB power loss: the open records
+ * browser crash, and leaves OPFS alone (docs/research/chrome-kill-findings.md). To the engine that is an IndexedDB power loss: the open records
  * the newest manifest and moves `head` past it.
  */
 describe("a deleted WAL", () => {

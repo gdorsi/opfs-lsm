@@ -698,7 +698,7 @@ class Run {
    * LevelDB logs, for the OPFS paths and for IndexedDB, saying it dropped
    * records at this launch: a browser kill can tear the last record of such
    * a log, and the next session appends after it, so the launch after that
-   * drops what that session wrote (docs/verification.md). Listing the tree
+   * drops what that session wrote (docs/research/chrome-kill-findings.md). Listing the tree
    * first opens the OPFS paths database, so its log is this launch's.
    */
   async lookOpfs(page: Page, db: string, where: string, notes: string[]): Promise<void> {

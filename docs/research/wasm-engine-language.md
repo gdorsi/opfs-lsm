@@ -77,7 +77,7 @@ Rust only.
 - **A wrong write no longer traps.** With no bounds checks, a bug in the port writes wrong bytes.
   A checked twin of the engine runs every memory access through a shadow, a fuzzer diffs the twin
   against the shipped build, and a gate holds each engine change to the build before it on output,
-  memory, work and size. [verification.md](../verification.md) lists them. They cannot see an
+  memory, work and size. The header of `packages/kv/scripts/engine-gate.ts` lists them. They cannot see an
   overflow that stays inside one block.
 - **cargo fuzz went away**, with the Rust tests.
 - **Two tools cannot read the source.** oxlint and fallow do not parse AssemblyScript, so the

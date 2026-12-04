@@ -86,7 +86,7 @@ jobs:
       - run: pnpm test
 
   # The wasm engine on its checked twin, against the build at the merge-base,
-  # and under each Jazzer.js engine target for a minute (docs/verification.md).
+  # and under each Jazzer.js engine target for a minute.
   engine:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -123,6 +123,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -133,6 +135,7 @@ jobs:
       - run: pnpm lint:engine
       - run: pnpm check:docs
       - run: pnpm check:data-version
+      - run: pnpm check:changeset
       - run: pnpm deadcode
 
   wasm-fresh:

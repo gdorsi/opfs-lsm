@@ -15,7 +15,7 @@ export function resolveApp(name, usage) {
   if (name === "site") return { pkg: "@opfs-lsm/site", site: true };
   const manifest = join(root, "examples", name ?? "", "package.json");
   if (!name || !existsSync(manifest)) {
-    fail(`usage: ${usage}\n<app> is one of: site, ${readdirSync(join(root, "examples")).join(", ")}`);
+    fail(`usage: ${usage}\n<app> is one of: site, ${readdirSync(join(root, "examples")).filter((d) => existsSync(join(root, "examples", d, "package.json"))).join(", ")}`);
   }
   return { pkg: JSON.parse(readFileSync(manifest, "utf8")).name, site: false };
 }

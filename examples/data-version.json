@@ -4,6 +4,10 @@
     "kv sst": 4,
     "kv generation": 7
   },
+  "schemas": {
+    "examples/linearlite-docstore/src/main.tsx": "eafef5fc739c",
+    "examples/linearlite-tanstackdb/src/app/open.ts": "ce8172706546"
+  },
   "dataVersions": {
     "examples/linearlite-docstore/src/main.tsx": 14,
     "examples/linearlite-tanstackdb/src/app/open.ts": 9

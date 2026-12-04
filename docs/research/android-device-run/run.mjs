@@ -80,7 +80,7 @@ const env = {
   ANDROID_SHIM_LOG: path.join(out, "shim.log"),
   VERIFY_OPFS_ARTIFACTS: path.join(out, "artifacts"),
 };
-const drive = (feature) => [".agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm", "drive", feature];
+const drive = (feature) => ["scripts/verify-chrome.sh", "drive", feature];
 const KINDS_OBSERVABLE_ON_ANDROID = "close-worker,kill-browser,browser-crash,quota";
 const STEPS = [
   { id: "probe", timeoutMinutes: 2, cmd: ["node", path.join(here, "probe.mjs")] },

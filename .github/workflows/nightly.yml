@@ -3,7 +3,7 @@ name: nightly
 # Long runs that do not fit a pull request: the real-Chrome kill loop, the
 # seeded suites with random seeds and more runs, coverage-guided fuzzing of
 # the wasm engine, and the mutant canary. Every failure prints its seed or
-# input and a replay command (docs/verification.md).
+# input and a replay command.
 
 on:
   schedule:
