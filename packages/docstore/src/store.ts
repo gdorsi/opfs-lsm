@@ -5,6 +5,7 @@ import {
   bind,
   clearCollection,
   encodeCatalog,
+  initialCatalog,
   normalizeSchema,
   parseCatalog,
   reconcile,
@@ -264,7 +265,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       }
       const out = await this.db.update([CATALOG_KEY, ...plan.keys], ([catalog, ...values], tx) => {
         if (!catalog) {
-          storeEdit(tx, reconcile(undefined, this.declared)!);
+          storeEdit(tx, initialCatalog(this.declared));
           return RETRY;
         }
         if (!sameCatalog(catalog, bound.bytes)) {
@@ -314,7 +315,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
 
   /** The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. */
   private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
-    if (!bytes) return bind(NO_CATALOG, reconcile(undefined, this.declared)!.catalog, this.declared);
+    if (!bytes) return bind(NO_CATALOG, initialCatalog(this.declared).catalog, this.declared);
     return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes, parseCatalog(bytes), this.declared);
   }
 

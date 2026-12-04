@@ -183,13 +183,18 @@ export function sameCatalog(a: Uint8Array | undefined, b: Uint8Array | undefined
   return true;
 }
 
+/** The catalog a database without one starts with. */
+export function initialCatalog(declared: DeclaredSchema): Edit {
+  return upgrade({ format: FORMAT, version: declared.version, nextCollectionId: 1, collections: {} }, declared);
+}
+
 /**
  * What open does to the catalog: the catalog to write, or undefined to keep
  * the stored one. Runs inside `update([CATALOG_KEY])`, so two handles opening
  * at once see each other's result.
  */
 export function reconcile(stored: StoredCatalog | undefined, declared: DeclaredSchema): Edit | undefined {
-  if (!stored) return upgrade({ format: FORMAT, version: declared.version, nextCollectionId: 1, collections: {} }, declared);
+  if (!stored) return initialCatalog(declared);
   if (declared.version < stored.version) return undefined;
   if (declared.version > stored.version) return upgrade(stored, declared);
   for (const [name, specs] of declared.collections) {
