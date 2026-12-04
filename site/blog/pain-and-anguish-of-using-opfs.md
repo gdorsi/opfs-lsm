@@ -70,27 +70,11 @@ The async one is slower, but it has none of these limits. Every tab can read the
 
 Its weak spot is `createWritable()`, which writes to a copy and swaps it with the file at the end.
 
-## The first attempt
+Every tab of an app needs to read the data, so I went with the async API, and looked for an engine design that doesn't mind its slow writes.
 
-A [B+Tree](https://en.wikipedia.org/wiki/B%2B_tree) storage engine, built with Rust using the OPFS sync API.
+## The design
 
-The B+Tree is one of the simplest kinds of storage engine, but still fast enough, Rust looked like a must, also because JavaScript is terrible at managing tree-like structures and everyone knows that Promises are slow, so I went directly for the sync API.
-
-Didn't work for me.
-
-The sync API of OPFS forces you to use a WebWorker, and the file access is limited to 1 handle at a time.
-
-So to make the engine work multi-tab I've built a leader election system.
-
-The problem here is, when the leader is on a non-active tab the browsers (Safari and Firefox) might decide to throttle or even freeze the WebWorker, along with their handle!
-
-Also, by building everything in Rust, the bundle size cost was non-trivial.
-
-So I dropped this design and changed direction.
-
-## The second attempt
-
-So I decided to pivot to a different architecture, and to use an LSM engine which would let me work around the performance issues on writing files with the async API.
+An LSM engine fits the async API well.
 
 <Illustration name="lsm" caption="LSM engine: every write goes to a log (the WAL) and to a sorted table in memory. A full table is saved as a sorted file that never changes, and compaction merges the files into bigger ones." />
 
@@ -179,7 +163,7 @@ After all these surprises, this is where opfs-lsm stands today:
 - IndexedDB for the WAL. This way I can handle this part without having to coordinate the different tabs' writes.
 - An LSM storage on OPFS, with a SharedWorker doing flush and compaction. Where the page has no SharedWorker, each tab runs that work in a dedicated WebWorker of its own. Where OPFS has no `createWritable()`, that worker writes the files through a sync handle.
 - OPFS sync for reads in read-only mode for Chrome, OPFS async for the other browsers.
-- TypeScript for most of the logic, and [AssemblyScript in place of Rust](../../docs/research/wasm-engine-language.md) for the WASM part (wins on the bundle size, and the complexity of the WASM modules isn't too high).
+- TypeScript for most of the logic, and [AssemblyScript](../../docs/research/wasm-engine-language.md) for the WASM part (it keeps the bundle small, and the WASM modules are simple enough).
 
 I call it current because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
 
