@@ -39,7 +39,7 @@ function put(i: number): CheckedOp[] {
 
 async function walWith(appends: number): Promise<TabWal> {
   name = `recover-${++n}`;
-  const wal = await openTabWal(checkDbName(name));
+  const wal = await openTabWal(checkDbName(name), undefined, async () => {});
   for (let i = 1; i <= appends; i++) await wal.append(encodeOps(put(i)));
   return wal;
 }

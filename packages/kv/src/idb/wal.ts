@@ -594,10 +594,10 @@ export function watchAppends(next: AppendWatcher): void {
  * context upgrades or deletes the database (`destroyDb`), `onAskedToClose`
  * runs, so the handle closes itself, and the connection closes once what it
  * returns settles.
- * `makeRoom` has the host release the reserve. With it, an append the
+ * `makeRoom` has the host release the reserve, after which an append the
  * browser refuses for lack of space runs once more.
  */
-export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, makeRoom?: () => Promise<void>): Promise<TabWal> {
+export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | undefined, makeRoom: () => Promise<void>): Promise<TabWal> {
   let connection = (await openDatabase(idbName(dbName), { create: createWalStores, onAskedToClose }))!;
   /** The group whose transaction is open, from its creation to its end. */
   let open: Group | undefined;
@@ -621,10 +621,9 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
    * failed.
    */
   function recover(release: boolean): Promise<boolean> {
-    const room = release ? makeRoom : undefined;
     recovering ??= (async () => {
       try {
-        await room?.();
+        if (release) await makeRoom();
       } finally {
         await reconnect();
       }
@@ -677,7 +676,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
     } catch (err) {
       if (!isQuota(err)) throw err;
       let cause = err;
-      if (makeRoom && (await recover(true))) {
+      if (await recover(true)) {
         try {
           return await appendOnce(since, decide);
         } catch (again) {
@@ -787,7 +786,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
           return;
         }
         group.refused = true;
-        const retry = !retried && makeRoom !== undefined;
+        const retry = !retried;
         const refused = group.adds.map(({ entry }) => entry);
         // `open` stays this group meanwhile, so the appends that arrive queue behind it and keep their order.
         void recover(retry).then((ready) => {

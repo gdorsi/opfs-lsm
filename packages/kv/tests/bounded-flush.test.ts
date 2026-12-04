@@ -99,7 +99,7 @@ async function l0Runs(published: readonly Published[]) {
 }
 
 async function walMeta() {
-  const wal = await openTabWal(checkDbName(NAME));
+  const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
   try {
     return await wal.meta();
   } finally {
@@ -322,7 +322,7 @@ describe("a flush with L0 full", () => {
 
   it("ingestChunk stops with records waiting, and is empty with none", async () => {
     const fs = new MemoryFs();
-    const wal = await openTabWal(checkDbName(NAME));
+    const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
     try {
       const put = (i: number): CheckedOp[] => [
         { type: "put", key: checkKey(key(i)), value: checkValue(value(i, 100)) },
