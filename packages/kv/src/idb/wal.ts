@@ -951,7 +951,7 @@ export async function syncAppends(wal: IdBWal, through: Seq): Promise<void> {
 }
 
 /** The key of a large value in `wal`: the seq of the record that names it, and its `at` in that record. */
-export type ValueKey = readonly [seq: number, at: number];
+export type ValueKey = [seq: number, at: number];
 
 /** The recorded state, as a pin names it (`holdPin`), and the key of every large value stored, from one transaction. */
 export async function storedValues(wal: IdBWal): Promise<{ readonly generation: Generation; readonly ingestedThrough: Seq; readonly keys: ValueKey[] }> {
@@ -963,14 +963,14 @@ export async function storedValues(wal: IdBWal): Promise<{ readonly generation: 
     // Every array key: they sort after the seqs of the records.
     reqToPromise(tx.objectStore(WAL_STORE).getAllKeys(IDBKeyRange.lowerBound([]))),
   ]);
-  return { generation, ingestedThrough, keys: keys as unknown as ValueKey[] };
+  return { generation, ingestedThrough, keys: keys as ValueKey[] };
 }
 
 /** True when a large value is stored under each of `keys`. */
 export async function hasValues(wal: IdBWal, keys: readonly ValueKey[]): Promise<boolean> {
   if (keys.length === 0) return true;
   const store = wal.db.transaction(WAL_STORE, "readonly").objectStore(WAL_STORE);
-  const found = await Promise.all(keys.map((key) => reqToPromise(store.getKey(key as unknown as IDBValidKey))));
+  const found = await Promise.all(keys.map((key) => reqToPromise(store.getKey(key))));
   return found.every((key) => key !== undefined);
 }
 
@@ -986,7 +986,7 @@ export async function deleteValues(wal: IdBWal, generation: Generation, ingested
   const meta = tx.objectStore(META_STORE);
   const [recorded, through] = await Promise.all([metaGeneration(meta, META_GENERATION), metaSeq(meta, META_INGESTED)]);
   const same = recorded === generation && through === ingestedThrough;
-  if (same) for (const key of keys) tx.objectStore(WAL_STORE).delete(key as unknown as IDBValidKey);
+  if (same) for (const key of keys) tx.objectStore(WAL_STORE).delete(key);
   await done;
   return same;
 }
