@@ -1,4 +1,4 @@
-import { compareFrom, containsAll, copyOut } from "../bytes.js";
+import { compareFrom, containsAll, copyOut, ON_HEAP_BYTES } from "../bytes.js";
 import { asSeq, type Seq } from "../seq.js";
 import type { LoadLarge, MemRow } from "./memtable.js";
 
@@ -57,7 +57,7 @@ export class BlockEntry {
       const to = suffixAt + suffixLength;
       // The record's own bytes always sit before its suffix, so one copy
       // puts the suffix in its place and leaves room for the prefix.
-      k = to - from > 64 ? copyOut(block.subarray(from, to)) : block.slice(from, to);
+      k = to - from > ON_HEAP_BYTES ? copyOut(block.subarray(from, to)) : block.slice(from, to);
       if (prefix.length > 0) k.set(prefix);
       this.copied = k;
     }
