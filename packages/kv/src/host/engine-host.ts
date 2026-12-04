@@ -11,6 +11,7 @@ import { marksOf } from "../store/fold.js";
 import { coversWholeRun, type Mark } from "../store/marks.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
 import { recycleEngine } from "../store/engine.js";
+import { bytesOf } from "../store/levels.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
 import { installStep, nextStep } from "./compact.js";
 import { ingestChunk, type Chunk } from "./ingest.js";
@@ -822,7 +823,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       .meta()
       .then((meta) => loadGeneration(fs, recordedGeneration(meta)))
       .catch(() => undefined);
-    return { kind: "full", full: { bytes: (recorded?.runs ?? []).reduce((n, run) => n + run.bytes, 0), need } };
+    return { kind: "full", full: { bytes: bytesOf(recorded?.runs ?? []), need } };
   }
 
   /**

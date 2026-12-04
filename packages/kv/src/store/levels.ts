@@ -75,7 +75,8 @@ function span(runs: readonly RunMeta[]): KeyRange | undefined {
   return out;
 }
 
-function bytesOf(runs: readonly RunMeta[]): number {
+/** The file bytes of `runs`. */
+export function bytesOf(runs: readonly RunMeta[]): number {
   return runs.reduce((n, r) => n + r.bytes, 0);
 }
 
