@@ -3,7 +3,12 @@ import { compareBytes } from "../src/bytes.js";
 import type { CheckedKey, CheckedValue, ResolvedOp, ResolvedSeq } from "../src/check.js";
 import { asSeq } from "../src/seq.js";
 import { throughAt, type Mark } from "../src/store/marks.js";
-import { Memtable, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+
+/** The tables here take no large put. */
+const noLarge: LargeOf = () => {
+  throw new Error("no large put");
+};
 
 /**
  * The memtable under range deletes, against a model. Bounds sit on stored
@@ -23,7 +28,7 @@ const show = (rows: readonly MemRow[] | MemRange) => (Array.isArray(rows) ? rows
 function run(seed: number): void {
   let state = seed;
   const rnd = (n: number) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % n;
-  const mem = new Memtable();
+  const mem = new Memtable(noLarge);
   const model = new Map<number, MemRow>();
   let marks: Mark[] = [];
   let seq = 0;
@@ -31,7 +36,7 @@ function run(seed: number): void {
   const pins: { pin?: MemRows; live?: MemRange; want: string[] }[] = [];
   const rows = () => [...model.values()].sort((a, b) => compareBytes(a.key, b.key));
   const overhead = (() => {
-    const one = new Memtable();
+    const one = new Memtable(noLarge);
     one.apply({ seq: asSeq(1), ops: [{ type: "put", key: key(0), value: new Uint8Array(0) as CheckedValue }] });
     return one.bytes - 3;
   })();

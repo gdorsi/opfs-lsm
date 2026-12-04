@@ -20,7 +20,7 @@ import { ConstraintError } from "../../../src/errors.js";
 import { Miss, untilHit } from "../../../src/store/cursor.js";
 import { preloadEngine } from "../../../src/store/engine.js";
 import { NO_MARKS } from "../../../src/store/marks.js";
-import { Memtable } from "../../../src/store/memtable.js";
+import { Memtable, type LargeOf } from "../../../src/store/memtable.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { countOf, runLevels, type ScanStep } from "../../../src/store/read.js";
 import { SstReader } from "../../../src/store/sst-reader.js";
@@ -30,6 +30,11 @@ import { scanStep } from "../../../src/view.js";
 import type { ResolvedOp } from "../../../src/check.js";
 import { encodeSstRef, sstRunEnd } from "../../../tests/oracle/sst-ref.js";
 import { bytesFile } from "../../../tests/runs.js";
+
+/** The tables here take no large put. */
+const noLarge: LargeOf = () => {
+  throw new Error("no large put");
+};
 
 function fail(msg: string): never {
   console.error(`VIOLATION ${msg}`);
@@ -56,7 +61,7 @@ const counts = [0, 1, 2, 3, 4, 5, 6, Number.POSITIVE_INFINITY, undefined];
 let scans = 0;
 for (let code = 0; code < 4 ** KEYS; code++) {
   const cells = Array.from({ length: KEYS }, (_, i) => Math.floor(code / 4 ** i) % 4);
-  const mem = new Memtable();
+  const mem = new Memtable(noLarge);
   const ops: ResolvedOp[] = [];
   const runEntries: SstEntry[] = [];
   cells.forEach((c, i) => {
@@ -96,7 +101,7 @@ for (let code = 0; code < 4 ** KEYS; code++) {
 for (const bad of [-1, 0.5, Number.NaN, Number.NEGATIVE_INFINITY]) {
   for (const field of ["limit", "offset"]) {
     try {
-      scanStep(new Memtable(), [], NO_MARKS, { [field]: bad });
+      scanStep(new Memtable(noLarge), [], NO_MARKS, { [field]: bad });
       fail(`VS1: ${field} ${bad} was accepted`);
     } catch (err) {
       if (!(err instanceof ConstraintError)) fail(`VS1: ${field} ${bad} threw ${String(err)}, not ConstraintError`);

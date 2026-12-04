@@ -124,7 +124,7 @@ function sourceSync(): string[] {
   // value the handle's loader reads by that seq and the op's place, and the event announces the op as it was applied.
   need(
     "store/memtable.ts",
-    /case "putLarge":\s*this\.put\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.largeOf!\(record\.seq, op\.at\) \}\);/,
+    /case "putLarge":\s*this\.put\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.largeOf\(record\.seq, op\.at\) \}\);/,
     "apply turns a large put into a put row of the record's seq that loads its value by the record's seq and the op's at",
   );
   need("db.ts", /this\.unannounced\.push\(\{ kind: "append", seq: record\.seq, ops: record\.ops \}\);/, "an append event carries the ops the memtable applied, a large put among them");

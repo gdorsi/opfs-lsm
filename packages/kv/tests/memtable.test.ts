@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import { asSeq } from "../src/seq.js";
 import type { CheckedKey, CheckedOp, CheckedValue } from "../src/check.js";
-import { Memtable, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+
+/** The tables here take no large put. */
+const noLarge: LargeOf = () => {
+  throw new Error("no large put");
+};
 
 const enc = new TextEncoder();
 const keyOf = (i: number) => enc.encode(`k${String(i).padStart(5, "0")}`) as CheckedKey;
@@ -25,7 +30,7 @@ function seqs(rows: readonly MemRow[] | MemRange): number[] {
 
 /** What a table with one empty-valued row says a row costs besides its key and value. */
 function rowOverhead(): number {
-  const mem = new Memtable();
+  const mem = new Memtable(noLarge);
   mem.apply({ seq: 1, ops: [{ type: "put", key: enc.encode("k") as CheckedKey, value: new Uint8Array(0) as CheckedValue }] });
   return mem.bytes - 1;
 }
@@ -37,7 +42,7 @@ describe("Memtable", () => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
       return seed % n;
     };
-    const mem = new Memtable();
+    const mem = new Memtable(noLarge);
     const model = new Map<number, MemRow>();
     const pins: { rows: MemRows; want: MemRow[] }[] = [];
     const ranges: { live: MemRange; want: MemRow[] }[] = [];
@@ -109,7 +114,7 @@ describe("Memtable", () => {
       return seed % n;
     };
     const stems = ["", "a", "collection/00000000/", "collection/00000000/index/", "collection/00000001/"];
-    const mem = new Memtable();
+    const mem = new Memtable(noLarge);
     const model = new Map<string, MemRow>();
     const keys: Uint8Array[] = [];
     for (let seq = 1; seq <= 4000; seq++) {
@@ -137,7 +142,7 @@ describe("Memtable", () => {
       return seed % n;
     };
     for (let round = 0; round < 12; round++) {
-      const mem = new Memtable();
+      const mem = new Memtable(noLarge);
       const model = new Map<number, MemRow>();
       let seq = 0;
       const write = (ops: CheckedOp[]) => expect(mem.apply({ seq: ++seq, ops })).toBe("applied");
@@ -186,7 +191,7 @@ describe("Memtable", () => {
     const overhead = rowOverhead();
     const rows = (...sizes: [key: number, value: number][]) =>
       sizes.reduce((n, [key, value]) => n + overhead + key + value, 0);
-    const mem = new Memtable();
+    const mem = new Memtable(noLarge);
     expect(mem.bytes).toBe(0);
 
     mem.apply({ seq: 1, ops: [put("a", "1234"), put("b", "12")] });
@@ -210,7 +215,7 @@ describe("Memtable", () => {
   });
 
   it("drops the chunks a range delete empties, and a range taken before still reads them", () => {
-    const mem = new Memtable();
+    const mem = new Memtable(noLarge);
     const fill: CheckedOp[] = [];
     for (let k = 0; k < 5000; k++) fill.push({ type: "put", key: keyOf(k), value: enc.encode("v") as CheckedValue });
     mem.apply({ seq: asSeq(1), ops: fill });
@@ -233,7 +238,7 @@ describe("Memtable", () => {
   });
 
   it("does not share a chunk its range ends at the first key of", () => {
-    const mem = new Memtable();
+    const mem = new Memtable(noLarge);
     const fill: CheckedOp[] = [];
     for (let k = 0; k < 3000; k++) fill.push({ type: "put", key: keyOf(k), value: enc.encode("v") as CheckedValue });
     mem.apply({ seq: asSeq(1), ops: fill });

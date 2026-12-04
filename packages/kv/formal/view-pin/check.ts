@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { compareBytes } from "../../src/bytes.js";
 import type { CheckedKey, CheckedValue, ResolvedOp, ResolvedSeq } from "../../src/check.js";
 import { asSeq, type Seq } from "../../src/seq.js";
-import { Memtable, type MemRange, type MemRow, type MemRows } from "../../src/store/memtable.js";
+import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../../src/store/memtable.js";
 import type { Mark, Marks } from "../../src/store/marks.js";
 
 const MAX_STEPS = 5;
@@ -190,7 +190,11 @@ function drift({ pin, range, want }: Taken): string | undefined {
   return undefined;
 }
 
-type Table = new () => Memtable;
+type Table = new (largeOf: LargeOf) => Memtable;
+/** The tables here take no large put. */
+const noLarge: LargeOf = () => {
+  throw new Error("no large put");
+};
 
 /**
  * The first sequence of writes from `layout` after which a pin or a live range, as `by` takes them,
@@ -202,7 +206,7 @@ function explore(Table: Table, by: By, layout: Layout): { found: string; sequenc
   for (let i = 0; i < sequences.length; i++) {
     const writes = sequences[i]!;
     if (writes.length < MAX_STEPS) for (const w of choices) sequences.push([...writes, w]);
-    const mem = new Table();
+    const mem = new Table(noLarge);
     const live: Live = { rows: new Map(), marks: [] };
     build(mem, live);
     const pins: Taken[] = [];

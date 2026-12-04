@@ -165,8 +165,8 @@ export class Memtable extends Chunks {
   /** The range deletes of the records held, oldest first. Replaced, never mutated. */
   private held: Marks = NO_MARKS;
 
-  /** `largeOf` loads the values of the large puts applied. A table that is given none takes no large put. */
-  constructor(private readonly largeOf?: LargeOf) {
+  /** `largeOf` loads the values of the large puts applied. */
+  constructor(private readonly largeOf: LargeOf) {
     super([[]], [new Uint8Array(0)]);
   }
 
@@ -209,7 +209,7 @@ export class Memtable extends Chunks {
           this.put({ key: op.key, seq: record.seq, kind: "put", value: op.value });
           break;
         case "putLarge":
-          this.put({ key: op.key, seq: record.seq, kind: "put", large: this.largeOf!(record.seq, op.at) });
+          this.put({ key: op.key, seq: record.seq, kind: "put", large: this.largeOf(record.seq, op.at) });
           break;
         case "del":
           this.put({ key: op.key, seq: record.seq, kind: "del" });
