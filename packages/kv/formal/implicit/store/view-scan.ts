@@ -20,7 +20,7 @@ import { ConstraintError } from "../../../src/errors.js";
 import { Miss, untilHit } from "../../../src/store/cursor.js";
 import { preloadEngine } from "../../../src/store/engine.js";
 import { NO_MARKS } from "../../../src/store/marks.js";
-import { Memtable, type LargeOf } from "../../../src/store/memtable.js";
+import { Memtable } from "../../../src/store/memtable.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { countOf, runLevels, type ScanStep } from "../../../src/store/read.js";
 import { SstReader } from "../../../src/store/sst-reader.js";
@@ -29,12 +29,7 @@ import { asSeq } from "../../../src/seq.js";
 import { scanStep } from "../../../src/view.js";
 import type { ResolvedOp } from "../../../src/check.js";
 import { encodeSstRef, sstRunEnd } from "../../../tests/oracle/sst-ref.js";
-import { bytesFile } from "../../../tests/runs.js";
-
-/** The tables here take no large put. */
-const noLarge: LargeOf = () => {
-  throw new Error("no large put");
-};
+import { bytesFile, noLarge } from "../../../tests/runs.js";
 
 function fail(msg: string): never {
   console.error(`VIOLATION ${msg}`);

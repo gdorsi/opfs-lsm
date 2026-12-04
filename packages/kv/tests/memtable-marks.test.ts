@@ -3,12 +3,8 @@ import { compareBytes } from "../src/bytes.js";
 import type { CheckedKey, CheckedValue, ResolvedOp, ResolvedSeq } from "../src/check.js";
 import { asSeq } from "../src/seq.js";
 import { throughAt, type Mark } from "../src/store/marks.js";
-import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
-
-/** The tables here take no large put. */
-const noLarge: LargeOf = () => {
-  throw new Error("no large put");
-};
+import { Memtable, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+import { noLarge } from "./runs.js";
 
 /**
  * The memtable under range deletes, against a model. Bounds sit on stored

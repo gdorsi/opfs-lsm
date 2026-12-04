@@ -22,6 +22,7 @@ import type { CheckedKey, CheckedValue, ResolvedOp, ResolvedSeq } from "../../sr
 import { asSeq, type Seq } from "../../src/seq.js";
 import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../../src/store/memtable.js";
 import type { Mark, Marks } from "../../src/store/marks.js";
+import { noLarge } from "../../tests/runs.js";
 
 const MAX_STEPS = 5;
 /** Rows a chunk holds before the next insert splits it. */
@@ -191,11 +192,6 @@ function drift({ pin, range, want }: Taken): string | undefined {
 }
 
 type Table = new (largeOf: LargeOf) => Memtable;
-/** The tables here take no large put. */
-const noLarge: LargeOf = () => {
-  throw new Error("no large put");
-};
-
 /**
  * The first sequence of writes from `layout` after which a pin or a live range, as `by` takes them,
  * reads another state, or the live table reads other than its folded records, or undefined.

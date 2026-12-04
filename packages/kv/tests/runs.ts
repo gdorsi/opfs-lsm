@@ -7,6 +7,7 @@ import type { Entry } from "../src/index.js";
 import { entryOf, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type Maybe } from "../src/store/cursor.js";
 import { openMerge, type MergeCore, type MergeInput, type MergeSpec } from "../src/store/engine.js";
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
+import type { LargeOf } from "../src/store/memtable.js";
 import type { ScanStep } from "../src/store/read.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { TAG_LARGE, type EncodedRun, type RecordWalker, type SstEntry } from "../src/store/sst.js";
@@ -28,6 +29,11 @@ export function cacheUsage(cache: PageCache) {
 export const NO_BLOCKS = indexBlob({ sepBytes: new Uint8Array(0), sepEnd: new Uint32Array(0), blockStart: new Uint32Array(1) });
 /** The references of a run that holds no large put. */
 export const NO_REFS = new Uint8Array(0);
+
+/** A memtable's `largeOf` for tables that take no large put. */
+export const noLarge: LargeOf = () => {
+  throw new Error("no large put");
+};
 
 /** A run held in memory as a merge takes it: its size, and the index its manifest entry would record. */
 export function mergeInput(run: Uint8Array): MergeInput {

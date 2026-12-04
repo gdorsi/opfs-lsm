@@ -2,12 +2,8 @@ import { describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import { asSeq } from "../src/seq.js";
 import type { CheckedKey, CheckedOp, CheckedValue } from "../src/check.js";
-import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
-
-/** The tables here take no large put. */
-const noLarge: LargeOf = () => {
-  throw new Error("no large put");
-};
+import { Memtable, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+import { noLarge } from "./runs.js";
 
 const enc = new TextEncoder();
 const keyOf = (i: number) => enc.encode(`k${String(i).padStart(5, "0")}`) as CheckedKey;

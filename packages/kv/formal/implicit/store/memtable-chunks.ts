@@ -29,13 +29,9 @@ import { compareBytes } from "../../../src/bytes.js";
 import { ROW_OVERHEAD, type ResolvedOp } from "../../../src/check.js";
 import { lowerBoundKeys, type ScanBounds } from "../../../src/store/cursor.js";
 import { throughAt } from "../../../src/store/marks.js";
-import { Memtable, type LargeOf, type MemRange, type MemRow } from "../../../src/store/memtable.js";
+import { Memtable, type MemRange, type MemRow } from "../../../src/store/memtable.js";
 import { asSeq } from "../../../src/seq.js";
-
-/** The tables here take no large put. */
-const noLarge: LargeOf = () => {
-  throw new Error("no large put");
-};
+import { noLarge } from "../../../tests/runs.js";
 
 const hex = (k: Uint8Array | undefined) => (k === undefined ? "none" : `[${[...k].map((b) => b.toString(16).padStart(2, "0")).join(" ")}]`);
 
