@@ -847,41 +847,34 @@ export async function adopt(wal: IdBWal, pairing: {
   readonly top: Generation;
 }): Promise<boolean> {
   const { expect, generation, through, floor, top } = pairing;
-  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
-  const done = txDone(tx);
-  const meta = tx.objectStore(META_STORE);
-  const records = tx.objectStore(WAL_STORE);
-  const now = await readMeta(tx);
-  if (!sameMeta(now, expect)) {
-    await done;
-    return false;
-  }
-  const { head, ingestedThrough: ingested, top: knownTop } = now;
-  const above =
-    head > through
-      ? await reqToPromise(records.getAll(IDBKeyRange.bound(nextSeq(through), head)))
-      : [];
-  const past = asSeq(Math.max(head, through, floor));
-  const follows = past === head && (through >= ingested || above.length === head - through);
-  // Dropping the records changes what the database reads, so the head moves
-  // too: a tab at the old head then reads the tail as one it is behind, and
-  // a row valid at the old `head + 1` (`rowValid`) never takes that seq.
-  const nextHead = follows ? head : asSeq(Math.max(past, nextSeq(head)));
-  let nextIngested: Seq = through;
-  if (follows) {
-    records.delete(IDBKeyRange.upperBound(Math.min(ingested, through)));
-  } else {
-    // No record can follow the manifest: drop them all, and start the
-    // WAL past every seq handed out.
-    nextIngested = nextHead;
-    records.delete(IDBKeyRange.upperBound(head));
-  }
-  if (nextHead > head) passKeyGenerator(records, nextHead);
-  meta.put(nextIngested, META_INGESTED);
-  meta.put(generation, META_GENERATION);
-  meta.put(Math.max(knownTop, top, generation), META_TOP);
-  await done;
-  return true;
+  return ifMetaIs(wal, expect, async (tx) => {
+    const meta = tx.objectStore(META_STORE);
+    const records = tx.objectStore(WAL_STORE);
+    const { head, ingestedThrough: ingested, top: knownTop } = expect;
+    const above =
+      head > through
+        ? await reqToPromise(records.getAll(IDBKeyRange.bound(nextSeq(through), head)))
+        : [];
+    const past = asSeq(Math.max(head, through, floor));
+    const follows = past === head && (through >= ingested || above.length === head - through);
+    // Dropping the records changes what the database reads, so the head moves
+    // too: a tab at the old head then reads the tail as one it is behind, and
+    // a row valid at the old `head + 1` (`rowValid`) never takes that seq.
+    const nextHead = follows ? head : asSeq(Math.max(past, nextSeq(head)));
+    let nextIngested: Seq = through;
+    if (follows) {
+      records.delete(IDBKeyRange.upperBound(Math.min(ingested, through)));
+    } else {
+      // No record can follow the manifest: drop them all, and start the
+      // WAL past every seq handed out.
+      nextIngested = nextHead;
+      records.delete(IDBKeyRange.upperBound(head));
+    }
+    if (nextHead > head) passKeyGenerator(records, nextHead);
+    meta.put(nextIngested, META_INGESTED);
+    meta.put(generation, META_GENERATION);
+    meta.put(Math.max(knownTop, top, generation), META_TOP);
+  });
 }
 
 /**
@@ -889,50 +882,56 @@ export async function adopt(wal: IdBWal, pairing: {
  * record: what `adopt` writes there for the empty manifest. Writes nothing
  * and returns false unless `meta` still reads `expect`.
  */
-export async function recordNew(wal: IdBWal, expect: WalMeta): Promise<boolean> {
-  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
-  const done = txDone(tx);
-  const same = sameMeta(await readMeta(tx), expect);
-  if (same) {
+export function recordNew(wal: IdBWal, expect: WalMeta): Promise<boolean> {
+  return ifMetaIs(wal, expect, (tx) => {
     const meta = tx.objectStore(META_STORE);
     meta.put(expect.ingestedThrough, META_INGESTED);
     meta.put(GENERATION_NONE, META_GENERATION);
     meta.put(expect.top, META_TOP);
-  }
-  await done;
-  return same;
+  });
 }
 
 /**
  * Empty the database: drop every record, and record generation 0 with
  * `head` and `ingestedThrough` at `head`, and `topGeneration` and
- * `destroyedTop` at `top`. Writes nothing and returns undefined unless
- * `meta` still reads `expect`. Resolves once the commit is on disk
- * (durability "strict"), so no power loss keeps a file removed after it and
- * loses it. Returns the head it recorded.
+ * `destroyedTop` at `top`. Writes nothing and returns false unless `meta`
+ * still reads `expect`. Resolves once the commit is on disk (durability
+ * "strict"), so no power loss keeps a file removed after it and loses it.
  */
-export async function emptyWal(
+export function emptyWal(
   wal: IdBWal,
   emptied: { readonly expect: WalMeta; readonly head: Seq; readonly top: Generation },
-): Promise<Seq | undefined> {
+): Promise<boolean> {
   const { expect, head, top } = emptied;
-  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite", { durability: "strict" });
+  return ifMetaIs(wal, expect, (tx) => {
+    const meta = tx.objectStore(META_STORE);
+    const records = tx.objectStore(WAL_STORE);
+    records.delete(IDBKeyRange.upperBound(expect.head));
+    if (head > expect.head) passKeyGenerator(records, head);
+    meta.put(head, META_INGESTED);
+    meta.put(GENERATION_NONE, META_GENERATION);
+    meta.put(top, META_TOP);
+    meta.put(top, META_DESTROYED_TOP);
+  }, { durability: "strict" });
+}
+
+/**
+ * Run `write` in one readwrite transaction over both stores, and only while
+ * `meta` still reads `expect`: false when it does not. Resolves once the
+ * transaction commits.
+ */
+async function ifMetaIs(
+  wal: IdBWal,
+  expect: WalMeta,
+  write: (tx: IDBTransaction) => Promise<void> | void,
+  options?: IDBTransactionOptions,
+): Promise<boolean> {
+  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite", options);
   const done = txDone(tx);
-  const now = await readMeta(tx);
-  if (!sameMeta(now, expect)) {
-    await done;
-    return undefined;
-  }
-  const meta = tx.objectStore(META_STORE);
-  const records = tx.objectStore(WAL_STORE);
-  records.delete(IDBKeyRange.upperBound(now.head));
-  if (head > now.head) passKeyGenerator(records, head);
-  meta.put(head, META_INGESTED);
-  meta.put(GENERATION_NONE, META_GENERATION);
-  meta.put(top, META_TOP);
-  meta.put(top, META_DESTROYED_TOP);
+  const same = sameMeta(await readMeta(tx), expect);
+  if (same) await write(tx);
   await done;
-  return head;
+  return same;
 }
 
 /**
