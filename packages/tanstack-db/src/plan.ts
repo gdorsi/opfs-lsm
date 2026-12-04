@@ -4,7 +4,7 @@ import { and, compileSingleRowExpression, toBooleanPredicate, type IR, type Load
 
 type BasicExpression<T = any> = IR.BasicExpression<T>;
 
-/** One docstore query without its page fields: an index, the values of its first components, and one bound. */
+/** A docstore query without its page fields. A plan sets `index`, `eq` on its first components, and may bound the next one. */
 export type DocstoreQuery = Omit<QueryInput, "limit" | "after" | "offset">;
 
 /**
