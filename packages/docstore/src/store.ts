@@ -366,7 +366,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const rowPrefix = coll.rows.prefix;
       const rows: Entry[] = [];
       const ids: Uint8Array[] = [];
-      const derived: (Entry[] | undefined)[] = [];
+      const derived: (readonly Entry[] | undefined)[] = [];
       let ops = 0;
       let bytes = 0;
       const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };

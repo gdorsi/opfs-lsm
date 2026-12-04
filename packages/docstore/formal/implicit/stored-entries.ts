@@ -72,7 +72,7 @@ let boundary = 0;
         const next = indexEntries(plan, ID, doc, "next");
         const old = indexEntries(plan, ID, doc, "stored");
         for (const [side, got] of [["next", next], ["stored", old]] as const) {
-          const refused = !Array.isArray(got) && got.why === "fields-too-large";
+          const refused = "why" in got && got.why === "fields-too-large";
           if (refused !== want || (!refused && !Array.isArray(got))) fail(`${side} side, ${n} entries of ${fieldBytes} field bytes (${ch})`, got);
         }
         if (Array.isArray(next) && Array.isArray(old)) {

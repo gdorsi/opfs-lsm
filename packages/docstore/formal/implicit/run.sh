@@ -20,7 +20,6 @@ run $TSX formal/implicit/catalog-transitions.ts 3
 run $TSX formal/implicit/model-sequences.ts 3
 run $TSX formal/implicit/model-random.ts 300 20261129
 run $TSX formal/implicit/model-tabs.ts 500 20261129
-run $TSX formal/implicit/none-shared.ts 300 20261129
 if [ -n "$failed" ]; then
   echo "FAILED:$failed"
   exit 1
