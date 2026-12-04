@@ -926,7 +926,8 @@ export function emptyWal(
 /**
  * Run `write` in one readwrite transaction over both stores, and only while
  * `meta` still reads `expect`: false when it does not. Resolves once the
- * transaction commits.
+ * transaction commits. `write` may await only requests on `tx`, or `tx`
+ * commits before it ends.
  */
 async function ifMetaIs(
   wal: IdbWal,
