@@ -1,5 +1,5 @@
 import type { IndexInfo, JsonDoc, Scalar } from "@opfs-lsm/docstore";
-import { isDocId, MAX_RANGES, queryable, type QueryInput } from "@opfs-lsm/docstore/internal";
+import { isDocId, MAX_RANGES, queryable, wordsOf, type QueryInput } from "@opfs-lsm/docstore/internal";
 import { and, compileSingleRowExpression, toBooleanPredicate, type IR, type LoadSubsetOptions } from "@tanstack/db";
 
 type BasicExpression<T = any> = IR.BasicExpression<T>;
@@ -271,7 +271,7 @@ function factsOf(where: BasicExpression<boolean> | undefined): Facts {
         break;
       case "like":
       case "ilike":
-        if (typeof value === "string") facts.words.set(path, [...(facts.words.get(path) ?? []), ...wordsOf(value)]);
+        if (typeof value === "string") facts.words.set(path, [...(facts.words.get(path) ?? []), ...likeWords(value)]);
         break;
     }
   }
@@ -348,17 +348,13 @@ export const comparesAsUtf16 = (s: string): boolean => !/[\uD800-\uFFFF]/.test(s
 /** A scalar a range bound may hold: strings must compare in both orders alike. */
 const isBound = (v: unknown): v is Scalar => isScalar(v) && (typeof v !== "string" || comparesAsUtf16(v));
 
-/** docstore's word breaks, and σ and ς: a Σ lowercases to either by the letters around it, which a pattern does not hold. */
-const NON_WORD = /[^\p{L}\p{M}\p{N}]+|[σς]/u;
-
 /**
- * docstore's text words, cut at σ and ς. Each word of a like pattern occurs inside one word of every text the pattern matches.
+ * docstore's text words, cut at σ, which docstore also writes for ς: a Σ lowercases to either by the letters around it, which a pattern does not hold.
+ * Each word of a like pattern occurs inside one word of every text the pattern matches.
  * A lowercase that composes with the mark after it (J̌ to ǰ) is left out: docstore would compose the word, which the text never holds.
  */
-function wordsOf(text: string): string[] {
-  return text
-    .normalize("NFC")
-    .toLowerCase()
-    .split(NON_WORD)
+function likeWords(text: string): string[] {
+  return wordsOf(text)
+    .flatMap((w) => w.split("σ"))
     .filter((w) => w !== "" && w === w.normalize("NFC"));
 }
