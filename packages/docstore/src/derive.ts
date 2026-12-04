@@ -193,7 +193,7 @@ type Unindexable = {
   readonly why: "not-scalar" | "lone-surrogate" | "text-not-string" | "key-too-long" | "too-many-entries" | "fields-too-large";
 };
 
-export const NONE: Entry[] = [];
+export const NONE: readonly Entry[] = [];
 
 /**
  * Whether one kv batch holds the delete of row `key` and of `entries`, the
@@ -225,7 +225,7 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
   for (const plan of coll.maintained) {
     if (plan === skip) continue;
     const entries = indexEntries(plan, id, doc, side);
-    if (Array.isArray(entries)) {
+    if (!("why" in entries)) {
       for (const e of entries) out.push(e);
     } else if (side === "next") {
       throw new DocStoreError(
@@ -244,9 +244,9 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
  * at its array field. Whether a document is in an index is decided before
  * its values are checked, so it does not depend on the order of `by`.
  */
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): Entry[] | Unindexable;
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side): StoredEntry[] | Unindexable;
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side = "next"): StoredEntry[] | Unindexable {
+export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): readonly Entry[] | Unindexable;
+export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | Unindexable;
+export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | Unindexable {
   const { target, paths } = plan;
   const multi = target.kind === "multi";
   const values: Scalar[] = [];

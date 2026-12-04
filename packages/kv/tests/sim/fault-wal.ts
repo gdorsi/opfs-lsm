@@ -5,7 +5,7 @@ import { walStore } from "./check-database.js";
 
 /**
  * The IndexedDB side of `Faults`, as a harness seam over fake-indexeddb
- * with no change to `IdBWal`: `installFaultWal` wraps `put`, `add` and
+ * with no change to `IdbWal`: `installFaultWal` wraps `put`, `add` and
  * `delete` of `IDBObjectStore.prototype`, `commit` of
  * `IDBTransaction.prototype` and `deleteDatabase` of
  * `IDBFactory.prototype`. For a database registered with `traceWal`, its
@@ -190,7 +190,7 @@ export async function materializeWal(name: string, ops: readonly DurableOp[], co
   const commits = kept.slice(start).filter((op) => op.db === undefined);
   if (start === 0 || commits.length > 0) {
     // The schema, as `openTabWal` creates it.
-    (await openTabWal(checkDbName(name))).close();
+    (await openTabWal(checkDbName(name), undefined, async () => {})).close();
     if (commits.length > 0) {
       await walStore(name, "readwrite", (wal, meta) => {
         for (const { muts } of commits) {

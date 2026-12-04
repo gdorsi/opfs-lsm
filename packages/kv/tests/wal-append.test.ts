@@ -22,7 +22,7 @@ function wipe(): Promise<void> {
 
 /** Move the head to `head`, past every record, as a recovery that found those seqs in a manifest does. */
 async function raiseHead(head: number): Promise<void> {
-  const wal = await openTabWal(checkDbName(NAME));
+  const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
   const meta = await wal.meta();
   expect(await adopt(wal, { expect: meta, generation: meta.generation ?? 0, through: meta.ingestedThrough, floor: head, top: meta.top })).toBe(true);
   wal.close();

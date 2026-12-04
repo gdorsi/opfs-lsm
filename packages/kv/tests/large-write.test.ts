@@ -87,7 +87,7 @@ describe("a large put", () => {
     expect(await db.put(utf("b"), utf("v"))).toBe(first + 1);
     expect(await db.put(utf("c"), bytesOf(INLINE_MAX + 1))).toBe(first + 2);
     await db.close();
-    const wal = await openTabWal(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name), undefined, async () => {});
     expect((await wal.meta()).head).toBe(first + 2);
     expect((await wal.tail(asSeq(0))).records.map((record) => record.seq)).toEqual([first, first + 1, first + 2]);
     wal.close();
@@ -103,7 +103,7 @@ describe("a large put", () => {
     await db.put(utf("n"), utf("0"));
     // The other handle writes first, so the update's row loses its seq and it writes in a transaction of its own.
     await Promise.all([other.put(utf("x"), utf("y")), db.update([utf("n")], (_values, tx) => tx.put(utf("big"), bytesOf(INLINE_MAX + 5, 9)))]);
-    const wal = await openTabWal(checkDbName(name));
+    const wal = await openTabWal(checkDbName(name), undefined, async () => {});
     const { records } = await wal.tail(asSeq(0));
     wal.close();
     const written = records.filter((record) => record.ops.some((op) => op.type === "putLarge"));

@@ -69,7 +69,7 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
   const step =
     patterns && patterns.length > 0
       ? matchingStep(rows, levels, patterns, marks, bounds, reverse)
-      : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, reverse, bounds);
+      : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, bounds, reverse);
   const limit = range?.limit ?? Number.POSITIVE_INFINITY;
   let skip = range?.offset ?? 0;
   // A whole number or Infinity, which has no remainder to compare.
@@ -201,7 +201,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     readonly seq: number,
     private readonly rows: MemRows,
     private readonly levels: readonly RunLevel[],
-    private readonly at: Marks,
+    private readonly marks: Marks,
     private readonly hold: () => () => void,
     /** Throws `ClosedError` once the handle closed, so a read that fails after `destroyDb` says so. */
     private readonly handleOpen: () => void,
@@ -233,7 +233,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   /** `getMany` past its checks: `keys` are checked and the caller answers for the snapshot being open. */
   private async read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {
     const mems = keys.map((k) => this.rows.get(k));
-    const attempt = keysReader(mems, keys, this.at, decode);
+    const attempt = keysReader(mems, keys, this.marks, decode);
     const read = () => attempt(this.levels);
     const first = read();
     if (!(first instanceof Miss)) return first;
@@ -249,7 +249,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   /** What `read` makes of the scan of `range`. Holds the readers until it settles. */
   private async withScan<R>(range: Range | undefined, read: (step: ScanStep) => Promise<R>): Promise<R> {
     this.ensureOpen();
-    const step = scanStep(this.rows, this.levels, this.at, range);
+    const step = scanStep(this.rows, this.levels, this.marks, range);
     const release = this.hold();
     try {
       return await read(step);
@@ -262,17 +262,20 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   }
 
   /**
-   * What `each` makes of every entry of `range`, in scan order and once each, then what `after`
-   * makes of that. Holds the readers until `after` settles.
+   * What `each` makes of every entry of `range`, in scan order and once each.
+   * Runs `after` once the scan ends, and holds the readers until it settles.
    */
-  private scan<R, O = R[]>(range: Range, each: (e: LayerEntry) => R, after?: (out: R[]) => Promise<O>): Promise<O> {
+  private scan<R>(range: Range, each: (e: LayerEntry) => R, after?: () => Promise<void>): Promise<R[]> {
     return this.withScan(range, async (bare) => {
       const step = withValues(bare);
       const out: R[] = [];
       for (;;) {
         let e = step();
         if (e instanceof Miss) e = await untilHit(step, e);
-        if (!e) return await (after ? after(out) : (out as O));
+        if (!e) {
+          await after?.();
+          return out;
+        }
         out.push(each(e));
       }
     });
@@ -292,10 +295,9 @@ export class ViewSnapshotImpl implements ViewSnapshot {
         }
         return hit;
       },
-      async (out) => {
+      async () => {
         // One read for every key, so the pages they lack load together.
         (await this.read(keys, decode)).forEach((value, i) => (owners[i]!.joined = value));
-        return out;
       },
     );
   }
@@ -312,7 +314,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     return rangeScan({
       start: () => {
         this.ensureOpen();
-        const step = withValues(scanStep(this.rows, this.levels, this.at, range));
+        const step = withValues(scanStep(this.rows, this.levels, this.marks, range));
         return { step, release: this.hold() };
       },
       check: () => this.ensureOpen(),

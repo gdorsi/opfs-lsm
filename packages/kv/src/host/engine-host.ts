@@ -1,16 +1,17 @@
 import { FLUSH_LARGE_BYTES, flushBytes, type DbName } from "../check.js";
 import { ClosedError, codeOfError, hasErrorName, isQuota, StorageUnavailableError } from "../errors.js";
-import { decodeOps, measureUningested, openExistingWal, readAsks, readReserve, saveAsks, saveReserve, type IdBWal, type WalMeta } from "../idb/wal.js";
+import { decodeOps, measureUningested, openExistingWal, readAsks, readReserve, recordedGeneration, saveAsks, saveReserve, type IdbWal, type WalMeta } from "../idb/wal.js";
 import type { AsyncFs, FileWrites } from "../opfs/async-fs.js";
 import { fileWrites } from "../opfs/browser-fs.js";
 import { reconcile, standing, type Trusted } from "../recover.js";
-import { GENERATION_NONE, type Generation } from "../seq.js";
+import type { Generation } from "../seq.js";
 import { loadGeneration } from "../store/generation.js";
 import { REF_BYTES } from "../store/sst.js";
 import { marksOf } from "../store/fold.js";
 import { coversWholeRun, type Mark } from "../store/marks.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
 import { recycleEngine } from "../store/engine.js";
+import { bytesOf } from "../store/levels.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
 import { installStep, nextStep } from "./compact.js";
 import { ingestChunk, type Chunk } from "./ingest.js";
@@ -70,7 +71,7 @@ export type HostOptions = Partial<HostBudget> & {
 };
 
 /** The two stores of one database, opened for one operation. */
-type Stores = { readonly wal: IdBWal; readonly fs: AsyncFs };
+type Stores = { readonly wal: IdbWal; readonly fs: AsyncFs };
 
 /** What a tab's request to the host rejects with once `destroyDb` removed the database. */
 export function destroyed(): ClosedError {
@@ -222,9 +223,14 @@ export class EngineHost implements HostCalls {
  * reserve's answer never meet a reused number.
  */
 function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, meter: Meter) {
-  const writes = options.writes !== false;
-  const valueGraceMs = options.valueGraceMs ?? VALUE_GRACE_MS;
-  const now = options.now ?? (() => performance.now());
+  const {
+    writes = true,
+    valueGraceMs = VALUE_GRACE_MS,
+    now = () => performance.now(),
+    idleFlushMs = IDLE_FLUSH_MS,
+    idleFlushDueMs = IDLE_FLUSH_DUE_MS,
+    ...budgetOverrides
+  } = options;
   const publishTurn = serial();
   const foldTurn = serial();
   /** A flush waits on a full L0 for the next compaction install. */
@@ -261,7 +267,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
 
   function currentBudget(): HostBudget {
     const asked = watching?.compactionMemoryBytes ?? DEFAULT_COMPACTION_MEMORY_BYTES;
-    return { ...hostBudget(asked), ...options };
+    return { ...hostBudget(asked), ...budgetOverrides };
   }
 
   /** The folder as it is now. Every fs the host uses goes through the meter, so ingest and compaction need no hooks for IO. */
@@ -291,7 +297,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       await compaction;
     }
     return {
-      generation: (await walMetaOrDestroyed()).generation ?? GENERATION_NONE,
+      generation: recordedGeneration(await walMetaOrDestroyed()),
     };
   }
 
@@ -500,11 +506,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       maybeIngest(watch, true);
       // A flush's compaction pass writes the reserve and sweeps. Without a flush, the quiet pass does.
       if (watch.state === "idle") settleQuiet(watch).catch(() => undefined);
-    }, options.idleFlushMs ?? IDLE_FLUSH_MS);
+    }, idleFlushMs);
     watch.due ??= setTimeout(() => {
       watch.due = undefined;
       maybeIngest(watch, true);
-    }, options.idleFlushDueMs ?? IDLE_FLUSH_DUE_MS);
+    }, idleFlushDueMs);
   }
 
   /**
@@ -559,7 +565,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   /** `fn` on the WAL database for one operation, or `gone()` when it does not exist. */
-  async function withWal<T>(fn: (wal: IdBWal) => Promise<T>, gone: () => T | Promise<T>): Promise<T> {
+  async function withWal<T>(fn: (wal: IdbWal) => Promise<T>, gone: () => T | Promise<T>): Promise<T> {
     const wal = await openExistingWal(name);
     if (!wal) return gone();
     try {
@@ -595,7 +601,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
         const meta = await walMeta();
         if (!meta) return "done";
-        const base = await loadGeneration(fs, meta.generation ?? GENERATION_NONE);
+        const base = await loadGeneration(fs, recordedGeneration(meta));
         // Gone when a flush installed a newer generation since: plan again.
         if (!base) continue;
         const budget = currentBudget();
@@ -663,7 +669,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * the exclusive section: it saves this host's, and drops a size whose
    * reserve lock no host holds any more.
    */
-  async function target(wal: IdBWal): Promise<number> {
+  async function target(wal: IdbWal): Promise<number> {
     const own = watching?.reserveBytes ?? 0;
     const saved = await readAsks(wal);
     const asks = own ? [own] : [];
@@ -716,7 +722,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    */
   async function hiddenBytes(watch: IngestWatch, meta: WalMeta): Promise<number> {
     const fs = await folder();
-    const base = fs && (await loadGeneration(fs, meta.generation ?? GENERATION_NONE));
+    const base = fs && (await loadGeneration(fs, recordedGeneration(meta)));
     if (!base || watch.triggerAt !== watch.maxWalBytes) return 0;
     const waiting = watch.heardMarks.filter((m) => m.at > base.through);
     let bytes = 0;
@@ -812,12 +818,12 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   /** The offer that tells the tabs the browser refused a write. The handle that holds the full lock answers (`Db.onStorageFull`). */
-  async function offerOf(fs: AsyncFs, wal: IdBWal, need: number): Promise<BusMessage> {
+  async function offerOf(fs: AsyncFs, wal: IdbWal, need: number): Promise<BusMessage> {
     const recorded = await wal
       .meta()
-      .then((meta) => loadGeneration(fs, meta.generation ?? GENERATION_NONE))
+      .then((meta) => loadGeneration(fs, recordedGeneration(meta)))
       .catch(() => undefined);
-    return { kind: "full", full: { bytes: (recorded?.runs ?? []).reduce((n, run) => n + run.bytes, 0), need } };
+    return { kind: "full", full: { bytes: bytesOf(recorded?.runs ?? []), need } };
   }
 
   /**
@@ -830,7 +836,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * the recorded manifest can be gone, and sweeping against it would remove
    * the runs recovery needs.
    */
-  async function reclaim(fs: AsyncFs, wal: IdBWal): Promise<void> {
+  async function reclaim(fs: AsyncFs, wal: IdbWal): Promise<void> {
     await sweepAt(fs, wal, async () => (await reconcile(wal, fs, trusted)).generation);
   }
 
@@ -841,7 +847,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * generation under churn"). It looks again once the database has been
    * quiet, when the tab's load is long over. No generation, no sweep.
    */
-  async function sweepAt(fs: AsyncFs, wal: IdBWal, toSweep: () => Promise<Generation | undefined>): Promise<void> {
+  async function sweepAt(fs: AsyncFs, wal: IdbWal, toSweep: () => Promise<Generation | undefined>): Promise<void> {
     const removal = async (): Promise<void> => {
       const generation = await toSweep();
       if (generation === undefined) return;
@@ -865,7 +871,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * some still wait, `freeIdle` runs once the first has waited long enough.
    * A host that writes no run file frees none, as it truncates no WAL either.
    */
-  async function freeValues(fs: AsyncFs, wal: IdBWal): Promise<void> {
+  async function freeValues(fs: AsyncFs, wal: IdbWal): Promise<void> {
     if (!writes) return;
     const wait = await collectValues(wal, fs, doomed, now(), valueGraceMs);
     if (wait !== undefined) freeAfter(wait);
@@ -908,7 +914,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * generation as `reconcile` does, and when that would record another one
    * it leaves the files, the next flush reconciles, and a later pass sweeps.
    */
-  async function sweepIdle(fs: AsyncFs, wal: IdBWal): Promise<void> {
+  async function sweepIdle(fs: AsyncFs, wal: IdbWal): Promise<void> {
     await sweepAt(fs, wal, () => standing(wal, fs, trusted));
   }
 

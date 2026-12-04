@@ -2,7 +2,7 @@
  * IMP-UTF8, differential half (the proof is utf8.py). Runs the real code:
  * 1. The step model of utf8.py equals TextEncoder on every single UTF-16
  *    unit and on every high/low surrogate pair (exhaustive, 65,536 + 1,048,576).
- * 2. utf8Bytes and rowKey equal TextEncoder on those strings and on 20,000
+ * 2. utf8Bytes and withUtf8 equal TextEncoder on those strings and on 20,000
  *    random strings of 0 to 1,100 units, the 64-unit ASCII loop and the
  *    1,024-unit scratch both crossed, and on 1,024 three-byte units, which
  *    fill the 3,072-byte scratch exactly.
@@ -15,7 +15,7 @@
  */
 import fc from "fast-check";
 import { docEncoder } from "../../src/derive.js";
-import { parseId, rowKey, utf8Bytes, type DocId } from "../../src/keys.js";
+import { parseId, utf8Bytes, withUtf8, type DocId } from "../../src/keys.js";
 
 const SEED = Number(process.argv[2] ?? 20261129);
 const utf8 = new TextEncoder();
@@ -41,8 +41,8 @@ function stepBytes(u: number, v: number | undefined): number[] {
 function checkString(s: string): void {
   const want = utf8.encode(s);
   expect(eq(utf8Bytes(s), want), "utf8Bytes is TextEncoder", s);
-  const row = rowKey(PREFIX, s as DocId);
-  expect(eq(row.subarray(0, 4), PREFIX) && eq(row.subarray(4), want), "rowKey is prefix ++ TextEncoder", s);
+  const row = withUtf8(PREFIX, s as DocId);
+  expect(eq(row.subarray(0, 4), PREFIX) && eq(row.subarray(4), want), "withUtf8 is prefix ++ TextEncoder", s);
 }
 
 const t0 = performance.now();
@@ -105,4 +105,4 @@ fc.assert(
 );
 if (failures > 0) process.exit(1);
 const ms = (a: number, b: number) => `${((b - a) / 1000).toFixed(1)} s`;
-console.log(`IMP-UTF8 differential: step model = TextEncoder on all 65,536 units and 1,048,576 pairs (${ms(t0, pairs)}); utf8Bytes, rowKey, parseId on 20,000 strings (${ms(pairs, strings)}); docEncoder on 2,000 batches (${ms(strings, performance.now())}), seed ${SEED}`);
+console.log(`IMP-UTF8 differential: step model = TextEncoder on all 65,536 units and 1,048,576 pairs (${ms(t0, pairs)}); utf8Bytes, withUtf8, parseId on 20,000 strings (${ms(pairs, strings)}); docEncoder on 2,000 batches (${ms(strings, performance.now())}), seed ${SEED}`);

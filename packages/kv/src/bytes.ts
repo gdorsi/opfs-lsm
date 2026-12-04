@@ -26,11 +26,11 @@ export function sharedPrefix(a: Uint8Array, b: Uint8Array): number {
   return i;
 }
 
+/** The longest array Chrome and Node keep on the JS heap. A longer one gets its own buffer, which costs several times the copy. */
+export const ON_HEAP_BYTES = 64;
 /**
  * A read hands out each key and value as a copy, and a write keeps a copy of
- * each key and value it is given. Chrome and Node keep an array of at most 64 bytes on the
- * JS heap and give a longer one its own buffer, which costs several times the
- * copy, so a copy of up to `POOLED` bytes is a view of a shared `POOL_BYTES`
+ * each key and value it is given. Past `ON_HEAP_BYTES`, a copy of up to `POOLED` bytes is a view of a shared `POOL_BYTES`
  * buffer, as Node's Buffer pool does. Like Node's, each copy starts at a
  * multiple of 8, so any typed array fits over it. A Node Buffer's `slice` is
  * a view, so a short copy uses the constructor.
@@ -46,7 +46,7 @@ export function pooledCopier(): (src: Uint8Array) => Uint8Array {
   let used = 0;
   return (src) => {
     const n = src.length;
-    if (n <= 64 || n > POOLED) return new Uint8Array(src);
+    if (n <= ON_HEAP_BYTES || n > POOLED) return new Uint8Array(src);
     if (used + n > pool.length) {
       pool = new Uint8Array(POOL_BYTES);
       used = 0;

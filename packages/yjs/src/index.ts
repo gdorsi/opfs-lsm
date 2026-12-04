@@ -34,7 +34,7 @@ export class KvPersistence {
   private trimTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly pending = new Set<Promise<void>>();
   /** Every put that failed since the last flush, which puts its bytes again, in order. */
-  private failed: { readonly update: Uint8Array; readonly error: unknown }[] = [];
+  private readonly failed: { readonly update: Uint8Array; readonly error: unknown }[] = [];
   private destroying: Promise<void> | undefined;
 
   constructor(

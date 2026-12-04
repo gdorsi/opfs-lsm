@@ -5,6 +5,7 @@ import {
   bind,
   clearCollection,
   encodeCatalog,
+  initialCatalog,
   normalizeSchema,
   parseCatalog,
   reconcile,
@@ -20,7 +21,7 @@ import {
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
-import { DocStoreError } from "./errors.js";
+import { badSchema } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
@@ -50,8 +51,8 @@ export type DocStoreOptions = Schema & KvSource;
  * opened kv and then fails, it closes kv before it rejects.
  */
 export async function openDocStore<S extends DocStoreOptions>(options: S): Promise<DocStore<S>> {
-  const { db, version: _version, collections, drop: _drop, ...open } = options;
-  if (!db === !open.name) throw new DocStoreError("schema", "openDocStore takes a name or a db");
+  const { db, version: _version, collections: _collections, drop: _drop, ...open } = options;
+  if (!db === !open.name) badSchema("openDocStore takes a name or a db");
   const declared = normalizeSchema(options);
   const kv = db ?? (await openDb(open as OpenOptions));
   try {
@@ -72,7 +73,7 @@ export async function openDocStore<S extends DocStoreOptions>(options: S): Promi
         if (!next) return { bytes: stored!, catalog: current! };
         return { bytes: storeEdit(tx, next), catalog: next.catalog };
       }));
-    const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared), collections);
+    const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared));
     await store.startBackfills();
     return store;
   } catch (err) {
@@ -114,7 +115,7 @@ const BACKFILL_BYTES = 4 * 1024 * 1024;
 
 function collectionOf(bound: BoundCatalog, name: string): BoundCollection {
   const coll = bound.collections.get(name);
-  if (!coll) throw new DocStoreError("schema", `the stored catalog has no collection "${name}"`);
+  if (!coll) badSchema(`the stored catalog has no collection "${name}"`);
   return coll;
 }
 
@@ -160,7 +161,6 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     private readonly ownsDb: boolean,
     private readonly declared: DeclaredSchema,
     private bound: BoundCatalog,
-    private readonly decls: Schema["collections"],
   ) {
     // The listener lets the store go once nothing else holds it, and kv drops the listener when it closes.
     const store = new WeakRef(this);
@@ -211,7 +211,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   }
 
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
-    const encode = docEncoder(name, this.decls[name]?.validator);
+    const encode = docEncoder(name, this.declared.validators.get(name));
     return new CollectionImpl(this, name, this.declared.collections.get(name) ?? new Map(), encode);
   }
 
@@ -264,7 +264,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       }
       const out = await this.db.update([CATALOG_KEY, ...plan.keys], ([catalog, ...values], tx) => {
         if (!catalog) {
-          storeEdit(tx, reconcile(undefined, this.declared)!);
+          storeEdit(tx, initialCatalog(this.declared));
           return RETRY;
         }
         if (!sameCatalog(catalog, bound.bytes)) {
@@ -314,7 +314,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
 
   /** The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. */
   private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
-    if (!bytes) return bind(NO_CATALOG, reconcile(undefined, this.declared)!.catalog, this.declared);
+    if (!bytes) return bind(NO_CATALOG, initialCatalog(this.declared).catalog, this.declared);
     return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes, parseCatalog(bytes), this.declared);
   }
 
@@ -366,7 +366,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const rowPrefix = coll.rows.prefix;
       const rows: Entry[] = [];
       const ids: Uint8Array[] = [];
-      const derived: (Entry[] | undefined)[] = [];
+      const derived: (readonly Entry[] | undefined)[] = [];
       let ops = 0;
       let bytes = 0;
       const range = { start: from ? after(from) : rowPrefix, endExclusive: tupleBounds(rowPrefix).endExclusive, limit: BACKFILL_ROWS };

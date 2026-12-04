@@ -1,7 +1,7 @@
 import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
 import { declaredPlan, parseCatalog, type BoundCollection, type IndexPlan } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
-import { DocStoreError } from "./errors.js";
+import { badQuery } from "./errors.js";
 import {
   CATALOG_KEY,
   bytesEqual,
@@ -89,9 +89,7 @@ class Run {
   private plan(index: string): IndexPlan {
     // A building index is written like a ready one, so before reads it too.
     const plan = declaredPlan((this.coll ??= this.bound()), index);
-    if (!keyOnly(plan.target)) {
-      throw new DocStoreError("query", `before cannot read "${index}"`);
-    }
+    if (!keyOnly(plan.target)) badQuery(`before cannot read "${index}"`);
     return plan;
   }
 

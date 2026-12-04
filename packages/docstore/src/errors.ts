@@ -8,7 +8,7 @@ import type { StandardIssue } from "./standard-schema.js";
  * bytes this package cannot read throw kv's CorruptDatabaseError too.
  */
 export type DocStoreErrorCode =
-  /** The stored catalog and this schema disagree in a way this handle cannot work with. */
+  /** The schema or its options are malformed, or the stored catalog and this schema disagree in a way this handle cannot work with. */
   | "schema"
   /** A write would give two documents one value of a unique index. `ids` is [incoming, owner]. */
   | "unique"

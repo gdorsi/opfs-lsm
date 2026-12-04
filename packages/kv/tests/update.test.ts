@@ -40,7 +40,7 @@ function putOps(key: string, value: string) {
 
 /** A write of another connection that posts nothing, so an open handle hears of it only from the WAL. */
 async function unheard(key: string, value: string): Promise<void> {
-  const silent = await openTabWal(checkDbName(NAME));
+  const silent = await openTabWal(checkDbName(NAME), undefined, async () => {});
   await silent.appendAfter(0, () => ({ ops: putOps(key, value), result: undefined }));
   silent.close();
 }

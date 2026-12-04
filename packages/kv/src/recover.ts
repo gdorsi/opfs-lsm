@@ -1,7 +1,7 @@
 import { CorruptDatabaseError } from "./errors.js";
 import { forgetDestroyed, hasDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
-import type { IdBWal, WalMeta } from "./idb/wal.js";
-import { adopt, emptyWal, hasValues, recordNew } from "./idb/wal.js";
+import type { IdbWal, WalMeta } from "./idb/wal.js";
+import { adopt, emptyWal, hasValues, recordedGeneration, recordNew } from "./idb/wal.js";
 import type { FolderFs } from "./opfs/async-fs.js";
 import { asGeneration, asSeq, GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
 import {
@@ -84,7 +84,7 @@ export type Trusted = Generation | undefined;
  * moves down, and reclaim never removes the recorded manifest or its runs.
  */
 export async function reconcile(
-  wal: IdBWal,
+  wal: IdbWal,
   fs: FolderFs,
   trusted: Trusted,
 ): Promise<Reconciled> {
@@ -95,7 +95,7 @@ export async function reconcile(
         // A manifest numbered past the row was written by a database born after it.
         const outgrown = (numbers[0] ?? GENERATION_NONE) > known.top;
         const born = outgrown ? known : atLeast(known, { head: nextSeq(await highestThrough(fs, numbers, meta.head)), top });
-        if ((await emptyWal(wal, { expect: meta, ...born })) === undefined) return undefined;
+        if (!(await emptyWal(wal, { expect: meta, ...born }))) return undefined;
         // Only after the strict birth: losing this delete leaves a row that is ignored.
         await forgetDestroyed(wal.dbName, known);
         // Read `meta` again: it records generation 0 now, and rule 1 adopts the newer database's manifest.
@@ -118,7 +118,7 @@ export async function reconcile(
  * Undefined when `reconcile` would record another one, or when none is
  * recorded. Writes nothing, and throws as `reconcile` does.
  */
-export async function standing(wal: IdBWal, fs: FolderFs, trusted: Trusted): Promise<Generation | undefined> {
+export async function standing(wal: IdbWal, fs: FolderFs, trusted: Trusted): Promise<Generation | undefined> {
   const [meta, numbers] = await Promise.all([wal.meta(), manifestNumbers(fs)]);
   if (meta.generation === undefined || (await choose(wal, fs, meta, numbers, trusted))) return undefined;
   return meta.generation;
@@ -134,7 +134,7 @@ export async function standing(wal: IdBWal, fs: FolderFs, trusted: Trusted): Pro
  * may be recording: the open waits for the host then, and after a crash that
  * left one, until a later flush reclaims it.
  */
-export async function reconcileOpen(wal: IdBWal, fs: FolderFs, repair: () => Promise<void>): Promise<boolean> {
+export async function reconcileOpen(wal: IdbWal, fs: FolderFs, repair: () => Promise<void>): Promise<boolean> {
   const [meta, numbers] = await Promise.all([wal.meta(), manifestNumbers(fs)]);
   if (meta.generation !== undefined) {
     // The host reads the manifest and checks its runs and large values: the tab only asks.
@@ -160,14 +160,13 @@ export async function reconcileOpen(wal: IdBWal, fs: FolderFs, repair: () => Pro
  * undefined when the database has no folder. Returns what it recorded.
  */
 export async function recordEmpty(
-  wal: IdBWal,
+  wal: IdbWal,
   fs: FolderFs | undefined,
   known: DestroyedFloor | undefined,
 ): Promise<DestroyedFloor> {
   return untilAdopted(wal, fs, async ({ meta, numbers, top }) => {
     const floor = atLeast(known, { head: nextSeq(await highestThrough(fs, numbers, meta.head)), top });
-    const head = await emptyWal(wal, { expect: meta, ...floor });
-    return head === undefined ? undefined : { head, top: floor.top };
+    return (await emptyWal(wal, { expect: meta, ...floor })) ? floor : undefined;
   });
 }
 
@@ -198,13 +197,13 @@ type Seen = { readonly meta: WalMeta; readonly numbers: readonly Generation[]; r
  * so read and run it again.
  */
 async function untilAdopted<T>(
-  wal: IdBWal,
+  wal: IdbWal,
   fs: FolderFs | undefined,
   record: (seen: Seen) => Promise<T | undefined>,
 ): Promise<T> {
   for (let attempt = 0; attempt < RECONCILE_TRIES; attempt++) {
     const [meta, numbers] = await Promise.all([wal.meta(), fs ? manifestNumbers(fs) : []]);
-    const top = asGeneration(Math.max(numbers[0] ?? GENERATION_NONE, meta.top, meta.generation ?? GENERATION_NONE));
+    const top = asGeneration(Math.max(numbers[0] ?? GENERATION_NONE, meta.top, recordedGeneration(meta)));
     const out = await record({ meta, numbers, top });
     if (out !== undefined) return out;
   }
@@ -239,7 +238,7 @@ async function longerPrefix(
 
 /** The manifest to record instead of the recorded one, or undefined to keep it. */
 async function choose(
-  wal: IdBWal,
+  wal: IdbWal,
   fs: FolderFs,
   meta: WalMeta,
   numbers: readonly Generation[],

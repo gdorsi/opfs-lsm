@@ -75,6 +75,11 @@ export type WalMeta = {
   readonly destroyedTop: Generation;
 };
 
+/** The generation `meta` records, `GENERATION_NONE` before any. */
+export function recordedGeneration(meta: Pick<WalMeta, "generation">): Generation {
+  return meta.generation ?? GENERATION_NONE;
+}
+
 /** What a tab needs to bring its memtable up to the WAL head. */
 export type WalTail = {
   readonly head: Seq;
@@ -248,20 +253,23 @@ type OpenHow = {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
   readonly onAskedToClose?: AskedToClose | undefined;
+  /** Opens the database at this version, with an empty upgrade when it exists. */
+  readonly version?: number;
 };
 
 /**
- * Open IndexedDB database `name`. It takes the database at
- * whatever version a fence left it. An open without `create` that would
+ * Open IndexedDB database `name`. Without `version`, it takes the database
+ * at whatever version a fence left it. An open without `create` that would
  * create the database aborts its upgrade, so the browser drops it, and
  * resolves undefined. The connection closes on `versionchange`, so it never
  * blocks another context's upgrade or delete.
  */
 export function openDatabase(name: string, how: OpenHow): Promise<IDBDatabase | undefined> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name);
+    const req = indexedDB.open(name, how.version);
     let refused = false;
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (ev) => {
+      if (ev.oldVersion !== 0) return;
       if (how.create) return how.create(req.result);
       refused = true;
       req.transaction!.abort();
@@ -497,7 +505,7 @@ type Group = {
  *
  * Only `openTabWal`, which only `openDb` calls, creates the database.
  */
-export type IdBWal = {
+export type IdbWal = {
   readonly dbName: DbName;
   /** The connection. A `TabWal` replaces it after a quota abort. */
   readonly db: IDBDatabase;
@@ -509,12 +517,12 @@ function metaOf(db: IDBDatabase): Promise<WalMeta> {
   return readMeta(db.transaction([WAL_STORE, META_STORE], "readonly"));
 }
 
-export function idbWal(dbName: DbName, db: IDBDatabase): IdBWal {
+export function idbWal(dbName: DbName, db: IDBDatabase): IdbWal {
   return { dbName, db, close: () => db.close(), meta: () => metaOf(db) };
 }
 
 /** The host's open: undefined when `opfs-lsm-wal/<name>` does not exist. Creates nothing. */
-export async function openExistingWal(dbName: DbName): Promise<IdBWal | undefined> {
+export async function openExistingWal(dbName: DbName): Promise<IdbWal | undefined> {
   const db = await openDatabase(idbName(dbName), {});
   return db && idbWal(dbName, db);
 }
@@ -523,7 +531,7 @@ export async function openExistingWal(dbName: DbName): Promise<IdBWal | undefine
  * A tab's connection: it reads the tail and appends. Each tab keeps its own
  * memtable in memory. Ack = transaction complete.
  */
-export type TabWal = IdBWal & {
+export type TabWal = IdbWal & {
   /**
    * The tail after `since`, from one readonly transaction, with the
    * `manifest` copy when the recorded generation is not `held`. `started`
@@ -586,10 +594,10 @@ export function watchAppends(next: AppendWatcher): void {
  * context upgrades or deletes the database (`destroyDb`), `onAskedToClose`
  * runs, so the handle closes itself, and the connection closes once what it
  * returns settles.
- * `makeRoom` has the host release the reserve. With it, an append the
+ * `makeRoom` has the host release the reserve, after which an append the
  * browser refuses for lack of space runs once more.
  */
-export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, makeRoom?: () => Promise<void>): Promise<TabWal> {
+export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | undefined, makeRoom: () => Promise<void>): Promise<TabWal> {
   let connection = (await openDatabase(idbName(dbName), { create: createWalStores, onAskedToClose }))!;
   /** The group whose transaction is open, from its creation to its end. */
   let open: Group | undefined;
@@ -613,10 +621,9 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
    * failed.
    */
   function recover(release: boolean): Promise<boolean> {
-    const room = release ? makeRoom : undefined;
     recovering ??= (async () => {
       try {
-        await room?.();
+        if (release) await makeRoom();
       } finally {
         await reconnect();
       }
@@ -669,7 +676,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
     } catch (err) {
       if (!isQuota(err)) throw err;
       let cause = err;
-      if (makeRoom && (await recover(true))) {
+      if (await recover(true)) {
         try {
           return await appendOnce(since, decide);
         } catch (again) {
@@ -779,7 +786,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
           return;
         }
         group.refused = true;
-        const retry = !retried && makeRoom !== undefined;
+        const retry = !retried;
         const refused = group.adds.map(({ entry }) => entry);
         // `open` stays this group meanwhile, so the appends that arrive queue behind it and keep their order.
         void recover(retry).then((ready) => {
@@ -839,7 +846,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
  *   manifest alone, and no seq names both that state and the one before.
  * `head` never moves down, so a seq is never reused.
  */
-export async function adopt(wal: IdBWal, pairing: {
+export async function adopt(wal: IdbWal, pairing: {
   readonly expect: WalMeta;
   readonly generation: Generation;
   readonly through: Seq;
@@ -847,41 +854,34 @@ export async function adopt(wal: IdBWal, pairing: {
   readonly top: Generation;
 }): Promise<boolean> {
   const { expect, generation, through, floor, top } = pairing;
-  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
-  const done = txDone(tx);
-  const meta = tx.objectStore(META_STORE);
-  const records = tx.objectStore(WAL_STORE);
-  const now = await readMeta(tx);
-  if (!sameMeta(now, expect)) {
-    await done;
-    return false;
-  }
-  const { head, ingestedThrough: ingested, top: knownTop } = now;
-  const above =
-    head > through
-      ? await reqToPromise(records.getAll(IDBKeyRange.bound(nextSeq(through), head)))
-      : [];
-  const past = asSeq(Math.max(head, through, floor));
-  const follows = past === head && (through >= ingested || above.length === head - through);
-  // Dropping the records changes what the database reads, so the head moves
-  // too: a tab at the old head then reads the tail as one it is behind, and
-  // a row valid at the old `head + 1` (`rowValid`) never takes that seq.
-  const nextHead = follows ? head : asSeq(Math.max(past, nextSeq(head)));
-  let nextIngested: Seq = through;
-  if (follows) {
-    records.delete(IDBKeyRange.upperBound(Math.min(ingested, through)));
-  } else {
-    // No record can follow the manifest: drop them all, and start the
-    // WAL past every seq handed out.
-    nextIngested = nextHead;
-    records.delete(IDBKeyRange.upperBound(head));
-  }
-  if (nextHead > head) passKeyGenerator(records, nextHead);
-  meta.put(nextIngested, META_INGESTED);
-  meta.put(generation, META_GENERATION);
-  meta.put(Math.max(knownTop, top, generation), META_TOP);
-  await done;
-  return true;
+  return ifMetaIs(wal, expect, async (tx) => {
+    const meta = tx.objectStore(META_STORE);
+    const records = tx.objectStore(WAL_STORE);
+    const { head, ingestedThrough: ingested, top: knownTop } = expect;
+    const above =
+      head > through
+        ? await reqToPromise(records.getAll(IDBKeyRange.bound(nextSeq(through), head)))
+        : [];
+    const past = asSeq(Math.max(head, through, floor));
+    const follows = past === head && (through >= ingested || above.length === head - through);
+    // Dropping the records changes what the database reads, so the head moves
+    // too: a tab at the old head then reads the tail as one it is behind, and
+    // a row valid at the old `head + 1` (`rowValid`) never takes that seq.
+    const nextHead = follows ? head : asSeq(Math.max(past, nextSeq(head)));
+    let nextIngested: Seq = through;
+    if (follows) {
+      records.delete(IDBKeyRange.upperBound(Math.min(ingested, through)));
+    } else {
+      // No record can follow the manifest: drop them all, and start the
+      // WAL past every seq handed out.
+      nextIngested = nextHead;
+      records.delete(IDBKeyRange.upperBound(head));
+    }
+    if (nextHead > head) passKeyGenerator(records, nextHead);
+    meta.put(nextIngested, META_INGESTED);
+    meta.put(generation, META_GENERATION);
+    meta.put(Math.max(knownTop, top, generation), META_TOP);
+  });
 }
 
 /**
@@ -889,50 +889,57 @@ export async function adopt(wal: IdBWal, pairing: {
  * record: what `adopt` writes there for the empty manifest. Writes nothing
  * and returns false unless `meta` still reads `expect`.
  */
-export async function recordNew(wal: IdBWal, expect: WalMeta): Promise<boolean> {
-  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
-  const done = txDone(tx);
-  const same = sameMeta(await readMeta(tx), expect);
-  if (same) {
+export function recordNew(wal: IdbWal, expect: WalMeta): Promise<boolean> {
+  return ifMetaIs(wal, expect, (tx) => {
     const meta = tx.objectStore(META_STORE);
     meta.put(expect.ingestedThrough, META_INGESTED);
     meta.put(GENERATION_NONE, META_GENERATION);
     meta.put(expect.top, META_TOP);
-  }
-  await done;
-  return same;
+  });
 }
 
 /**
  * Empty the database: drop every record, and record generation 0 with
  * `head` and `ingestedThrough` at `head`, and `topGeneration` and
- * `destroyedTop` at `top`. Writes nothing and returns undefined unless
- * `meta` still reads `expect`. Resolves once the commit is on disk
- * (durability "strict"), so no power loss keeps a file removed after it and
- * loses it. Returns the head it recorded.
+ * `destroyedTop` at `top`. Writes nothing and returns false unless `meta`
+ * still reads `expect`. Resolves once the commit is on disk (durability
+ * "strict"), so no power loss keeps a file removed after it and loses it.
  */
-export async function emptyWal(
-  wal: IdBWal,
+export function emptyWal(
+  wal: IdbWal,
   emptied: { readonly expect: WalMeta; readonly head: Seq; readonly top: Generation },
-): Promise<Seq | undefined> {
+): Promise<boolean> {
   const { expect, head, top } = emptied;
-  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite", { durability: "strict" });
+  return ifMetaIs(wal, expect, (tx) => {
+    const meta = tx.objectStore(META_STORE);
+    const records = tx.objectStore(WAL_STORE);
+    records.delete(IDBKeyRange.upperBound(expect.head));
+    if (head > expect.head) passKeyGenerator(records, head);
+    meta.put(head, META_INGESTED);
+    meta.put(GENERATION_NONE, META_GENERATION);
+    meta.put(top, META_TOP);
+    meta.put(top, META_DESTROYED_TOP);
+  }, { durability: "strict" });
+}
+
+/**
+ * Run `write` in one readwrite transaction over both stores, and only while
+ * `meta` still reads `expect`: false when it does not. Resolves once the
+ * transaction commits. `write` may await only requests on `tx`, or `tx`
+ * commits before it ends.
+ */
+async function ifMetaIs(
+  wal: IdbWal,
+  expect: WalMeta,
+  write: (tx: IDBTransaction) => Promise<void> | void,
+  options?: IDBTransactionOptions,
+): Promise<boolean> {
+  const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite", options);
   const done = txDone(tx);
-  const now = await readMeta(tx);
-  if (!sameMeta(now, expect)) {
-    await done;
-    return undefined;
-  }
-  const meta = tx.objectStore(META_STORE);
-  const records = tx.objectStore(WAL_STORE);
-  records.delete(IDBKeyRange.upperBound(now.head));
-  if (head > now.head) passKeyGenerator(records, head);
-  meta.put(head, META_INGESTED);
-  meta.put(GENERATION_NONE, META_GENERATION);
-  meta.put(top, META_TOP);
-  meta.put(top, META_DESTROYED_TOP);
+  const same = sameMeta(await readMeta(tx), expect);
+  if (same) await write(tx);
   await done;
-  return head;
+  return same;
 }
 
 /**
@@ -942,17 +949,17 @@ export async function emptyWal(
  * keeps the run and loses the append that stored the value. `through` is
  * the last seq the flush folds.
  */
-export async function syncAppends(wal: IdBWal, through: Seq): Promise<void> {
+export async function syncAppends(wal: IdbWal, through: Seq): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite", { durability: "strict" });
   tx.objectStore(META_STORE).put(through, META_VALUES_SYNCED);
   await txDone(tx);
 }
 
 /** The key of a large value in `wal`: the seq of the record that names it, and its `at` in that record. */
-export type ValueKey = readonly [seq: number, at: number];
+export type ValueKey = [seq: number, at: number];
 
 /** The recorded state, as a pin names it (`holdPin`), and the key of every large value stored, from one transaction. */
-export async function storedValues(wal: IdBWal): Promise<{ readonly generation: Generation; readonly ingestedThrough: Seq; readonly keys: ValueKey[] }> {
+export async function storedValues(wal: IdbWal): Promise<{ readonly generation: Generation; readonly ingestedThrough: Seq; readonly keys: ValueKey[] }> {
   const tx = wal.db.transaction([WAL_STORE, META_STORE], "readonly");
   const meta = tx.objectStore(META_STORE);
   const [generation, ingestedThrough, keys] = await Promise.all([
@@ -961,14 +968,14 @@ export async function storedValues(wal: IdBWal): Promise<{ readonly generation: 
     // Every array key: they sort after the seqs of the records.
     reqToPromise(tx.objectStore(WAL_STORE).getAllKeys(IDBKeyRange.lowerBound([]))),
   ]);
-  return { generation, ingestedThrough, keys: keys as unknown as ValueKey[] };
+  return { generation, ingestedThrough, keys: keys as ValueKey[] };
 }
 
 /** True when a large value is stored under each of `keys`. */
-export async function hasValues(wal: IdBWal, keys: readonly ValueKey[]): Promise<boolean> {
+export async function hasValues(wal: IdbWal, keys: readonly ValueKey[]): Promise<boolean> {
   if (keys.length === 0) return true;
   const store = wal.db.transaction(WAL_STORE, "readonly").objectStore(WAL_STORE);
-  const found = await Promise.all(keys.map((key) => reqToPromise(store.getKey(key as unknown as IDBValidKey))));
+  const found = await Promise.all(keys.map((key) => reqToPromise(store.getKey(key))));
   return found.every((key) => key !== undefined);
 }
 
@@ -978,22 +985,22 @@ export async function hasValues(wal: IdBWal, keys: readonly ValueKey[]): Promise
  * still `generation` and `ingestedThrough`: the keys were judged against
  * that state alone.
  */
-export async function deleteValues(wal: IdBWal, generation: Generation, ingestedThrough: Seq, keys: readonly ValueKey[]): Promise<boolean> {
+export async function deleteValues(wal: IdbWal, generation: Generation, ingestedThrough: Seq, keys: readonly ValueKey[]): Promise<boolean> {
   const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
   const done = txDone(tx);
   const meta = tx.objectStore(META_STORE);
   const [recorded, through] = await Promise.all([metaGeneration(meta, META_GENERATION), metaSeq(meta, META_INGESTED)]);
   const same = recorded === generation && through === ingestedThrough;
-  if (same) for (const key of keys) tx.objectStore(WAL_STORE).delete(key as unknown as IDBValidKey);
+  if (same) for (const key of keys) tx.objectStore(WAL_STORE).delete(key);
   await done;
   return same;
 }
 
-function getMeta<T>(wal: IdBWal, key: string): Promise<T | undefined> {
+function getMeta<T>(wal: IdbWal, key: string): Promise<T | undefined> {
   return reqToPromise<T | undefined>(wal.db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(key));
 }
 
-async function putMeta(wal: IdBWal, key: string, value: unknown): Promise<void> {
+async function putMeta(wal: IdbWal, key: string, value: unknown): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite");
   const done = txDone(tx);
   tx.objectStore(META_STORE).put(value, key);
@@ -1001,21 +1008,21 @@ async function putMeta(wal: IdBWal, key: string, value: unknown): Promise<void> 
 }
 
 /** The reserve's state as a host last saved it. Unknown when none did. */
-export async function readReserve(wal: IdBWal): Promise<Reserve> {
+export async function readReserve(wal: IdbWal): Promise<Reserve> {
   return (await getMeta<Reserve>(wal, META_RESERVE)) ?? { kind: "unknown" };
 }
 
-export const saveReserve = (wal: IdBWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
+export const saveReserve = (wal: IdbWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
 
 /** The `reserveBytes` that hosts saved, some perhaps of hosts that ended. */
-export async function readAsks(wal: IdBWal): Promise<number[]> {
+export async function readAsks(wal: IdbWal): Promise<number[]> {
   return (await getMeta<number[]>(wal, META_ASKS)) ?? [];
 }
 
-export const saveAsks = (wal: IdBWal, asks: number[]): Promise<void> => putMeta(wal, META_ASKS, asks);
+export const saveAsks = (wal: IdbWal, asks: number[]): Promise<void> => putMeta(wal, META_ASKS, asks);
 
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */
-export async function raiseGeneration(wal: IdBWal, generation: Generation, manifest: Uint8Array): Promise<void> {
+export async function raiseGeneration(wal: IdbWal, generation: Generation, manifest: Uint8Array): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite");
   const meta = tx.objectStore(META_STORE);
   const recorded = await metaGenerationOpt(meta, META_GENERATION);
@@ -1034,7 +1041,7 @@ export async function raiseGeneration(wal: IdBWal, generation: Generation, manif
  * `upTo`.
  */
 export async function readUningested(
-  wal: IdBWal,
+  wal: IdbWal,
   maxBytes: number,
   upTo?: Seq,
 ): Promise<{ readonly records: WalRecord[]; readonly bytes: number; readonly head: Seq; readonly through: Seq }> {
@@ -1057,7 +1064,7 @@ export async function readUningested(
  * otherwise `cap`. The ingest watch compares that with `maxWalBytes`, so a
  * long WAL still trips the limit.
  */
-export async function measureUningested(wal: IdBWal, cap: number): Promise<{ readonly bytes: number; readonly records: readonly WalRecord[] }> {
+export async function measureUningested(wal: IdbWal, cap: number): Promise<{ readonly bytes: number; readonly records: readonly WalRecord[] }> {
   const { records, bytes, head } = await readUningested(wal, cap);
   const last = records[records.length - 1]?.seq ?? head;
   return { bytes: last < head ? Math.max(bytes, cap) : bytes, records };
@@ -1072,7 +1079,7 @@ export async function measureUningested(wal: IdBWal, cap: number): Promise<{ rea
  * recover them (design.md, "Recovery").
  */
 export async function advanceIngested(
-  wal: IdBWal,
+  wal: IdbWal,
   folded: { readonly through: Seq; readonly generation: Generation; readonly manifest: Uint8Array },
 ): Promise<void> {
   const { through, generation, manifest } = folded;

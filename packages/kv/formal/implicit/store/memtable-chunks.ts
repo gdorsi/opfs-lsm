@@ -31,6 +31,7 @@ import { lowerBoundKeys, type ScanBounds } from "../../../src/store/cursor.js";
 import { throughAt } from "../../../src/store/marks.js";
 import { Memtable, type MemRange, type MemRow } from "../../../src/store/memtable.js";
 import { asSeq } from "../../../src/seq.js";
+import { noLarge } from "../../../tests/runs.js";
 
 const hex = (k: Uint8Array | undefined) => (k === undefined ? "none" : `[${[...k].map((b) => b.toString(16).padStart(2, "0")).join(" ")}]`);
 
@@ -106,7 +107,7 @@ function mt2(): { layouts: number; scans: number } {
       const chunks = slots.map((slot) => slot.filter((k) => held.includes(k)).map(row));
       if (chunks.some((c, i) => i > 0 && c.length === 0)) continue;
       layouts++;
-      const m = new Memtable();
+      const m = new Memtable(noLarge);
       const inner = internals(m);
       inner.chunks = chunks;
       inner.firsts = firsts;
@@ -208,7 +209,7 @@ function mt3(seed: number, runs: number): void {
   );
   fc.assert(
     fc.property(fc.array(stepArb, { minLength: 5, maxLength: 40, size: "max" }), (steps) => {
-      const m = new Memtable();
+      const m = new Memtable(noLarge);
       const model = new Map<string, MemRow>();
       let seq = 0;
       for (const s of steps) {

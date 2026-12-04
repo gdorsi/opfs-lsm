@@ -1,5 +1,5 @@
 import { checkDbName, type DbName } from "../check.js";
-import { openExistingWal } from "../idb/wal.js";
+import { openExistingWal, recordedGeneration } from "../idb/wal.js";
 import type { FileWrites } from "../opfs/async-fs.js";
 import { CountingFs, emptyIoCounters, type IoCounters } from "../opfs/counting-fs.js";
 import { GENERATION_NONE, type Generation } from "../seq.js";
@@ -83,7 +83,7 @@ export class MeteredHost extends EngineHost {
     if (!wal) throw destroyed();
     let recorded: Generation;
     try {
-      recorded = (await wal.meta()).generation ?? GENERATION_NONE;
+      recorded = recordedGeneration(await wal.meta());
     } finally {
       wal.close();
     }

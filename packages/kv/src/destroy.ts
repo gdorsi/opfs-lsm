@@ -1,7 +1,6 @@
 import type { DbName } from "./check.js";
-import { unavailable } from "./errors.js";
 import { readDestroyed, recordDestroyed } from "./idb/destroyed.js";
-import { idbName, idbWal, openDatabase, type IdBWal } from "./idb/wal.js";
+import { idbName, idbWal, openDatabase, type IdbWal } from "./idb/wal.js";
 import { compactLock, ingestLock, openLock, withLock } from "./locks.js";
 import type { RemovableFolder } from "./opfs/async-fs.js";
 import { floorOfFiles, recordEmpty } from "./recover.js";
@@ -65,37 +64,19 @@ export async function removeDatabase(name: DbName, findFiles: () => Promise<Remo
  * any host connection. When it resolves, no write by an earlier connection
  * can commit any more. Waits while a connection does not close.
  */
-async function openAlone(name: DbName): Promise<IdBWal | undefined> {
+async function openAlone(name: DbName): Promise<IdbWal | undefined> {
   const probe = await openDatabase(idbName(name), {});
   if (!probe) return undefined;
   const version = probe.version;
   // Our own probe would block the upgrade.
   probe.close();
-  const db = await openUpgraded(idbName(name), version + 1);
+  // Undefined when the database was deleted since the probe.
+  const db = await openDatabase(idbName(name), { version: version + 1 });
   return db && idbWal(name, db);
 }
 
-/** Open `name` at `version`, with an empty upgrade. Undefined when the database was deleted since the probe. */
-function openUpgraded(name: string, version: number): Promise<IDBDatabase | undefined> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name, version);
-    let deleted = false;
-    req.onupgradeneeded = (ev) => {
-      if (ev.oldVersion !== 0) return;
-      deleted = true;
-      req.transaction!.abort();
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = db.onclose = () => db.close();
-      resolve(db);
-    };
-    req.onerror = () => (deleted ? resolve(undefined) : reject(unavailable("IndexedDB", req.error)));
-  });
-}
-
 /** Close `wal` and delete `opfs-lsm-wal/<name>`. Resolves once it is gone. */
-async function deleteWal(wal: IdBWal): Promise<void> {
+async function deleteWal(wal: IdbWal): Promise<void> {
   wal.close();
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase(idbName(wal.dbName));

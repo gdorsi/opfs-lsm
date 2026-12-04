@@ -23,7 +23,7 @@ import { checkDatabase, deleteWal, walRows, walStore } from "./sim/check-databas
 import { NO_MARKS } from "../src/store/marks.js";
 
 /**
- * `reconcile` and `IdBWal.adopt` (design.md, "Recovery"): after a power
+ * `reconcile` and `IdbWal.adopt` (design.md, "Recovery"): after a power
  * loss, the open records a manifest that pairs with the WAL. The crash
  * enumeration in tests/sim/crash-enum.test.ts checks every crash state;
  * these pin each branch.
@@ -39,7 +39,7 @@ function put(i: number): CheckedOp[] {
 
 async function walWith(appends: number): Promise<TabWal> {
   name = `recover-${++n}`;
-  const wal = await openTabWal(checkDbName(name));
+  const wal = await openTabWal(checkDbName(name), undefined, async () => {});
   for (let i = 1; i <= appends; i++) await wal.append(encodeOps(put(i)));
   return wal;
 }
@@ -649,7 +649,7 @@ describe("a database written before manifests held marks", () => {
 /**
  * An older build reads `meta.head` as the head and never the last WAL key.
  * This build does not write that key. The older adopt and `advanceIngested`
- * are the copies those builds still run (`IdBWal` at the parent of the
+ * are the copies those builds still run (`IdbWal` at the parent of the
  * record-only append). Both delete with `IDBKeyRange.upperBound` of a seq
  * they read from `meta`, which is at most the stored `meta.head`.
  */

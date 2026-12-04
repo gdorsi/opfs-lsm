@@ -374,12 +374,11 @@ export async function openOn(
   const reserveBytes = reserveOf(options.reserveBytes);
   // Started first, so the module loads while the rest of open runs, and awaited last.
   const engine = preloadEngine();
-  const caps = memtableCaps(options.memtableBytes);
   // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
   // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
     const connect = prepare();
-    return await withLock(openLock(name), () => openStores(name, options, caps, reserveBytes, engine, connect(name)), "shared");
+    return await withLock(openLock(name), () => openStores(name, options, reserveBytes, engine, connect(name)), "shared");
   } catch (cause) {
     // What is left raw is a browser API that is there and refused: OPFS, the SharedWorker or IndexedDB.
     if (!(cause instanceof DOMException)) throw cause;
@@ -390,12 +389,12 @@ export async function openOn(
 async function openStores(
   name: DbName,
   options: OpenOptions & OpenKnobs,
-  caps: MemtableCaps,
   reserveBytes: number,
   engine: Promise<unknown>,
   parts: OpenParts,
 ): Promise<Db> {
   const { fs: tabFs, ingest } = parts;
+  const caps = memtableCaps(options.memtableBytes);
   // What the catch below closes: the Db once it exists, else the WAL and an owned port.
   let heldWal: TabWal | undefined;
   let heldDb: DbImpl | undefined;
@@ -813,7 +812,7 @@ class DbImpl implements Db {
       const meta = (await manifest.catch(() => undefined))?.runs[i];
       run = this.runs.get(path);
       if (run || !meta) file.close();
-      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, meta.marksThrough, this.largeOf), layers: 0 }));
+      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, this.largeOf), layers: 0 }));
       if (!run) return undefined;
     }
     run.layers += 1;
@@ -1083,7 +1082,7 @@ class DbImpl implements Db {
    * the memtable's. Take it in the turn that captures the installed levels,
    * and keep it for the whole operation.
    */
-  private point(): Marks {
+  private marks(): Marks {
     const installed = this.installed.marks;
     const mem = this.mem.marks;
     return mem.length > 0 ? [...installed, ...mem] : installed;
@@ -1093,7 +1092,7 @@ class DbImpl implements Db {
     this.ensureOpen();
     const k = checkKey(key);
     const row = this.mem.get(k);
-    const marks = this.point();
+    const marks = this.marks();
     return this.settleInstalled((levels) => pointGet(row, levels, k, marks));
   }
 
@@ -1102,7 +1101,7 @@ class DbImpl implements Db {
     const ks = keys.map(checkKey);
     // With the levels `settleInstalled` holds, these rows are one state of the store, whatever lands while a page loads.
     const mems = this.memRows(ks);
-    const marks = this.point();
+    const marks = this.marks();
     return this.settleInstalled(keysReader(mems, ks, marks, decode));
   }
 
@@ -1177,7 +1176,7 @@ class DbImpl implements Db {
   ): Promise<T> {
     // One set for the warm reads and the reads that cannot wait for a load.
     const held = new ReadSet();
-    const read = (keys: readonly CheckedKey[]) => keysReader(this.memRows(keys), keys, this.point());
+    const read = (keys: readonly CheckedKey[]) => keysReader(this.memRows(keys), keys, this.marks());
     /** A read that cannot wait: of the memtable and the pages in memory, in this turn. */
     const now = (keys: readonly CheckedKey[]) => held.attempt(() => read(keys)(this.installed.levels));
     /** What `warm` loads: `ks`, then the keys the last run of `body` gave `tx.read`. */
@@ -1256,7 +1255,7 @@ class DbImpl implements Db {
   async count(range?: Range): Promise<number> {
     this.ensureOpen();
     const layers = this.installed;
-    const step = scanStep(this.mem, layers.levels, this.point(), range);
+    const step = scanStep(this.mem, layers.levels, this.marks(), range);
     return this.holding(layers, () => countOf(step));
   }
 
@@ -1265,7 +1264,7 @@ class DbImpl implements Db {
       start: () => {
         this.ensureOpen();
         const layers = this.installed;
-        const step = withValues(scanStep(this.mem, layers.levels, this.point(), range));
+        const step = withValues(scanStep(this.mem, layers.levels, this.marks(), range));
         this.retain(layers);
         return { step, release: () => this.release(layers) };
       },
@@ -1282,7 +1281,7 @@ class DbImpl implements Db {
       this.mem.appliedThrough,
       this.mem.pin(),
       layers.levels,
-      this.point(),
+      this.marks(),
       () => {
         this.retain(layers);
         return () => this.release(layers);

@@ -4,6 +4,7 @@ import type { Seq } from "../seq.js";
 import { bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
+import type { RunMeta } from "./generation.js";
 import type { LargeOf } from "./memtable.js";
 import { metaKey, pageKey, type Admit, type PageCache, type Sized } from "./page-cache.js";
 import {
@@ -48,19 +49,20 @@ export class SstReader {
   /** Whether `file` is the size the manifest records. */
   private readonly sized: boolean;
 
+  /** The run holds no version past it, so an infinite one claims nothing and no mark lets a scan pass the run unread. */
+  readonly marksThrough: Seq;
+
   /**
-   * `run` is what the run's manifest entry records. `marksThrough` is the
-   * one that entry records: the run holds no version past it, so an infinite
-   * one claims nothing and no mark lets a scan pass the run unread. `largeOf`
-   * loads the values of the run's large puts (`BlockBytes.large`).
+   * `run` is what the run's manifest entry records. `largeOf` loads the
+   * values of the run's large puts (`BlockBytes.large`).
    */
   constructor(
     private readonly file: RunFile,
     private readonly cache: PageCache,
-    private readonly run: RunEnd,
-    readonly marksThrough: Seq,
+    private readonly run: RunEnd & Pick<RunMeta, "marksThrough">,
     private readonly largeOf?: LargeOf,
   ) {
+    this.marksThrough = run.marksThrough;
     this.runId = cache.nextRunId();
     this.range = run.range;
     this.sized = file.size === run.bytes;

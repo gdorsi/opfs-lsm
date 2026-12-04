@@ -81,7 +81,7 @@ function sourceSync(): string[] {
     /const \{ held = \[\], pending = \[\] \} = await navigator\.locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
     "the host reads the pins that are held and the ones asked for, and counts the open lock as one",
   );
-  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, caps, reserveBytes, engine, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
+  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, reserveBytes, engine, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
   need(
     "db.ts",
     /const unpin = holdPin\(this\.name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?this\.loaded = \{\s*generation,\s*through: ingestedThrough,\s*unpin,/,
@@ -120,11 +120,11 @@ function sourceSync(): string[] {
   if ((host.match(/await freeValues\(fs, wal\);/g)?.length ?? 0) !== 1) out.push("host/engine-host.ts: a pass runs at other sites than the end of sweepAt");
   need(
     "host/engine-host.ts",
-    /async function sweepAt\(fs: AsyncFs, wal: IdBWal, toSweep: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);\s*await freeValues\(fs, wal\);\s*\};\s*if \(!\(await unlessHeld\(name, removal\)\)/,
+    /async function sweepAt\(fs: AsyncFs, wal: IdbWal, toSweep: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);\s*await freeValues\(fs, wal\);\s*\};\s*if \(!\(await unlessHeld\(name, removal\)\)/,
     "a sweep ends in a pass, under unlessHeld",
   );
-  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim sweeps through sweepAt");
-  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle sweeps through sweepAt");
+  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdbWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim sweeps through sweepAt");
+  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdbWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle sweeps through sweepAt");
   return out;
 }
 

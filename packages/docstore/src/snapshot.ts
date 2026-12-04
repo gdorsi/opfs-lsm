@@ -2,7 +2,7 @@ import { CorruptDatabaseError, type Decode, type Entry, type Range, type ViewSna
 import { readableTarget, type BoundCollection } from "./catalog.js";
 import { JsonBatch, decodeDoc } from "./derive.js";
 import { intAtLeast } from "./errors.js";
-import { compareBytes, decodeEntries, encodeCursor, entryRowKey, idOf, keyId, parseId, rowKey, scanPlan, type ScanPlan, type ScanTarget } from "./keys.js";
+import { compareBytes, decodeEntries, encodeCursor, entryRowKey, idOf, keyId, parseId, scanPlan, withUtf8, type ScanPlan, type ScanTarget } from "./keys.js";
 import type { Cursor, EntryPageOf, IdPage, IndexInfo, IndexQuery, JsonDoc, Page, QueryInput } from "./schema.js";
 
 /** Reads of one collection from one kv snapshot. */
@@ -120,7 +120,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
 
   /** One kv read for every row. A batch would only add a copy to the read of one. */
   async getMany(ids: readonly string[]): Promise<(T | undefined)[]> {
-    const keys = ids.map((id) => rowKey(this.coll.rows.prefix, parseId(id)));
+    const keys = ids.map((id) => withUtf8(this.coll.rows.prefix, parseId(id)));
     if (keys.length === 1) return (await this.snap.getMany(keys, decodeDoc)) as unknown as (T | undefined)[];
     const batch = new JsonBatch();
     const slots = await this.snap.getMany(keys, batch.add);

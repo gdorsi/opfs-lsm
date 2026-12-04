@@ -7,9 +7,10 @@ import type { Entry } from "../src/index.js";
 import { entryOf, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type Maybe } from "../src/store/cursor.js";
 import { openMerge, type MergeCore, type MergeInput, type MergeSpec } from "../src/store/engine.js";
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
+import type { LargeOf } from "../src/store/memtable.js";
 import type { ScanStep } from "../src/store/read.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
-import { TAG_LARGE, type EncodedRun, type RecordWalker, type SstEntry } from "../src/store/sst.js";
+import { TAG_LARGE, type EncodedRun, type RecordWalker, type RunEnd, type SstEntry } from "../src/store/sst.js";
 import { indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader, type RunFile } from "../src/store/sst-reader.js";
 
@@ -29,6 +30,11 @@ export const NO_BLOCKS = indexBlob({ sepBytes: new Uint8Array(0), sepEnd: new Ui
 /** The references of a run that holds no large put. */
 export const NO_REFS = new Uint8Array(0);
 
+/** A memtable's `largeOf` for tables that take no large put. */
+export const noLarge: LargeOf = () => {
+  throw new Error("no large put");
+};
+
 /** A run held in memory as a merge takes it: its size, and the index its manifest entry would record. */
 export function mergeInput(run: Uint8Array): MergeInput {
   return { size: run.byteLength, index: sstRunEnd(run).index };
@@ -39,9 +45,14 @@ export async function loadsDone(cache: PageCache): Promise<void> {
   while (cacheUsage(cache).inFlight) await new Promise((resolve) => setTimeout(resolve));
 }
 
+/** A lazy reader over `file` with the manifest entry `end`, under no range delete. */
+export function readerOf(file: RunFile, end: RunEnd, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
+  return new SstReader(file, cache, { ...end, marksThrough: asSeq(Number.POSITIVE_INFINITY) });
+}
+
 /** A lazy reader over a run held in memory, with the range and the index its manifest entry would record. */
 export function readerOfBytes(buf: Uint8Array, cache = new PageCache(DEFAULT_CACHE_BYTES)): SstReader {
-  return new SstReader(bytesFile(buf), cache, sstRunEnd(buf), asSeq(Number.POSITIVE_INFINITY));
+  return readerOf(bytesFile(buf), sstRunEnd(buf), cache);
 }
 
 /** What a run's `get` found, as an entry that owns its value. A Miss passes through. */

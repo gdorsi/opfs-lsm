@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { bloomHash } from "../src/store/bloom.js";
-import { asSeq } from "../src/seq.js";
 import { compareBytes } from "../src/bytes.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { coalesceReads } from "../src/opfs/coalesce-reads.js";
-import { bytesFile, cacheUsage, drain, loadsDone, runGet } from "./runs.js";
+import { bytesFile, cacheUsage, drain, loadsDone, runGet, readerOf } from "./runs.js";
 import { cat, EDGE_CASES, indexWorkload, utf } from "./sst-workloads.js";
 
 class Reads {
@@ -25,7 +24,7 @@ function openRun(body: Uint8Array, cache: PageCache, reads = new Reads(), tail: 
   const end = sstRunEnd(body);
   const index = sstBlockIndex(body);
   const dataEnd = index.blockStart[index.sepEnd.length]!;
-  return new SstReader(
+  return readerOf(
     {
       size: file.size,
       read(offset, length) {
@@ -35,9 +34,8 @@ function openRun(body: Uint8Array, cache: PageCache, reads = new Reads(), tail: 
         return tail(() => file.read(offset, length));
       },
     },
-    cache,
     end,
-    asSeq(Number.POSITIVE_INFINITY),
+    cache,
   );
 }
 
@@ -209,7 +207,7 @@ describe("lazy sst reader", () => {
         if (offset + length > dataEnd) reads.tails++;
         return body.slice(offset, offset + length).buffer;
       });
-      return new SstReader({ size: body.byteLength, read }, new PageCache(DEFAULT_CACHE_BYTES), end, asSeq(Number.POSITIVE_INFINITY));
+      return readerOf({ size: body.byteLength, read }, end);
     }
 
     for (const reverse of [false, true]) {

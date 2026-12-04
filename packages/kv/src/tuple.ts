@@ -1,4 +1,4 @@
-import { pooledCopier } from "./bytes.js";
+import { ON_HEAP_BYTES, pooledCopier } from "./bytes.js";
 import type { KeyBounds } from "./db.js";
 import { CorruptDatabaseError } from "./errors.js";
 
@@ -106,9 +106,9 @@ function writeValue(v: TupleValue): void {
 
 const copyLong = pooledCopier();
 
-/** A key of up to 64 bytes sits on the JS heap. A longer one comes from a pool, since its own buffer would cost several times the copy. */
+/** A key of up to `ON_HEAP_BYTES` sits on the JS heap. A longer one comes from a pool. */
 function take(): Uint8Array {
-  return len > 64 ? copyLong(buf.subarray(0, len)) : buf.slice(0, len);
+  return len > ON_HEAP_BYTES ? copyLong(buf.subarray(0, len)) : buf.slice(0, len);
 }
 
 /**

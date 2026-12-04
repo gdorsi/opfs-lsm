@@ -162,7 +162,7 @@ function expected(grid: readonly (readonly Cell[])[], nkeys: number, reverse: bo
 }
 
 async function collect(cursors: LayerCursor[], keys: readonly Uint8Array[], reverse: boolean, bounds: ScanBounds | undefined): Promise<string[]> {
-  const step = liveStep(cursors, NO_MARKS, reverse, bounds);
+  const step = liveStep(cursors, NO_MARKS, bounds, reverse);
   const got: string[] = [];
   let prev: Uint8Array | undefined;
   for (;;) {
