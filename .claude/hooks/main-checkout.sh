@@ -12,5 +12,5 @@ behind=$(git rev-list --count HEAD..origin/main 2>/dev/null || echo "?")
 changed=$(git --no-optional-locks status --porcelain | wc -l | tr -d ' ')
 
 echo "This session started in the main checkout of opfs-async: ${branch:-detached HEAD}, $behind commits behind origin/main, $changed changed paths."
-echo "Other sessions edit this checkout at the same time, so these changes may not be yours. Make your changes in a worktree (AGENTS.md, Worktrees)."
+echo "Other sessions edit this checkout at the same time, so these changes may not be yours. Edits here are refused: make a worktree under .claude/worktrees/ from origin/main."
 exit 0

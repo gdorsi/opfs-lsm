@@ -30,7 +30,7 @@ import { NO_MARKS } from "../../src/store/marks.js";
  * - Where none is (a tab's run reads, WAL rows and `meta`), a wrong answer
  *   is allowed.
  *
- * `KV_CORRUPT_REPORT=1` prints the table that docs/verification.md quotes.
+ * `KV_CORRUPT_REPORT=1` prints what the engine does with each kind of corrupt file.
  */
 
 const utf = (s: string) => new TextEncoder().encode(s);

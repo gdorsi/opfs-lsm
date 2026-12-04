@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Drive real-Chrome proofs for @opfs-lsm/kv and @opfs-lsm/docstore.
-# Usage: verify-opfs-lsm <doctor|launch|drive|cleanup> [args]
+# Usage: pnpm verify:chrome <doctor|launch|drive|cleanup> [args]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
-SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-ARTIFACTS="${VERIFY_OPFS_ARTIFACTS:-$SKILL_DIR/artifacts}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ARTIFACTS="${VERIFY_OPFS_ARTIFACTS:-$ROOT/.scratch/verify-chrome}"
 CHROME_MAC="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-die() { echo "verify-opfs-lsm: $*" >&2; exit 1; }
+die() { echo "verify-chrome: $*" >&2; exit 1; }
 
 chrome_bin() {
   if [[ -n "${CHROME_PATH:-}" ]]; then
@@ -67,14 +66,14 @@ cmd_doctor() {
   fi
 
   if [[ ! -f "$ROOT/packages/kv/dist/index.js" || ! -f "$ROOT/packages/kv/dist/host/shared-worker.js" || ! -f "$ROOT/packages/kv/dist/host/metered-worker.js" ]]; then
-    echo "kv dist: MISSING (run: verify-opfs-lsm launch)"
+    echo "kv dist: MISSING (run: pnpm verify:chrome launch)"
     ok=0
   else
     echo "kv dist: present"
   fi
 
   if [[ ! -f "$ROOT/packages/docstore/dist/index.js" ]]; then
-    echo "docstore dist: MISSING (run: verify-opfs-lsm launch)"
+    echo "docstore dist: MISSING (run: pnpm verify:chrome launch)"
     ok=0
   else
     echo "docstore dist: present"
@@ -140,7 +139,7 @@ run_capture() {
 
 cmd_drive() {
   local feature="${1:-}"
-  [[ -n "$feature" ]] || die "usage: verify-opfs-lsm drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze|bench <selector…> [flags]|bench-smoke>"
+  [[ -n "$feature" ]] || die "usage: pnpm verify:chrome drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze|bench <selector…> [flags]|bench-smoke>"
   shift
   cmd_doctor >/dev/null
 
@@ -170,7 +169,7 @@ cmd_drive() {
       run_capture freeze env TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
       ;;
     bench)
-      (( $# > 0 )) || die "usage: verify-opfs-lsm drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]"
+      (( $# > 0 )) || die "usage: pnpm verify:chrome drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]"
       run_capture bench pnpm bench "$@"
       ;;
     bench-smoke)
@@ -192,14 +191,14 @@ cmd_cleanup() {
 
 usage() {
   cat <<'EOF'
-verify-opfs-lsm — real-Chrome proofs for @opfs-lsm
+pnpm verify:chrome — real-Chrome proofs for @opfs-lsm
 
-  verify-opfs-lsm doctor
-  verify-opfs-lsm launch
-  verify-opfs-lsm drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze>
-  verify-opfs-lsm drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]
-  verify-opfs-lsm drive bench-smoke
-  verify-opfs-lsm cleanup
+  pnpm verify:chrome doctor
+  pnpm verify:chrome launch
+  pnpm verify:chrome drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze>
+  pnpm verify:chrome drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]
+  pnpm verify:chrome drive bench-smoke
+  pnpm verify:chrome cleanup
 
   bench runs `pnpm bench <args>`; a selector is kv/, tracker/, tanstack-live/,
   automerge/, yjs/ (a family) or kv/fillrandom (one workload). bench-smoke runs
@@ -207,7 +206,7 @@ verify-opfs-lsm — real-Chrome proofs for @opfs-lsm
 
 Env:
   CHROME_PATH            Chrome binary override
-  VERIFY_OPFS_ARTIFACTS  evidence root (default: skill artifacts/)
+  VERIFY_OPFS_ARTIFACTS  evidence root (default: .scratch/verify-chrome/)
   VERIFY_OPFS_RUN_ID     fixed run folder name under a feature
 EOF
 }

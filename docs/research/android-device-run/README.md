@@ -29,7 +29,7 @@ export ANDROID_SERIAL=<serial from adb devices>
 export CHROME_PATH=$PWD/docs/research/android-device-run/android-chrome.mjs
 
 node docs/research/android-device-run/probe.mjs                      # which APIs the browser has, then openDb, put, get
-.agents/skills/verify-opfs-lsm/bin/verify-opfs-lsm drive two-tab     # also two-tab-nobc, two-tab-local
+pnpm verify:chrome drive two-tab     # also two-tab-nobc, two-tab-local
 ANDROID_CLEAR=1 node bench/cli.ts smoke                              # every workload at 1,000 entries
 ANDROID_CLEAR=1 node bench/cli.ts run kv/ --size small --reps 1 --contenders kv
 pnpm --filter @opfs-lsm/kv exec tsx scripts/kill-chrome.ts --kinds close-worker,kill-browser,browser-crash,quota

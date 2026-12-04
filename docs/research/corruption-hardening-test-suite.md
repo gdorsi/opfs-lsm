@@ -1,6 +1,6 @@
 # A test suite that keeps corruption out of `@opfs-lsm/kv`
 
-Status: shipped, except technique 4 (a deterministic simulator) and the StrykerJS and coverage parts of technique 8. [docs/verification.md](../verification.md) describes the suite and what a pass looks like.
+Status: shipped, except technique 4 (a deterministic simulator) and the StrykerJS and coverage parts of technique 8. `pnpm verify:plan` lists the checks a change needs.
 
 Date: researched 2026-11-06. Kill-loop results 2026-11-08, Chrome 156.0.8078.80 on macOS. Checked against the code on 2026-11-24.
 

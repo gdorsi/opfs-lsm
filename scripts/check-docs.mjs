@@ -16,6 +16,10 @@ if (lines.length > maxLines) {
 lines.forEach((line, i) => {
   const path = line.match(/[\w./-]+\.(?:ts|tsx|js|mjs|rs)(?!\w|\.\w)/);
   if (path) errors.push(`docs/design.md:${i + 1}: names the source file "${path[0]}". Name only what a user or the disk sees.`);
+  const history = line.match(/\b(?:used to|previously|no longer|originally|formerly|we tried|was (?:changed|tuned|raised|lowered))\b/i);
+  if (history) errors.push(`docs/design.md:${i + 1}: "${history[0]}" tells history. Describe the present only: rewrite the paragraph.`);
+  const measured = line.match(/\b\d+(?:\.\d+)?\s?%|\b\d+(?:\.\d+)?×(?! ?10)|\b(?:faster|slower|speedups?|benchmark(?:s|ed)?)\b/i);
+  if (measured) errors.push(`docs/design.md:${i + 1}: "${measured[0]}" is a measurement. Numbers and comparisons go in docs/research/.`);
 });
 
 const headings = new Set(
