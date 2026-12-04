@@ -26,7 +26,7 @@ export default defineContender({
       labels: createCollection(docstoreCollectionOptions({ collection: store.collection("labels") })),
       issues: createCollection(docstoreCollectionOptions({ collection: store.collection("issues") })),
     };
-    createIndexes(c, { byId: false });
+    createIndexes(c, { onDemand: false });
     await Promise.all(Object.values(c).map((col) => col.preload()));
     const common = kvCommon(kv);
     return {
