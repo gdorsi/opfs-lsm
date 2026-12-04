@@ -1,4 +1,4 @@
-import type { IdBWal } from "../idb/wal.js";
+import type { IdbWal } from "../idb/wal.js";
 import { raiseGeneration } from "../idb/wal.js";
 import type { AsyncFs, FileWriter, OpenFile } from "../opfs/async-fs.js";
 import { reconcile, type Trusted } from "../recover.js";
@@ -191,7 +191,7 @@ export async function pumpMerge(
  */
 export async function installStep(
   fs: AsyncFs,
-  wal: IdBWal,
+  wal: IdbWal,
   step: CompactionOutput,
   trusted: Trusted,
 ): Promise<Generation> {

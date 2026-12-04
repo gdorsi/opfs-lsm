@@ -45,7 +45,7 @@ import { compactHost } from "../compact-host.js";
  * `KV_SIM_TRACE=1` prints every parked task and started op.
  *
  * Every op goes into a `History`. Every WAL commit is recorded with its seq
- * and the op that wrote it (a wrapper on `IdBWal`'s two append methods), so
+ * and the op that wrote it (a wrapper on `IdbWal`'s two append methods), so
  * the history check is seq-exact.
  */
 

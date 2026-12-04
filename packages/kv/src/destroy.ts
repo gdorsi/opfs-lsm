@@ -1,6 +1,6 @@
 import type { DbName } from "./check.js";
 import { readDestroyed, recordDestroyed } from "./idb/destroyed.js";
-import { idbName, idbWal, openDatabase, type IdBWal } from "./idb/wal.js";
+import { idbName, idbWal, openDatabase, type IdbWal } from "./idb/wal.js";
 import { compactLock, ingestLock, openLock, withLock } from "./locks.js";
 import type { RemovableFolder } from "./opfs/async-fs.js";
 import { floorOfFiles, recordEmpty } from "./recover.js";
@@ -64,7 +64,7 @@ export async function removeDatabase(name: DbName, findFiles: () => Promise<Remo
  * any host connection. When it resolves, no write by an earlier connection
  * can commit any more. Waits while a connection does not close.
  */
-async function openAlone(name: DbName): Promise<IdBWal | undefined> {
+async function openAlone(name: DbName): Promise<IdbWal | undefined> {
   const probe = await openDatabase(idbName(name), {});
   if (!probe) return undefined;
   const version = probe.version;
@@ -76,7 +76,7 @@ async function openAlone(name: DbName): Promise<IdBWal | undefined> {
 }
 
 /** Close `wal` and delete `opfs-lsm-wal/<name>`. Resolves once it is gone. */
-async function deleteWal(wal: IdBWal): Promise<void> {
+async function deleteWal(wal: IdbWal): Promise<void> {
   wal.close();
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase(idbName(wal.dbName));

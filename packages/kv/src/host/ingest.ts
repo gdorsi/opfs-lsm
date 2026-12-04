@@ -1,4 +1,4 @@
-import type { IdBWal } from "../idb/wal.js";
+import type { IdbWal } from "../idb/wal.js";
 import { advanceIngested, readUningested, syncAppends } from "../idb/wal.js";
 import type { AsyncFs } from "../opfs/async-fs.js";
 import { nextGeneration, type Generation, type Seq } from "../seq.js";
@@ -49,7 +49,7 @@ export type Chunk = {
  * generation the caller knows is intact (see `reconcile`).
  */
 export async function ingestChunk(
-  wal: IdBWal,
+  wal: IdbWal,
   fs: AsyncFs,
   head: Seq,
   trusted: Trusted,

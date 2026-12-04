@@ -120,11 +120,11 @@ function sourceSync(): string[] {
   if ((host.match(/await freeValues\(fs, wal\);/g)?.length ?? 0) !== 1) out.push("host/engine-host.ts: a pass runs at other sites than the end of sweepAt");
   need(
     "host/engine-host.ts",
-    /async function sweepAt\(fs: AsyncFs, wal: IdBWal, toSweep: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);\s*await freeValues\(fs, wal\);\s*\};\s*if \(!\(await unlessHeld\(name, removal\)\)/,
+    /async function sweepAt\(fs: AsyncFs, wal: IdbWal, toSweep: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?trusted = generation;\s*await sweep\(fs, generation, \(await wal\.meta\(\)\)\.destroyedTop\);\s*await freeValues\(fs, wal\);\s*\};\s*if \(!\(await unlessHeld\(name, removal\)\)/,
     "a sweep ends in a pass, under unlessHeld",
   );
-  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim sweeps through sweepAt");
-  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdBWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle sweeps through sweepAt");
+  need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdbWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim sweeps through sweepAt");
+  need("host/engine-host.ts", /async function sweepIdle\(fs: AsyncFs, wal: IdbWal\): Promise<void> \{\s*await sweepAt\(/, "sweepIdle sweeps through sweepAt");
   return out;
 }
 

@@ -500,7 +500,7 @@ type Group = {
  *
  * Only `openTabWal`, which only `openDb` calls, creates the database.
  */
-export type IdBWal = {
+export type IdbWal = {
   readonly dbName: DbName;
   /** The connection. A `TabWal` replaces it after a quota abort. */
   readonly db: IDBDatabase;
@@ -512,12 +512,12 @@ function metaOf(db: IDBDatabase): Promise<WalMeta> {
   return readMeta(db.transaction([WAL_STORE, META_STORE], "readonly"));
 }
 
-export function idbWal(dbName: DbName, db: IDBDatabase): IdBWal {
+export function idbWal(dbName: DbName, db: IDBDatabase): IdbWal {
   return { dbName, db, close: () => db.close(), meta: () => metaOf(db) };
 }
 
 /** The host's open: undefined when `opfs-lsm-wal/<name>` does not exist. Creates nothing. */
-export async function openExistingWal(dbName: DbName): Promise<IdBWal | undefined> {
+export async function openExistingWal(dbName: DbName): Promise<IdbWal | undefined> {
   const db = await openDatabase(idbName(dbName), {});
   return db && idbWal(dbName, db);
 }
@@ -526,7 +526,7 @@ export async function openExistingWal(dbName: DbName): Promise<IdBWal | undefine
  * A tab's connection: it reads the tail and appends. Each tab keeps its own
  * memtable in memory. Ack = transaction complete.
  */
-export type TabWal = IdBWal & {
+export type TabWal = IdbWal & {
   /**
    * The tail after `since`, from one readonly transaction, with the
    * `manifest` copy when the recorded generation is not `held`. `started`
@@ -842,7 +842,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose?: AskedToClose, 
  *   manifest alone, and no seq names both that state and the one before.
  * `head` never moves down, so a seq is never reused.
  */
-export async function adopt(wal: IdBWal, pairing: {
+export async function adopt(wal: IdbWal, pairing: {
   readonly expect: WalMeta;
   readonly generation: Generation;
   readonly through: Seq;
@@ -885,7 +885,7 @@ export async function adopt(wal: IdBWal, pairing: {
  * record: what `adopt` writes there for the empty manifest. Writes nothing
  * and returns false unless `meta` still reads `expect`.
  */
-export function recordNew(wal: IdBWal, expect: WalMeta): Promise<boolean> {
+export function recordNew(wal: IdbWal, expect: WalMeta): Promise<boolean> {
   return ifMetaIs(wal, expect, (tx) => {
     const meta = tx.objectStore(META_STORE);
     meta.put(expect.ingestedThrough, META_INGESTED);
@@ -902,7 +902,7 @@ export function recordNew(wal: IdBWal, expect: WalMeta): Promise<boolean> {
  * "strict"), so no power loss keeps a file removed after it and loses it.
  */
 export function emptyWal(
-  wal: IdBWal,
+  wal: IdbWal,
   emptied: { readonly expect: WalMeta; readonly head: Seq; readonly top: Generation },
 ): Promise<boolean> {
   const { expect, head, top } = emptied;
@@ -924,7 +924,7 @@ export function emptyWal(
  * transaction commits.
  */
 async function ifMetaIs(
-  wal: IdBWal,
+  wal: IdbWal,
   expect: WalMeta,
   write: (tx: IDBTransaction) => Promise<void> | void,
   options?: IDBTransactionOptions,
@@ -944,7 +944,7 @@ async function ifMetaIs(
  * keeps the run and loses the append that stored the value. `through` is
  * the last seq the flush folds.
  */
-export async function syncAppends(wal: IdBWal, through: Seq): Promise<void> {
+export async function syncAppends(wal: IdbWal, through: Seq): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite", { durability: "strict" });
   tx.objectStore(META_STORE).put(through, META_VALUES_SYNCED);
   await txDone(tx);
@@ -954,7 +954,7 @@ export async function syncAppends(wal: IdBWal, through: Seq): Promise<void> {
 export type ValueKey = [seq: number, at: number];
 
 /** The recorded state, as a pin names it (`holdPin`), and the key of every large value stored, from one transaction. */
-export async function storedValues(wal: IdBWal): Promise<{ readonly generation: Generation; readonly ingestedThrough: Seq; readonly keys: ValueKey[] }> {
+export async function storedValues(wal: IdbWal): Promise<{ readonly generation: Generation; readonly ingestedThrough: Seq; readonly keys: ValueKey[] }> {
   const tx = wal.db.transaction([WAL_STORE, META_STORE], "readonly");
   const meta = tx.objectStore(META_STORE);
   const [generation, ingestedThrough, keys] = await Promise.all([
@@ -967,7 +967,7 @@ export async function storedValues(wal: IdBWal): Promise<{ readonly generation: 
 }
 
 /** True when a large value is stored under each of `keys`. */
-export async function hasValues(wal: IdBWal, keys: readonly ValueKey[]): Promise<boolean> {
+export async function hasValues(wal: IdbWal, keys: readonly ValueKey[]): Promise<boolean> {
   if (keys.length === 0) return true;
   const store = wal.db.transaction(WAL_STORE, "readonly").objectStore(WAL_STORE);
   const found = await Promise.all(keys.map((key) => reqToPromise(store.getKey(key))));
@@ -980,7 +980,7 @@ export async function hasValues(wal: IdBWal, keys: readonly ValueKey[]): Promise
  * still `generation` and `ingestedThrough`: the keys were judged against
  * that state alone.
  */
-export async function deleteValues(wal: IdBWal, generation: Generation, ingestedThrough: Seq, keys: readonly ValueKey[]): Promise<boolean> {
+export async function deleteValues(wal: IdbWal, generation: Generation, ingestedThrough: Seq, keys: readonly ValueKey[]): Promise<boolean> {
   const tx = wal.db.transaction([WAL_STORE, META_STORE], "readwrite");
   const done = txDone(tx);
   const meta = tx.objectStore(META_STORE);
@@ -991,11 +991,11 @@ export async function deleteValues(wal: IdBWal, generation: Generation, ingested
   return same;
 }
 
-function getMeta<T>(wal: IdBWal, key: string): Promise<T | undefined> {
+function getMeta<T>(wal: IdbWal, key: string): Promise<T | undefined> {
   return reqToPromise<T | undefined>(wal.db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(key));
 }
 
-async function putMeta(wal: IdBWal, key: string, value: unknown): Promise<void> {
+async function putMeta(wal: IdbWal, key: string, value: unknown): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite");
   const done = txDone(tx);
   tx.objectStore(META_STORE).put(value, key);
@@ -1003,21 +1003,21 @@ async function putMeta(wal: IdBWal, key: string, value: unknown): Promise<void> 
 }
 
 /** The reserve's state as a host last saved it. Unknown when none did. */
-export async function readReserve(wal: IdBWal): Promise<Reserve> {
+export async function readReserve(wal: IdbWal): Promise<Reserve> {
   return (await getMeta<Reserve>(wal, META_RESERVE)) ?? { kind: "unknown" };
 }
 
-export const saveReserve = (wal: IdBWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
+export const saveReserve = (wal: IdbWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
 
 /** The `reserveBytes` that hosts saved, some perhaps of hosts that ended. */
-export async function readAsks(wal: IdBWal): Promise<number[]> {
+export async function readAsks(wal: IdbWal): Promise<number[]> {
   return (await getMeta<number[]>(wal, META_ASKS)) ?? [];
 }
 
-export const saveAsks = (wal: IdBWal, asks: number[]): Promise<void> => putMeta(wal, META_ASKS, asks);
+export const saveAsks = (wal: IdbWal, asks: number[]): Promise<void> => putMeta(wal, META_ASKS, asks);
 
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */
-export async function raiseGeneration(wal: IdBWal, generation: Generation, manifest: Uint8Array): Promise<void> {
+export async function raiseGeneration(wal: IdbWal, generation: Generation, manifest: Uint8Array): Promise<void> {
   const tx = wal.db.transaction(META_STORE, "readwrite");
   const meta = tx.objectStore(META_STORE);
   const recorded = await metaGenerationOpt(meta, META_GENERATION);
@@ -1036,7 +1036,7 @@ export async function raiseGeneration(wal: IdBWal, generation: Generation, manif
  * `upTo`.
  */
 export async function readUningested(
-  wal: IdBWal,
+  wal: IdbWal,
   maxBytes: number,
   upTo?: Seq,
 ): Promise<{ readonly records: WalRecord[]; readonly bytes: number; readonly head: Seq; readonly through: Seq }> {
@@ -1059,7 +1059,7 @@ export async function readUningested(
  * otherwise `cap`. The ingest watch compares that with `maxWalBytes`, so a
  * long WAL still trips the limit.
  */
-export async function measureUningested(wal: IdBWal, cap: number): Promise<{ readonly bytes: number; readonly records: readonly WalRecord[] }> {
+export async function measureUningested(wal: IdbWal, cap: number): Promise<{ readonly bytes: number; readonly records: readonly WalRecord[] }> {
   const { records, bytes, head } = await readUningested(wal, cap);
   const last = records[records.length - 1]?.seq ?? head;
   return { bytes: last < head ? Math.max(bytes, cap) : bytes, records };
@@ -1074,7 +1074,7 @@ export async function measureUningested(wal: IdBWal, cap: number): Promise<{ rea
  * recover them (design.md, "Recovery").
  */
 export async function advanceIngested(
-  wal: IdBWal,
+  wal: IdbWal,
   folded: { readonly through: Seq; readonly generation: Generation; readonly manifest: Uint8Array },
 ): Promise<void> {
   const { through, generation, manifest } = folded;

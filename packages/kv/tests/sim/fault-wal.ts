@@ -5,7 +5,7 @@ import { walStore } from "./check-database.js";
 
 /**
  * The IndexedDB side of `Faults`, as a harness seam over fake-indexeddb
- * with no change to `IdBWal`: `installFaultWal` wraps `put`, `add` and
+ * with no change to `IdbWal`: `installFaultWal` wraps `put`, `add` and
  * `delete` of `IDBObjectStore.prototype`, `commit` of
  * `IDBTransaction.prototype` and `deleteDatabase` of
  * `IDBFactory.prototype`. For a database registered with `traceWal`, its
