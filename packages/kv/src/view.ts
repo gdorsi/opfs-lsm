@@ -201,7 +201,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     readonly seq: number,
     private readonly rows: MemRows,
     private readonly levels: readonly RunLevel[],
-    private readonly at: Marks,
+    private readonly marks: Marks,
     private readonly hold: () => () => void,
     /** Throws `ClosedError` once the handle closed, so a read that fails after `destroyDb` says so. */
     private readonly handleOpen: () => void,
@@ -233,7 +233,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   /** `getMany` past its checks: `keys` are checked and the caller answers for the snapshot being open. */
   private async read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {
     const mems = keys.map((k) => this.rows.get(k));
-    const attempt = keysReader(mems, keys, this.at, decode);
+    const attempt = keysReader(mems, keys, this.marks, decode);
     const read = () => attempt(this.levels);
     const first = read();
     if (!(first instanceof Miss)) return first;
@@ -249,7 +249,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   /** What `read` makes of the scan of `range`. Holds the readers until it settles. */
   private async withScan<R>(range: Range | undefined, read: (step: ScanStep) => Promise<R>): Promise<R> {
     this.ensureOpen();
-    const step = scanStep(this.rows, this.levels, this.at, range);
+    const step = scanStep(this.rows, this.levels, this.marks, range);
     const release = this.hold();
     try {
       return await read(step);
@@ -314,7 +314,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     return rangeScan({
       start: () => {
         this.ensureOpen();
-        const step = withValues(scanStep(this.rows, this.levels, this.at, range));
+        const step = withValues(scanStep(this.rows, this.levels, this.marks, range));
         return { step, release: this.hold() };
       },
       check: () => this.ensureOpen(),
