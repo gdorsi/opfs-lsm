@@ -99,7 +99,7 @@ test("every tracker goal of the SQLite contender answers as the oracle and reads
   await database.close();
 });
 
-test("every index the tanstack-live SQLite contender declares on issues serves a screen, and no load scans the issues", async () => {
+test("every index the tanstack-live SQLite contender declares serves a load, and no load scans the issues", async () => {
   const database = await openMemory();
   const store = await sqliteLive(database);
   const oracle = TRACKER.oracle();
@@ -121,13 +121,14 @@ test("every index the tanstack-live SQLite contender declares on issues serves a
   bindings.forEach(([s, binding], k) => assert.equal(differ(screens[k]!.answer() as never, oracle.goals[s](binding as never) as never), undefined, s));
   for (const screen of screens) await screen.close();
 
-  // TanStack names each collection's table by a hash: the issues' is the one with an index on projectId.
-  const [issues] = await database.execute<{ name: string }>("SELECT DISTINCT tbl_name AS name FROM sqlite_master WHERE type = 'index' AND sql LIKE '%projectId%'");
-  // The adapter's own indexes are named after their table; each one createIndex declares is named idx_….
-  const declared = (await database.execute<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", [issues!.name])).filter((i) => i.name.startsWith("idx_"));
+  // The adapter's own indexes are named after their table; each one createIndex declares is named idx_c_….
+  const declared = (await database.execute<{ name: string; table: string }>("SELECT name, tbl_name AS \"table\" FROM sqlite_master WHERE type = 'index'")).filter((i) => i.name.startsWith("idx_c_"));
+  assert.equal(declared.length, 6, "projectId, assigneeId and updatedAt of issues; id of issues, users and projects");
   const lines = database.plans.flat();
-  const used = new Set(lines.flatMap((l) => (l.includes(issues!.name) ? [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1]) : [])));
+  const used = new Set(lines.flatMap((l) => [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1])));
   assert.deepEqual(declared.map((i) => i.name).filter((n) => !used.has(n)), [], "declared indexes no load uses");
-  assert.deepEqual(lines.filter((l) => new RegExp(`^SCAN ${issues!.name}$`).test(l)), [], "loads that scan every issue");
+  // TanStack names each collection's table by a hash: the issues' is the one with an index on projectId.
+  const issues = declared.find((i) => i.name.includes("projecti"))!.table;
+  assert.deepEqual(lines.filter((l) => l === `SCAN ${issues}`), [], "loads that scan every issue");
   await store.close();
 });

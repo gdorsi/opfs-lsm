@@ -41,7 +41,7 @@ export default defineContender({
   family: "tanstack-live",
   durability: "sqlite-full",
   fastPath:
-    "persistedCollectionOptions with syncMode on-demand on createBrowserWASQLitePersistence (wa-sqlite, OPFSCoopSyncVFS, in a dedicated WebWorker), a collection per entity; createIndex on projectId, assigneeId, updatedAt and id, which become SQLite expression indexes (no status: the screens that filter on it pin projectId or assigneeId); a batch's changes to stored rows first hold those rows with a live query on their ids, then insert, update and delete in one createTransaction whose mutationFn calls utils.acceptMutations = one SQLite transaction",
+    "persistedCollectionOptions with syncMode on-demand on createBrowserWASQLitePersistence (wa-sqlite, OPFSCoopSyncVFS, in a dedicated WebWorker), a collection per entity; createIndex on projectId, assigneeId, updatedAt and the id of issues, users and projects, which become SQLite expression indexes (no status: the screens that filter on it pin projectId or assigneeId); a batch's changes to stored rows first hold those rows with a live query on their ids, then insert, update and delete in one createTransaction whose mutationFn calls utils.acceptMutations = one SQLite transaction",
   engine: false,
   open: async (name) => sqliteLive(await openBrowserWASQLiteOPFSDatabase({ databaseName: `tanstack-live-${name}.sqlite` })),
 });

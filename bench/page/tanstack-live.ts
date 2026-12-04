@@ -24,17 +24,18 @@ export type Modify = (entity: Entity, ids: readonly string[], fold: Fold) => Pro
  * by. `createIndex` takes one expression.
  *
  * `onDemand` is for a collection whose `createIndex` becomes a SQL index. It
- * adds `id` of every collection a screen or a write loads by key, since such a
- * collection reads the field, not its key column. It leaves out `status`:
- * every screen that filters on it also pins `projectId` or `assigneeId`, and
- * SQLite's planner takes that index, so a `status` index would cost every
- * write and serve no load. `sqlite-plans.test.ts` checks both.
+ * adds `id` of the collections a join or a write loads by key (labels load
+ * whole), since such a collection reads the field, not its key column. It
+ * leaves out `status`: every screen that filters on it also pins `projectId`
+ * or `assigneeId`, whose index answers it, so a `status` index would cost
+ * every write and serve no load. `sqlite-plans.test.ts` checks that each
+ * declared index serves a load.
  */
 export function createIndexes(c: Collections, { onDemand }: { onDemand: boolean }): void {
   for (const field of onDemand ? (["projectId", "assigneeId", "updatedAt"] as const) : (["status", "projectId", "assigneeId", "updatedAt"] as const)) {
     c.issues.createIndex((i) => i[field], { indexType: BTreeIndex });
   }
-  if (onDemand) for (const col of [c.issues, c.users, c.projects, c.labels] as unknown as Collection<Row, string, any>[]) col.createIndex((r) => r.id, { indexType: BTreeIndex });
+  if (onDemand) for (const col of [c.issues, c.users, c.projects] as unknown as Collection<Row, string, any>[]) col.createIndex((r) => r.id, { indexType: BTreeIndex });
 }
 
 /** A screen's card before label ids become names. */
