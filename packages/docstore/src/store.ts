@@ -51,7 +51,7 @@ export type DocStoreOptions = Schema & KvSource;
  * opened kv and then fails, it closes kv before it rejects.
  */
 export async function openDocStore<S extends DocStoreOptions>(options: S): Promise<DocStore<S>> {
-  const { db, version: _version, collections, drop: _drop, ...open } = options;
+  const { db, version: _version, collections: _collections, drop: _drop, ...open } = options;
   if (!db === !open.name) badSchema("openDocStore takes a name or a db");
   const declared = normalizeSchema(options);
   const kv = db ?? (await openDb(open as OpenOptions));
@@ -73,7 +73,7 @@ export async function openDocStore<S extends DocStoreOptions>(options: S): Promi
         if (!next) return { bytes: stored!, catalog: current! };
         return { bytes: storeEdit(tx, next), catalog: next.catalog };
       }));
-    const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared), collections);
+    const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared));
     await store.startBackfills();
     return store;
   } catch (err) {
@@ -161,7 +161,6 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     private readonly ownsDb: boolean,
     private readonly declared: DeclaredSchema,
     private bound: BoundCatalog,
-    private readonly decls: Schema["collections"],
   ) {
     // The listener lets the store go once nothing else holds it, and kv drops the listener when it closes.
     const store = new WeakRef(this);
@@ -212,7 +211,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   }
 
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
-    const encode = docEncoder(name, this.decls[name]?.validator);
+    const encode = docEncoder(name, this.declared.validators.get(name));
     return new CollectionImpl(this, name, this.declared.collections.get(name) ?? new Map(), encode);
   }
 

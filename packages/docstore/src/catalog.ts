@@ -11,6 +11,7 @@ import { isObject } from "./derive.js";
 import { badSchema, DocStoreError } from "./errors.js";
 import { collectionPrefix, fromUtf8, indexPrefix, rowPrefix, utf8, type CollectionId, type IndexId, type IndexTarget, type ScanTarget } from "./keys.js";
 import type { IndexInfo, Schema } from "./schema.js";
+import type { StandardSchemaV1 } from "./standard-schema.js";
 
 /** Bumped when stored bytes change meaning. */
 const FORMAT = 5;
@@ -65,6 +66,8 @@ export type Edit = { readonly catalog: StoredCatalog; readonly drop: readonly Ui
 export type DeclaredSchema = {
   readonly version: number;
   readonly collections: ReadonlyMap<string, ReadonlyMap<string, IndexInfo>>;
+  /** The validator of each collection that has one. */
+  readonly validators: ReadonlyMap<string, StandardSchemaV1>;
   /** Collections whose documents and indexes a higher version deletes. */
   readonly drop: ReadonlySet<string>;
 };
@@ -107,6 +110,7 @@ export function normalizeSchema(decl: Schema): DeclaredSchema {
   const proto: unknown = isObject(decl.collections) && Object.getPrototypeOf(decl.collections);
   if (proto !== Object.prototype && proto !== null) badSchema("collections must be a plain object: a __proto__ key is not a collection name");
   const collections = new Map<string, Map<string, IndexInfo>>();
+  const validators = new Map<string, StandardSchemaV1>();
   for (const [name, coll] of Object.entries(decl.collections)) {
     checkName(name, `collection "${name}"`);
     const indexes: unknown = coll?.indexes;
@@ -139,11 +143,12 @@ export function normalizeSchema(decl: Schema): DeclaredSchema {
       }
     }
     collections.set(name, specs);
+    if (coll.validator) validators.set(name, coll.validator);
   }
   const drop: unknown = decl.drop === undefined ? [] : decl.drop;
   if (!Array.isArray(drop) || [...drop].some((name) => typeof name !== "string" || !NAME.test(name))) badSchema(`drop must be an array of collection names matching ${NAME}`);
   for (const name of drop) if (collections.has(name)) badSchema(`"${name}" is both declared and dropped`);
-  return { version: decl.version, collections, drop: new Set(drop) };
+  return { version: decl.version, collections, validators, drop: new Set(drop) };
 }
 
 const sameList = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((p, i) => p === b[i]);
