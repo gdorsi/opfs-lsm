@@ -17,7 +17,7 @@ export default defineContender({
       labels: createCollection(indexedDBCollectionOptions({ db, name: "labels", getKey: (r: Label) => r.id })),
       issues: createCollection(indexedDBCollectionOptions({ db, name: "issues", getKey: (r: Issue) => r.id })),
     };
-    createIndexes(c, { byId: false });
+    createIndexes(c, { onDemand: false });
     await Promise.all(Object.values(c).map((col) => col.preload()));
     return {
       ...liveOps(c, writeHeld(c)),

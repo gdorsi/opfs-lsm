@@ -4,7 +4,9 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import * as SQLite from "@journeyapps/wa-sqlite";
 import SQLiteESMFactory from "@journeyapps/wa-sqlite/dist/wa-sqlite.mjs";
+import { sqliteLive } from "../contenders/tanstack-live/sqlite.ts";
 import { sqliteTracker } from "../contenders/tracker/sqlite.ts";
+import { SCREENS, type LiveScreen } from "../core/families.ts";
 import { TRACKER } from "../datasets/tracker/index.ts";
 import type { TrackerSpec } from "../datasets/tracker/types.ts";
 import { seedOf } from "../page/model.ts";
@@ -65,7 +67,7 @@ async function openMemory() {
   return {
     plans,
     async execute<T>(text: string, params: readonly unknown[] = []) {
-      if (/^(SELECT|WITH)\b/.test(text)) {
+      if (/^\s*(SELECT|WITH)\b/.test(text)) {
         const plan: string[] = [];
         plans.push(plan);
         plan.push(...(await run<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params)).map((r) => r.detail));
@@ -95,4 +97,38 @@ test("every tracker goal of the SQLite contender answers as the oracle and reads
     }
   }
   await database.close();
+});
+
+test("every index the tanstack-live SQLite contender declares serves a load, and no load scans the issues", async () => {
+  const database = await openMemory();
+  const store = await sqliteLive(database);
+  const oracle = TRACKER.oracle();
+  // The screens read no comments, so the workload leaves their events out.
+  const history = [...TRACKER.history("tiny", 1).load].map((tx) => ({ ...tx, events: tx.events.filter((e) => e.entity !== "comments") }));
+  const imports = history.filter((tx) => tx.kind === "import");
+  for (const tx of imports) {
+    await store.apply(tx);
+    oracle.apply(tx);
+  }
+  const bindings = SCREENS.map((s) => [s, TRACKER.goals[s].curate(oracle, picker(seedOf(1, s)))[0]!] as const);
+  database.plans.length = 0;
+  const screens: LiveScreen[] = [];
+  for (const [s, binding] of bindings) screens.push(await store.open(s, binding as never));
+  for (const tx of history.slice(imports.length)) {
+    await store.apply(tx);
+    oracle.apply(tx);
+  }
+  bindings.forEach(([s, binding], k) => assert.equal(differ(screens[k]!.answer() as never, oracle.goals[s](binding as never) as never), undefined, s));
+  for (const screen of screens) await screen.close();
+
+  // The adapter's own indexes are named after their table; each one createIndex declares is named idx_c_….
+  const declared = (await database.execute<{ name: string; table: string }>("SELECT name, tbl_name AS \"table\" FROM sqlite_master WHERE type = 'index'")).filter((i) => i.name.startsWith("idx_c_"));
+  assert.equal(declared.length, 6, "projectId, assigneeId and updatedAt of issues; id of issues, users and projects");
+  const lines = database.plans.flat();
+  const used = new Set(lines.flatMap((l) => [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1])));
+  assert.deepEqual(declared.map((i) => i.name).filter((n) => !used.has(n)), [], "declared indexes no load uses");
+  // TanStack names each collection's table by a hash: the issues' is the one with an index on projectId.
+  const issues = declared.find((i) => i.name.includes("projecti"))!.table;
+  assert.deepEqual(lines.filter((l) => l === `SCAN ${issues}`), [], "loads that scan every issue");
+  await store.close();
 });
