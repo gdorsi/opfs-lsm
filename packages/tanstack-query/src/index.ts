@@ -26,7 +26,7 @@ import {
   writeLocal,
   type Conn,
 } from "./store.js";
-import { apply, sweep, wipe } from "./writes.js";
+import { apply, discard as discardStored, sweep, wipe } from "./writes.js";
 
 /** Whose results the persister reads and writes. */
 export type QueryPersisterScope = {
@@ -263,7 +263,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
   async function discard(scope: Scope, slot: string, only: string) {
     const id = await scope.id;
     if (!id || scope.generation !== generation) return;
-    await safely((conn) => apply(conn, { scope: id, slot, at: Date.now(), text: undefined, unchanged: false, only }), undefined);
+    await safely((conn) => discardStored(conn, id, slot, only), undefined);
   }
 
   // Ends the scope and stops every running request from storing its result.

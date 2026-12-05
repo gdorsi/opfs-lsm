@@ -47,6 +47,10 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
   }
 }
 
+/** Deletes a result that cannot be decoded, unless it was written again since it was read as `text`. */
+export const discard = (conn: Conn, scope: string, slot: string, text: string) =>
+  apply(conn, { scope, slot, at: Date.now(), text: undefined, unchanged: false, only: text });
+
 /** A new epoch and an empty store in one transaction: no write of a tab that read the old epoch lands after it. */
 export async function wipe(conn: Conn): Promise<void> {
   const next = crypto.randomUUID();

@@ -61,8 +61,8 @@ export async function restore(queryClient: QueryClient, options: RestoreOptions)
     early.hits.delete(slot);
     if (!decoded) {
       // Loaded on demand: a restore that finds only good results never needs the writes.
-      void Promise.all([open(name), import("./writes.js")])
-        .then(([conn, { apply }]) => apply(conn, { scope: early.scope, slot, at: Date.now(), text: undefined, unchanged: false, only: found.text }))
+      void import("./writes.js")
+        .then(async ({ discard }) => discard(await open(name), early.scope, slot, found.text))
         .catch(() => {});
       return;
     }
