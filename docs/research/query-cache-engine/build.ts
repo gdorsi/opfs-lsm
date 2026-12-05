@@ -76,7 +76,7 @@ export async function buildPages(outDir: string): Promise<void> {
       reportCompressedSize: false,
       chunkSizeWarningLimit: 4096,
       rollupOptions: {
-        input: { entry: path.join(PAGE, "entry.ts"), seed: path.join(PAGE, "seed.ts"), secondary: path.join(PAGE, "secondary.ts"), compare: path.join(PAGE, "compare.ts") },
+        input: { entry: path.join(PAGE, "entry.ts"), seed: path.join(PAGE, "seed.ts"), secondary: path.join(PAGE, "secondary.ts"), compare: path.join(PAGE, "compare.ts"), tier: path.join(PAGE, "tier.ts") },
         preserveEntrySignatures: "strict",
         output: { entryFileNames: "[name].js", chunkFileNames: "assets/[name]-[hash].js", assetFileNames: "assets/[name]-[hash][extname]" },
       },
@@ -93,4 +93,5 @@ export async function buildPages(outDir: string): Promise<void> {
   writeFileSync(path.join(outDir, "seed.html"), page("seed"));
   writeFileSync(path.join(outDir, "secondary.html"), page("secondary"));
   writeFileSync(path.join(outDir, "compare.html"), page("compare"));
+  writeFileSync(path.join(outDir, "tier.html"), page("tier"));
 }

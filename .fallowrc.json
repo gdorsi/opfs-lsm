@@ -34,7 +34,8 @@
     "docs/research/tanstack-db-drop-in/*.mjs",
     "docs/research/query-cache-engine/run.ts",
     "docs/research/query-cache-engine/compare.ts",
-    "docs/research/query-cache-engine/page/{entry,seed,secondary,compare}.ts"
+    "docs/research/query-cache-engine/tier.ts",
+    "docs/research/query-cache-engine/page/{entry,seed,secondary,compare,tier}.ts"
   ],
   "ignorePatterns": [
     "site/stageshow/kit/**",
