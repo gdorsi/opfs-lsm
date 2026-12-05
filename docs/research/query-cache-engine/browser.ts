@@ -35,6 +35,32 @@ export async function inTab<T>(browser: Browser, url: string, run: (tab: Browser
   }
 }
 
+export type Run = Record<string, any> & { t: Record<string, number>; bad: number[]; loadMark: string | null };
+export type Round = { cold?: Run; warm?: Run; error?: string };
+
+/** A fresh tab, then a reload of it. */
+export async function sample(browser: Browser, url: string, wait: number): Promise<Round> {
+  await browser.settle(wait);
+  let tab: BrowserTab | undefined;
+  try {
+    tab = await browser.openTab(url);
+    const cold = await tab.evaluate<Run>(RESULT, 60_000);
+    const mark = String(Math.random());
+    await tab.evaluate(`(sessionStorage.setItem('qc.mark', '${mark}'), setTimeout(() => location.reload(), 0), 1)`, 10_000);
+    for (let tries = 0; ; tries++) {
+      // The old document answers until the reload replaces it, and an evaluate that meets the navigation fails: ask again.
+      const warm = await tab.evaluate<Run>(RESULT, 60_000).catch(() => undefined);
+      if (warm?.loadMark === mark) return { cold, warm };
+      if (tries > 400) throw new Error("the reload never came back");
+      await sleep(25);
+    }
+  } catch (error) {
+    return { error: String((error as Error).message).slice(0, 300) };
+  } finally {
+    await tab?.close().catch(() => undefined);
+  }
+}
+
 export async function launch(kind: string, opts: { headless: boolean }): Promise<Browser> {
   if (kind === "chrome") return launchChromeBrowser(opts.headless);
   if (kind === "safari") return launchSafari();

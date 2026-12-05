@@ -127,6 +127,26 @@ One run, 10 rounds (3 rounds of the 10,000-result clean-up). `node docs/research
 - **Parallel reads:** 20 reads in flight take 1.5 ms, one after another 5.9 ms, 4 times.
 - **Sign-out:** no write landed after it in either engine in 10 rounds. IndexedDB's writers found the new epoch and wrote nothing 93,292 times. OPFS needed one `removeEntry` retry (`NoModificationAllowedError` 8 times, from a writable still open); the 16 `TypeError`s are writes the storage event aborted. The OPFS writer read `qc.dir` before each write, as the design needs: without that check a writer would keep opening writables and starve the delete.
 
+## The shipped package against #577
+
+`node docs/research/query-cache-engine/compare.ts`, on `31ce2956`, 20 rounds, the same 20 results. Each page uses the package as an app does: 20 `QueryObserver`s mount after the 300 KB app chunk. `restore` waits at most 50 ms. Every result was the seeded one and reached the client before the 400 ms network answer.
+
+| ms from navigation start, median (quartiles) | kv persister (#577) | IndexedDB persister | IndexedDB, `preload` + `restore` |
+|---|---:|---:|---:|
+| Cold: all 20 in the client | 41.8 (35.3 to 44.5) | 37.2 (31.0 to 39.7) | 29.4 (26.2 to 33.5) |
+| Cold: frame showing all 20 | 43.5 (40.0 to 46.4) | 40.0 (36.6 to 46.3) | 34.1 (29.3 to 37.8) |
+| Reload: all 20 in the client | 15.2 (14.2 to 16.0) | 8.9 (8.4 to 9.0) | 8.3 (8.1 to 8.5) |
+| Reload: frame showing all 20 | 20.9 (15.0 to 27.8) | 11.5 (11.3 to 11.9) | 11.4 (8.8 to 11.7) |
+| Results in the first frame | 0 of 20 | 0 of 20 | 20 of 20 |
+
+| Per-round difference against kv, frame showing all 20 | cold | reload |
+|---|---:|---:|
+| IndexedDB persister | −0.4 (−7.3 to 4.2), 12 of 20 faster | −4.7 (−16.2 to −2.9), 20 of 20 |
+| IndexedDB, `preload` + `restore` | −11.3 (−15.1 to −2.5), 18 of 20 | −6.5 (−16.3 to −3.6), 20 of 20 |
+
+- Cold, the persister alone gets its data in sooner (−5.0 ms, 15 of 20), but the frame that shows it comes within the spread of kv's. `preload` + `restore` is what moves the cold frame.
+- `uptime` load was 2.4 before and 3.2 after.
+
 ## Not run
 
 - **Safari 26:** `--browser safari` drives `/usr/bin/safaridriver`, and Safari refused the session: "You must enable 'Allow remote automation' in the Developer section of Safari Settings". With it on, run `node docs/research/query-cache-engine/run.ts --browser safari`. The Safari path is untested beyond that refusal.

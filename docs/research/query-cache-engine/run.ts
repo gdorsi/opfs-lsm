@@ -20,10 +20,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { serve } from "../../../bench/driver/serve.ts";
-import { inTab, launch, RESULT, type Browser, type BrowserTab } from "./browser.ts";
+import { inTab, launch, sample, type Browser, type Round, type Run } from "./browser.ts";
 import { secondary } from "./run-secondary.ts";
 import { buildPages } from "./build.ts";
 import { fmt, median, paired, spread, table } from "./stats.ts";
@@ -78,32 +77,6 @@ const RENDER: Config[] = ["idb", "opfs", "kv"].flatMap((e) => ["none", "list"].m
 const urlOf = (c: Config, mode: string, origin: string) =>
   `${origin}/${c.variant === "inline" ? "inline" : "app"}.html?engine=${c.engine}&mode=${mode}&variant=${c.variant}`;
 
-type Run = Record<string, any> & { t: Record<string, number>; bad: number[]; loadMark: string | null };
-type Round = { cold?: Run; warm?: Run; error?: string };
-
-/** A fresh tab, then a reload of it. */
-async function sample(browser: Browser, url: string): Promise<Round> {
-  await browser.settle(wait);
-  let tab: BrowserTab | undefined;
-  try {
-    tab = await browser.openTab(url);
-    const cold = await tab.evaluate<Run>(RESULT, 60_000);
-    const mark = String(Math.random());
-    await tab.evaluate(`(sessionStorage.setItem('qc.mark', '${mark}'), setTimeout(() => location.reload(), 0), 1)`, 10_000);
-    for (let tries = 0; ; tries++) {
-      // The old document answers until the reload replaces it, and an evaluate that meets the navigation fails: ask again.
-      const warm = await tab.evaluate<Run>(RESULT, 60_000).catch(() => undefined);
-      if (warm?.loadMark === mark) return { cold, warm };
-      if (tries > 400) throw new Error("the reload never came back");
-      await sleep(25);
-    }
-  } catch (error) {
-    return { error: String((error as Error).message).slice(0, 300) };
-  } finally {
-    await tab?.close().catch(() => undefined);
-  }
-}
-
 async function rotate(browser: Browser, configs: Config[], mode: string, origin: string, label: string) {
   const rows: Record<string, Round[]> = Object.fromEntries(configs.map((c) => [c.id, []]));
   const started = Date.now();
@@ -111,7 +84,7 @@ async function rotate(browser: Browser, configs: Config[], mode: string, origin:
   for (let round = 0; round < rounds; round++) {
     for (let k = 0; k < configs.length; k++) {
       const c = configs[(k + round) % configs.length]!;
-      const result = await sample(browser, urlOf(c, mode, origin));
+      const result = await sample(browser, urlOf(c, mode, origin), wait);
       rows[c.id]![round] = result;
       if (result.error) {
         progress(`  ${c.id} round ${round}: ${result.error}`);

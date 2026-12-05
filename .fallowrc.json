@@ -33,7 +33,8 @@
     "docs/research/android-device-run/*.mjs",
     "docs/research/tanstack-db-drop-in/*.mjs",
     "docs/research/query-cache-engine/run.ts",
-    "docs/research/query-cache-engine/page/{entry,seed,secondary}.ts"
+    "docs/research/query-cache-engine/compare.ts",
+    "docs/research/query-cache-engine/page/{entry,seed,secondary,compare}.ts"
   ],
   "ignorePatterns": [
     "site/stageshow/kit/**",
