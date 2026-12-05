@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setMaxListeners } from "node:events";
 import { afterEach, mock } from "node:test";
 import { QueryClient, QueryObserver, type QueryKey, type QueryObserverOptions } from "@tanstack/query-core";
+import { z } from "zod";
 import { createQueryPersister, type QueryPersisterOptions } from "../src/index.js";
 import { open, request } from "../src/store.js";
 
@@ -38,6 +39,8 @@ export const local = (key: string) => storage.getItem(key);
 
 export const scope = { version: "build-1", owner: ["user-1", "org-a"] };
 export const listKey = ["dashboards", "list"];
+/** The shape of every list the tests store. */
+export const strings = z.array(z.string());
 
 const cleanups: (() => unknown)[] = [];
 export const onCleanup = (cleanup: () => unknown) => void cleanups.push(cleanup);
@@ -146,8 +149,8 @@ export async function reloaded(name: string): Promise<string> {
 
 /** One visit: a page that fetches `list` under `queryKey`, which stores it. */
 export async function visit(cache: ReturnType<typeof setup>["cache"], list: string[], queryKey: QueryKey = listKey) {
-  await client().fetchQuery<string[]>({ queryKey, queryFn: () => list, persister: cache.persister });
-  await waitFor(async () => assert.deepEqual(await cache.get(queryKey), list));
+  await client().fetchQuery<string[]>({ queryKey, queryFn: () => list, persister: cache.persister(strings) });
+  await waitFor(async () => assert.deepEqual(await cache.get(queryKey, strings), list));
 }
 
 /** A component that shows the query: every data value it rendered. */

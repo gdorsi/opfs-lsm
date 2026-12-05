@@ -47,6 +47,9 @@
   "publishConfig": {
     "access": "public"
   },
+  "dependencies": {
+    "@standard-schema/spec": "^1.1.0"
+  },
   "peerDependencies": {
     "@tanstack/query-core": "^5.80.0"
   },
@@ -56,6 +59,7 @@
     "esbuild": "0.28.2",
     "fake-indexeddb": "^6.0.0",
     "tsx": "^4.20.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "zod": "^4.6.7"
   }
 }

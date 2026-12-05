@@ -1,3 +1,4 @@
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
   hashKey,
   notifyManager,
@@ -11,6 +12,7 @@ import {
 import {
   DAY_MS,
   DEFAULT_NAME,
+  decode,
   dirKey,
   known,
   knownKey,
@@ -25,27 +27,6 @@ import {
   type Conn,
 } from "./store.js";
 import { apply, sweep, wipe } from "./writes.js";
-
-type Depth = [never, 0, 1, 2, 3, 4, 5, 6, 7];
-
-/**
- * What a persisted query may return: what JSON gives back as it was. A Date,
- * Map, Set or class instance would come back as something else. Checked to
- * eight levels deep, past which a recursive type passes.
- */
-export type JsonSafe<T, D extends number = 8> = [D] extends [never]
-  ? T
-  : {
-      [K in keyof T]: T[K] extends
-        | Date
-        | Map<unknown, unknown>
-        | Set<unknown>
-        | bigint
-        | symbol
-        | ((...args: never[]) => unknown)
-        ? never
-        : JsonSafe<T[K], Depth[D]>;
-    };
 
 /** Whose results the persister reads and writes. */
 export type QueryPersisterScope = {
@@ -67,17 +48,20 @@ export type QueryPersisterOptions = {
 };
 
 /** A `persister` for a query that returns `T`. */
-export type Persister = <T extends JsonSafe<T>, TQueryKey extends QueryKey, TPageParam>(
+export type Persister<T> = <TQueryKey extends QueryKey, TPageParam>(
   queryFn: QueryFunction<T, TQueryKey, TPageParam>,
   context: QueryFunctionContext<TQueryKey>,
   query: Query,
 ) => Promise<T>;
 
 export type QueryPersister = {
-  /** The `persister` option of a query that starts from its stored result. */
-  persister: Persister;
+  /**
+   * The `persister` option of a query that starts from its stored result. A stored result that `schema` rejects
+   * is deleted and counts as nothing stored. The query returns the schema's output.
+   */
+  persister<S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
   /** `persister`, with the result stored under `key` instead of the query key. */
-  persisterAs(key: QueryKey): Persister;
+  persisterAs<S extends StandardSchemaV1>(key: QueryKey, schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
   /** `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. */
   fetchCurrent<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
     queryClient: QueryClient,
@@ -87,8 +71,8 @@ export type QueryPersister = {
   scope(scope: QueryPersisterScope | undefined): void;
   /** Deletes every stored result and turns the persister off in every tab. */
   clear(): Promise<void>;
-  /** The result stored under `key` for the current scope. */
-  get(key: QueryKey): Promise<unknown>;
+  /** The result stored under `key` for the current scope, as `schema` reads it. A result it rejects is deleted. */
+  get<S extends StandardSchemaV1>(key: QueryKey, schema: S): Promise<StandardSchemaV1.InferOutput<S> | undefined>;
   /** Stores `data` under `key` for the current scope. */
   set(key: QueryKey, data: unknown): Promise<void>;
 };
@@ -208,20 +192,28 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
 
   const fresh = (storedAt: number) => Date.now() - storedAt <= maxAgeMs;
 
-  async function load(scope: Scope, slot: string, preloadedFirst: boolean) {
+  /**
+   * The stored result of `slot` as `schema` reads it. One that fails the schema is deleted, unless `request` has
+   * answered: its own write replaces the slot.
+   */
+  async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean, request?: Request) {
     const id = await scope.id;
     if (!id) return undefined;
     const early = preloadedFirst ? preloaded.get(name) : undefined;
     const taken = early?.scope === id ? early.hits.get(slot) : undefined;
     if (taken) early?.hits.delete(slot);
-    const hit = await safely(async (conn) => (taken ? taken.hit : (await read(conn, id, [slot]))[0]), undefined);
-    if (!hit || !fresh(hit.storedAt)) return undefined;
-    try {
-      const data: unknown = JSON.parse(hit.text);
-      return { storedAt: hit.storedAt, text: hit.text, data };
-    } catch {
+    const found = await safely(async (conn) => {
+      const hit = taken ? await taken.hit : (await read(conn, id, [slot]))[0];
+      if (!hit || !fresh(hit.storedAt)) return undefined;
+      return { hit, decoded: await decode(schema, hit.text) };
+    }, undefined);
+    if (!found) return undefined;
+    if (!found.decoded) {
+      takeKnown(scope, slot);
+      if (!request?.completed) void change(scope, slot, undefined, true, undefined);
       return undefined;
     }
+    return { storedAt: found.hit.storedAt, text: found.hit.text, data: found.decoded.data };
   }
 
   // At most one change per result runs at a time, and the latest one wins while another is queued.
@@ -327,6 +319,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
 
   async function persistUnder<T, K extends QueryKey>(
     slot: string,
+    schema: StandardSchemaV1,
     run: Run<T, K>,
     context: QueryFunctionContext<K>,
     query: Query,
@@ -348,7 +341,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
       () => undefined,
       () => new Promise<undefined>(() => {}),
     );
-    const stored = await Promise.race([load(scope, slot, true), answered]);
+    const stored = await Promise.race([load(scope, slot, schema, true, state), answered]);
     if (!stored) return request;
     request.catch(() => {});
     started.set(query, request);
@@ -364,10 +357,11 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
   }
 
   const persisterFor =
-    (slotOf: (query: Query) => string, track: boolean): Persister =>
+    (slotOf: (query: Query) => string, track: boolean) =>
+    <S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>> =>
     (queryFn, context, query) => {
       if (track) record(query);
-      return persistUnder(slotOf(query), asRun(queryFn), context, query);
+      return persistUnder(slotOf(query), schema, asRun(queryFn), context, query);
     };
 
   // fetchCurrent's persister: never starts from the stored result.
@@ -383,9 +377,9 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
   return {
     persister: persisterFor((query) => query.queryHash, true),
 
-    persisterAs(key) {
+    persisterAs(key, schema) {
       const slot = hashKey(key);
-      return persisterFor(() => slot, false);
+      return persisterFor(() => slot, false)(schema);
     },
 
     fetchCurrent: <TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
@@ -429,7 +423,8 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
       channel?.postMessage("clear");
     },
 
-    get: async (key) => active && (await load(active, hashKey(key), false))?.data,
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- the schema made the data
+    get: async (key, schema) => (active && (await load(active, hashKey(key), schema, false))?.data) as never,
 
     async set(key, data) {
       if (active) await change(active, hashKey(key), data, false, undefined);

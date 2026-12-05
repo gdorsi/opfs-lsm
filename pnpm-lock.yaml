@@ -401,6 +401,10 @@ importers:
         version: 5.9.3
 
   packages/tanstack-query:
+    dependencies:
+      '@standard-schema/spec':
+        specifier: ^1.1.0
+        version: 1.1.0
     devDependencies:
       '@tanstack/query-core':
         specifier: 5.108.4
@@ -420,6 +424,9 @@ importers:
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/yjs:
     dependencies:

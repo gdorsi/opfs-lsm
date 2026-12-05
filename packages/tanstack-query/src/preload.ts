@@ -1,5 +1,6 @@
-import { hashKey, hydrate, type DehydratedState, type QueryClient } from "@tanstack/query-core";
-import { DAY_MS, DEFAULT_NAME, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages } from "./store.js";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
+import { hashKey, hydrate, type DehydratedState, type QueryClient, type QueryKey } from "@tanstack/query-core";
+import { DAY_MS, DEFAULT_NAME, decode, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages } from "./store.js";
 
 /**
  * Starts reading the results the page at `href` used last time. Call it first in the entry module, and before a
@@ -25,6 +26,11 @@ export function preload(href?: string, options: { name?: string } = {}): void {
 }
 
 export type RestoreOptions = {
+  /**
+   * The schema of the query with this key. A result with no schema is not restored and stays for the persister.
+   * A result that fails its schema is not restored and is deleted.
+   */
+  schemaFor: (queryKey: QueryKey) => StandardSchemaV1 | undefined;
   /** How long to wait for the stored results. Default 50. */
   timeoutMs?: number;
   /** Results older than this are not restored. Use the persister's value. Default 7 days. */
@@ -37,8 +43,8 @@ export type RestoreOptions = {
  * Puts the preloaded results in `queryClient`, each marked invalidated, so the first render shows them and the
  * query still refetches. Results that arrive after `timeoutMs` reach their query through the persister.
  */
-export async function restore(queryClient: QueryClient, options: RestoreOptions = {}): Promise<void> {
-  const { timeoutMs = 50, maxAgeMs = 7 * DAY_MS, name = DEFAULT_NAME } = options;
+export async function restore(queryClient: QueryClient, options: RestoreOptions): Promise<void> {
+  const { schemaFor, timeoutMs = 50, maxAgeMs = 7 * DAY_MS, name = DEFAULT_NAME } = options;
   const early = preloaded.get(name);
   if (!early) return;
   const queries: DehydratedState["queries"] = [];
@@ -47,13 +53,20 @@ export async function restore(queryClient: QueryClient, options: RestoreOptions 
   const reads = [...early.hits].map(async ([slot, { key, hit }]) => {
     const found = await hit;
     if (!waiting || !found || Date.now() - found.storedAt > maxAgeMs) return;
-    let data: unknown;
-    try {
-      data = JSON.parse(found.text);
-    } catch {
+    const schema = schemaFor(key);
+    if (!schema) return;
+    const decoded = await decode(schema, found.text);
+    // Past the timeout the hit stays for the persister, which decodes it and deletes it if it fails.
+    if (!waiting) return;
+    early.hits.delete(slot);
+    if (!decoded) {
+      // Loaded on demand: a restore that finds only good results never needs the writes.
+      void Promise.all([open(name), import("./writes.js")])
+        .then(([conn, { apply }]) => apply(conn, { scope: early.scope, slot, at: Date.now(), text: undefined, unchanged: false }))
+        .catch(() => {});
       return;
     }
-    early.hits.delete(slot);
+    const { data } = decoded;
     known.set(knownKey(name, early.scope, slot), found.text);
     queries.push({
       queryKey: key,

@@ -15,6 +15,7 @@ import {
   settle,
   storedEpoch,
   storedTimes,
+  strings,
   visit,
   wipeAsAnotherTab,
   waitFor,
@@ -27,12 +28,12 @@ describe("a query with a scope", () => {
     await visit(cache, ["checkout", "web"]);
     const fresh = deferred<string[]>();
 
-    const { latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister });
+    const { latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
 
     await waitFor(() => assert.deepEqual(latest().data, ["checkout", "web"]));
     fresh.resolve(["api", "web"]);
     await waitFor(() => assert.deepEqual(latest().data, ["api", "web"]));
-    await waitFor(async () => assert.deepEqual(await cache.get(listKey), ["api", "web"]));
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["api", "web"]));
   });
 
   test("fetches the current result once, even when the stored one is within staleTime", async () => {
@@ -45,7 +46,7 @@ describe("a query with a scope", () => {
       queryKey: listKey,
       queryFn: async () => (calls++, ["api"]),
       staleTime: 60_000,
-      persister: cache.persister,
+      persister: cache.persister(strings),
     });
 
     await waitFor(() => assert.deepEqual(latest().data, ["api"]));
@@ -63,7 +64,7 @@ describe("a query with a scope", () => {
     const list = await queryClient.ensureQueryData({
       queryKey: listKey,
       queryFn: () => (calls++, later(() => ["api"])),
-      persister: cache.persister,
+      persister: cache.persister(strings),
     });
 
     assert.deepEqual(list, ["checkout"]);
@@ -76,7 +77,7 @@ describe("a query with a scope", () => {
     cache.scope(scope);
     await visit(cache, ["checkout"]);
 
-    const list = await client().fetchQuery<string[]>({ queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister });
+    const list = await client().fetchQuery<string[]>({ queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister(strings) });
 
     assert.deepEqual(list, ["api"]);
   });
@@ -92,7 +93,7 @@ describe("a query with a scope", () => {
       queryFn: async (): Promise<string[]> => {
         throw new Error("offline");
       },
-      persister: cache.persister,
+      persister: cache.persister(strings),
     });
 
     assert.deepEqual(list, ["checkout"]);
@@ -115,7 +116,7 @@ describe("a query with a scope", () => {
           later((): string[] => {
             throw new Error("offline");
           }),
-        persister: cache.persister,
+        persister: cache.persister(strings),
       });
       await waitFor(() => assert.deepEqual(queryClient.getQueryState(listKey)?.error, new Error("offline")));
       await settle();
@@ -139,11 +140,11 @@ describe("a query with a scope", () => {
         later((): string[] => {
           throw new Error("not found");
         }),
-      persister: cache.persister,
+      persister: cache.persister(strings),
     });
 
     await waitFor(() => assert.equal(queryClient.getQueryState(listKey)?.status, "error"));
-    await waitFor(async () => assert.equal(await cache.get(listKey), undefined));
+    await waitFor(async () => assert.equal(await cache.get(listKey, strings), undefined));
   });
 
   test("keeps a stored result when the page cancels its refresh", async () => {
@@ -162,7 +163,7 @@ describe("a query with a scope", () => {
             started = true;
             signal.addEventListener("abort", () => reject(signal.reason));
           }),
-        persister: cache.persister,
+        persister: cache.persister(strings),
       })
       .catch(() => {});
     await waitFor(() => assert.ok(started));
@@ -170,7 +171,7 @@ describe("a query with a scope", () => {
     await refresh;
     await settle();
 
-    assert.deepEqual(await cache.get(listKey), ["checkout"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
   });
 
   test("starts a query whose key changed since the last visit from the result stored under persisterAs", async () => {
@@ -180,21 +181,21 @@ describe("a query with a scope", () => {
     await client().fetchQuery<string[]>({
       queryKey: ["panel", "2026-12-01T10:00:00Z"],
       queryFn: async () => ["at-ten"],
-      persister: cache.persisterAs(persistKey),
+      persister: cache.persisterAs(persistKey, strings),
     });
-    await waitFor(async () => assert.deepEqual(await cache.get(persistKey), ["at-ten"]));
+    await waitFor(async () => assert.deepEqual(await cache.get(persistKey, strings), ["at-ten"]));
     const fresh = deferred<string[]>();
 
     const { latest } = observe(client(), {
       queryKey: ["panel", "2026-12-02T09:00:00Z"],
       queryFn: () => fresh.promise,
-      persister: cache.persisterAs(persistKey),
+      persister: cache.persisterAs(persistKey, strings),
     });
 
     await waitFor(() => assert.deepEqual(latest().data, ["at-ten"]));
     fresh.resolve(["at-nine"]);
     await waitFor(() => assert.deepEqual(latest().data, ["at-nine"]));
-    await waitFor(async () => assert.deepEqual(await cache.get(persistKey), ["at-nine"]));
+    await waitFor(async () => assert.deepEqual(await cache.get(persistKey, strings), ["at-nine"]));
   });
 
   test("never stores what setQueryData wrote", async () => {
@@ -204,23 +205,23 @@ describe("a query with a scope", () => {
     client().setQueryData(listKey, ["optimistic"]);
     await settle();
 
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
   });
 
   test("stores a result for the owner whose request made it, after the scope moved on", async () => {
     const { cache } = setup();
     cache.scope(scope);
     const slow = deferred<string[]>();
-    const request = client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => slow.promise, persister: cache.persister });
+    const request = client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => slow.promise, persister: cache.persister(strings) });
 
     cache.scope({ ...scope, owner: ["user-1", "org-b"] });
     slow.resolve(["org-a-dashboard"]);
     await request;
     await settle();
 
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
     cache.scope(scope);
-    assert.deepEqual(await cache.get(listKey), ["org-a-dashboard"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["org-a-dashboard"]);
   });
 
   test("keeps the newer result when an older request answers last", async () => {
@@ -233,32 +234,32 @@ describe("a query with a scope", () => {
       queryKey: listKey,
       // The first request ignores its signal and answers after the second.
       queryFn: () => (calls++ === 0 ? older.promise : Promise.resolve(["newer"])),
-      persister: cache.persister,
+      persister: cache.persister(strings),
     });
     await waitFor(() => assert.equal(calls, 1));
 
     await queryClient.cancelQueries();
     await queryClient.refetchQueries({ type: "active" });
     await waitFor(() => assert.deepEqual(latest().data, ["newer"]));
-    await waitFor(async () => assert.deepEqual(await cache.get(listKey), ["newer"]));
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["newer"]));
     older.resolve(["older"]);
     await settle();
 
-    assert.deepEqual(await cache.get(listKey), ["newer"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["newer"]);
   });
 
   test("stores a result whose scope was set again to the same owner", async () => {
     const { cache } = setup();
     cache.scope(scope);
     const slow = deferred<string[]>();
-    const request = client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => slow.promise, persister: cache.persister });
+    const request = client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => slow.promise, persister: cache.persister(strings) });
 
     cache.scope(undefined);
     cache.scope({ ...scope });
     slow.resolve(["checkout"]);
     await request;
 
-    await waitFor(async () => assert.deepEqual(await cache.get(listKey), ["checkout"]));
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["checkout"]));
   });
 
   for (const [what, other] of [
@@ -271,7 +272,7 @@ describe("a query with a scope", () => {
       await visit(cache, ["checkout"]);
 
       cache.scope(other);
-      assert.equal(await cache.get(listKey), undefined);
+      assert.equal(await cache.get(listKey, strings), undefined);
     });
   }
 
@@ -283,9 +284,9 @@ describe("a query with a scope", () => {
     mock.timers.enable({ apis: ["Date"], now });
 
     mock.timers.setTime(now + DAY_MS - 1000);
-    assert.deepEqual(await cache.get(listKey), ["checkout"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
     mock.timers.setTime(now + DAY_MS + 1000);
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
   });
 });
 
@@ -300,7 +301,7 @@ describe("fetchCurrent", () => {
 
     assert.deepEqual(list, ["checkout"]);
     assert.equal(calls, 1);
-    await waitFor(async () => assert.deepEqual(await cache.get(listKey), ["checkout"]));
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["checkout"]));
   });
 
   test("stores what it fetched when the scope ends right after", async () => {
@@ -313,7 +314,7 @@ describe("fetchCurrent", () => {
     await settle();
 
     cache.scope(scope);
-    assert.deepEqual(await cache.get(listKey), ["checkout"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
   });
 });
 
@@ -332,7 +333,7 @@ describe("a store that fails", () => {
     const { cache } = setup();
     cache.scope(scope);
 
-    const { latest } = observe(client(), { queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister });
+    const { latest } = observe(client(), { queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister(strings) });
 
     await waitFor(() => assert.deepEqual(latest().data, ["api"]));
     await cache.clear();
@@ -344,7 +345,7 @@ describe("a store that fails", () => {
     cache.scope(scope);
     let calls = 0;
 
-    const { latest } = observe(client(), { queryKey: listKey, queryFn: async () => (calls++, ["api"]), persister: cache.persister });
+    const { latest } = observe(client(), { queryKey: listKey, queryFn: async () => (calls++, ["api"]), persister: cache.persister(strings) });
 
     await settle();
     assert.equal(calls, 1);
@@ -356,7 +357,7 @@ describe("a store that fails", () => {
     const { cache } = setup({ timeoutMs: 100 });
     cache.scope(scope);
 
-    const result = await client().fetchQuery<string[]>({ queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister });
+    const result = await client().fetchQuery<string[]>({ queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister(strings) });
 
     assert.deepEqual(result, ["api"]);
     await cache.clear();
@@ -380,7 +381,7 @@ describe("the first scope of a page", () => {
     await visit(cache, ["current"]);
 
     await waitFor(async () => assert.equal((await keys()).length, 1));
-    assert.deepEqual(await cache.get(listKey), ["current"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["current"]);
   });
 
   test("keeps the newest maxResults results of every owner and deletes the older ones", async () => {
@@ -399,7 +400,7 @@ describe("the first scope of a page", () => {
     await waitFor(async () => assert.equal((await keys()).length, 2));
     for (const [owner, kept] of [["a", false], ["b", false], ["c", true], ["d", true]] as const) {
       cache.scope({ ...scope, owner: [owner] });
-      assert.equal((await cache.get(["page", owner])) !== undefined, kept);
+      assert.equal((await cache.get(["page", owner], strings)) !== undefined, kept);
     }
   });
 });
@@ -411,22 +412,22 @@ describe("a query without a scope", () => {
     await visit(cache, ["checkout"]);
     cache.scope(undefined);
 
-    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister });
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: async () => ["api"], persister: cache.persister(strings) });
 
     await waitFor(() => assert.deepEqual(latest().data, ["api"]));
     assert.ok(!shown.some((data) => data?.[0] === "checkout"));
     cache.scope(scope);
-    assert.deepEqual(await cache.get(listKey), ["checkout"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
   });
 
   test("does not store its result", async () => {
     const { cache } = setup();
 
-    await client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => ["from-nowhere"], persister: cache.persister });
+    await client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => ["from-nowhere"], persister: cache.persister(strings) });
     await settle();
 
     cache.scope(scope);
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
   });
 });
 
@@ -442,16 +443,16 @@ describe("clear", () => {
     await cache.clear();
 
     cache.scope(scope);
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
     cache.scope(other);
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
   });
 
   test("stops a request still in flight from storing its result", async () => {
     const { cache } = setup();
     cache.scope(scope);
     const slow = deferred<string[]>();
-    const request = client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => slow.promise, persister: cache.persister });
+    const request = client().fetchQuery<string[]>({ queryKey: listKey, queryFn: () => slow.promise, persister: cache.persister(strings) });
 
     await cache.clear();
     slow.resolve(["checkout"]);
@@ -459,7 +460,7 @@ describe("clear", () => {
     await settle();
 
     cache.scope(scope);
-    assert.equal(await cache.get(listKey), undefined);
+    assert.equal(await cache.get(listKey, strings), undefined);
   });
 
   test("removes a result whose write was queued when it started", async () => {
@@ -494,9 +495,9 @@ describe("clear", () => {
 
     await otherTab.cache.clear();
 
-    await waitFor(async () => assert.equal(await cache.get(listKey), undefined));
+    await waitFor(async () => assert.equal(await cache.get(listKey, strings), undefined));
     cache.scope(scope);
-    await waitFor(async () => assert.equal(await cache.get(listKey), undefined));
+    await waitFor(async () => assert.equal(await cache.get(listKey, strings), undefined));
   });
 });
 
@@ -510,7 +511,7 @@ describe("the epoch", () => {
     // Another tab signs out. This tab never hears of it.
     await wipeAsAnotherTab(name);
     await cache.set(listKey, ["from-the-old-session"]);
-    await client().fetchQuery<string[]>({ queryKey: ["other"], queryFn: () => ["fetched"], persister: cache.persister });
+    await client().fetchQuery<string[]>({ queryKey: ["other"], queryFn: () => ["fetched"], persister: cache.persister(strings) });
     await settle();
 
     assert.notEqual(await storedEpoch(name), before);
@@ -530,7 +531,7 @@ describe("the epoch", () => {
     cache.scope(scope);
     await cache.set(listKey, ["signed-in-again"]);
 
-    assert.deepEqual(await cache.get(listKey), ["signed-in-again"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["signed-in-again"]);
   });
 });
 
@@ -556,7 +557,7 @@ describe("a result refetched unchanged", () => {
     next.cache.scope(scope);
     mock.timers.setTime(start + 5000);
     const puts = spyOnPuts();
-    const { latest } = observe(client(), { queryKey: listKey, queryFn: () => later(() => answer), persister: next.cache.persister });
+    const { latest } = observe(client(), { queryKey: listKey, queryFn: () => later(() => answer), persister: next.cache.persister(strings) });
     await waitFor(() => assert.deepEqual(latest().data, answer));
     return { ...next, puts, start };
   }
@@ -566,7 +567,7 @@ describe("a result refetched unchanged", () => {
     await waitFor(async () => assert.deepEqual(await storedTimes(name), [start + 5000]));
 
     assert.deepEqual(puts, ["t"]);
-    assert.deepEqual(await cache.get(listKey), ["checkout", "web"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout", "web"]);
   });
 
   test("rewrites the result and its storedAt when the refetch changed it", async () => {
@@ -574,7 +575,7 @@ describe("a result refetched unchanged", () => {
     await waitFor(async () => assert.deepEqual(await storedTimes(name), [start + 5000]));
 
     assert.deepEqual([...puts].sort(), ["r", "t"]);
-    assert.deepEqual(await cache.get(listKey), ["checkout", "api"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout", "api"]);
   });
 
   test("stores a result whole when the tab did not read it first", async () => {

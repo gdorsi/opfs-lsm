@@ -2,6 +2,7 @@
  * What `preload` and the persister share: the IndexedDB connection of a database name, the one read, and the
  * results read before the app asked for them. Nothing here computes a digest.
  */
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { QueryKey } from "@tanstack/query-core";
 
 export const DEFAULT_NAME = "qc";
@@ -51,6 +52,19 @@ export function open(name: string): Promise<Conn> {
     connections.set(name, conn);
   }
   return conn;
+}
+
+/**
+ * Stored text to the value `schema` makes of it, or undefined when the text is not JSON or the schema rejects it.
+ * The schema may answer later, so every caller awaits it.
+ */
+export async function decode(schema: StandardSchemaV1, text: string): Promise<{ data: unknown } | undefined> {
+  try {
+    const result = await schema["~standard"].validate(JSON.parse(text));
+    return result.issues ? undefined : { data: result.value };
+  } catch {
+    return undefined;
+  }
 }
 
 /** One readonly transaction over `r` and `t`, every `get` in flight. */

@@ -1,6 +1,7 @@
 // A tab that keeps writing results while another tab signs out. `?nobc` hides BroadcastChannel from this tab,
 // so it never hears of the sign-out and only the epoch can stop its writes.
 import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { z } from "zod";
 
 const params = new URLSearchParams(location.search);
 if (params.has("nobc")) Reflect.deleteProperty(window, "BroadcastChannel");
@@ -9,6 +10,7 @@ const scope = { version: "build-1", owner: ["user-1"] };
 const cache = createQueryPersister({ name });
 cache.scope(scope);
 
+const result = z.object({ i: z.number(), payload: z.string() });
 const payload = "x".repeat(20_000);
 let writing = false;
 let attempts = 0;
@@ -43,7 +45,7 @@ async function stored(): Promise<number> {
 
 Object.assign(window, {
   // A read opens the database, so a raw open below never creates it without its stores.
-  ready: cache.get(["result", 0]).then(() => true),
+  ready: cache.get(["result", 0], result).then(() => true),
   stored,
   attempts: () => attempts,
   start() {

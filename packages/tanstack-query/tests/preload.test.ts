@@ -16,6 +16,7 @@ import {
   setItem,
   setup,
   settle,
+  strings,
   visit,
   visiting,
   waitFor,
@@ -40,7 +41,7 @@ describe("preload and restore", () => {
 
     preload(undefined, { name });
     const queryClient = client();
-    await restore(queryClient, { name });
+    await restore(queryClient, { schemaFor: () => strings, name });
 
     const state = queryClient.getQueryState(listKey);
     assert.deepEqual(queryClient.getQueryData(listKey), ["checkout", "web"]);
@@ -51,7 +52,7 @@ describe("preload and restore", () => {
       queryKey: listKey,
       queryFn: () => (calls++, fresh.promise),
       staleTime: 60_000,
-      persister: cache.persister,
+      persister: cache.persister(strings),
     });
     assert.deepEqual(latest().data, ["checkout", "web"]);
     assert.equal(latest().status, "success");
@@ -77,12 +78,12 @@ describe("preload and restore", () => {
 
     preload(undefined, { name });
     const queryClient = client();
-    await restore(queryClient, { name });
-    const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => later(() => ["checkout", "web"]), persister: cache.persister });
+    await restore(queryClient, { schemaFor: () => strings, name });
+    const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => later(() => ["checkout", "web"]), persister: cache.persister(strings) });
     await waitFor(() => assert.equal(latest().fetchStatus, "idle"));
 
     await waitFor(() => assert.deepEqual(puts, ["t"]));
-    assert.deepEqual(await cache.get(listKey), ["checkout", "web"]);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout", "web"]);
   });
 
   test("find the page by pathname and search", async () => {
@@ -96,7 +97,7 @@ describe("preload and restore", () => {
     ] as const) {
       const queryClient = new QueryClient();
       preload(href, { name });
-      await restore(queryClient, { name });
+      await restore(queryClient, { schemaFor: () => strings, name });
       assert.equal(queryClient.getQueryData(listKey) !== undefined, found, href);
     }
   });
@@ -106,7 +107,7 @@ describe("preload and restore", () => {
     const queryClient = client();
 
     preload("/never-visited", { name });
-    await restore(queryClient, { name });
+    await restore(queryClient, { schemaFor: () => strings, name });
     assert.equal(queryClient.getQueryData(listKey), undefined);
 
     cache.scope(scope);
@@ -114,7 +115,7 @@ describe("preload and restore", () => {
     visiting("/dash?x=1");
     // clear removed the page lists too.
     preload(undefined, { name });
-    await restore(queryClient, { name });
+    await restore(queryClient, { schemaFor: () => strings, name });
     assert.equal(queryClient.getQueryData(listKey), undefined);
   });
 
@@ -125,7 +126,7 @@ describe("preload and restore", () => {
     const queryClient = client();
 
     preload(undefined, { name });
-    await restore(queryClient, { name });
+    await restore(queryClient, { schemaFor: () => strings, name });
 
     assert.equal(queryClient.getQueryData(listKey), undefined);
   });
@@ -136,7 +137,7 @@ describe("preload and restore", () => {
 
     preload(undefined, { name });
     cache.scope({ ...scope, owner: ["user-2", "org-b"] });
-    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister });
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
     await settle();
     fresh.resolve(["api"]);
     await waitFor(() => assert.deepEqual(latest().data, ["api"]));
@@ -162,9 +163,9 @@ describe("preload and restore", () => {
     const fresh = deferred<string[]>();
 
     preload(undefined, { name });
-    await restore(queryClient, { name, timeoutMs: 10 });
+    await restore(queryClient, { schemaFor: () => strings, name, timeoutMs: 10 });
     assert.equal(queryClient.getQueryData(listKey), undefined);
-    const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister });
+    const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
 
     await waitFor(() => assert.deepEqual(latest().data, ["checkout", "web"]));
     fresh.resolve(["api"]);
@@ -177,7 +178,7 @@ describe("preload and restore", () => {
     const queryClient = client();
 
     preload(undefined, { name });
-    await restore(queryClient, { name, maxAgeMs: DAY_MS });
+    await restore(queryClient, { schemaFor: () => strings, name, maxAgeMs: DAY_MS });
 
     assert.equal(queryClient.getQueryData(listKey), undefined);
   });
@@ -191,9 +192,9 @@ describe("the page list", () => {
     cache.scope(scope);
     const queryClient = client();
 
-    await queryClient.fetchQuery<string[]>({ queryKey: ["a", 1], queryFn: () => ["a"], persister: cache.persister });
-    await queryClient.fetchQuery<string[]>({ queryKey: ["b"], queryFn: () => ["b"], persister: cache.persister });
-    await queryClient.fetchQuery<string[]>({ queryKey: ["panel", "now"], queryFn: () => ["c"], persister: cache.persisterAs(["panel", "last"]) });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["a", 1], queryFn: () => ["a"], persister: cache.persister(strings) });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["b"], queryFn: () => ["b"], persister: cache.persister(strings) });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["panel", "now"], queryFn: () => ["c"], persister: cache.persisterAs(["panel", "last"], strings) });
     await cache.fetchCurrent(queryClient, { queryKey: ["current"], queryFn: () => ["d"] });
 
     await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a", 1], ["b"]]));
@@ -206,14 +207,14 @@ describe("the page list", () => {
     const { cache, name } = setup();
     cache.scope(scope);
     const queryClient = client();
-    await queryClient.fetchQuery<string[]>({ queryKey: ["a"], queryFn: () => ["a"], persister: cache.persister });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["a"], queryFn: () => ["a"], persister: cache.persister(strings) });
     await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"]]));
     const writes = () => setItem.mock.calls.filter((call) => call.arguments[0] === `${name}.pages`).length;
     const before = writes();
 
     leavePage();
     assert.equal(writes(), before);
-    await queryClient.fetchQuery<string[]>({ queryKey: ["late"], queryFn: () => ["late"], persister: cache.persister });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["late"], queryFn: () => ["late"], persister: cache.persister(strings) });
     leavePage();
 
     assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"], ["late"]]);
@@ -228,7 +229,7 @@ describe("the page list", () => {
     mock.timers.enable({ apis: ["Date"], now: start });
     for (let i = 0; i < 52; i++) {
       visiting(`/page/${i}`);
-      await queryClient.fetchQuery<string[]>({ queryKey: ["page", i], queryFn: () => [String(i)], persister: cache.persister });
+      await queryClient.fetchQuery<string[]>({ queryKey: ["page", i], queryFn: () => [String(i)], persister: cache.persister(strings) });
       await waitFor(() => {
         leavePage();
         assert.ok(pagesOf(name)?.pages[`/page/${i}`]);

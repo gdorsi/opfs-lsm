@@ -5,11 +5,13 @@
 import { createQueryPersister } from "@opfs-lsm/tanstack-query";
 import { preload, restore } from "@opfs-lsm/tanstack-query/preload";
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/query-core";
+import { z } from "zod";
 
 const mode = location.hash.slice(1);
 const name = "restore";
 const scope = { version: "build-1", owner: ["user-1"] };
 const keys: QueryKey[] = [1, 2, 3].map((id) => ["issue", id]);
+const issue = z.object({ title: z.string() });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Shown = { id: number; status: string; fetchStatus: string; title: string | undefined };
@@ -21,20 +23,20 @@ const cache = createQueryPersister({ name });
 async function main() {
   if (mode === "restore") preload(undefined, { name });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (mode === "restore") await restore(queryClient, { name, timeoutMs: 1000 });
+  if (mode === "restore") await restore(queryClient, { name, timeoutMs: 1000, schemaFor: () => issue });
 
   cache.scope(scope);
   const title = mode === "seed" ? "seeded" : "current";
   const observers = keys.map(
     (queryKey, i) =>
-      new QueryObserver<{ title: string }>(queryClient, {
+      new QueryObserver<z.output<typeof issue>>(queryClient, {
         queryKey,
         queryFn: async () => {
           calls.push(i);
           await sleep(300);
           return { title: `${title} ${i + 1}` };
         },
-        persister: cache.persister,
+        persister: cache.persister(issue),
       }),
   );
   const view = (i: number): Shown => {
@@ -52,7 +54,7 @@ async function main() {
     // The page list is written once the page settled, and results on idle.
     for (let tries = 0; ; tries++) {
       const pages = localStorage.getItem(`${name}.pages`) ?? "";
-      const seeded = await Promise.all(keys.map(async (key) => ((await cache.get(key)) as { title: string } | undefined)?.title.startsWith("seeded")));
+      const seeded = await Promise.all(keys.map(async (key) => (await cache.get(key, issue))?.title.startsWith("seeded")));
       if (seeded.every(Boolean) && pages.includes('"issue"')) break;
       if (tries > 200) throw new Error("the first visit never stored its results");
       await sleep(25);
