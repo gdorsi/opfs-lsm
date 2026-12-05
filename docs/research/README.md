@@ -83,6 +83,13 @@ A note's `Status:` line starts with one of four words:
 | [tanstack-backends.md](tanstack-backends.md) | reference, 2026-11-13 | A spike of one app model on three backends. opfs-lsm reached its first 50 rows in 35 to 71 ms, against 1.04 to 2.05 s on TanStack DB's SQLite and IndexedDB persistence. |
 | [tanstack-db-drop-in.md](tanstack-db-drop-in.md) | open, 2026-11-23 | A drop-in for TanStack DB on docstore could keep most of the API at an estimated 15 to 20 kB gzip, against 77.5 kB. docstore lacks four things for it. Nothing is built. |
 
+## Adapters
+
+| Note | Status | Learning |
+|---|---|---|
+| [query-cache-engine.md](query-cache-engine.md) | shipped, 2026-12-05 | Restoring 20 stored query results (826 KB) on a page load in desktop Chrome: IndexedDB 8 ms and OPFS files 9 ms on a reload, kv 15 ms; cold from the entry module 11 to 14 ms against 21. IndexedDB and OPFS are 1 to 3 ms apart, inside the cold spread. A restore before render puts 20 of 20 results in the first render; the persister alone gives 0. IndexedDB is chosen on the tie rule and ships in `@opfs-lsm/tanstack-query`. Safari and the phone did not run. |
+| [query-cache-local-tier.md](query-cache-local-tier.md) | rejected, 2026-12-05 | A bundle of small query results in one localStorage entry (1 MiB, least recently used to IndexedDB) or one IndexedDB record puts 20 results in hand 5.7 ms sooner cold than per-result IndexedDB, but the first render does not move (the app chunk is the wait), a reload is 1.2 ms later, the parse blocks 2.8 ms, and a write is 3.9 ms against 0.18. One key per result beats it everywhere. Two tabs lose updates even under a Web Lock. Chrome stops at 5 Mi characters. Safari and the phone did not run. |
+
 ## Bench suite
 
 | Note | Status | Learning |

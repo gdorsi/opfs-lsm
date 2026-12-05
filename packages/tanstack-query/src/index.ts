@@ -1,4 +1,4 @@
-import type { Db } from "@opfs-lsm/kv";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
   hashKey,
   notifyManager,
@@ -9,27 +9,24 @@ import {
   type QueryFunctionContext,
   type QueryKey,
 } from "@tanstack/query-core";
-
-type Depth = [never, 0, 1, 2, 3, 4, 5, 6, 7];
-
-/**
- * What a persisted query may return: what JSON gives back as it was. A Date,
- * Map, Set or class instance would come back as something else. Checked to
- * eight levels deep, past which a recursive type passes.
- */
-export type JsonSafe<T, D extends number = 8> = [D] extends [never]
-  ? T
-  : {
-      [K in keyof T]: T[K] extends
-        | Date
-        | Map<unknown, unknown>
-        | Set<unknown>
-        | bigint
-        | symbol
-        | ((...args: never[]) => unknown)
-        ? never
-        : JsonSafe<T[K], Depth[D]>;
-    };
+import {
+  DAY_MS,
+  DEFAULT_NAME,
+  decode,
+  dirKey,
+  known,
+  knownKey,
+  open,
+  pagesKey,
+  preloaded,
+  read,
+  readEpoch,
+  readLocal,
+  readPages,
+  writeLocal,
+  type Conn,
+} from "./store.js";
+import { apply, discard as discardStored, sweep, wipe } from "./writes.js";
 
 /** Whose results the persister reads and writes. */
 export type QueryPersisterScope = {
@@ -40,28 +37,31 @@ export type QueryPersisterScope = {
 };
 
 export type QueryPersisterOptions = {
-  /** The kv database name. Every tab that uses it shares the stored results. */
-  name: string;
+  /** The IndexedDB database. Every tab that uses it shares the stored results. Default `"qc"`. */
+  name?: string;
   /** How long a stored result is shown. Default 7 days. */
   maxAgeMs?: number;
   /** A read or write that takes longer counts as nothing stored, or is dropped. Default 1000. */
   timeoutMs?: number;
-  /** Opens the database. Default `openDb({ name })`, imported on first use. */
-  openDb?: () => Promise<Db>;
+  /** The most results kept, the oldest deleted first. Default 1,000. */
+  maxResults?: number;
 };
 
 /** A `persister` for a query that returns `T`. */
-export type Persister = <T extends JsonSafe<T>, TQueryKey extends QueryKey, TPageParam>(
+export type Persister<T> = <TQueryKey extends QueryKey, TPageParam>(
   queryFn: QueryFunction<T, TQueryKey, TPageParam>,
   context: QueryFunctionContext<TQueryKey>,
   query: Query,
 ) => Promise<T>;
 
 export type QueryPersister = {
-  /** The `persister` option of a query that starts from its stored result. */
-  persister: Persister;
+  /**
+   * The `persister` option of a query that starts from its stored result. A stored result that `schema` rejects
+   * is deleted and counts as nothing stored. The query returns the schema's output.
+   */
+  persister<S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
   /** `persister`, with the result stored under `key` instead of the query key. */
-  persisterAs(key: QueryKey): Persister;
+  persisterAs<S extends StandardSchemaV1>(key: QueryKey, schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
   /** `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. */
   fetchCurrent<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
     queryClient: QueryClient,
@@ -71,27 +71,41 @@ export type QueryPersister = {
   scope(scope: QueryPersisterScope | undefined): void;
   /** Deletes every stored result and turns the persister off in every tab. */
   clear(): Promise<void>;
-  /** The result stored under `key` for the current scope. */
-  get(key: QueryKey): Promise<unknown>;
+  /** The result stored under `key` for the current scope, as `schema` reads it. A result it rejects is deleted. */
+  get<S extends StandardSchemaV1>(key: QueryKey, schema: S): Promise<StandardSchemaV1.InferOutput<S> | undefined>;
   /** Stores `data` under `key` for the current scope. */
   set(key: QueryKey, data: unknown): Promise<void>;
 };
 
-type Stored = { storedAt: number; data: unknown };
-type Scope = { prefix: string; generation: number };
+type Scope = {
+  /** `<hash(version)>.<hash(owner)>`: the raw owner never reaches storage. Undefined when it cannot be hashed. */
+  id: Promise<string | undefined>;
+  ready: string | undefined;
+  generation: number;
+};
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
+/** Set the moment a request answers, so a stored result read after it is not taken for what the request replaces. */
+type Request = { completed: boolean };
+type Job = { generation: number; scope: string; slot: string; at: number; data: unknown; remove: boolean; before: string | undefined };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-const enc = (text: string) => encoder.encode(text);
-const parse = (bytes: Uint8Array): Stored => JSON.parse(decoder.decode(bytes));
-const clearAll = (db: Db) => db.batch((tx) => tx.deleteRange({}));
+const PAGES = 50;
+const idle = () =>
+  new Promise<void>((resolve) =>
+    typeof requestIdleCallback === "function" ? requestIdleCallback(() => resolve(), { timeout: 1000 }) : setTimeout(resolve, 0),
+  );
 
-// A query key can hold a whole SQL query, over kv's 8 KiB key limit.
-async function digest(text: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", enc(text)));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+// 32 hex characters: enough to tell versions and owners apart.
+async function hash(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(bytes.subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function scopeId({ version, owner }: QueryPersisterScope): Promise<string | undefined> {
+  try {
+    return (await Promise.all([hash(version), hash(JSON.stringify(owner))])).join(".");
+  } catch {
+    return undefined;
+  }
 }
 
 // TanStack hands a persister the context it built for this queryFn.
@@ -99,28 +113,18 @@ async function digest(text: string): Promise<string> {
 const asRun = <T, K extends QueryKey, P>(queryFn: QueryFunction<T, K, P>) => queryFn as Run<T, K>;
 
 /**
- * Keeps the last result of a query in an @opfs-lsm/kv database, so the next
+ * Keeps the last result of a query in an IndexedDB database, so the next
  * visit shows it while the query fetches the current one.
  */
-export function createQueryPersister(options: QueryPersisterOptions): QueryPersister {
-  const { name, maxAgeMs = 7 * DAY_MS, timeoutMs = 1000 } = options;
-  const openDb = options.openDb ?? (async () => (await import("@opfs-lsm/kv")).openDb({ name }));
-
-  let opened: Promise<Db> | undefined;
-  const store = () =>
-    (opened ??= openDb().then((db) => {
-      db.onStorageFull(async () => {
-        if ((await db.count({ limit: 1 })) > 0) await clearAll(db);
-      });
-      return db;
-    }));
+export function createQueryPersister(options: QueryPersisterOptions = {}): QueryPersister {
+  const { name = DEFAULT_NAME, maxAgeMs = 7 * DAY_MS, timeoutMs = 1000, maxResults = 1000 } = options;
 
   // A store that fails or never answers reads as nothing stored and drops the write.
-  async function safely<T>(operation: (db: Db) => Promise<T>, fallback: T): Promise<T> {
+  async function safely<T>(operation: (conn: Conn) => Promise<T>, fallback: T): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        store().then(operation),
+        open(name).then(operation),
         new Promise<T>((resolve) => (timer = setTimeout(() => resolve(fallback), timeoutMs))),
       ]);
     } catch {
@@ -136,49 +140,138 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
   let swept = false;
   let channel: BroadcastChannel | undefined;
 
-  const keyOf = async (scope: Scope, slot: string) => enc(scope.prefix + (await digest(slot)));
-  const fresh = (stored: Stored) => Date.now() - stored.storedAt <= maxAgeMs;
+  // Page lists: the keys of the `persister` queries read per URL on this page, written to localStorage.
+  const recorded = new Map<string, Map<string, QueryKey>>();
+  const unwritten = new Set<string>();
+  let listening = false;
 
-  async function read(scope: Scope, slot: string): Promise<Stored | undefined> {
-    const key = await keyOf(scope, slot);
-    const bytes = await safely((db) => db.get(key), undefined);
-    const stored = bytes && parse(bytes);
-    return stored && fresh(stored) ? stored : undefined;
+  function adopt(id: string | undefined) {
+    const early = preloaded.get(name);
+    if (early && early.scope !== id) preloaded.delete(name);
+    if (readLocal(dirKey(name)) === id) return;
+    writeLocal(dirKey(name), id);
+    writeLocal(pagesKey(name), id && JSON.stringify({ scope: id, pages: {} }));
   }
 
-  async function keep(scope: Scope, slot: string, data: unknown): Promise<void> {
-    const key = await keyOf(scope, slot);
-    if (scope.generation !== generation) return;
-    const stored: Stored = { storedAt: Date.now(), data };
-    await safely((db) => db.put(key, enc(JSON.stringify(stored))), 0);
+  function flushPages() {
+    const scope = active?.ready;
+    if (unwritten.size === 0 || !scope) return;
+    const stored = readPages(name, scope);
+    const now = Date.now();
+    let changed = false;
+    for (const url of unwritten) {
+      const list = [...(recorded.get(url)?.values() ?? [])];
+      const prior = stored.pages[url];
+      const newest = prior && Object.values(stored.pages).every((page) => page.at <= prior.at);
+      if (prior && newest && JSON.stringify(prior.keys) === JSON.stringify(list)) continue;
+      stored.pages[url] = { at: now, keys: list };
+      changed = true;
+    }
+    unwritten.clear();
+    if (!changed) return;
+    const urls = Object.entries(stored.pages).sort((a, b) => b[1].at - a[1].at);
+    stored.pages = Object.fromEntries(urls.slice(0, PAGES));
+    writeLocal(pagesKey(name), JSON.stringify(stored));
   }
 
-  async function forget(scope: Scope, slot: string): Promise<void> {
-    const key = await keyOf(scope, slot);
-    await safely((db) => db.delete(key), 0);
+  function record(query: Query) {
+    if (!active || typeof location === "undefined") return;
+    const url = location.pathname + location.search;
+    const keys = recorded.get(url) ?? new Map<string, QueryKey>();
+    recorded.set(url, keys);
+    if (keys.has(query.queryHash)) return;
+    keys.set(query.queryHash, query.queryKey);
+    unwritten.add(url);
+    if (listening || typeof addEventListener !== "function") return;
+    listening = true;
+    addEventListener("pagehide", flushPages);
+    const settled = () => void idle().then(() => active?.id).then(flushPages);
+    if (document.readyState === "complete") settled();
+    else addEventListener("load", settled, { once: true });
   }
 
-  // Drops other versions and this version's expired results, once per page load.
-  function sweep(version: string) {
-    void safely(async (db) => {
-      const start = enc(`${version}\0`);
-      const end = enc(`${version}\u0001`);
-      const expired: Uint8Array[] = [];
-      for await (const { key, value } of db.range({ start, endExclusive: end })) {
-        if (!fresh(parse(value))) expired.push(key);
-      }
-      await db.batch((tx) => {
-        tx.deleteRange({ endExclusive: start });
-        tx.deleteRange({ start: end });
-        for (const key of expired) tx.delete(key);
-      });
+  const fresh = (storedAt: number) => Date.now() - storedAt <= maxAgeMs;
+
+  /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
+  async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
+    const id = await scope.id;
+    if (!id) return undefined;
+    const early = preloadedFirst ? preloaded.get(name) : undefined;
+    const taken = early?.scope === id ? early.hits.get(slot) : undefined;
+    if (taken) early?.hits.delete(slot);
+    const found = await safely(async (conn) => {
+      const hit = taken ? await taken.hit : (await read(conn, id, [slot]))[0];
+      if (!hit || !fresh(hit.storedAt)) return undefined;
+      return { hit, decoded: await decode(schema, hit.text) };
     }, undefined);
+    if (!found) return undefined;
+    if (!found.decoded) {
+      takeKnown(scope, slot);
+      void discard(scope, slot, found.hit.text);
+      return undefined;
+    }
+    return { storedAt: found.hit.storedAt, text: found.hit.text, data: found.decoded.data };
+  }
+
+  // At most one change per result runs at a time, and the latest one wins while another is queued.
+  const queued = new Map<string, { job: Job; done: Promise<void> }>();
+  const running = new Map<string, Promise<void>>();
+
+  function schedule(job: Job): Promise<void> {
+    const key = `${job.scope}\0${job.slot}`;
+    const waiting = queued.get(key);
+    if (waiting) {
+      waiting.job = job;
+      return waiting.done;
+    }
+    const entry = { job, done: Promise.resolve() };
+    entry.done = (running.get(key) ?? Promise.resolve()).then(idle).then(async () => {
+      queued.delete(key);
+      const { job: next } = entry;
+      if (next.generation !== generation) return;
+      let text: string | undefined;
+      if (!next.remove) {
+        try {
+          text = JSON.stringify(next.data);
+        } catch {}
+        if (text === undefined) return;
+      }
+      const { scope, slot, at, before } = next;
+      await safely((conn) => apply(conn, { scope, slot, at, text, unchanged: text !== undefined && text === before }), undefined);
+    });
+    queued.set(key, entry);
+    running.set(key, entry.done);
+    void entry.done.finally(() => running.get(key) === entry.done && running.delete(key));
+    return entry.done;
+  }
+
+  const takeKnown = (scope: Scope, slot: string) => {
+    if (!scope.ready) return undefined;
+    const key = knownKey(name, scope.ready, slot);
+    const text = known.get(key);
+    known.delete(key);
+    return text;
+  };
+
+  async function change(scope: Scope, slot: string, data: unknown, remove: boolean, before: string | undefined) {
+    const id = await scope.id;
+    if (!id || scope.generation !== generation) return;
+    await schedule({ generation, scope: id, slot, at: Date.now(), data, remove, before });
+  }
+
+  // Deletes a result that cannot be decoded, unless a request replaced it since it was read.
+  async function discard(scope: Scope, slot: string, only: string) {
+    const id = await scope.id;
+    if (!id || scope.generation !== generation) return;
+    await safely((conn) => discardStored(conn, id, slot, only), undefined);
   }
 
   // Ends the scope and stops every running request from storing its result.
   function end() {
     active = undefined;
     generation++;
+    recorded.clear();
+    unwritten.clear();
   }
 
   function listen() {
@@ -186,7 +279,8 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
     channel = new BroadcastChannel(`opfs-lsm-tanstack-query:${name}`);
     channel.onmessage = () => {
       end();
-      void safely(clearAll, undefined);
+      // Another tab wiped the store under a new epoch: writes of this tab's next scope use that one.
+      void open(name).then((conn) => (conn.epoch = readEpoch(conn.db)), () => {});
     };
   }
 
@@ -206,16 +300,21 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
     context: QueryFunctionContext<K>,
     query: Query,
     scope: Scope,
+    state: Request = { completed: false },
   ): Promise<T> {
     const request = ++requests;
     let data: T;
     try {
       data = await run(context);
     } catch (error) {
-      if (!context.signal.aborted && isLatest(query, request)) void forget(scope, slot);
+      state.completed = true;
+      takeKnown(scope, slot);
+      if (!context.signal.aborted && isLatest(query, request)) void change(scope, slot, undefined, true, undefined);
       throw error;
     }
-    if (isLatest(query, request)) void keep(scope, slot, data);
+    state.completed = true;
+    const before = takeKnown(scope, slot);
+    if (isLatest(query, request)) void change(scope, slot, data, false, before);
     return data;
   }
 
@@ -224,6 +323,7 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
 
   async function persistUnder<T, K extends QueryKey>(
     slot: string,
+    schema: StandardSchemaV1,
     run: Run<T, K>,
     context: QueryFunctionContext<K>,
     query: Query,
@@ -236,7 +336,8 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
       // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
       return pending as Promise<T>;
     }
-    const request = fetchAndKeep(slot, run, context, query, scope);
+    const state: Request = { completed: false };
+    const request = fetchAndKeep(slot, run, context, query, scope, state);
     if (query.state.data !== undefined) return request;
     // Only an answer beats the stored result. A failure waits for it, so the
     // page shows the stored result next to the error.
@@ -244,10 +345,11 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
       () => undefined,
       () => new Promise<undefined>(() => {}),
     );
-    const stored = await Promise.race([read(scope, slot), answered]);
+    const stored = await Promise.race([load(scope, slot, schema, true), answered]);
     if (!stored) return request;
     request.catch(() => {});
     started.set(query, request);
+    if (!state.completed && scope.ready) known.set(knownKey(name, scope.ready, slot), stored.text);
     // After the stored result is on the query: its update time is when it was
     // stored, and the query fetches the current one whatever its staleTime.
     notifyManager.schedule(() => {
@@ -259,9 +361,12 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
   }
 
   const persisterFor =
-    (slotOf: (query: Query) => string): Persister =>
-    (queryFn, context, query) =>
-      persistUnder(slotOf(query), asRun(queryFn), context, query);
+    (slotOf: (query: Query) => string, track: boolean) =>
+    <S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>> =>
+    (queryFn, context, query) => {
+      if (track) record(query);
+      return persistUnder(slotOf(query), schema, asRun(queryFn), context, query);
+    };
 
   // fetchCurrent's persister: never starts from the stored result.
   const persistFetched = async <T, K extends QueryKey, P>(
@@ -274,11 +379,11 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
   };
 
   return {
-    persister: persisterFor((query) => query.queryHash),
+    persister: persisterFor((query) => query.queryHash, true),
 
-    persisterAs(key) {
+    persisterAs(key, schema) {
       const slot = hashKey(key);
-      return persisterFor(() => slot);
+      return persisterFor(() => slot, false)(schema);
     },
 
     fetchCurrent: <TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
@@ -296,27 +401,37 @@ export function createQueryPersister(options: QueryPersisterOptions): QueryPersi
       listen();
       if (!scope) {
         active = undefined;
+        recorded.clear();
+        unwritten.clear();
+        adopt(undefined);
         return;
       }
-      active = { prefix: [scope.version, ...scope.owner, ""].join("\0"), generation };
-      if (!swept) {
+      const next: Scope = { ready: undefined, generation, id: scopeId(scope).then((id) => (next.ready = id)) };
+      active = next;
+      void next.id.then((id) => {
+        if (active !== next) return;
+        adopt(id);
+        if (swept || !id) return;
         swept = true;
-        sweep(scope.version);
-      }
+        void idle().then(() => safely((conn) => sweep(conn, `${id.split(".")[0]}.`, maxAgeMs, maxResults), undefined));
+      });
     },
 
     async clear() {
       end();
       if (typeof window === "undefined") return;
       listen();
+      writeLocal(dirKey(name), undefined);
+      writeLocal(pagesKey(name), undefined);
+      await safely(wipe, undefined);
       channel?.postMessage("clear");
-      await safely(clearAll, undefined);
     },
 
-    get: async (key) => active && (await read(active, hashKey(key)))?.data,
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- the schema made the data
+    get: async (key, schema) => (active && (await load(active, hashKey(key), schema, false))?.data) as never,
 
     async set(key, data) {
-      if (active) await keep(active, hashKey(key), data);
+      if (active) await change(active, hashKey(key), data, false, undefined);
     },
   };
 }

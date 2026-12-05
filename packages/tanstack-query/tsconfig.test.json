@@ -3,9 +3,8 @@
   "compilerOptions": {
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "rootDir": ".",
-    "types": ["node"],
-    "customConditions": ["opfs-lsm-source"]
+    "rootDir": "../..",
+    "types": ["node"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "formal/**/*.ts"]
 }
