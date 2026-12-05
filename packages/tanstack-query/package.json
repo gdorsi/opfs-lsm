@@ -40,6 +40,7 @@
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && tsx --test --test-force-exit tests/*.test.ts",
+    "formal": "tsx formal/writes/check.ts",
     "browser:signout": "pnpm run build && tsx scripts/signout.ts",
     "browser:restore": "pnpm run build && tsx scripts/restore.ts",
     "size": "pnpm run build && tsx scripts/size.ts"
