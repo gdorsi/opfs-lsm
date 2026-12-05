@@ -31,7 +31,9 @@
     "docs/research/sab-sync-read/*.js",
     "docs/research/sab-sync-read/*.mjs",
     "docs/research/android-device-run/*.mjs",
-    "docs/research/tanstack-db-drop-in/*.mjs"
+    "docs/research/tanstack-db-drop-in/*.mjs",
+    "docs/research/query-cache-engine/run.ts",
+    "docs/research/query-cache-engine/page/{entry,seed,secondary}.ts"
   ],
   "ignorePatterns": [
     "site/stageshow/kit/**",
@@ -44,6 +46,7 @@
   ],
   "ignoreDependencies": [
     "lucide-react",
+    "@tanstack/query-core",
     "vue",
     "@automerge/automerge-repo-storage-indexeddb"
   ],
