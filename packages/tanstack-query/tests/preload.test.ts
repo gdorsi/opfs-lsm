@@ -6,6 +6,7 @@ import { preload, restore } from "../src/preload.js";
 import {
   client,
   deferred,
+  later,
   leavePage,
   listKey,
   local,
@@ -60,6 +61,28 @@ describe("preload and restore", () => {
     assert.ok(shown.every((data) => data !== undefined));
     await settle();
     assert.equal(calls, 1);
+  });
+
+  test("write only storedAt when the refetch of a restored result returns the same text", async () => {
+    const { cache, name } = await lastVisit();
+    cache.scope(scope);
+    const start = Date.now();
+    mock.timers.enable({ apis: ["Date"], now: start + 5000 });
+    const puts: string[] = [];
+    const put = IDBObjectStore.prototype.put;
+    mock.method(IDBObjectStore.prototype, "put", function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      puts.push(this.name);
+      return put.apply(this, args);
+    });
+
+    preload(undefined, { name });
+    const queryClient = client();
+    await restore(queryClient, { name });
+    const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => later(() => ["checkout", "web"]), persister: cache.persister });
+    await waitFor(() => assert.equal(latest().fetchStatus, "idle"));
+
+    await waitFor(() => assert.deepEqual(puts, ["t"]));
+    assert.deepEqual(await cache.get(listKey), ["checkout", "web"]);
   });
 
   test("find the page by pathname and search", async () => {
