@@ -86,7 +86,12 @@ function findChrome(): string {
   throw new Error("Chrome not found: set CHROME_PATH");
 }
 
-export async function launchChrome(opts: { headless: boolean; onProgress: (line: string) => void }): Promise<Chrome> {
+/**
+ * `instrument: false` leaves out the memory sampler and the wasm hook, which pause every worker at its start and
+ * poll each tab: a probe that times a page load turns them off. `memory()` and `now()` then report nothing.
+ */
+export async function launchChrome(opts: { headless: boolean; onProgress: (line: string) => void; instrument?: boolean }): Promise<Chrome> {
+  const instrument = opts.instrument ?? true;
   const profile = mkdtempSync(path.join(tmpdir(), "opfs-lsm-bench-"));
   const args = [
     ...FLAGS,
@@ -152,12 +157,14 @@ export async function launchChrome(opts: { headless: boolean; onProgress: (line:
       })().catch(() => workerSessions.delete(a.sessionId));
     });
     cdp.on("Target.detachedFromTarget", (p) => workerSessions.delete((p as { sessionId: string }).sessionId));
-    await cdp.send("Target.setAutoAttach", {
-      autoAttach: true,
-      waitForDebuggerOnStart: true,
-      flatten: true,
-      filter: [{ type: "shared_worker" }, { exclude: true }],
-    });
+    if (instrument) {
+      await cdp.send("Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+        filter: [{ type: "shared_worker" }, { exclude: true }],
+      });
+    }
 
     const sampleHeap = async (sessionId: string, into: PeakTracker) => {
       const heap = await cdp.send<HeapSample>("Runtime.getHeapUsage", {}, sessionId);
@@ -189,9 +196,11 @@ export async function launchChrome(opts: { headless: boolean; onProgress: (line:
       }
       await Promise.all(jobs);
     };
-    const sampler = setInterval(() => void sampleAll(), SAMPLE_MS);
-    sampler.unref();
-    stopSampler = () => clearInterval(sampler);
+    if (instrument) {
+      const sampler = setInterval(() => void sampleAll(), SAMPLE_MS);
+      sampler.unref();
+      stopSampler = () => clearInterval(sampler);
+    }
 
     return {
       version: info.Browser,
@@ -215,14 +224,16 @@ export async function launchChrome(opts: { headless: boolean; onProgress: (line:
         const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
         await cdp.send("Runtime.enable", {}, sessionId);
         await cdp.send("Page.enable", {}, sessionId);
-        // Dedicated workers belong to their page: only the page's own session auto-attaches them.
-        await cdp.send(
-          "Target.setAutoAttach",
-          { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "worker" }, { exclude: true }] },
-          sessionId,
-        );
-        await cdp.send("Runtime.addBinding", { name: "__benchProgress" }, sessionId);
-        await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: WASM_HOOK }, sessionId);
+        if (instrument) {
+          // Dedicated workers belong to their page: only the page's own session auto-attaches them.
+          await cdp.send(
+            "Target.setAutoAttach",
+            { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "worker" }, { exclude: true }] },
+            sessionId,
+          );
+          await cdp.send("Runtime.addBinding", { name: "__benchProgress" }, sessionId);
+          await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: WASM_HOOK }, sessionId);
+        }
         tabSessions.add(sessionId);
         const loaded = cdp.once("Page.loadEventFired", sessionId);
         await cdp.send("Page.navigate", { url }, sessionId);
@@ -243,7 +254,7 @@ export async function launchChrome(opts: { headless: boolean; onProgress: (line:
           },
           async close() {
             tabSessions.delete(sessionId);
-            if (OS_KEEPS_PEAK) await sampleFootprint().catch(() => {});
+            if (instrument && OS_KEEPS_PEAK) await sampleFootprint().catch(() => {});
             await cdp.send("Target.closeTarget", { targetId });
           },
         };
