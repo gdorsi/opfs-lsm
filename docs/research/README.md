@@ -87,7 +87,7 @@ A note's `Status:` line starts with one of four words:
 
 | Note | Status | Learning |
 |---|---|---|
-| [query-cache-engine.md](query-cache-engine.md) | open, 2026-12-05 | Restoring 20 stored query results (826 KB) on a page load in desktop Chrome: IndexedDB 8 ms and OPFS files 9 ms on a reload, kv 15 ms; cold from the entry module 11 to 14 ms against 21. IndexedDB and OPFS are 1 to 3 ms apart, inside the cold spread. A restore before render puts 20 of 20 results in the first render; the persister alone gives 0. IndexedDB is chosen on the tie rule. Safari and the phone did not run. |
+| [query-cache-engine.md](query-cache-engine.md) | shipped, 2026-12-05 | Restoring 20 stored query results (826 KB) on a page load in desktop Chrome: IndexedDB 8 ms and OPFS files 9 ms on a reload, kv 15 ms; cold from the entry module 11 to 14 ms against 21. IndexedDB and OPFS are 1 to 3 ms apart, inside the cold spread. A restore before render puts 20 of 20 results in the first render; the persister alone gives 0. IndexedDB is chosen on the tie rule and ships in `@opfs-lsm/tanstack-query`. Safari and the phone did not run. |
 
 ## Bench suite
 

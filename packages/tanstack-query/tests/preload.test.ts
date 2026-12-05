@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
+import { DAY_MS } from "../src/store.js";
 import { QueryClient } from "@tanstack/query-core";
 import { preload, restore } from "../src/preload.js";
 import {
-  DAY_MS,
   client,
   deferred,
   leavePage,

@@ -36,7 +36,6 @@ export function visiting(path: string) {
 export const leavePage = () => events.dispatchEvent(new Event("pagehide"));
 export const local = (key: string) => storage.getItem(key);
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
 export const scope = { version: "build-1", owner: ["user-1", "org-a"] };
 export const listKey = ["dashboards", "list"];
 
@@ -51,7 +50,7 @@ afterEach(async () => {
   visiting("/dash?x=1");
 });
 
-export const fresh = () => `t${randomUUID().slice(0, 8)}`;
+const fresh = () => `t${randomUUID().slice(0, 8)}`;
 
 /** A persister on a new database, as a browser's would be. */
 export function setup(options: QueryPersisterOptions = {}) {
@@ -69,7 +68,7 @@ export function deferred<T>() {
   return { promise, resolve };
 }
 
-export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Lets a scheduled write land, for checks that nothing was stored. */
 export const settle = () => wait(20);
 /** Answers after the stored result has been read. */
@@ -99,7 +98,7 @@ async function readStores(name: string) {
   ]);
   return { keys: keys.map((key) => String((key as string[])[1])), texts: texts as string[], times: times as number[], epoch: epoch as string };
 }
-export const storedSlots = async (name: string) => (await readStores(name)).keys;
+const storedSlots = async (name: string) => (await readStores(name)).keys;
 export const storedTimes = async (name: string) => (await readStores(name)).times;
 export const storedEpoch = async (name: string) => (await readStores(name)).epoch;
 

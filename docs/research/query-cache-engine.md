@@ -1,6 +1,6 @@
 # Restoring 20 stored query results on a page load
 
-Status: open. IndexedDB is chosen for the build: cold it ties OPFS files within the spread, so the issue's tie rule applies, and it wins on a reload, writes, clean-up and sign-out. Step 1 of [#578](https://github.com/gdorsi/opfs-lsm/issues/578), desktop Chrome only. IndexedDB and OPFS files both restore faster than the kv persister, by 7 to 10 ms cold and 5 to 7 ms on a reload. Between IndexedDB and OPFS the gap is 1 to 3 ms, inside the cold spread. Safari 26 and the Pixel 4a did not run.
+Status: shipped. IndexedDB is the engine of [`@opfs-lsm/tanstack-query`](../../packages/tanstack-query/README.md). It was chosen for the build: cold it ties OPFS files within the spread, so the issue's tie rule applies, and it wins on a reload, writes, clean-up and sign-out. Step 1 of [#578](https://github.com/gdorsi/opfs-lsm/issues/578), desktop Chrome only. IndexedDB and OPFS files both restore faster than the kv persister, by 7 to 10 ms cold and 5 to 7 ms on a reload. Between IndexedDB and OPFS the gap is 1 to 3 ms, inside the cold spread. Safari 26 and the Pixel 4a did not run. The kv rows run `page/kv-persister.ts`, a copy of #577's persister: the package no longer uses kv.
 
 Date: 2026-12-05, on `90c0d46e` plus the working tree (this note and the harness are one commit), Apple M5 Max with 36 GB, Chrome 158.0.8127.108, headless, Node 24.22.1. Other sessions shared the Mac: `uptime` load was 3.9 before and 4.4 after the first run, 4.7 and 2.9 around the second.
 

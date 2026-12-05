@@ -1,16 +1,16 @@
 # @opfs-lsm/tanstack-query
 
-A [TanStack Query](https://tanstack.com/query) persister on [`@opfs-lsm/kv`](../kv/README.md). A query starts from the result it fetched last time, in any tab, while it fetches the current one.
+A [TanStack Query](https://tanstack.com/query) persister on IndexedDB. A query starts from the result it fetched last time, in any tab, while it fetches the current one. `preload` and `restore` put those results in the `QueryClient` before the first render.
 
 ```sh
-pnpm add @opfs-lsm/tanstack-query @opfs-lsm/kv @tanstack/react-query
+pnpm add @opfs-lsm/tanstack-query @tanstack/react-query
 ```
 
 ```ts
 import { createQueryPersister } from "@opfs-lsm/tanstack-query";
 import { queryOptions } from "@tanstack/react-query";
 
-export const cache = createQueryPersister({ name: "query-cache" });
+export const cache = createQueryPersister();
 
 // once you know who is signed in
 cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
@@ -25,10 +25,10 @@ const dashboard = (id: string) =>
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `name` | required | The kv database. Tabs that pass the same name share results. |
+| `name` | `"qc"` | The IndexedDB database. Tabs that pass the same name share results. |
 | `maxAgeMs` | 7 days | A stored result older than this is not shown. |
 | `timeoutMs` | 1000 | A read that takes longer counts as nothing stored, and a write is dropped. |
-| `openDb` | `openDb({ name })` | Opens the database. kv loads on the first read, not on import. |
+| `maxResults` | 1,000 | Once per page load, the oldest results above this are deleted. |
 
 ## What a query does
 
@@ -44,6 +44,32 @@ const dashboard = (id: string) =>
 - Pass options through `queryOptions`. A bare `fetchQuery({ ..., persister })` infers its data as `unknown`.
 - When the store fails to open or answer, queries fetch as if nothing were stored.
 
+## Show stored results at the first render
+
+A query with a `persister` starts `pending` and reads the store inside its fetch, so the first render shows a loading state. `preload` and `restore` read the results before the app renders:
+
+```ts
+// entry.tsx
+import { preload, restore } from "@opfs-lsm/tanstack-query/preload";
+
+preload(); // first thing in the entry module; preload(href) before a client navigation
+
+cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
+await restore(queryClient, { timeoutMs: 50 });
+createRoot(root).render(<App />);
+```
+
+| Call | Does |
+| --- | --- |
+| `preload(href?, { name? })` | Finds the queries the page at `href` (default: this one) used last time, and starts reading all of them at once. |
+| `restore(queryClient, { timeoutMs?, maxAgeMs?, name? })` | Waits at most `timeoutMs` (default 50), then puts what it read in `queryClient`, marked invalidated. |
+
+- The first render shows the stored result and the query still refetches, whatever its `staleTime`. With `refetchOnMount: false` it does not refetch.
+- A result that arrives after `timeoutMs` reaches its query through the persister.
+- Only `persister` queries are restored, not `persisterAs` ones.
+- Use the persister's `name` and `maxAgeMs`. `restore` shows the last owner's results, so call it only when the owner is known at startup.
+- Both do nothing without a `window`, and nothing breaks without them.
+
 ## Scope
 
 ```ts
@@ -52,8 +78,9 @@ cache.scope(undefined); // off: queries only fetch
 await cache.clear(); // sign-out: delete every owner's results and turn the persister off in every tab
 ```
 
-- A request stores its result under the scope it started in, even when the scope changed while it ran. After `clear`, it stores nothing.
-- The first `scope` of a page load deletes results of other versions and expired results.
+- A request stores its result under the scope it started in, even when the scope changed while it ran. After `clear`, it stores nothing, in any tab.
+- Version and owner are hashed. No owner id reaches IndexedDB or localStorage.
+- The first `scope` of a page load deletes results of other versions, expired results and the oldest above `maxResults`.
 - Without a `window`, as on a server, `scope` does nothing, so requests never share results.
 
 ## A key that changes on every visit
@@ -76,16 +103,24 @@ A loader that redirects from a result must not act on a stored one:
 const runbook = await cache.fetchCurrent(queryClient, runbookOptions(id)); // fetches, then stores
 ```
 
+## Where results live
+
+| Where | Holds |
+| --- | --- |
+| IndexedDB `r` | The JSON text of each result, by `[scope, query hash]`. |
+| IndexedDB `t` | When each result was stored, by the same key. A refetch that returns the same text writes only this. |
+| IndexedDB `meta` | A random epoch. `clear` replaces it, and a write from a tab that read an older one lands nothing. |
+| localStorage `<name>.dir` | The current scope's hash, for `preload`. |
+| localStorage `<name>.pages` | The query keys each of the last 50 URLs used. |
+
 ## Testing
 
 ```ts
 import "fake-indexeddb/auto";
-import { openHarnessDb } from "@opfs-lsm/kv/testing";
 
-const cache = createQueryPersister({
-  name: "test",
-  openDb: () => openHarnessDb({ name: "test", forceMemory: true }),
-});
+globalThis.window = globalThis; // the persister is off without a window
+
+const cache = createQueryPersister({ name: "test" });
 cache.scope({ version: "test", owner: ["user"] });
 await cache.set(["dashboard", "1"], { title: "Stored" }); // seed a stored result
 await cache.get(["dashboard", "1"]); // => { title: "Stored" }
