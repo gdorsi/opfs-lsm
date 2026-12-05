@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { describe, mock, test } from "node:test";
+import { QueryClient } from "@tanstack/query-core";
+import { preload, restore } from "../src/preload.js";
+import {
+  DAY_MS,
+  client,
+  deferred,
+  leavePage,
+  listKey,
+  local,
+  observe,
+  reloaded,
+  scope,
+  setItem,
+  setup,
+  settle,
+  visit,
+  visiting,
+  waitFor,
+} from "./helpers.js";
+
+/** A page that read `list` under `listKey` on `/dash?x=1`, with its page list written, and the next load of it. */
+async function lastVisit(list = ["checkout", "web"], options = {}) {
+  const earlier = setup();
+  earlier.cache.scope(scope);
+  await visit(earlier.cache, list);
+  await waitFor(() => assert.ok(local(`${earlier.name}.pages`)?.includes("dashboards")));
+  return setup({ name: await reloaded(earlier.name), ...options });
+}
+
+describe("preload and restore", () => {
+  test("put the stored result in the client before any observer, invalidated, then the query refetches", async () => {
+    const { cache, name } = await lastVisit();
+    const storedAt = Date.now();
+    const fresh = deferred<string[]>();
+    cache.scope(scope);
+    let calls = 0;
+
+    preload(undefined, { name });
+    const queryClient = client();
+    await restore(queryClient, { name });
+
+    const state = queryClient.getQueryState(listKey);
+    assert.deepEqual(queryClient.getQueryData(listKey), ["checkout", "web"]);
+    assert.equal(state?.isInvalidated, true);
+    assert.ok(state && Math.abs(state.dataUpdatedAt - storedAt) < 5000);
+    // The app mounts: the first result already has data, and the query still fetches.
+    const { shown, latest } = observe(queryClient, {
+      queryKey: listKey,
+      queryFn: () => (calls++, fresh.promise),
+      staleTime: 60_000,
+      persister: cache.persister,
+    });
+    assert.deepEqual(latest().data, ["checkout", "web"]);
+    assert.equal(latest().status, "success");
+    await waitFor(() => assert.equal(calls, 1));
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+    assert.ok(shown.every((data) => data !== undefined));
+    await settle();
+    assert.equal(calls, 1);
+  });
+
+  test("find the page by pathname and search", async () => {
+    const { name } = await lastVisit();
+    for (const [href, found] of [
+      ["/dash?x=1", true],
+      ["http://app.test/dash?x=1#top", true],
+      ["/dash?x=2", false],
+      ["/dash", false],
+      ["/other", false],
+    ] as const) {
+      const queryClient = new QueryClient();
+      preload(href, { name });
+      await restore(queryClient, { name });
+      assert.equal(queryClient.getQueryData(listKey) !== undefined, found, href);
+    }
+  });
+
+  test("restore nothing for a page with no list, and a list whose result was deleted", async () => {
+    const { cache, name } = await lastVisit();
+    const queryClient = client();
+
+    preload("/never-visited", { name });
+    await restore(queryClient, { name });
+    assert.equal(queryClient.getQueryData(listKey), undefined);
+
+    cache.scope(scope);
+    await cache.clear();
+    visiting("/dash?x=1");
+    // clear removed the page lists too.
+    preload(undefined, { name });
+    await restore(queryClient, { name });
+    assert.equal(queryClient.getQueryData(listKey), undefined);
+  });
+
+  test("restore nothing when the page list names a result that is no longer stored", async () => {
+    const { cache, name } = await lastVisit();
+    cache.scope(scope);
+    mock.timers.enable({ apis: ["Date"], now: Date.now() + 8 * DAY_MS });
+    const queryClient = client();
+
+    preload(undefined, { name });
+    await restore(queryClient, { name });
+
+    assert.equal(queryClient.getQueryData(listKey), undefined);
+  });
+
+  test("do not show a result to an app whose scope is another owner's", async () => {
+    const { cache, name } = await lastVisit();
+    const fresh = deferred<string[]>();
+
+    preload(undefined, { name });
+    cache.scope({ ...scope, owner: ["user-2", "org-b"] });
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister });
+    await settle();
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+
+    assert.ok(!shown.some((data) => data?.[0] === "checkout"));
+  });
+
+  test("hand a result that came after the timeout to its query through the persister, once", async () => {
+    const { cache, name } = await lastVisit();
+    cache.scope(scope);
+    const real = indexedDB.open.bind(indexedDB);
+    // The store takes 100 ms to open.
+    mock.method(indexedDB, "open", (...args: Parameters<typeof real>) => {
+      const opening = real(...args);
+      return new Proxy(opening, {
+        set(target, property, value) {
+          const late = property === "onsuccess" ? () => setTimeout(value, 100) : value;
+          return Reflect.set(target, property, late);
+        },
+      });
+    });
+    const queryClient = client();
+    const fresh = deferred<string[]>();
+
+    preload(undefined, { name });
+    await restore(queryClient, { name, timeoutMs: 10 });
+    assert.equal(queryClient.getQueryData(listKey), undefined);
+    const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister });
+
+    await waitFor(() => assert.deepEqual(latest().data, ["checkout", "web"]));
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+  });
+
+  test("leave a result older than maxAgeMs out of the client", async () => {
+    const { name } = await lastVisit();
+    mock.timers.enable({ apis: ["Date"], now: Date.now() + DAY_MS + 1000 });
+    const queryClient = client();
+
+    preload(undefined, { name });
+    await restore(queryClient, { name, maxAgeMs: DAY_MS });
+
+    assert.equal(queryClient.getQueryData(listKey), undefined);
+  });
+});
+
+describe("the page list", () => {
+  const pagesOf = (name: string) => JSON.parse(local(`${name}.pages`) ?? "null");
+
+  test("holds the key of each persister query the page read, under its URL, once the page settled", async () => {
+    const { cache, name } = setup();
+    cache.scope(scope);
+    const queryClient = client();
+
+    await queryClient.fetchQuery<string[]>({ queryKey: ["a", 1], queryFn: () => ["a"], persister: cache.persister });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["b"], queryFn: () => ["b"], persister: cache.persister });
+    await queryClient.fetchQuery<string[]>({ queryKey: ["panel", "now"], queryFn: () => ["c"], persister: cache.persisterAs(["panel", "last"]) });
+    await cache.fetchCurrent(queryClient, { queryKey: ["current"], queryFn: () => ["d"] });
+
+    await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a", 1], ["b"]]));
+    assert.equal(JSON.stringify(pagesOf(name)).includes("user-1"), false);
+    assert.equal(local(`${name}.dir`)?.includes("user-1"), false);
+    assert.equal(local(`${name}.dir`), pagesOf(name).scope);
+  });
+
+  test("is written again on pagehide, only when it changed", async () => {
+    const { cache, name } = setup();
+    cache.scope(scope);
+    const queryClient = client();
+    await queryClient.fetchQuery<string[]>({ queryKey: ["a"], queryFn: () => ["a"], persister: cache.persister });
+    await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"]]));
+    const writes = () => setItem.mock.calls.filter((call) => call.arguments[0] === `${name}.pages`).length;
+    const before = writes();
+
+    leavePage();
+    assert.equal(writes(), before);
+    await queryClient.fetchQuery<string[]>({ queryKey: ["late"], queryFn: () => ["late"], persister: cache.persister });
+    leavePage();
+
+    assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"], ["late"]]);
+    assert.equal(writes(), before + 1);
+  });
+
+  test("is emptied when the scope changes, and keeps the 50 most recent URLs", async () => {
+    const { cache, name } = setup();
+    cache.scope(scope);
+    const queryClient = client();
+    const start = Date.now();
+    mock.timers.enable({ apis: ["Date"], now: start });
+    for (let i = 0; i < 52; i++) {
+      visiting(`/page/${i}`);
+      await queryClient.fetchQuery<string[]>({ queryKey: ["page", i], queryFn: () => [String(i)], persister: cache.persister });
+      await waitFor(() => {
+        leavePage();
+        assert.ok(pagesOf(name)?.pages[`/page/${i}`]);
+      });
+      mock.timers.setTime(start + (i + 1) * 10);
+    }
+    assert.deepEqual(Object.keys(pagesOf(name).pages).length, 50);
+    assert.equal(pagesOf(name).pages["/page/0"], undefined);
+    assert.ok(pagesOf(name).pages["/page/51"]);
+
+    cache.scope({ ...scope, owner: ["user-2"] });
+
+    await waitFor(() => assert.deepEqual(pagesOf(name).pages, {}));
+  });
+});

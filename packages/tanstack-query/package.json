@@ -1,14 +1,14 @@
 {
   "name": "@opfs-lsm/tanstack-query",
   "version": "0.5.0",
-  "description": "A TanStack Query persister on @opfs-lsm/kv: a query starts from its last result while it fetches the current one",
+  "description": "A TanStack Query persister on IndexedDB: a query starts from its last result while it fetches the current one, and the first render can already show it",
   "keywords": [
     "tanstack-query",
     "react-query",
     "tanstack",
-    "opfs",
     "persistence",
-    "browser"
+    "browser",
+    "indexeddb"
   ],
   "homepage": "https://github.com/gdorsi/opfs-lsm#readme",
   "bugs": {
@@ -27,6 +27,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./preload": {
+      "types": "./dist/preload.d.ts",
+      "import": "./dist/preload.js"
     }
   },
   "files": [
@@ -35,13 +39,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && tsx --conditions=opfs-lsm-source --test --test-force-exit tests/*.test.ts"
+    "test": "tsc -p tsconfig.test.json && tsx --test --test-force-exit tests/*.test.ts"
   },
   "publishConfig": {
     "access": "public"
-  },
-  "dependencies": {
-    "@opfs-lsm/kv": "workspace:*"
   },
   "peerDependencies": {
     "@tanstack/query-core": "^5.80.0"

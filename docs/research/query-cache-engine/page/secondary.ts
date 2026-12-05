@@ -1,5 +1,5 @@
 /** The measurements that are not a page load: writes, clean-up, parallel reads and a sign-out. The harness calls these by name. */
-import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { createQueryPersister } from "./kv-persister.ts";
 import { COUNT, OWNER, SIZES, VERSION, keyOf, makeText, slotOf } from "./data.ts";
 import { S, sleep } from "./store.ts";
 

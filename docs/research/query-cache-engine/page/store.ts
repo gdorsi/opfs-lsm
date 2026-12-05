@@ -1,5 +1,5 @@
 /** The page's side of each engine: what the entry, the seed and the secondary measurements share. */
-import { createQueryPersister, type QueryPersister } from "@opfs-lsm/tanstack-query";
+import { createQueryPersister, type QueryPersister } from "./kv-persister.ts";
 import "./preload.js";
 import { COUNT, OWNER, VERSION, keyOf, slotOf } from "./data.ts";
 

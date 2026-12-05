@@ -1,7 +1,7 @@
 /**
  * Bundles the pages with Vite, as an app ships them: one entry chunk, the kv package a chunk of its own that loads on first use,
  * its SharedWorker and wasm beside it. Vite comes from `bench/`, which owns it; the pages' packages resolve the way
- * `packages/tanstack-query` resolves them.
+ * `packages/tanstack-query` resolves them. The kv persister the pages measure is `page/kv-persister.ts`, a copy of #577's.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -11,6 +11,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../../..");
 const PAGE = path.join(HERE, "page");
 const TQ = path.join(ROOT, "packages/tanstack-query/dist/index.js");
+const KV = path.join(ROOT, "packages/kv/package.json");
 
 /** A package of `bench/`, imported by its `exports["."]`: the harness folder has no `node_modules` of its own. */
 async function load<T>(name: string): Promise<T> {
@@ -53,9 +54,8 @@ export async function buildPages(outDir: string): Promise<void> {
     enforce: "pre",
     resolveId(id, importer) {
       if (id === "virtual:app") return "\0virtual:app";
-      if (id === "@opfs-lsm/tanstack-query") return TQ;
-      // The pages sit outside every package: resolve a package the way the persister does.
-      if (forwarded.has(id) && importer?.startsWith(PAGE)) return this.resolve(id, TQ, { skipSelf: true });
+      // The pages sit outside every package: resolve kv from its package, and query-core the way the query-cache package does.
+      if (forwarded.has(id) && importer?.startsWith(PAGE)) return this.resolve(id, id.startsWith("@opfs-lsm/") ? KV : TQ, { skipSelf: true });
       return undefined;
     },
     load: (id) => (id === "\0virtual:app" ? appModule() : undefined),

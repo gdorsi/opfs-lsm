@@ -1,6 +1,6 @@
 /** Writes the 20 results in each engine's layout, once, before anything is measured. */
 import { COUNT, OWNER, VERSION, makeText, slotOf, keyOf } from "./data.ts";
-import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { createQueryPersister } from "./kv-persister.ts";
 import { S, kvName, type Engine } from "./store.ts";
 
 const h8 = async (text: string) => (await S.sha(text)).slice(0, 8);

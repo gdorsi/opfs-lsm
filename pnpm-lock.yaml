@@ -401,10 +401,6 @@ importers:
         version: 5.9.3
 
   packages/tanstack-query:
-    dependencies:
-      '@opfs-lsm/kv':
-        specifier: workspace:*
-        version: link:../kv
     devDependencies:
       '@tanstack/query-core':
         specifier: 5.108.4
