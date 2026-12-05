@@ -24,8 +24,10 @@ function prng(seed: number) {
 const WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima", "mike", "oscar", "papa", "quebec"];
 
 /** Result `i` as JSON text of exactly `SIZES[i]` bytes (ASCII). */
-export function makeText(i: number): string {
-  const size = SIZES[i]!;
+export const makeText = (i: number): string => textOf(i, SIZES[i]!);
+
+/** The text of result `i` at an arbitrary size: the generator of `makeText`, for the local-tier harness. */
+export function textOf(i: number, size: number): string {
   const rand = prng(0x51ed + i);
   const head = `{"i":${i},"rows":[`;
   const tail = `],"pad":"`;
