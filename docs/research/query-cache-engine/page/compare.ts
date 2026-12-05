@@ -9,7 +9,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
 import { createQueryPersister } from "../../../../packages/tanstack-query/dist/index.js";
 import { preload, restore } from "../../../../packages/tanstack-query/dist/preload.js";
-import { COUNT, OWNER, VERSION, keyOf, makeText, wrongSlots } from "./data.ts";
+import { COUNT, OWNER, VERSION, anything, keyOf, makeText, wrongSlots } from "./data.ts";
 import { createQueryPersister as createKvPersister } from "./kv-persister.ts";
 import { frame, sleep } from "./store.ts";
 
@@ -40,12 +40,12 @@ async function seed() {
   cache.scope(scope);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   for (let i = 0; i < COUNT; i++) {
-    await client.fetchQuery({ queryKey: keyOf(i), queryFn: () => JSON.parse(makeText(i)), persister: cache.persister as never });
+    await client.fetchQuery({ queryKey: keyOf(i), queryFn: () => JSON.parse(makeText(i)), persister: cache.persister(anything) });
   }
   // The writes run when idle, and the page list once the page settles.
   const until = performance.now() + 10_000;
   for (;;) {
-    const stored = await Promise.all(Array.from({ length: COUNT }, (_, i) => cache.get(keyOf(i))));
+    const stored = await Promise.all(Array.from({ length: COUNT }, (_, i) => cache.get(keyOf(i), anything)));
     const pages = JSON.parse(localStorage.getItem(`${NAME}.pages`) ?? "{}") as { pages?: Record<string, { keys: unknown[] }> };
     const listed = pages.pages?.[location.pathname + location.search]?.keys.length ?? 0;
     if (wrongSlots(stored).length === 0 && listed === COUNT) return done({ listed });
@@ -63,15 +63,16 @@ async function measure() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
   const cache = which === "kv" ? createKvPersister({ name: "qc-kv" }) : createQueryPersister({ name: NAME });
   cache.scope(scope);
+  const persister = which === "kv" ? (cache as ReturnType<typeof createKvPersister>).persister : (cache as ReturnType<typeof createQueryPersister>).persister(anything);
   if (which === "idb-restore") {
-    await restore(client, { timeoutMs: 50, name: NAME });
+    await restore(client, { timeoutMs: 50, name: NAME, schemaFor: () => anything });
     t.restored = performance.now();
   }
 
   t.mount = performance.now();
   const observers = Array.from(
     { length: COUNT },
-    (_, i) => new QueryObserver(client, { queryKey: keyOf(i), queryFn: network, persister: cache.persister as never }),
+    (_, i) => new QueryObserver(client, { queryKey: keyOf(i), queryFn: network, persister: persister as never }),
   );
   const withData = () => observers.filter((o) => o.getCurrentResult().data !== undefined).length;
   const atMount = withData();

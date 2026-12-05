@@ -5,6 +5,9 @@ export const VERSION = "build-1";
 export const OWNER = ["user-1", "org-a"];
 
 export const keyOf = (i: number) => ["result", i];
+
+/** A Standard Schema that accepts any value, so the benches time the store and not a validator. */
+export const anything = { "~standard": { version: 1, vendor: "bench", validate: (value: unknown) => ({ value }) } } as const;
 /** What TanStack hashes `keyOf(i)` to, and so the slot of each engine. */
 export const slotOf = (i: number) => JSON.stringify(keyOf(i));
 
