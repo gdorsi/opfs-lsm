@@ -9,19 +9,24 @@ pnpm add @opfs-lsm/tanstack-query @tanstack/react-query
 ```ts
 import { createQueryPersister } from "@opfs-lsm/tanstack-query";
 import { queryOptions } from "@tanstack/react-query";
+import { z } from "zod";
 
 export const cache = createQueryPersister();
 
 // once you know who is signed in
 cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
 
+const Dashboard = z.object({ title: z.string(), updatedAt: z.coerce.date() });
+
 const dashboard = (id: string) =>
   queryOptions({
     queryKey: ["dashboard", id],
-    queryFn: () => fetchDashboard(id),
-    persister: cache.persister,
+    queryFn: () => fetchDashboard(id), // must return what Dashboard outputs
+    persister: cache.persister(Dashboard),
   });
 ```
+
+Each persisted query passes a [Standard Schema](https://standardschema.dev) (zod, valibot, ArkType, ...) that checks the stored value when it is read back. Its output is the query's data, and `z.coerce.date()` turns the stored text back into a `Date`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -38,9 +43,10 @@ const dashboard = (id: string) =>
 | yes | returns it at once, and its `dataUpdatedAt` is when it was stored. Then it always fetches, whatever its `staleTime` |
 | yes, the fetch answers first | returns the fetched result |
 | yes, the fetch fails | keeps the stored result and the error, and deletes the stored result |
+| yes, but it is not JSON or fails the schema | deletes it and fetches, as if none were stored |
 
 - Only a `queryFn` result is stored. `setQueryData` is not.
-- A result must survive JSON. A `queryFn` that returns a `Date`, `Map`, `Set` or class does not type-check.
+- A result is stored as JSON text. A `Date` comes back as a string, so the schema must turn it back, as `z.coerce.date()` does.
 - Pass options through `queryOptions`. A bare `fetchQuery({ ..., persister })` infers its data as `unknown`.
 - When the store fails to open or answer, queries fetch as if nothing were stored.
 
@@ -51,21 +57,26 @@ A query with a `persister` starts `pending` and reads the store inside its fetch
 ```ts
 // entry.tsx
 import { preload, restore } from "@opfs-lsm/tanstack-query/preload";
+import type { QueryKey } from "@tanstack/react-query";
 
 preload(); // first thing in the entry module; preload(href) before a client navigation
 
+// the schema of each query key, the one its persister gets
+const schemaFor = (queryKey: QueryKey) => (queryKey[0] === "dashboard" ? Dashboard : undefined);
+
 cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
-await restore(queryClient, { timeoutMs: 50 });
+await restore(queryClient, { schemaFor, timeoutMs: 50 });
 createRoot(root).render(<App />);
 ```
 
 | Call | Does |
 | --- | --- |
 | `preload(href?, { name? })` | Finds the queries the page at `href` (default: this one) used last time, and starts reading all of them at once. |
-| `restore(queryClient, { timeoutMs?, maxAgeMs?, name? })` | Waits at most `timeoutMs` (default 50), then puts what it read in `queryClient`, marked invalidated. |
+| `restore(queryClient, { schemaFor, timeoutMs?, maxAgeMs?, name? })` | Waits at most `timeoutMs` (default 50), then puts what it read, as its schema decoded it, in `queryClient`, marked invalidated. |
 
 - The first render shows the stored result and the query still refetches, whatever its `staleTime`. With `refetchOnMount: false` it does not refetch.
 - A result that arrives after `timeoutMs` reaches its query through the persister.
+- A result with no schema (`schemaFor` returns `undefined`) is not restored and stays for the persister. One that fails its schema is not restored and is deleted.
 - Only `persister` queries are restored, not `persisterAs` ones.
 - Use the persister's `name` and `maxAgeMs`. `restore` shows the last owner's results, so call it only when the owner is known at startup.
 - Both do nothing without a `window`, and nothing breaks without them.
@@ -91,7 +102,7 @@ A key with "now" in it never matches the last visit. Store its result under a ke
 queryOptions({
   queryKey: ["panel", id, from.toISOString(), to.toISOString()],
   queryFn: () => fetchPanel(id, from, to),
-  persister: cache.persisterAs(["panel", id, "last-hour"]),
+  persister: cache.persisterAs(["panel", id, "last-hour"], Panel),
 });
 ```
 
@@ -117,11 +128,12 @@ const runbook = await cache.fetchCurrent(queryClient, runbookOptions(id)); // fe
 
 ```ts
 import "fake-indexeddb/auto";
+import { z } from "zod";
 
 globalThis.window = globalThis; // the persister is off without a window
 
 const cache = createQueryPersister({ name: "test" });
 cache.scope({ version: "test", owner: ["user"] });
 await cache.set(["dashboard", "1"], { title: "Stored" }); // seed a stored result
-await cache.get(["dashboard", "1"]); // => { title: "Stored" }
+await cache.get(["dashboard", "1"], z.object({ title: z.string() })); // => { title: "Stored" }
 ```
