@@ -1,8 +1,11 @@
 /** What the persister changes in the store. Every change but the clean-up checks the epoch first. */
 import { finished, request, type Conn } from "./store.js";
 
-/** A result to store, to store again with a new `storedAt` only, or to delete. */
-export type Change = { scope: string; slot: string; at: number; text: string | undefined; unchanged: boolean };
+/**
+ * A result to store, to store again with a new `storedAt` only, or to delete. With `only`, a delete lands only
+ * while the stored text is that one, so it never removes a result written after it was read.
+ */
+export type Change = { scope: string; slot: string; at: number; text: string | undefined; unchanged: boolean; only?: string };
 
 const isQuota = (error: unknown) => error instanceof DOMException && error.name === "QuotaExceededError";
 
@@ -20,8 +23,13 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
     if (current.result !== epoch) return;
     const key = [change.scope, change.slot];
     if (change.text === undefined) {
-      tx.objectStore("r").delete(key);
-      tx.objectStore("t").delete(key);
+      const remove = () => {
+        tx.objectStore("r").delete(key);
+        tx.objectStore("t").delete(key);
+      };
+      if (change.only === undefined) return remove();
+      const stored = tx.objectStore("r").get(key);
+      stored.onsuccess = () => stored.result === change.only && remove();
       return;
     }
     if (!change.unchanged) tx.objectStore("r").put(change.text, key);

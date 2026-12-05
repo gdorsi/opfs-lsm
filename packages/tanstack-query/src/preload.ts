@@ -62,7 +62,7 @@ export async function restore(queryClient: QueryClient, options: RestoreOptions)
     if (!decoded) {
       // Loaded on demand: a restore that finds only good results never needs the writes.
       void Promise.all([open(name), import("./writes.js")])
-        .then(([conn, { apply }]) => apply(conn, { scope: early.scope, slot, at: Date.now(), text: undefined, unchanged: false }))
+        .then(([conn, { apply }]) => apply(conn, { scope: early.scope, slot, at: Date.now(), text: undefined, unchanged: false, only: found.text }))
         .catch(() => {});
       return;
     }

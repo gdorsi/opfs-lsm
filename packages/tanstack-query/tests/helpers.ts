@@ -160,3 +160,21 @@ export function observe(queryClient: QueryClient, options: QueryObserverOptions<
   onCleanup(observer.subscribe((result) => shown.push(result.data)));
   return { shown, latest: () => observer.getCurrentResult() };
 }
+
+/** A page that read `list` under `listKey` on `/dash?x=1`, with its page list written, and the next load of it. */
+export async function lastVisit(list = ["checkout", "web"], options = {}) {
+  const earlier = setup();
+  earlier.cache.scope(scope);
+  await visit(earlier.cache, list);
+  await waitFor(() => assert.ok(local(`${earlier.name}.pages`)?.includes("dashboards")));
+  return setup({ name: await reloaded(earlier.name), ...options });
+}
+
+/** Replaces the text of every stored result, as an older build or a damaged store would leave it. */
+export async function overwriteStored(name: string, text: string) {
+  const { db } = await open(name);
+  const keys = await request(db.transaction("r").objectStore("r").getAllKeys());
+  const tx = db.transaction("r", "readwrite");
+  for (const key of keys) tx.objectStore("r").put(text, key);
+  await new Promise((resolve) => (tx.oncomplete = resolve));
+}

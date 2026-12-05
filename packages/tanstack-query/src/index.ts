@@ -192,11 +192,8 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
 
   const fresh = (storedAt: number) => Date.now() - storedAt <= maxAgeMs;
 
-  /**
-   * The stored result of `slot` as `schema` reads it. One that fails the schema is deleted, unless `request` has
-   * answered: its own write replaces the slot.
-   */
-  async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean, request?: Request) {
+  /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
+  async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
     const id = await scope.id;
     if (!id) return undefined;
     const early = preloadedFirst ? preloaded.get(name) : undefined;
@@ -210,7 +207,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     if (!found) return undefined;
     if (!found.decoded) {
       takeKnown(scope, slot);
-      if (!request?.completed) void change(scope, slot, undefined, true, undefined);
+      void discard(scope, slot, found.hit.text);
       return undefined;
     }
     return { storedAt: found.hit.storedAt, text: found.hit.text, data: found.decoded.data };
@@ -260,6 +257,13 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     const id = await scope.id;
     if (!id || scope.generation !== generation) return;
     await schedule({ generation, scope: id, slot, at: Date.now(), data, remove, before });
+  }
+
+  // Deletes a result that cannot be decoded, unless a request replaced it since it was read.
+  async function discard(scope: Scope, slot: string, only: string) {
+    const id = await scope.id;
+    if (!id || scope.generation !== generation) return;
+    await safely((conn) => apply(conn, { scope: id, slot, at: Date.now(), text: undefined, unchanged: false, only }), undefined);
   }
 
   // Ends the scope and stops every running request from storing its result.
@@ -341,7 +345,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
       () => undefined,
       () => new Promise<undefined>(() => {}),
     );
-    const stored = await Promise.race([load(scope, slot, schema, true, state), answered]);
+    const stored = await Promise.race([load(scope, slot, schema, true), answered]);
     if (!stored) return request;
     request.catch(() => {});
     started.set(query, request);

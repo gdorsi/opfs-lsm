@@ -6,6 +6,7 @@ import { preload, restore } from "../src/preload.js";
 import {
   client,
   deferred,
+  lastVisit,
   later,
   leavePage,
   listKey,
@@ -21,15 +22,6 @@ import {
   visiting,
   waitFor,
 } from "./helpers.js";
-
-/** A page that read `list` under `listKey` on `/dash?x=1`, with its page list written, and the next load of it. */
-async function lastVisit(list = ["checkout", "web"], options = {}) {
-  const earlier = setup();
-  earlier.cache.scope(scope);
-  await visit(earlier.cache, list);
-  await waitFor(() => assert.ok(local(`${earlier.name}.pages`)?.includes("dashboards")));
-  return setup({ name: await reloaded(earlier.name), ...options });
-}
 
 describe("preload and restore", () => {
   test("put the stored result in the client before any observer, invalidated, then the query refetches", async () => {
