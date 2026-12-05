@@ -1,5 +1,12 @@
 # @opfs-lsm/docstore
 
+## 0.6.0
+
+### Patch Changes
+
+- 7ba06ed: docstore: `@opfs-lsm/docstore/internal` exports the index order, the path reader, the id check and the query string limit. tanstack-db uses them instead of its own copies.
+- @opfs-lsm/kv@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes

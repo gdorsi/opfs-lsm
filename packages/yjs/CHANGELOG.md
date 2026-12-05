@@ -1,5 +1,11 @@
 # @opfs-lsm/yjs
 
+## 0.6.0
+
+### Patch Changes
+
+- @opfs-lsm/kv@0.6.0
+
 ## 0.5.0
 
 ### Patch Changes
