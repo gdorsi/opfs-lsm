@@ -586,4 +586,27 @@ describe("a result refetched unchanged", () => {
 
     assert.deepEqual(puts, ["t", "r", "t"]);
   });
+
+  test("stores the answer whole when another tab stored another result since this one was read", async () => {
+    const first = setup();
+    first.cache.scope(scope);
+    const start = Date.now();
+    mock.timers.enable({ apis: ["Date"], now: start });
+    await visit(first.cache, ["checkout"]);
+    const tab = setup({ name: await reloaded(first.name) });
+    tab.cache.scope(scope);
+    const answer = deferred<string[]>();
+    const { latest } = observe(client(), { queryKey: listKey, queryFn: () => answer.promise, persister: tab.cache.persister(strings) });
+    await waitFor(() => assert.deepEqual(latest().data, ["checkout"]));
+    const otherTab = setup({ name: tab.name });
+    otherTab.cache.scope(scope);
+    mock.timers.setTime(start + 1000);
+    await otherTab.cache.set(listKey, ["api"]);
+
+    mock.timers.setTime(start + 5000);
+    answer.resolve(["checkout"]);
+
+    await waitFor(async () => assert.deepEqual(await storedTimes(tab.name), [start + 5000]));
+    assert.deepEqual(await tab.cache.get(listKey, strings), ["checkout"]);
+  });
 });

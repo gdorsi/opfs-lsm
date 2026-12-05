@@ -2,8 +2,9 @@
 import { finished, request, type Conn } from "./store.js";
 
 /**
- * A result to store, to store again with a new `storedAt` only, or to delete. With `only`, a delete lands only
- * while the stored text is that one, so it never removes a result written after it was read.
+ * A result to store, to store again with a new `storedAt` only, or to delete. An `unchanged` result stores its text
+ * too unless the stored text is already that one. With `only`, a delete lands only while the stored text is that
+ * one, so it never removes a result written after it was read.
  */
 export type Change = { scope: string; slot: string; at: number; text: string | undefined; unchanged: boolean; only?: string };
 
@@ -32,8 +33,15 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
       stored.onsuccess = () => stored.result === change.only && remove();
       return;
     }
-    if (!change.unchanged) tx.objectStore("r").put(change.text, key);
-    tx.objectStore("t").put(change.at, key);
+    const results = tx.objectStore("r");
+    const keep = (same: boolean) => {
+      if (!same) results.put(change.text, key);
+      tx.objectStore("t").put(change.at, key);
+    };
+    if (!change.unchanged) return keep(false);
+    // Another tab may have stored another result since this one was read.
+    const stored = results.get(key);
+    stored.onsuccess = () => keep(stored.result === change.text);
   };
   try {
     await done;

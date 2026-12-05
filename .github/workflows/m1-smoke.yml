@@ -161,3 +161,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @opfs-lsm/kv formal:kv
+      - run: pnpm --filter @opfs-lsm/tanstack-query formal
