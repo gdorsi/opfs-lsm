@@ -31,7 +31,7 @@ type Op =
   | { readonly type: "del"; readonly key: string }
   | { readonly type: "range"; readonly start: string; readonly end: string };
 
-type Batch = { readonly ops: readonly Op[]; seq: number };
+type Batch = { readonly db: Db; readonly ops: readonly Op[]; seq: number };
 
 /** A range delete removes the rows written before its batch, so it goes first. */
 function apply(model: Map<string, string>, ops: readonly Op[]): void {
@@ -94,7 +94,7 @@ async function run(seed: number): Promise<void> {
           else tx.deleteRange({ start: enc.encode(op.start), endExclusive: enc.encode(op.end) });
         }
       })
-      .then((seq) => ({ ops, seq }));
+      .then((seq) => ({ db, ops, seq }));
   };
 
   /** Every call of a round settles, or the seed fails here and not at the test's timeout. */
@@ -117,8 +117,10 @@ async function run(seed: number): Promise<void> {
       if (random() < 0.35) flushes.push(ingest(db));
     }
     const acked = (await settled(what, writes)).sort((a, b) => a.seq - b.seq);
-    for (const { ops, seq } of acked) {
-      expect(seq, `seed ${seed}, ${what}: each write takes a seq of its own, past the ones before`).toBeGreaterThan(head);
+    for (const [i, { db, ops, seq }] of acked.entries()) {
+      // A handle packs the batches it issues together into one record: they share its seq, in call order.
+      if (acked[i - 1]?.seq === seq) expect(db, `seed ${seed}, ${what}: a record holds the batches of one handle`).toBe(acked[i - 1]!.db);
+      else expect(seq, `seed ${seed}, ${what}: each record takes a seq of its own, past the ones before`).toBeGreaterThan(head);
       head = seq;
       apply(model, ops);
     }

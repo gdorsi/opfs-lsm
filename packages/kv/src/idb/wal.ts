@@ -21,12 +21,13 @@ import type { Reserve } from "../host/reserve.js";
 import type { WalRecord } from "../store/memtable.js";
 
 /**
- * One record per batch, keyed by seq. Holds the seqs above ingestedThrough,
- * and the seqs the last ingest folded, kept until the next one (design.md,
- * "Truncation"). It also holds each large value, under the key `[seq, at]`
- * of the `putLarge` that names it (design.md, "Large values"). An array key
- * sorts after every number, so a range of seqs reads no value, and no
- * unbounded read of the records may be left open at its upper end.
+ * One record per row, keyed by seq: the batches a group commit packed into
+ * it (`packs`). Holds the seqs above ingestedThrough, and the seqs the last
+ * ingest folded, kept until the next one (design.md, "Truncation"). It also
+ * holds each large value, under the key `[seq, at]` of the `putLarge` that
+ * names it (design.md, "Large values"). An array key sorts after every
+ * number, so a range of seqs reads no value, and no unbounded read of the
+ * records may be left open at its upper end.
  */
 const WAL_STORE = "wal";
 const META_STORE = "meta";
@@ -150,14 +151,7 @@ function resolveThrough(asked: Seq, seq: Seq): ResolvedSeq {
  * that seq only (`rowValid`).
  */
 export function encodeOps(ops: readonly CheckedOp[], validAt?: Seq): ArrayBuffer {
-  let size = validAt === undefined ? 0 : 9;
-  for (const op of ops) {
-    size +=
-      op.type === "deleteRange"
-        ? 1 + 4 + op.start.byteLength + 1 + (op.endExclusive ? 4 + op.endExclusive.byteLength : 0) + 8
-        : 5 + op.key.byteLength + (op.type === "put" ? 4 + op.value.byteLength : 0);
-  }
-  const out = new Uint8Array(size);
+  const out = new Uint8Array((validAt === undefined ? 0 : 9) + opsBytes(ops));
   const view = new DataView(out.buffer);
   let at = 0;
   const bytes = (b: Uint8Array) => {
@@ -187,6 +181,18 @@ export function encodeOps(ops: readonly CheckedOp[], validAt?: Seq): ArrayBuffer
     if (op.type === "put") bytes(op.value);
   }
   return out.buffer;
+}
+
+/** The bytes `ops` take in a row. */
+function opsBytes(ops: readonly CheckedOp[]): number {
+  let size = 0;
+  for (const op of ops) {
+    size +=
+      op.type === "deleteRange"
+        ? 1 + 4 + op.start.byteLength + 1 + (op.endExclusive ? 4 + op.endExclusive.byteLength : 0) + 8
+        : 5 + op.key.byteLength + (op.type === "put" ? 4 + op.value.byteLength : 0);
+  }
+  return size;
 }
 
 /** `ops` with each range delete's `through` resolved against `seq`. */
@@ -479,22 +485,62 @@ type Appended<R> = {
   readonly result: R;
 };
 
-type GroupEntry = {
+/** A committed row of `wal`. Every append the row holds resolves with this one object. */
+export type WalRow = {
+  readonly seq: Seq;
+  /** The ops the row has at `seq`: none when its header names another seq (`rowValid`). */
+  readonly ops: readonly CheckedOp[];
+  /** The row written: `encodeOps` of its ops. */
   readonly record: ArrayBuffer;
+};
+
+type GroupEntry = {
+  readonly ops: readonly CheckedOp[];
   readonly large: LargeValues;
-  readonly resolve: (seq: Seq) => void;
+  readonly validAt: Seq | undefined;
+  readonly resolve: (row: WalRow) => void;
   readonly reject: (err: unknown) => void;
 };
 
 type Group = {
   readonly tx: IDBTransaction;
-  /** Each entry with the `add` whose result is its seq. */
-  readonly adds: { readonly entry: GroupEntry; readonly add: IDBRequest<IDBValidKey> }[];
+  /** The appends, in call order. */
+  readonly entries: GroupEntry[];
+  /** Each row of the group with the `add` whose result is its seq, from when the commit starts. */
+  readonly rows: { readonly entries: readonly GroupEntry[]; readonly ops: readonly CheckedOp[]; readonly record: ArrayBuffer; readonly add: IDBRequest<IDBValidKey> }[];
   /** True until the commit starts, in a microtask of the turn that opened the transaction. */
   joinable: boolean;
   /** The browser refused the transaction for lack of space. */
   refused: boolean;
 };
+
+/** Under 64 KiB: Chrome stores a larger IndexedDB value as a blob file of its own. */
+const PACK_BYTES = 63 * 1024;
+
+/**
+ * The rows of a group: its appends in call order, as few rows as fit in
+ * `PACK_BYTES` each (design.md, "Append"). An append with a header or a
+ * large value has a row of its own: the header and each large value's `at`
+ * name its batch. One with a range delete starts a row: the delete resolves
+ * against its row's seq, so it would not cover the appends before it there.
+ */
+function packs(entries: readonly GroupEntry[]): GroupEntry[][] {
+  const rows: GroupEntry[][] = [];
+  let row: GroupEntry[] = [];
+  /** The bytes the row can still take. */
+  let room = 0;
+  for (const entry of entries) {
+    const size = opsBytes(entry.ops);
+    const alone = entry.validAt !== undefined || entry.large.length > 0;
+    if (alone || size > room || entry.ops.some((op) => op.type === "deleteRange")) {
+      rows.push((row = []));
+      room = alone ? 0 : PACK_BYTES;
+    }
+    row.push(entry);
+    room -= size;
+  }
+  return rows;
+}
 
 /**
  * One connection to the IDB database every tab of a database name shares.
@@ -550,26 +596,27 @@ export type TabWal = IdbWal & {
    */
   appendAfter<R>(since: Seq, decide: Decide<R>): Promise<Appended<R> | undefined>;
   /**
-   * Append `record` (`encodeOps`) under the key IndexedDB assigns, by group
-   * commit: the append that opens a group's transaction and the ones issued
-   * synchronously after it join it, and appends that arrive while it
-   * commits form the next group.
-   * A group is one readwrite transaction with one `add` per record, so each
-   * record keeps its own seq, and the records commit or abort together.
-   * Each caller resolves when its group commits, in seq order; a failed
-   * group rejects every caller in it. The key generator is one past the
-   * head (`passKeyGenerator`), and an aborted transaction gives its keys
-   * back, so committed seqs stay gapless. A group the browser refuses for
-   * lack of space commits once more, as it was, after the host released
-   * the reserve, and then rejects every caller with `StorageFullError`.
+   * Append the batch `ops` by group commit: the append that opens a group's
+   * transaction and the ones issued synchronously after it join it, and
+   * appends that arrive while it commits form the next group. A group is
+   * one readwrite transaction that adds its appends as few rows as `packs`
+   * allows, each under the key IndexedDB assigns, and they commit or abort
+   * together. Each caller resolves with its row when its group commits, in
+   * seq order; a failed group rejects every caller in it. The key generator
+   * is one past the head (`passKeyGenerator`), and an aborted transaction
+   * gives its keys back, so committed seqs stay gapless. A group the
+   * browser refuses for lack of space commits once more, as it was, after
+   * the host released the reserve, and then rejects every caller with
+   * `StorageFullError`.
    *
-   * `large` holds the bytes of the record's large puts, by their `at`. Each
-   * is added under `[seq, at]` in the group's transaction, from the event
-   * that tells the record's seq, so a record and its large values commit or
-   * abort together. Such a group commits one round trip later: it cannot
-   * ask for the commit before that event.
+   * With `validAt`, the row starts with the header that makes it valid at
+   * that seq only (`rowValid`). `large` holds the bytes of the batch's large
+   * puts, by their `at`. Each is added under `[seq, at]` in the group's
+   * transaction, from the event that tells the row's seq, so a row and its
+   * large values commit or abort together. Such a group commits one round
+   * trip later: it cannot ask for the commit before that event.
    */
-  append(record: ArrayBuffer, large?: LargeValues): Promise<Seq>;
+  append(ops: readonly CheckedOp[], large?: LargeValues, validAt?: Seq): Promise<WalRow>;
   /**
    * The large value stored under `[seq, at]`, as a load of the page cache
    * that the cache keeps none of: its `bytes` are infinite, so a large value
@@ -733,21 +780,27 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     return { value, bytes: Infinity };
   }
 
-  function append(record: ArrayBuffer, large: LargeValues = []): Promise<Seq> {
+  function append(ops: readonly CheckedOp[], large: LargeValues = [], validAt?: Seq): Promise<WalRow> {
     return new Promise((resolve, reject) => {
-      const entry: GroupEntry = { record, large, resolve, reject };
-      if (open?.joinable) join(open, entry);
+      const entry: GroupEntry = { ops, large, validAt, resolve, reject };
+      if (open?.joinable) open.entries.push(entry);
       else if (open || recovering) queued.push(entry);
       else commitGroup([entry]);
     });
   }
 
-  function join(group: Group, entry: GroupEntry): void {
+  /** Add the group's rows: its appends are known once it stops taking more. */
+  function addRows(group: Group): void {
     const records = group.tx.objectStore(WAL_STORE);
-    const add = records.add(entry.record);
-    // The key generator's seq is known only now, and the transaction is active in this callback.
-    if (entry.large.length) add.onsuccess = () => entry.large.forEach((value, at) => records.add(value, [add.result, at]));
-    group.adds.push({ entry, add });
+    for (const entries of packs(group.entries)) {
+      const first = entries[0]!;
+      const ops = entries.flatMap((entry) => entry.ops);
+      const record = encodeOps(ops, first.validAt);
+      const add = records.add(record);
+      // The key generator's seq is known only now, and the transaction is active in this callback.
+      if (first.large.length) add.onsuccess = () => first.large.forEach((value, at) => records.add(value, [add.result, at]));
+      group.rows.push({ entries, ops, record, add });
+    }
   }
 
   function commitGroup(entries: GroupEntry[], retried = false): void {
@@ -761,7 +814,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
       return;
     }
     // A retried group takes no new append: it is the refused group, as it was.
-    const group: Group = { tx, adds: [], joinable: !retried, refused: false };
+    const group: Group = { tx, entries, rows: [], joinable: !retried, refused: false };
     open = group;
     // A microtask, so the appends issued synchronously after this one join.
     // Without the commit, Chrome waits for the adds' success events to
@@ -770,24 +823,28 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     // those events, and it commits by itself after the last of them.
     queueMicrotask(() => {
       group.joinable = false;
-      if (!group.adds.some(({ entry }) => entry.large.length)) tx.commit();
+      addRows(group);
+      if (!group.entries.some((entry) => entry.large.length)) tx.commit();
     });
-    for (const entry of entries) join(group, entry);
     txDone(tx).then(
       () => {
-        if (appendWatcher) for (const { entry } of group.adds) appendWatcher(wal, entry.record.byteLength);
+        if (appendWatcher) for (const { record } of group.rows) appendWatcher(wal, record.byteLength);
         finish(group);
-        for (const { entry, add } of group.adds) entry.resolve(asSeq(add.result as number));
+        for (const { entries, ops, record, add } of group.rows) {
+          const seq = asSeq(add.result as number);
+          const row: WalRow = { seq, ops: rowValid(entries[0]!.validAt, seq) ? ops : [], record };
+          for (const entry of entries) entry.resolve(row);
+        }
       },
       (err: unknown) => {
         if (!isQuota(err)) {
           finish(group);
-          for (const { entry } of group.adds) entry.reject(err);
+          for (const entry of group.entries) entry.reject(err);
           return;
         }
         group.refused = true;
         const retry = !retried;
-        const refused = group.adds.map(({ entry }) => entry);
+        const refused = group.entries;
         // `open` stays this group meanwhile, so the appends that arrive queue behind it and keep their order.
         void recover(retry).then((ready) => {
           if (retry && ready) return commitGroup(refused, true);

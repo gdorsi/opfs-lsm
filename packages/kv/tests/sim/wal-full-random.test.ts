@@ -103,7 +103,7 @@ const tally = { refusals: 0, full: 0, closed: 0, closedData: 0 };
 type Ending = "acked" | "full" | "closed";
 
 /** A put or a batch on the data keys, issued in `step`. A batch also puts a witness key of its own. */
-type DataWrite = { readonly ops: OracleOp[]; readonly step: number; readonly witness?: string; ending?: Ending; seq?: number | undefined };
+type DataWrite = { readonly db: Db; readonly ops: OracleOp[]; readonly step: number; readonly witness?: string; ending?: Ending; seq?: number | undefined };
 
 /** An update that appends its id to a counter. */
 type CounterWrite = { readonly id: number; readonly db: Db; readonly counter: string; ending?: Ending };
@@ -161,7 +161,7 @@ async function run(seed: number): Promise<void> {
     const roll = random();
     if (roll < 0.3) {
       const op: OracleOp = { type: "put", key: utf(pick(DATA)), value: utf(value(n)) };
-      const w: DataWrite = { ops: [op], step };
+      const w: DataWrite = { db, ops: [op], step };
       data.push(w);
       return track(db, `put ${n}`, db.put(op.key, (op as { value: Uint8Array }).value), (ending, seq) => {
         w.ending = ending;
@@ -175,7 +175,7 @@ async function run(seed: number): Promise<void> {
         ops.push(random() < 0.75 ? { type: "put", key: utf(pick(DATA)), value: utf(value(n)) } : { type: "del", key: utf(pick(DATA)) });
       }
       ops.push({ type: "put", key: utf(witness), value: utf("1") });
-      const w: DataWrite = { ops, step, witness };
+      const w: DataWrite = { db, ops, step, witness };
       data.push(w);
       return track(
         db,
@@ -283,10 +283,16 @@ async function rowsOf(db: Db): Promise<Map<string, string>> {
 function expectation(data: readonly DataWrite[], counters: readonly CounterWrite[]) {
   const acked = data.filter((w) => w.ending === "acked").sort((a, b) => a.seq! - b.seq!);
   const oracle = new Oracle();
-  for (const w of acked) {
-    while (oracle.head < w.seq! - 1) oracle.appendRow([]);
-    expect(oracle.head, `two acked writes share seq ${w.seq}`).toBe(w.seq! - 1);
-    oracle.appendRow(w.ops);
+  // The writes a handle issues together can share a record, which holds their ops in call order.
+  for (let i = 0; i < acked.length; ) {
+    const { db, seq } = acked[i]!;
+    const row: OracleOp[] = [];
+    for (; acked[i]?.seq === seq; i++) {
+      expect(acked[i]!.db, `writes of two handles share seq ${seq}`).toBe(db);
+      row.push(...acked[i]!.ops);
+    }
+    while (oracle.head < seq! - 1) oracle.appendRow([]);
+    oracle.appendRow(row);
   }
   /** The value each key holds after `w`, undefined for a delete. */
   const effects = new Map<DataWrite, Map<string, string | undefined>>();

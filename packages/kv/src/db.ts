@@ -7,7 +7,6 @@ import {
   newWriterId,
   type BatchOp,
   type CheckedKey,
-  type CheckedOp,
   type DbName,
   type WriterId,
 } from "./check.js";
@@ -28,7 +27,7 @@ import { storageFullResponder, type StorageFullResponder } from "./storage-full.
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
-import { decodeOps, encodeOps, openTabWal, resolveOps, rowValid, type TabWal, type WalTail } from "./idb/wal.js";
+import { decodeOps, openTabWal, resolveOps, rowValid, type TabWal, type WalRow, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
 import { GENERATION_NONE, SEQ_ZERO, nextSeq, type Generation, type Seq } from "./seq.js";
 import { Memtable, type LargeOf, type MemRow, type WalRecord } from "./store/memtable.js";
@@ -210,10 +209,11 @@ export interface Db {
   delete(key: Uint8Array): Promise<number>;
   /**
    * `build` runs synchronously. Promise resolves after the shared IDB WAL
-   * commit, with the record's seq. A batch with no ops writes nothing and
-   * resolves with the seq this handle has applied through. Other tabs see
-   * the write when its BroadcastChannel message arrives, a moment after the
-   * ack, or after their next `sync()`.
+   * commit, with the seq of the record that holds it, which the writes this
+   * handle issued in the same turn can share. A batch with no ops writes
+   * nothing and resolves with the seq this handle has applied through.
+   * Other tabs see the write when its BroadcastChannel message arrives, a
+   * moment after the ack, or after their next `sync()`.
    */
   batch(build: (tx: BatchTx) => void): Promise<number>;
   /**
@@ -627,6 +627,8 @@ class DbImpl implements Db {
   private readonly full: StorageFullResponder;
   /** Appends of this handle that have not joined the memtable yet. A read now would miss them. */
   private appending = 0;
+  /** The landing of each row an append of this handle resolved with. */
+  private readonly landings = new WeakMap<WalRow, Promise<void>>();
   /** The `update` turns of this handle. Each waits for the one before it. */
   private readonly updating = serial();
   /** A row of an `update` of this handle lost its seq, and no transaction of one has found the tail empty since. */
@@ -984,13 +986,20 @@ class DbImpl implements Db {
     return whole ? "behind" : "gone";
   }
 
+  /** The appends of this handle that one row holds land it once, and each waits for that landing. */
+  private landed(row: WalRow): Promise<void> {
+    let landing = this.landings.get(row);
+    if (!landing) this.landings.set(row, (landing = this.land(row)));
+    return landing;
+  }
+
   /**
-   * Join this tab's committed record to the memtable and announce it before
+   * Join this tab's committed row to the memtable and announce it before
    * the ack resolves. A gap means another tab appended first: catch up,
-   * which reads the record too. A row with no ops lost its seq, and the
+   * which reads the row too. A row with no ops lost its seq, and the
    * transaction `write` runs next reads the tail, so it waits for no catch-up.
    */
-  private async landed(seq: Seq, ops: readonly CheckedOp[], record: ArrayBuffer): Promise<void> {
+  private async land({ seq, ops, record }: WalRow): Promise<void> {
     if (this.applyRecord({ seq, ops: resolveOps(ops, seq) }) === "gap" && ops.length && !this.closed) await this.sync();
     this.pressure.landed();
     this.announce();
@@ -1044,7 +1053,7 @@ class DbImpl implements Db {
         await miss?.ready.catch(() => undefined);
       }
     });
-    if (out.seq !== undefined) await this.landed(out.seq, out.ops, out.record);
+    if (out.seq !== undefined) await this.landed({ seq: out.seq, ops: out.ops, record: out.record });
     return out;
   }
 
@@ -1126,17 +1135,17 @@ class DbImpl implements Db {
   }
 
   /**
-   * Append a batch by group commit and land the row. With `validAt`, the row
-   * has its ops at that seq alone (`rowValid`): at any other it lands with
-   * none, here as in every other reader.
+   * Append a batch by group commit and land its row, which batches appended
+   * with it may share. With `validAt`, the row has its ops at that seq alone
+   * (`rowValid`): at any other it lands with none, here as in every other
+   * reader.
    */
   private async commit({ ops, large }: Batch, validAt?: Seq): Promise<Seq> {
-    const record = encodeOps(ops, validAt);
     this.appending++;
     try {
-      const seq = await this.wal.append(record, large);
-      await this.landed(seq, rowValid(validAt, seq) ? ops : [], record);
-      return seq;
+      const row = await this.wal.append(ops, large, validAt);
+      await this.landed(row);
+      return row.seq;
     } finally {
       this.appending--;
     }

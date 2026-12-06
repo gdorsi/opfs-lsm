@@ -409,7 +409,7 @@ function sourceSync(): string[] {
   need("idb/wal.ts", /nextIngested = nextHead;\s*records\.delete\(IDBKeyRange\.upperBound\(head\)\);/, "an adopt that drops the records sets ingestedThrough to the new head, which is what holds it");
   need("idb/wal.ts", /if \(nextHead > head\) passKeyGenerator\(records, nextHead\);/, "adopt moves the key generator with the head, so no append takes a seq at or below it");
   need("idb/wal.ts", /const nextHead = follows \? head : asSeq\(Math\.max\(past, nextSeq\(head\)\)\);/, "an adopt that drops the records moves the head by at least one, so no seq names the state before the drop and the state after");
-  need("idb/wal.ts", /const records = group\.tx\.objectStore\(WAL_STORE\);\s*const add = records\.add\(entry\.record\);/, "an append takes the seq the key generator hands out");
+  need("idb/wal.ts", /const records = group\.tx\.objectStore\(WAL_STORE\);[\s\S]*?const add = records\.add\(record\);/, "an append takes the seq the key generator hands out");
   need("idb/wal.ts", /const seq = nextSeq\(tail\.head\);\s*const record = encodeOps\(decision\.ops\);\s*const records = tx\.objectStore\(WAL_STORE\);\s*records\.add\(record, seq\);/, "update appends at the explicit key head + 1");
   need("idb/wal.ts", /if \(head > expect\.head\) passKeyGenerator\(records, head\);\s*meta\.put\(head, META_INGESTED\);/, "the empty commit moves the key generator with the head, and ingestedThrough holds the head");
   need("idb/wal.ts", /meta\.put\(Math\.max\(knownTop, top, generation\), META_TOP\)/, "adopt keeps the highest manifest number seen");
@@ -451,7 +451,7 @@ function sourceSync(): string[] {
   need("recover.ts", /export async function floorOfFiles[\s\S]*?if \(numbers\.length === 0\) return undefined;\s*return atLeast\(known, \{ head: nextSeq\(await highestThrough\(fs, numbers, SEQ_ZERO\)\), top: numbers\[0\]! \}\);/, "with no WAL database, the row comes from the manifests on disk");
   // Large values (design.md, "Large values").
   need("idb/wal.ts", /records\.add\(record, seq\);\s*decision\.large\?\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);/, "an update's commit stores its large values with its record");
-  need("idb/wal.ts", /if \(entry\.large\.length\) add\.onsuccess = \(\) => entry\.large\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/, "an append's commit stores its large values with its record");
+  need("idb/wal.ts", /if \(first\.large\.length\) add\.onsuccess = \(\) => first\.large\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/, "an append's commit stores its large values with its record");
   need("store/fold.ts", /: \{ kind: "put", key: op\.key, value: u32\(op\.at\), seq: rec\.seq, large: true \},/, "a flush folds a large put into an entry that refers to its value");
   need("host/ingest.ts", /if \(folded\.entries\.some\(\(e\) => e\.kind === "put" && e\.large\)\) await syncAppends\(wal, last\);[\s\S]*?publishL0\(/, "a flush whose run refers to a large value first has the appends put on disk");
   need("idb/wal.ts", /export async function syncAppends[\s\S]*?wal\.db\.transaction\(META_STORE, "readwrite", \{ durability: "strict" \}\);\s*tx\.objectStore\(META_STORE\)\.put\(through, META_VALUES_SYNCED\);/, "that commit is strict, and writes");

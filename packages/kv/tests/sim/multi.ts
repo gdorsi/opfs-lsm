@@ -45,7 +45,7 @@ import { compactHost } from "../compact-host.js";
  * `KV_SIM_TRACE=1` prints every parked task and started op.
  *
  * Every op goes into a `History`. Every WAL commit is recorded with its seq
- * and the op that wrote it (a wrapper on `IdbWal`'s two append methods), so
+ * and the ops that wrote it (a wrapper on `IdbWal`'s two append methods), so
  * the history check is seq-exact.
  */
 
@@ -61,11 +61,11 @@ export function installSeams(): Restore {
   const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async (...args) => {
     const wal = await open(...args);
     const { append, appendAfter } = wal;
-    wal.append = async (record) => {
+    wal.append = async (...args) => {
       const op = currentOp.getStore();
-      const seq = await append(record);
-      if (seq !== undefined) world?.history.commit(op, walModule.decodeOps(record, seq), seq);
-      return seq;
+      const row = await append(...args);
+      world?.history.commit(op, walModule.decodeOps(row.record, row.seq), row.seq);
+      return row;
     };
     wal.appendAfter = (async (since: number, decide: Parameters<typeof appendAfter>[1]) => {
       const op = currentOp.getStore();

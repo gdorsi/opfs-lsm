@@ -7,7 +7,7 @@ import { copyOp, Oracle, show, type OracleEntry, type OracleOp, type OracleRange
  * Every op is recorded with its session (one `Db` handle from open to
  * close), its invocation and response times on one logical clock, and what
  * it returned. Every committed WAL record is recorded with its seq and the
- * op that wrote it. Values are unique, so a read maps back to a prefix of
+ * ops that wrote it: the writes of one group commit can share a record. Values are unique, so a read maps back to a prefix of
  * the log, and the check needs no linearizability search.
  *
  * The promises it checks, all from docs/design.md:
@@ -71,7 +71,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type NewOp = DistributiveOmit<HistOp, "id" | "invoke" | "response" | "error">;
 export type OpOf<K extends HistOp["kind"]> = Extract<HistOp, { kind: K }>;
 
-type Commit = { readonly seq: number; readonly ops: readonly OracleOp[]; readonly op: number | undefined };
+/** A WAL record, and the ops that wrote it: several when a group commit packed their batches into one record. */
+type Commit = { readonly seq: number; readonly ops: readonly OracleOp[]; readonly writers: number[] };
 
 export class History {
   private clock = 0;
@@ -94,9 +95,13 @@ export class History {
     if (error !== undefined) op.error = error;
   }
 
-  /** A WAL record committed at the next seq. `op` is the op that wrote it, when known. */
+  /** A WAL record committed at `seq`, the next one unless given. `op` is an op that wrote it, when known. */
   commit(op: number | undefined, ops: readonly OracleOp[], seq = this.commits.length + 1): number {
-    this.commits.push({ seq, ops: ops.map(copyOp), op });
+    const writers = op === undefined ? [] : [op];
+    const known = this.commits.find((c) => c.seq === seq);
+    if (!known) this.commits.push({ seq, ops: ops.map(copyOp), writers });
+    else if (known.ops.length === ops.length) known.writers.push(...writers);
+    else throw new Error(`two records committed at seq ${seq}`);
     return seq;
   }
 
@@ -113,13 +118,12 @@ export class History {
 
   /** The seq `op` committed its ops at. A row of it with no ops lost its seq and is not it. */
   seqOf(op: number): number | undefined {
-    return this.commits.find((c) => c.op === op && c.ops.length > 0)?.seq;
+    return this.commits.find((c) => c.writers.includes(op) && c.ops.length > 0)?.seq;
   }
 
-  /** The op that wrote `seq`. */
-  writerOf(seq: number): HistOp | undefined {
-    const id = this.commits.find((c) => c.seq === seq)?.op;
-    return id === undefined ? undefined : this.ops[id - 1];
+  /** The ops that wrote `seq`. */
+  writersOf(seq: number): HistOp[] {
+    return (this.commits.find((c) => c.seq === seq)?.writers ?? []).map((id) => this.ops[id - 1]!);
   }
 
   format(): string {
@@ -173,7 +177,7 @@ function check(h: History): Oracle {
 
   for (const a of acked) {
     for (const b of acked) {
-      if (a.response! < b.invoke && seq.get(a.id)! > seq.get(b.id)!) {
+      if (a.response! < b.invoke && seq.get(a.id)! >= seq.get(b.id)!) {
         throw new Error(
           `real-time order: #${a.id} acked at seq ${seq.get(a.id)} before #${b.id} was invoked, but #${b.id} got seq ${seq.get(b.id)}`,
         );
@@ -184,8 +188,7 @@ function check(h: History): Oracle {
   /** A read cannot see a write that was not invoked when the read returned. */
   const upper = (t: number) => {
     for (let s = 1; s <= oracle.head; s++) {
-      const w = h.writerOf(s);
-      if (w && w.invoke > t) return s - 1;
+      if (h.writersOf(s).some((w) => w.invoke > t)) return s - 1;
     }
     return oracle.head;
   };
