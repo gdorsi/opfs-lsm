@@ -9,28 +9,26 @@ Each workload holds 100,000 entries with 16-byte keys and 100-byte values, excep
 <!-- bench:table storage-calls -->
 | Workload | IndexedDB | kv | |
 | --- | ---: | ---: | ---: |
-| Random writes, batches of 1,000 | 23.7k ops/s | 451k ops/s | 19× |
-| Random point reads | 14.2k ops/s | 548k ops/s | 39× |
-| Reads of missing keys | 15.7k ops/s | 1.06M ops/s | 67× |
-| Full ordered scan | 388k ops/s | 3.16M ops/s | 8.2× |
-| Seeks of 100 keys | 3.26k ops/s | 28.4k ops/s | 8.7× |
-| Single put, awaited one at a time | 7.61k ops/s | 8.41k ops/s | 1.1× ‡ |
-| Read-modify-write in one transaction | 0.223 ms | 0.136 ms | 1.6× |
-| Every 8 KiB value in a fresh tab, 500 neighbouring keys a read | 55.4k ops/s | 139k ops/s | 2.5× |
-| Every 8 KiB value in a fresh tab, 500 scattered keys a read | 59.1k ops/s | 130k ops/s | 2.2× |
-| Opening the database in a fresh tab | 17.5 ms | 15.5 ms | 1.1× ‡ |
-| The first read after that open | 0.240 ms | 1.18 ms | 0.20× |
+| Random writes, batches of 1,000 | 26.7k ops/s | 522k ops/s | 20× |
+| Random point reads | 16.4k ops/s | 579k ops/s | 35× |
+| Reads of missing keys | 16.7k ops/s | 1.32M ops/s | 79× |
+| Full ordered scan | 426k ops/s | 3.19M ops/s | 7.5× |
+| Seeks of 100 keys | 3.38k ops/s | 29.5k ops/s | 8.7× |
+| Single put, awaited one at a time | 9.56k ops/s | 8.41k ops/s | 0.88× |
+| Read-modify-write in one transaction | 0.175 ms | 0.135 ms | 1.3× |
+| Every 8 KiB value in a fresh tab, 500 neighbouring keys a read | 59.5k ops/s | 140k ops/s | 2.4× |
+| Every 8 KiB value in a fresh tab, 500 scattered keys a read | 61.4k ops/s | 136k ops/s | 2.2× |
+| Opening the database in a fresh tab | 16.5 ms | 11.4 ms | 1.5× |
+| The first read after that open | 0.223 ms | 1.08 ms | 0.21× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 2.6 to 5.2, commit 33fc66ec. Full results: [2026-12-01T19-05-25-apple-m2-pro](results/2026-12-01T19-05-25-apple-m2-pro.md).
-
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.9 to 4.2, commit 1296714d. Full results: [2026-12-06T21-44-19-apple-m2-pro](results/2026-12-06T21-44-19-apple-m2-pro.md).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
 
 The open of the last two rows reads the newest manifest and opens the runs while IndexedDB opens ([research note](research/open-path-round-trips.md#ahead-of-indexeddb-2026-11-26)).
 
-The read-modify-writes are the YCSB F half of `kv/ycsb-a`, zipfian, timed one at a time. Over the whole mix, half of it reads, kv is ahead, at 14.3k against 6,497 ops/s. The two 8 KiB rows are `kv/large-values`: kv is faster whether a read asks for neighbouring keys or for keys scattered over the store. The bench also measures YCSB A's blind updates, seeks of 10 keys and batched deletes. This table has no row for them.
+The read-modify-writes are the YCSB F half of `kv/ycsb-a`, zipfian, timed one at a time. Over the whole mix, half of it reads, kv is ahead, at 14.4k against 8,044 ops/s. The two 8 KiB rows are `kv/large-values`: kv is faster whether a read asks for neighbouring keys or for keys scattered over the store. The bench also measures YCSB A's blind updates, seeks of 10 keys and batched deletes. This table has no row for them.
 
 ## Framework adapters
 
@@ -39,15 +37,15 @@ The framework adapters, each against the IndexedDB option its framework ships, a
 <!-- bench:table framework-adapters -->
 | Framework | Workload | IndexedDB option | opfs-lsm | |
 | --- | --- | ---: | ---: | ---: |
-| TanStack DB | Open and load 91,000 rows | 966 ms | 147 ms | 6.6× |
-| TanStack DB | Bulk insert, 99,999 rows in transactions of 1,000 | 11.8k rows/s | 144k rows/s | 12× |
-| TanStack DB | Serial insert, one row per transaction | 4.86k rows/s | 7.27k rows/s | 1.5× |
-| Yjs | Cold load of 500 notes, store open and check included | 222 ms | 103 ms | 2.2× |
-| Yjs | Editing trace written in one burst, 25,700 updates with no yield between keystrokes | 2.16k edits/s | 21.8k edits/s | 10× |
-| Automerge | Cold load of 500 notes, store open and check included | 358 ms | 249 ms | 1.4× |
-| Automerge | Write 500 notes | 630 notes/s | 672 notes/s | 1.1× |
+| TanStack DB | Open and load 91,000 rows | 937 ms | 146 ms | 6.4× |
+| TanStack DB | Bulk insert, 99,999 rows in transactions of 1,000 | 12.2k rows/s | 145k rows/s | 12× |
+| TanStack DB | Serial insert, one row per transaction | 4.86k rows/s | 6.99k rows/s | 1.4× |
+| Yjs | Cold load of 500 notes, store open and check included | 224 ms | 65.3 ms | 3.4× |
+| Yjs | Editing trace written in one burst, 25,700 updates with no yield between keystrokes | 2.09k edits/s | 113k edits/s | 54× |
+| Automerge | Cold load of 500 notes, store open and check included | 355 ms | 245 ms | 1.4× |
+| Automerge | Write 500 notes | 641 notes/s | 701 notes/s | 1.1× |
 
-Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.9 to 5.0, commit 33fc66ec. Full results: [2026-12-01T19-21-59-apple-m2-pro](results/2026-12-01T19-21-59-apple-m2-pro.md).
+Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 2.1 to 4.4, commit 1296714d. Full results: [2026-12-06T22-01-00-apple-m2-pro](results/2026-12-06T22-01-00-apple-m2-pro.md).
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -61,19 +59,17 @@ The editing-trace workloads write the trace's first 25,700 keystrokes, then type
 <!-- bench:table typing-reopening -->
 | | y-indexeddb | Yjs on kv | automerge-repo IndexedDB | Automerge on kv | Yjs, kv vs y-indexeddb | Automerge, kv vs IndexedDB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| One keystroke, main-thread time | 0.164 ms † | 0.229 ms † | 0.376 ms | 0.480 ms | 0.72× ‡ | 0.78× ‡ |
+| One keystroke, main-thread time | 0.259 ms | 0.350 ms | 0.748 ms | 0.742 ms | 0.74× | 1.0× ‡ |
 | Frames dropped over 300 keystrokes | 0 | 0 | 0 | 0 | | |
-| Cold open before the settle | 13.4 ms | 26.4 ms | 63.1 ms | 67.7 ms | 0.51× | 0.93× |
-| Cold open after the settle | 12.4 ms | 43.9 ms | 61.7 ms | 68.2 ms | 0.28× | 0.91× |
+| Cold open before the settle | 12.5 ms | 18.1 ms | 60.7 ms | 66.8 ms | 0.69× | 0.91× |
+| Cold open after the settle | 11.8 ms | 18.9 ms | 60.3 ms | 66.5 ms | 0.63× | 0.91× |
 
-Medians of 5 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 2.0 to 10.9, commit 33fc66ec. Full results: [2026-12-01T19-36-28-apple-m2-pro](results/2026-12-01T19-36-28-apple-m2-pro.md).
+Medians of 5 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.7 to 3.2, commit 1296714d. Full results: [2026-12-06T22-13-52-apple-m2-pro](results/2026-12-06T22-13-52-apple-m2-pro.md).
 
 ‡ These runs do not separate the two contenders (rank-sum test, 5% level).
-
-† The runs of a marked cell form two clusters, so its median hides two states.
 <!-- /bench:table -->
 
-Yjs stores each update as it happens. automerge-repo saves a document at most every 100 ms (`saveDebounceRate`), so most Automerge keystrokes write nothing, and Automerge's own load of the document takes most of its cold open on both stores. On kv a cold open includes opening the database in the new tab: 18.3 ms before the settle and 35.3 ms after for Yjs, 8.7 ms and 7.6 ms for Automerge.
+Yjs stores each update as it happens. automerge-repo saves a document at most every 100 ms (`saveDebounceRate`), so most Automerge keystrokes write nothing, and Automerge's own load of the document takes most of its cold open on both stores. On kv a cold open includes opening the database in the new tab: 10.6 ms before and after the settle for Yjs, 7.8 ms and 6.7 ms for Automerge.
 
 ### On demand, against SQLite
 
