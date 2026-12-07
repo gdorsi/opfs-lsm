@@ -279,6 +279,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     channel = new BroadcastChannel(`opfs-lsm-tanstack-query:${name}`);
     channel.onmessage = () => {
       end();
+      preloaded.delete(name);
       // Another tab wiped the store under a new epoch: writes of this tab's next scope use that one.
       void open(name).then((conn) => (conn.epoch = readEpoch(conn.db)), () => {});
     };
@@ -421,6 +422,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
       end();
       if (typeof window === "undefined") return;
       listen();
+      preloaded.delete(name);
       writeLocal(dirKey(name), undefined);
       writeLocal(pagesKey(name), undefined);
       await safely(wipe, undefined);

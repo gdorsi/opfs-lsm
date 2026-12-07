@@ -135,6 +135,41 @@ describe("preload and restore", () => {
     assert.ok(!shown.some((data) => data?.[0] === "checkout"));
   });
 
+  test("do not show a preloaded result after clear wiped the store", async () => {
+    const { cache, name } = await lastVisit();
+    const fresh = deferred<string[]>();
+    preload(undefined, { name });
+    cache.scope(scope);
+    await settle();
+
+    await cache.clear();
+    cache.scope(scope);
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
+    await settle();
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+
+    assert.ok(!shown.some((data) => data?.[0] === "checkout"));
+  });
+
+  test("do not show a preloaded result after another tab's clear wiped the store", async () => {
+    const { cache, name } = await lastVisit();
+    const fresh = deferred<string[]>();
+    preload(undefined, { name });
+    cache.scope(scope);
+    await settle();
+
+    await setup({ name }).cache.clear();
+    await settle();
+    cache.scope(scope);
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
+    await settle();
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+
+    assert.ok(!shown.some((data) => data?.[0] === "checkout"));
+  });
+
   test("hand a result that came after the timeout to its query through the persister, once", async () => {
     const { cache, name } = await lastVisit();
     cache.scope(scope);
