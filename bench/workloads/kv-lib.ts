@@ -3,6 +3,7 @@
  * Lives outside workloads/kv/ so the page's glob does not treat it as a
  * workload.
  */
+import type { KvStore } from "../core/families.ts";
 import type { Phase, PhaseContext, SizeName, WorkloadParams } from "../core/types.ts";
 import { permutation, zipfian } from "../page/model.ts";
 
@@ -49,12 +50,13 @@ function ascending(n: number): Uint32Array {
 
 /**
  * `ops` random gets, `first` naming the first one's op. Keys are built before the first call and every value is checked
- * against the model after the last, so the calls run back to back.
+ * against the model after the last, so the calls run back to back. `before` runs between the build and the first get.
  */
-export async function getIds(ctx: Ctx, ops: number, pick: () => number, op = "get", first = op): Promise<void> {
+export async function getIds(ctx: Ctx, ops: number, pick: () => number, op = "get", first = op, before?: (store: KvStore) => Promise<void>): Promise<void> {
   const ids = Array.from({ length: ops }, pick);
   const keys = ids.map((id) => ctx.model.key(id));
   const store = await ctx.store();
+  await before?.(store);
   const got: (Uint8Array | undefined)[] = [];
   for (let i = 0; i < ops; i++) got.push(await ctx.time(i === 0 ? first : op, 0, () => store.get(keys[i]!)));
   ids.forEach((id, i) => ctx.model.verify(id, got[i]));
