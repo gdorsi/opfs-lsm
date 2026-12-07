@@ -12,6 +12,7 @@ import {
   listKey,
   local,
   observe,
+  onCleanup,
   scope,
   setItem,
   setup,
@@ -19,6 +20,7 @@ import {
   strings,
   visiting,
   waitFor,
+  wipeAsAnotherTab,
 } from "./helpers.js";
 
 describe("preload and restore", () => {
@@ -159,7 +161,10 @@ describe("preload and restore", () => {
     cache.scope(scope);
     await settle();
 
-    await setup({ name }).cache.clear();
+    await wipeAsAnotherTab(name);
+    const announce = new BroadcastChannel(`opfs-lsm-tanstack-query:${name}`);
+    onCleanup(() => announce.close());
+    announce.postMessage("clear");
     await settle();
     cache.scope(scope);
     const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
