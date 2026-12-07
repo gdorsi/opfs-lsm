@@ -8,9 +8,10 @@ import type { OnDemandStore, Todo } from "../../core/families.ts";
 import { defineContender } from "../../core/types.ts";
 import { onDemandOps } from "../../page/tanstack.ts";
 
-/** Opens the collection with SQLite's default settings. */
-async function openSqlite(name: string): Promise<OnDemandStore> {
-  const database = await openBrowserWASQLiteOPFSDatabase({ databaseName: `tanstack-${name}.sqlite` });
+type Database = Awaited<ReturnType<typeof openBrowserWASQLiteOPFSDatabase>>;
+
+/** The store over an open connection, so the plan test can run it on wa-sqlite in Node. */
+export async function sqliteOnDemand(database: Database): Promise<OnDemandStore> {
   const persistence = createBrowserWASQLitePersistence({ database });
   const todos = createCollection(
     persistedCollectionOptions<Todo, string>({
@@ -43,5 +44,6 @@ export default defineContender({
   fastPath:
     "persistedCollectionOptions with syncMode on-demand on createBrowserWASQLitePersistence (wa-sqlite, OPFSCoopSyncVFS, in a dedicated WebWorker, single-tab coordinator); createIndex on owner, createdAt and id, which become SQLite expression indexes (one expression each, so a page by owner sorts that owner's rows); insert/update with an array = one TanStack transaction = one SQLite transaction",
   engine: false,
-  open: openSqlite,
+  /** Opens the collection with SQLite's default settings. */
+  open: async (name) => sqliteOnDemand(await openBrowserWASQLiteOPFSDatabase({ databaseName: `tanstack-${name}.sqlite` })),
 });

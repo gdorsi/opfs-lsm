@@ -46,9 +46,8 @@ export default defineWorkload({
         let next = 0;
         const pick = () => ids[next++]!;
         // kv shows another tab's write a moment after its ack, and at once after `sync`: without it the check below races the first tab's message.
-        const store = await ctx.store();
-        await ctx.time("sync", 0, () => store.sync(), 0);
-        await getIds(ctx, reads, pick, "get", "first get");
+        // The keys are built before `sync`, so the gap between the catch-up and the first get holds no harness work.
+        await getIds(ctx, reads, pick, "get", "first get", (store) => ctx.time("sync", 0, () => store.sync(), 0));
       },
     },
   ],
