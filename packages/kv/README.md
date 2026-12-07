@@ -138,7 +138,7 @@ const stop = db.changes((event) => {
 });
 ```
 
-Events come from every tab, once each, in seq order. A write's own event arrives before its promise resolves. A `putLarge`, a value over 1 MiB, carries no value: `get` its key.
+Events come from every tab, once each, in seq order. Writes a tab issues in one turn can share one seq and one event. A write's own event arrives before its promise resolves. A `putLarge`, a value over 1 MiB, carries no value: `get` its key.
 
 ## Other tabs
 

@@ -70,23 +70,23 @@ bench:
         versus: against each library's IndexedDB storage
         stores: [opfs-lsm, the IndexedDB option]
         setup: TanStack DB, y-indexeddb and automerge-repo's IndexedDB storage
-        note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.229 ms of the main thread on kv against 0.164 ms on y-indexeddb, and the runs do not separate the two stores on Yjs or on Automerge.
+        note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.350 ms of the main thread on kv against 0.259 ms on y-indexeddb. The runs do not separate the two stores on Automerge.
         rows:
-          - { measure: "TanStack DB: cold load of 91,000 rows", ours: 147 ms, theirs: 966 ms, ratio: 6.6× }
-          - { measure: "TanStack DB: bulk insert, 99,999 rows", ours: 144k rows/s, theirs: 11.8k rows/s, ratio: 12× }
-          - { measure: "Yjs: cold load of 500 notes", ours: 103 ms, theirs: 222 ms, ratio: 2.2× }
-          - { measure: "Yjs: reopening right after typing", ours: 26.4 ms, theirs: 13.4 ms, ratio: 0.51× }
-          - { measure: "Automerge: cold load of 500 notes", ours: 249 ms, theirs: 358 ms, ratio: 1.4× }
-          - { measure: "Automerge: reopening right after typing", ours: 67.7 ms, theirs: 63.1 ms, ratio: 0.93× }
+          - { measure: "TanStack DB: cold load of 91,000 rows", ours: 146 ms, theirs: 937 ms, ratio: 6.4× }
+          - { measure: "TanStack DB: bulk insert, 99,999 rows", ours: 145k rows/s, theirs: 12.2k rows/s, ratio: 12× }
+          - { measure: "Yjs: cold load of 500 notes", ours: 65.3 ms, theirs: 224 ms, ratio: 3.4× }
+          - { measure: "Yjs: reopening right after typing", ours: 18.1 ms, theirs: 12.5 ms, ratio: 0.69× }
+          - { measure: "Automerge: cold load of 500 notes", ours: 245 ms, theirs: 355 ms, ratio: 1.4× }
+          - { measure: "Automerge: reopening right after typing", ours: 66.8 ms, theirs: 60.7 ms, ratio: 0.91× }
       - title: Your own adapter on kv
         versus: kv against IndexedDB
         stores: [kv, IndexedDB]
         setup: Medians of 4 runs, 100,000 entries
         rows:
-          - { measure: "Random writes, batches of 1,000", ours: 451k ops/s, theirs: 23.7k ops/s, ratio: 19× }
-          - { measure: "Random point reads", ours: 548k ops/s, theirs: 14.2k ops/s, ratio: 39× }
-          - { measure: "Single put, awaited one at a time", ours: 8.41k ops/s, theirs: 7.61k ops/s, ratio: 1.1× ‡ }
-          - { measure: "Opening the database in a fresh tab", ours: 15.5 ms, theirs: 17.5 ms, ratio: 1.1× ‡ }
+          - { measure: "Random writes, batches of 1,000", ours: 522k ops/s, theirs: 26.7k ops/s, ratio: 20× }
+          - { measure: "Random point reads", ours: 579k ops/s, theirs: 16.4k ops/s, ratio: 35× }
+          - { measure: "Single put, awaited one at a time", ours: 8.41k ops/s, theirs: 9.56k ops/s, ratio: 0.88× }
+          - { measure: "Opening the database in a fresh tab", ours: 11.4 ms, theirs: 16.5 ms, ratio: 1.5× }
   - title: Against SQLite on OPFS
     theirs: SQLite
     groups:

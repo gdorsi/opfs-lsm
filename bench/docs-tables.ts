@@ -36,7 +36,7 @@ const SCREENS = [...GOALS, ...BOARD].map(({ label, phase }) => ({ label, phase, 
 export const TABLES: readonly Table[] = [
   {
     id: "storage-calls",
-    file: "2026-12-01T19-05-25-apple-m2-pro",
+    file: "2026-12-06T21-44-19-apple-m2-pro",
     columns: [
       { head: "Workload" },
       { head: "IndexedDB", at: "kv/idb" },
@@ -59,7 +59,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "framework-adapters",
-    file: "2026-12-01T19-21-59-apple-m2-pro",
+    file: "2026-12-06T22-01-00-apple-m2-pro",
     columns: [
       { head: "Framework" },
       { head: "Workload" },
@@ -98,7 +98,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "typing-reopening",
-    file: "2026-12-01T19-36-28-apple-m2-pro",
+    file: "2026-12-06T22-13-52-apple-m2-pro",
     columns: [
       { head: "" },
       { head: "y-indexeddb", at: { workload: "yjs/trace", contender: "yjs/y-indexeddb" } },

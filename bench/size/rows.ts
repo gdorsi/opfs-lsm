@@ -25,9 +25,9 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
     budget: 39_128,
-    // At import, this row measures 20,214 gzip bytes. Raise it only as a decision: the last raise, 115 bytes, opens a
-    // database in a Safari or Firefox private window, where the browser refuses OPFS, once the refusal repeats.
-    importBudget: 20_214,
+    // At import, this row measures 20,294 gzip bytes. Raise it only as a decision: the last raise, 80 bytes, packs the
+    // batches of a commit group into few WAL records, which took a Yjs cold open after a burst from 33 to 11 ms.
+    importBudget: 20_294,
   },
   {
     id: "docstore",

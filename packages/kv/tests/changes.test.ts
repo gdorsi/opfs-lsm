@@ -362,7 +362,8 @@ describe("changes()", () => {
     expect(seqs(logs[0]!)).toEqual(all);
     expect(seqs(logs[1]!)).toEqual(all);
     expect(appends(logs[0]!)).toEqual(appends(logs[1]!));
-    expect(appends(logs[0]!).filter((e) => e.ops.length > 0)).toHaveLength(30);
+    // The writes a handle issued together can share a row: every write's op is announced once.
+    expect(appends(logs[0]!).flatMap((e) => e.ops)).toHaveLength(30);
   });
 
   it("announces the row of an update that another write beat as an append with no ops, once on each handle", async () => {

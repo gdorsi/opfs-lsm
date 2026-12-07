@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName, checkKey, checkValue, flushBytes, type CheckedOp } from "../src/check.js";
 import { ClosedError, CorruptDatabaseError } from "../src/errors.js";
 import type { ChangeEvent } from "../src/index.js";
-import { adopt, openTabWal, type TabWal, encodeOps, measureUningested } from "../src/idb/wal.js";
+import { adopt, openTabWal, type TabWal, measureUningested } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
 import { advance } from "./advance.js";
 import { forgetDestroyed, recordDestroyed } from "../src/idb/destroyed.js";
@@ -40,7 +40,7 @@ function put(i: number): CheckedOp[] {
 async function walWith(appends: number): Promise<TabWal> {
   name = `recover-${++n}`;
   const wal = await openTabWal(checkDbName(name), undefined, async () => {});
-  for (let i = 1; i <= appends; i++) await wal.append(encodeOps(put(i)));
+  for (let i = 1; i <= appends; i++) await wal.append(put(i));
   return wal;
 }
 
@@ -160,7 +160,7 @@ describe("reconcile", () => {
     await manifest(fs, 1, 2, ["l0/1-2.sst"]);
     expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 1, top: 1 });
     expect(await wal.meta()).toMatchObject({ head: 2, ingestedThrough: 2, generation: 1 });
-    expect(await wal.append(encodeOps(put(3)))).toBe(3);
+    expect((await wal.append(put(3))).seq).toBe(3);
     wal.close();
   });
 
@@ -224,7 +224,7 @@ describe("reconcile", () => {
     expect((await reconcile(wal, fs, undefined)).generation).toBe(0);
     expect(await wal.meta()).toMatchObject({ head: 5, ingestedThrough: 5, generation: 0 });
     expect(await seqs(wal)).toEqual([]);
-    expect(await wal.append(encodeOps(put(5)))).toBe(6);
+    expect((await wal.append(put(5))).seq).toBe(6);
     wal.close();
   });
 
@@ -329,7 +329,7 @@ describe("reconcile", () => {
   it("writes nothing when the WAL changed since it was read", async () => {
     const wal = await walWith(1);
     const stale = await wal.meta();
-    await wal.append(encodeOps(put(2)));
+    await wal.append(put(2));
     expect(await adopt(wal, { expect: stale, generation: 0, through: 0, floor: 0, top: 0 })).toBe(false);
     expect(await wal.meta()).toEqual({ head: 2, ingestedThrough: 0, generation: undefined, top: 0, destroyedTop: 0 });
     wal.close();
@@ -757,7 +757,7 @@ describe("an older build sharing the database", () => {
     const fs = new MemoryFs();
     // This build never writes `meta.head`, so the older build reads 0.
     expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 0, top: 0 });
-    for (let i = 1; i <= 4; i++) await wal.append(encodeOps(put(i)));
+    for (let i = 1; i <= 4; i++) await wal.append(put(i));
     await advance(wal, { through: 2, generation: 1 });
     expect((await legacyMeta(name)).head).toBe(0);
     expect((await wal.meta()).head).toBe(4);

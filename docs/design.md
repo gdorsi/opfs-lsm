@@ -23,7 +23,7 @@ A database named `<name>` lives in two stores:
 
 ```tree
 IndexedDB  "opfs-lsm-wal/<name>"
-  ├── wal    seq -> bytes              one record per acked batch
+  ├── wal    seq -> bytes              one record: acked batches, packed
              [seq, at] -> bytes        one large value of that record
   └── meta   "ingestedThrough" -> seq  no record at or below it is read
              "generation"      -> n    the manifest tabs read
@@ -57,10 +57,10 @@ OPFS  opfs-lsm/<name>/
 
 ### WAL records
 
-Each acked `put`, `delete` or `batch` with ops is one record in the `wal` store. An `update` is
-at most two (see [Append](#append)). A batch with no ops writes nothing and resolves with
-the `appliedThrough` of its tab. The key is the seq. The value is one `ArrayBuffer`: an optional
-header, then the ops of the batch back to back:
+A record of the `wal` store holds the ops of one or more acked `put`, `delete` or `batch` calls
+([Append](#append) packs them). An `update` takes at most two records, alone in each. A batch with no ops
+writes nothing and resolves with the `appliedThrough` of its tab. The key is the seq. The value is one
+`ArrayBuffer`: an optional header, then the ops of its batches back to back, in call order:
 
 ```layout
 | u8 4, u64 seq   the header: the seq the row is valid at     (optional)     |
@@ -87,14 +87,18 @@ that holds a range delete whose start is not below its end, fails with `CommitEr
 open. The append that opens it and the appends issued synchronously after it join it, and appends
 that arrive while it commits form the next group. A group is one `readwrite` transaction over `wal`:
 
-1. `add` each record of the group, in call order, with no key: the store's key generator assigns its seq.
-2. Commit in a microtask, without waiting for the results of the adds.
+1. Pack the batches into records in call order, since IndexedDB opens and reads at a cost per record. A batch joins
+   the record before it while that stays under 63 KiB, below the 64 KiB past which Chrome stores a value as a blob file.
+   A batch with a header or a large value has a record of its own, and one with a range delete starts a record, so it
+   covers the batches before it.
+2. `add` each record, in order, with no key: the store's key generator assigns its seq.
+3. Commit in a microtask, without waiting for the results of the adds.
 
 The records, and the large values beside them, are the only writes. A group commits or aborts as a whole, and a failed group
 fails every write in it. A group the browser refuses for space is added once more (see [Reserve](#reserve)). IndexedDB serializes
 `readwrite` transactions that share a store, so two tabs cannot take the same seq. An aborted transaction reverts the key generator, so committed seqs stay gapless.
 
-Nothing stores the head, the seq of the last committed batch. It is the last key in `wal`, or
+Nothing stores the head, the seq of the last committed record. It is the last key in `wal`, or
 `ingestedThrough` when no record is past it. Only recovery and `destroyDb` move the head past the last
 key: they add and delete a record at the new head, which moves the key generator to `head + 1`. A
 power loss that loses commits also loses what they did to the key generator, and this is what keeps
@@ -111,9 +115,10 @@ runs again once the value is loaded. A handle runs its updates one at a time, in
 
 The commit point is the `complete` event of the transaction, at the default IndexedDB
 durability. The writes of a group commit in seq order. A commit survives a tab crash. It may not
-survive a power loss. The caller's promise resolves with its seq, after the record joins the memtable
-and is announced. If its seq is not the next one, another tab appended first, and the tab reads the
-tail before that. At the promise, the writer sees its own write and every earlier one.
+survive a power loss. The caller's promise resolves with the seq of its record, which the batches
+packed with it share, after the record joins the memtable and is announced once. If its seq is not
+the next one, another tab appended first, and the tab reads the tail before that. At the promise,
+the writer sees its own write and every earlier one.
 
 ### Reading the tail
 

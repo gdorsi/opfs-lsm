@@ -79,7 +79,8 @@ describe("two puts of one key from one handle at the memtable limit", () => {
     await Promise.all([held, first, second]);
 
     expect(dec.decode((await db.get(key))!), "the value of the put called last").toBe("second");
-    expect(await first, "the put called first takes the lower seq").toBeLessThan(await second);
+    // Released together, they can share a row, which holds them in call order.
+    expect(await first, "the put called first takes no higher seq").toBeLessThanOrEqual(await second);
   });
 
   it("a put that waits at the limit rejects with ClosedError once the handle closes", async () => {

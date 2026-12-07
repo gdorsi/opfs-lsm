@@ -220,10 +220,11 @@ describe("a WAL append the browser refuses", () => {
 
     const seqs = await Promise.all([a, b, late]);
     expect(await sum).toBe("row");
-    expect(seqs[0]).toBeLessThan(seqs[1]!);
+    // Issued in one turn, a and b share a row, which the retry adds again as it was.
+    expect(seqs[0]).toBe(seqs[1]);
     expect(seqs[1]).toBeLessThan(seqs[2]!);
     expect(makeRoom).toHaveBeenCalledTimes(1);
-    expect(await walSeqs()).toEqual([1, 2, 3, 4, 5]);
+    expect(await walSeqs()).toEqual([1, 2, 3, 4]);
     expect([await read(db, "a"), await read(db, "b"), await read(db, "c"), await read(db, "d")]).toEqual(["1", "2", "row", "4"]);
   });
 

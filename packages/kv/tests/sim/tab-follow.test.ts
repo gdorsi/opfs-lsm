@@ -120,10 +120,13 @@ beforeAll(() => {
   const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async (...args) => {
     const wal = await open(...args);
     const { append, appendAfter } = wal;
-    wal.append = async (record) => {
-      const seq = await append(record);
-      world?.commit(seq, walModule.decodeOps(record, seq));
-      return seq;
+    const rows = new WeakSet<walModule.WalRow>();
+    wal.append = async (...args) => {
+      const row = await append(...args);
+      // The appends a group commit packed into one row resolve with it alike.
+      if (!rows.has(row)) world?.commit(row.seq, walModule.decodeOps(row.record, row.seq));
+      rows.add(row);
+      return row;
     };
     wal.appendAfter = (async (since: Parameters<typeof appendAfter>[0], decide: Parameters<typeof appendAfter>[1]) => {
       const out = await appendAfter(since, decide);
