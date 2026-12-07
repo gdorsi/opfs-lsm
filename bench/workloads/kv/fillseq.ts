@@ -22,12 +22,14 @@ async function pageDeleted(ctx: Ctx): Promise<void> {
 }
 
 /**
- * Untimed: around each of up to 20 deleted ranges, a count, a reverse read and a read an offset deep, over three slots
- * centred on it, each checked against the model, so tombstones never count as live keys or as skipped entries.
+ * Untimed: around each of up to 20 deleted ranges, a count over three slots centred on it, and reads that start half a
+ * page before the range, forward and reverse, with and without an offset, so each crosses the tombstones. Each is checked
+ * against the model, so a tombstone that counts as a live or skipped key fails the run.
  */
 async function aroundDeleted(ctx: Ctx): Promise<void> {
   const { entries } = ctx.params;
   const span = entries / SLOTS;
+  const half = PAGE / 2;
   const slots = Array.from({ length: SLOTS }, (_, slot) => slot).filter((slot) => ctx.model.version(slot * span) === 0).slice(0, 20);
   const store = await ctx.store();
   for (const slot of slots) {
@@ -43,10 +45,13 @@ async function aroundDeleted(ctx: Ctx): Promise<void> {
     slots.flatMap((slot): Bounded[] => {
       const lo = Math.max(0, (slot - 1) * span);
       const hi = Math.min(entries, (slot + 2) * span);
+      // An offset that passes over all but half a page of the live slot before the range in scan order.
+      const offset = Math.max(1, span - half);
       return [
-        { lo, hi, limit: PAGE, op: "check", reverse: true },
-        { lo, hi, limit: PAGE, op: "check", offset: Math.max(1, Math.floor(span / 2)) },
-        { lo, hi, limit: PAGE, op: "check", reverse: true, offset: Math.max(1, Math.floor(span / 2)) },
+        { lo: Math.max(lo, slot * span - half), hi, limit: PAGE, op: "check" },
+        { lo, hi: Math.min(hi, (slot + 1) * span + half), limit: PAGE, op: "check", reverse: true },
+        { lo, hi, limit: PAGE, op: "check", offset },
+        { lo, hi, limit: PAGE, op: "check", reverse: true, offset },
       ];
     }),
   );
