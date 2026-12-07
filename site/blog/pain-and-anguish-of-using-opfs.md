@@ -156,33 +156,28 @@ It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. 
 
 All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
 
-### Deleting files safely across browsers
+### Safari lets you delete a file that's still open
 
-With an LSM engine, compaction regularly replaces old SST files with new ones, and `destroyDb` removes the whole folder. Deleting a file in OPFS while another tab might still be reading it turned out to behave oppositely across browsers ([opfs-worker-probes.md](../../docs/research/opfs-worker-probes.md)):
+Compaction replaces old files with new ones, so at some point the old ones have to go.
 
-- In Safari, `removeEntry()` lets you delete a file even while another worker still has a `SyncAccessHandle` open on it, so a failed delete won't tell you a reader is still using the file.
-- In Chrome, an open `SyncAccessHandle` blocks deleting the file or the database folder, so `destroyDb` fails if any reader still holds a handle.
+But another tab might still be reading them, right? My guess was that the browser would refuse the delete while a sync handle is open.
 
-So you can't rely on OPFS handles to coordinate reclamation in either direction. Every open run file now holds a shared Web Lock (`opfs-lsm:<name>:run:<path>`), and the host deletes a run only when it can take that lock exclusively with `ifAvailable: true`.
+Well, it depends on the browser.
 
-To keep continuous compaction from starving a slow tab trying to open a generation, tabs take a shared reclaim lock on retries, while the host skips cleanup whenever that lock is held so readers never stall compaction. When a read worker finishes with a file, it closes its `SyncAccessHandle` *before* releasing the Web Lock and posts on a `BroadcastChannel` (`opfs-lsm-released/<name>`) so the host knows it can sweep once things go quiet. And before `destroyDb` removes the folder, an IndexedDB `versionchange` tells every tab's read worker to close its sync handles first.
+Chrome refuses it, and even refuses to remove the whole folder in `destroyDb`.
 
-### Small issues that still need to be worked around
+Safari [lets `removeEntry()` delete the file](../../docs/research/opfs-worker-probes.md) while another worker is still reading it!
 
-Beyond the big surprises, OPFS and the APIs around it come with a long tail of browser-specific quirks:
-
-- **`navigator.locks.query()` evicts bfcached tabs in Chrome:** Querying Web Locks causes Chrome to evict any page in the back/forward cache that holds a lock (`WebLocksContention`). To check if a lock is held without kicking cached tabs out, `opfs-lsm` probes locks individually with `{ ifAvailable: true }`.
-- **Killing a worker doesn't free its locks immediately, and `SharedWorker` reconnects can hang:** Terminating a worker busy with sync OPFS writes takes **2.0–2.7 s** in Chrome before its Web Lock is released (versus 0–38 ms in Safari and 0–1 ms in Firefox). Worse, reconnecting to a `SharedWorker` right after it calls `self.close()` can silently attach to the dying instance with no reply in all three browsers ([opfs-worker-probes.md](../../docs/research/opfs-worker-probes.md)).
-- **Sparse files don't reserve disk space, and Safari's full-disk errors differ:** You can't `truncate()` the 24 MiB reserve file—a sparse file counts against quota without allocating disk blocks, so the host has to physically write 24 MiB of zero bytes ([reserve.md](../../docs/reserve.md)). And when space runs out during a `SyncAccessHandle.write()`, Safari throws `InvalidStateError` when zero bytes fit, while a partial write returns fewer bytes than requested without throwing—both have to be caught and normalized into `QuotaExceededError`.
-- **Leftover `.crswap` files after a crash:** When Chrome is killed mid-`createWritable()`, it leaves `<name>.crswap` swap files behind in OPFS and never cleans them up on relaunch ([chrome-kill-findings.md](../../docs/research/chrome-kill-findings.md)). The garbage collector has to sweep stale `.crswap` files while leaving any numbered past the recorded generation alone in case they belong to a write in progress.
+So a delete tells me nothing in either browser, and every reader now holds a shared Web Lock on each file it has open. The host deletes a file only when it can take that lock alone.
 
 ## How opfs-lsm works now
 
-Every piece of the architecture ended up shaped around working around these OPFS constraints:
+After all these surprises, this is where opfs-lsm stands today:
 
-- **IndexedDB for the WAL.** Keeping a shared append log in OPFS breaks as soon as one tab writes while another reads: Chrome fails `getFile()` reads with `NotReadableError` (up to 99% of reads under burst, stalling for up to 2.1 s), Safari returns a snapshot, and Firefox returns live bytes where `File.size` disagrees with the length of the bytes read ([opfs-worker-probes.md](../../docs/research/opfs-worker-probes.md)). IndexedDB gives every tab serialized appends and crash-safe sequencing with no file coordination.
-- **Immutable SST files in OPFS, written by one host.** A `SharedWorker` handles flush and compaction so `createWritable()` only ever writes immutable files once. Where the page has no `SharedWorker`, each tab runs that host in a dedicated `WebWorker`; where OPFS has no `createWritable()`, that worker stages `<name>.crswap` files through a `SyncAccessHandle` and renames them into place.
-- **A dedicated read worker per page.** On Chrome it opens run files with `createSyncAccessHandle({ mode: "read-only" })` and answers batched reads over `postMessage` to avoid the 30× async read penalty; on other browsers it falls back to `getFile()`.
+- IndexedDB for the WAL. This way I can handle this part without having to coordinate the different tabs' writes.
+- An LSM storage on OPFS, with a SharedWorker doing flush and compaction. Where the page has no SharedWorker, each tab runs that work in a dedicated WebWorker of its own. Where OPFS has no `createWritable()`, that worker writes the files through a sync handle.
+- OPFS sync for reads in read-only mode for Chrome, OPFS async for the other browsers.
+- TypeScript for most of the logic, and [AssemblyScript](../../docs/research/wasm-engine-language.md) for the WASM part (it keeps the bundle small, and the WASM modules are simple enough).
 
 I call it current because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
 
