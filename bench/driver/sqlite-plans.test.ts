@@ -5,11 +5,13 @@ import { test } from "node:test";
 import * as SQLite from "@journeyapps/wa-sqlite";
 import SQLiteESMFactory from "@journeyapps/wa-sqlite/dist/wa-sqlite.mjs";
 import { sqliteLive } from "../contenders/tanstack-live/sqlite.ts";
+import { sqliteOnDemand } from "../contenders/tanstack-ondemand/sqlite.ts";
 import { sqliteTracker } from "../contenders/tracker/sqlite.ts";
-import { SCREENS, type LiveScreen } from "../core/families.ts";
+import { OWNERS, SCREENS, type LiveScreen } from "../core/families.ts";
 import { TRACKER } from "../datasets/tracker/index.ts";
 import type { TrackerSpec } from "../datasets/tracker/types.ts";
 import { seedOf } from "../page/model.ts";
+import { ownerOf, todoId, todoRow } from "../page/tanstack.ts";
 import { differ, picker } from "../workloads/goals-lib.ts";
 
 const CARD_JOINS = [
@@ -130,5 +132,27 @@ test("every index the tanstack-live SQLite contender declares serves a load, and
   // TanStack names each collection's table by a hash: the issues' is the one with an index on projectId.
   const issues = declared.find((i) => i.name.includes("projecti"))!.table;
   assert.deepEqual(lines.filter((l) => l === `SCAN ${issues}`), [], "loads that scan every issue");
+  await store.close();
+});
+
+test("every index the tanstack-ondemand SQLite contender declares serves a load", async () => {
+  const database = await openMemory();
+  const store = await sqliteOnDemand(database);
+  const rows = Array.from({ length: 2 * OWNERS * 50 }, (_, i) => todoRow(i, 1));
+  await store.insertMany(rows);
+  database.plans.length = 0;
+  for (const q of [
+    { kind: "owner", owner: ownerOf(1) },
+    { kind: "page", owner: ownerOf(2), from: 400, limit: 50 },
+    { kind: "ids", ids: [todoId(3), todoId(700)] },
+  ] as const) {
+    const held = await store.hold(q);
+    assert.ok(held.rows.length > 0, q.kind);
+    await held.release();
+  }
+  const declared = (await database.execute<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'")).filter((i) => i.name.startsWith("idx_c_"));
+  assert.equal(declared.length, 3, "owner, createdAt and id");
+  const used = new Set(database.plans.flat().flatMap((l) => [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1])));
+  assert.deepEqual(declared.map((i) => i.name).filter((n) => !used.has(n)), [], `declared indexes no load uses; plans: ${JSON.stringify(database.plans)}`);
   await store.close();
 });
