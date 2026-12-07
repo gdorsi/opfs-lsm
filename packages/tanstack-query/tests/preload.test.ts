@@ -12,6 +12,7 @@ import {
   listKey,
   local,
   observe,
+  onCleanup,
   scope,
   setItem,
   setup,
@@ -19,6 +20,7 @@ import {
   strings,
   visiting,
   waitFor,
+  wipeAsAnotherTab,
 } from "./helpers.js";
 
 describe("preload and restore", () => {
@@ -127,6 +129,44 @@ describe("preload and restore", () => {
 
     preload(undefined, { name });
     cache.scope({ ...scope, owner: ["user-2", "org-b"] });
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
+    await settle();
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+
+    assert.ok(!shown.some((data) => data?.[0] === "checkout"));
+  });
+
+  test("do not show a preloaded result after clear wiped the store", async () => {
+    const { cache, name } = await lastVisit();
+    const fresh = deferred<string[]>();
+    preload(undefined, { name });
+    cache.scope(scope);
+    await settle();
+
+    await cache.clear();
+    cache.scope(scope);
+    const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
+    await settle();
+    fresh.resolve(["api"]);
+    await waitFor(() => assert.deepEqual(latest().data, ["api"]));
+
+    assert.ok(!shown.some((data) => data?.[0] === "checkout"));
+  });
+
+  test("do not show a preloaded result after another tab's clear wiped the store", async () => {
+    const { cache, name } = await lastVisit();
+    const fresh = deferred<string[]>();
+    preload(undefined, { name });
+    cache.scope(scope);
+    await settle();
+
+    await wipeAsAnotherTab(name);
+    const announce = new BroadcastChannel(`opfs-lsm-tanstack-query:${name}`);
+    onCleanup(() => announce.close());
+    announce.postMessage("clear");
+    await settle();
+    cache.scope(scope);
     const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
     await settle();
     fresh.resolve(["api"]);
