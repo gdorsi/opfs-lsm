@@ -188,9 +188,14 @@ export function wordsOf(text: string): string[] {
     .filter((w) => w !== "");
 }
 
-/** A text entry's value. Words hold no space, so a typed word occurs in it iff it occurs inside one word. */
+/**
+ * What a text index stores and a `match` filter searches. Words hold no
+ * space, so a typed word occurs in it iff it occurs inside one word.
+ */
+export const textOf = (text: string): string => wordsOf(text).join(" ");
+
 export function textValue(text: string): Uint8Array {
-  return utf8Bytes(wordsOf(text).join(" "));
+  return utf8Bytes(textOf(text));
 }
 
 /**
@@ -301,23 +306,20 @@ function indexBounds(p: Uint8Array, q: QueryInput): [Uint8Array, Uint8Array] {
   return [lower, upper];
 }
 
-/** A row key can be as long as a key can be, and no stored key continues one that is. */
-const rowEnd = (k: Uint8Array) => (k.length === LIMITS.keyBytes ? past(k) : after(k));
-
 /** The id is raw UTF-8 with no terminator, so the keys equal to `x` end at `x ++ 00`. */
 function rowBounds(prefix: Uint8Array, q: QueryInput, eq: readonly unknown[]): [Uint8Array, Uint8Array] {
   const at = (v: unknown) =>
     typeof v === "string" && v.isWellFormed() ? withUtf8(prefix, v) : badQuery("an id bound must be a well-formed string");
   if (eq.length === 1) {
     const k = at(eq[0]);
-    return [k, rowEnd(k)];
+    return [k, past(k)];
   }
   if (q.startsWith !== undefined) {
     const { start, endExclusive } = tupleBounds(withUtf8(prefix, q.startsWith as string));
     return [start, endExclusive];
   }
-  const lower = q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? rowEnd(at(q.gt)) : prefix;
-  const upper = q.lte !== undefined ? rowEnd(at(q.lte)) : q.lt !== undefined ? at(q.lt) : tupleBounds(prefix).endExclusive;
+  const lower = q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? past(at(q.gt)) : prefix;
+  const upper = q.lte !== undefined ? past(at(q.lte)) : q.lt !== undefined ? at(q.lt) : tupleBounds(prefix).endExclusive;
   return [lower, upper];
 }
 

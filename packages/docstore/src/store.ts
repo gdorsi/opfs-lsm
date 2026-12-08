@@ -15,7 +15,7 @@ import {
   type BoundCollection,
   type DeclaredSchema,
   type Edit,
-  type IndexPlan,
+  type BoundIndex,
   type IndexState,
   type StoredCatalog,
 } from "./catalog.js";
@@ -131,7 +131,7 @@ function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
 }
 
 /** The collection and the plan of an index while it is building. By ids, as `settleIndex` names it. */
-function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: IndexPlan } | undefined {
+function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: BoundIndex } | undefined {
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
     const plan = coll.maintained.find((p) => p.id === index);

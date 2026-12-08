@@ -1,5 +1,5 @@
 import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
-import { declaredPlan, parseCatalog, type BoundCollection, type IndexPlan } from "./catalog.js";
+import { declaredIndex, parseCatalog, type BoundCollection, type BoundIndex } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
 import { badQuery } from "./errors.js";
 import {
@@ -86,14 +86,14 @@ class Run {
     return decodeEntries(plan.target, keys.map((key) => ({ key, value: undefined })), 0);
   }
 
-  private plan(index: string): IndexPlan {
+  private plan(index: string): BoundIndex {
     // A building index is written like a ready one, so before reads it too.
-    const plan = declaredPlan((this.coll ??= this.bound()), index);
+    const plan = declaredIndex((this.coll ??= this.bound()), index);
     if (!keyOnly(plan.target)) badQuery(`before cannot read "${index}"`);
     return plan;
   }
 
-  private group(plan: IndexPlan): EntryOps {
+  private group(plan: BoundIndex): EntryOps {
     const out: EntryOps = new Map();
     for (const op of this.entries) {
       if (!hasPrefix(op.key, plan.target.prefix)) continue;

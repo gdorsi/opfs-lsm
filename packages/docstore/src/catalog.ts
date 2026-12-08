@@ -294,7 +294,7 @@ export function clearCollection(c: StoredCatalog, collection: string): Edit {
 
 export type Path = readonly string[];
 
-export type IndexPlan = {
+export type BoundIndex = {
   readonly name: string;
   readonly id: IndexId;
   readonly state: IndexState;
@@ -313,9 +313,9 @@ export type BoundCollection = {
   readonly id: CollectionId;
   readonly rows: Extract<ScanTarget, { readonly kind: "rows" }>;
   /** Every building or ready index in the catalog, declared by this handle or not. Writes derive entries for exactly these. */
-  readonly maintained: readonly IndexPlan[];
+  readonly maintained: readonly BoundIndex[];
   /** By declared index name: the plan if writes maintain it under the declared spec, ready or building, else why not. */
-  readonly readable: ReadonlyMap<string, IndexPlan | Unreadable>;
+  readonly readable: ReadonlyMap<string, BoundIndex | Unreadable>;
   /** The declared indexes that are ready under their declared spec, in declared order: what a query plans over. */
   readonly ready: ReadonlyMap<string, IndexInfo>;
 };
@@ -328,13 +328,13 @@ export type BoundCatalog = {
 };
 
 export function readableTarget(coll: BoundCollection, index: string): ScanTarget {
-  const plan = declaredPlan(coll, index);
+  const plan = declaredIndex(coll, index);
   if (plan.state.kind === "building") badSchema(`a newer schema is building index "${index}" of "${coll.name}"`);
   return plan.target;
 }
 
 /** The plan of declared `index`, ready or building. Throws why writes do not maintain it under the declared spec. */
-export function declaredPlan(coll: BoundCollection, index: string): IndexPlan {
+export function declaredIndex(coll: BoundCollection, index: string): BoundIndex {
   const r = coll.readable.get(index);
   if (r === undefined) badSchema(`"${coll.name}" has no index "${index}" in this schema`);
   if (!("kind" in r)) return r;
@@ -357,11 +357,11 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
     if (!stored) continue;
     const id = stored.id;
     const rows = rowPrefix(id);
-    const maintained = new Map<string, IndexPlan>();
+    const maintained = new Map<string, BoundIndex>();
     for (const [index, i] of Object.entries(stored.indexes)) {
       if (i.state.kind !== "failed") maintained.set(index, compile(id, rows, index, i));
     }
-    const readable = new Map<string, IndexPlan | Unreadable>();
+    const readable = new Map<string, BoundIndex | Unreadable>();
     const ready = new Map<string, IndexInfo>();
     for (const [index, spec] of specs) {
       const i = stored.indexes[index];
@@ -377,7 +377,7 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
   return { bytes, catalog, collections };
 }
 
-function compile(collection: CollectionId, rows: Uint8Array, name: string, i: StoredIndex): IndexPlan {
+function compile(collection: CollectionId, rows: Uint8Array, name: string, i: StoredIndex): BoundIndex {
   const { spec } = i;
   const paths = spec.by.map((f) => withoutArrayMark(f).split("."));
   const target = { ...spec, prefix: indexPrefix(collection, i.id), rowPrefix: rows };

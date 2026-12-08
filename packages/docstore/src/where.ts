@@ -6,7 +6,7 @@
  */
 import { isObject, readPath } from "./derive.js";
 import { badQuery } from "./errors.js";
-import { checkQueryValue, wordsOf } from "./keys.js";
+import { checkQueryValue, textOf, wordsOf } from "./keys.js";
 import type { Scalar } from "./schema.js";
 
 export type Bound = { readonly value: Scalar; readonly inclusive: boolean };
@@ -136,8 +136,7 @@ function clauseTest(clause: Clause): Matcher {
       return (doc) => {
         const v = readPath(doc, path);
         if (typeof v !== "string") return false;
-        // Words hold no space, so a word occurs in the joined text iff it occurs inside one word.
-        const text = wordsOf(v).join(" ");
+        const text = textOf(v);
         return clause.words.every((word) => text.includes(word));
       };
   }
