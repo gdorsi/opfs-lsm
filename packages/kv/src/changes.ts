@@ -42,6 +42,4 @@ export type ChangeEvent =
    */
   | { readonly kind: "closed"; readonly reason: "close" | "destroyed" };
 
-export type ChangeKind = ChangeEvent["kind"];
-
 export type ChangeListener = (event: ChangeEvent) => void;

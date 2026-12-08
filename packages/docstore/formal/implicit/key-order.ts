@@ -19,7 +19,7 @@
  *
  *   ../kv/node_modules/.bin/tsx --conditions=opfs-lsm-source formal/implicit/key-order.ts
  */
-import { bind, normalizeSchema, reconcile, type IndexPlan } from "../../src/catalog.js";
+import { bind, normalizeSchema, reconcile, type BoundIndex } from "../../src/catalog.js";
 import { indexEntries, type StoredDoc } from "../../src/derive.js";
 import { compareBytes, decodeEntries, entryRowKey, keyId, utf8Bytes } from "../../src/keys.js";
 import { compareCodePoints, compareTuple, stored, type Scalar } from "./lib/oracle.js";
@@ -39,7 +39,7 @@ const fail = (what: string, ctx: unknown): never => {
 };
 
 type Made = { key: Uint8Array; value: Uint8Array; values: Scalar[]; id: string };
-function entries(p: IndexPlan, doc: Record<string, unknown>): Made[] {
+function entries(p: BoundIndex, doc: Record<string, unknown>): Made[] {
   const d = stored(doc) as StoredDoc;
   const es = indexEntries(p, utf8Bytes(d.id), d);
   if (!Array.isArray(es)) return fail("an indexable document has no entries", { doc, es });

@@ -1,6 +1,6 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { hashKey, hydrate, type DehydratedState, type QueryClient, type QueryKey } from "@tanstack/query-core";
-import { DAY_MS, DEFAULT_NAME, decode, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages } from "./store.js";
+import { DEFAULT_MAX_AGE_MS, DEFAULT_NAME, decode, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages } from "./store.js";
 
 /**
  * Starts reading the results the page at `href` used last time. Call it first in the entry module, and before a
@@ -44,7 +44,7 @@ export type RestoreOptions = {
  * query still refetches. Results that arrive after `timeoutMs` reach their query through the persister.
  */
 export async function restore(queryClient: QueryClient, options: RestoreOptions): Promise<void> {
-  const { schemaFor, timeoutMs = 50, maxAgeMs = 7 * DAY_MS, name = DEFAULT_NAME } = options;
+  const { schemaFor, timeoutMs = 50, maxAgeMs = DEFAULT_MAX_AGE_MS, name = DEFAULT_NAME } = options;
   const early = preloaded.get(name);
   if (!early) return;
   const queries: DehydratedState["queries"] = [];

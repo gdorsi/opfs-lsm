@@ -188,9 +188,14 @@ export function wordsOf(text: string): string[] {
     .filter((w) => w !== "");
 }
 
-/** A text entry's value. Words hold no space, so a typed word occurs in it iff it occurs inside one word. */
+/**
+ * What a text index stores and a `match` filter searches. Words hold no
+ * space, so a typed word occurs in it iff it occurs inside one word.
+ */
+export const textOf = (text: string): string => wordsOf(text).join(" ");
+
 export function textValue(text: string): Uint8Array {
-  return utf8Bytes(wordsOf(text).join(" "));
+  return utf8Bytes(textOf(text));
 }
 
 /**

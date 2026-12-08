@@ -1,7 +1,7 @@
 import { CorruptDatabaseError, type Entry } from "@opfs-lsm/kv";
 import { LIMITS, ROW_OVERHEAD } from "@opfs-lsm/kv/internal";
 import { encodeTuple } from "@opfs-lsm/kv/tuple";
-import type { BoundCollection, IndexPlan, Path } from "./catalog.js";
+import type { BoundCollection, BoundIndex, Path } from "./catalog.js";
 import { DocStoreError } from "./errors.js";
 import { EMPTY, bytesEqual, fromUtf8, keyString, parseId, textValue, utf8, type DocId } from "./keys.js";
 import type { JsonDoc, Scalar } from "./schema.js";
@@ -219,8 +219,8 @@ type Side = "next" | "stored";
  * any.
  */
 export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "next"): Entry[];
-export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "stored", skip?: IndexPlan): StoredEntry[];
-export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: Side, skip?: IndexPlan): StoredEntry[] {
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "stored", skip?: BoundIndex): StoredEntry[];
+export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: Side, skip?: BoundIndex): StoredEntry[] {
   const out: StoredEntry[] = [];
   for (const plan of coll.maintained) {
     if (plan === skip) continue;
@@ -244,9 +244,9 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
  * at its array field. Whether a document is in an index is decided before
  * its values are checked, so it does not depend on the order of `by`.
  */
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc): readonly Entry[] | Unindexable;
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | Unindexable;
-export function indexEntries(plan: IndexPlan, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | Unindexable {
+export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc): readonly Entry[] | Unindexable;
+export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | Unindexable;
+export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | Unindexable {
   const { target, paths } = plan;
   const multi = target.kind === "multi";
   const values: Scalar[] = [];

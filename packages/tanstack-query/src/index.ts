@@ -10,7 +10,7 @@ import {
   type QueryKey,
 } from "@tanstack/query-core";
 import {
-  DAY_MS,
+  DEFAULT_MAX_AGE_MS,
   DEFAULT_NAME,
   decode,
   dirKey,
@@ -26,7 +26,7 @@ import {
   writeLocal,
   type Conn,
 } from "./store.js";
-import { apply, discard as discardStored, sweep, wipe } from "./writes.js";
+import { apply, discard as discardStored, sweep, wipe, type Change } from "./writes.js";
 
 /** Whose results the persister reads and writes. */
 export type QueryPersisterScope = {
@@ -86,13 +86,25 @@ type Scope = {
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
 /** Set the moment a request answers, so a stored result read after it is not taken for what the request replaces. */
 type Request = { completed: boolean };
-type Job = { generation: number; scope: string; slot: string; at: number; data: unknown; remove: boolean; before: string | undefined };
+/** What a request leaves: its data, stored as JSON, with the stored text it read as `before`, or no result. */
+type Outcome = { kind: "put"; data: unknown; before?: string | undefined } | { kind: "delete" };
+type Job = { generation: number; scope: string; slot: string; at: number; outcome: Outcome };
 
 const PAGES = 50;
 const idle = () =>
   new Promise<void>((resolve) =>
     typeof requestIdleCallback === "function" ? requestIdleCallback(() => resolve(), { timeout: 1000 }) : setTimeout(resolve, 0),
   );
+
+/** The change `job` makes in the store. None for data with no JSON text. */
+function changeOf({ scope, slot, at, outcome }: Job): Change | undefined {
+  if (outcome.kind === "delete") return { kind: "delete", scope, slot };
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(outcome.data);
+  } catch {}
+  return text === undefined ? undefined : { kind: "put", scope, slot, at, text, before: outcome.before };
+}
 
 // 32 hex characters: enough to tell versions and owners apart.
 async function hash(text: string): Promise<string> {
@@ -117,7 +129,7 @@ const asRun = <T, K extends QueryKey, P>(queryFn: QueryFunction<T, K, P>) => que
  * visit shows it while the query fetches the current one.
  */
 export function createQueryPersister(options: QueryPersisterOptions = {}): QueryPersister {
-  const { name = DEFAULT_NAME, maxAgeMs = 7 * DAY_MS, timeoutMs = 1000, maxResults = 1000 } = options;
+  const { name = DEFAULT_NAME, maxAgeMs = DEFAULT_MAX_AGE_MS, timeoutMs = 1000, maxResults = 1000 } = options;
 
   // A store that fails or never answers reads as nothing stored and drops the write.
   async function safely<T>(operation: (conn: Conn) => Promise<T>, fallback: T): Promise<T> {
@@ -229,15 +241,8 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
       queued.delete(key);
       const { job: next } = entry;
       if (next.generation !== generation) return;
-      let text: string | undefined;
-      if (!next.remove) {
-        try {
-          text = JSON.stringify(next.data);
-        } catch {}
-        if (text === undefined) return;
-      }
-      const { scope, slot, at, before } = next;
-      await safely((conn) => apply(conn, { scope, slot, at, text, unchanged: text !== undefined && text === before }), undefined);
+      const change = changeOf(next);
+      if (change) await safely((conn) => apply(conn, change), undefined);
     });
     queued.set(key, entry);
     running.set(key, entry.done);
@@ -253,10 +258,10 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     return text;
   };
 
-  async function change(scope: Scope, slot: string, data: unknown, remove: boolean, before: string | undefined) {
+  async function change(scope: Scope, slot: string, outcome: Outcome) {
     const id = await scope.id;
     if (!id || scope.generation !== generation) return;
-    await schedule({ generation, scope: id, slot, at: Date.now(), data, remove, before });
+    await schedule({ generation, scope: id, slot, at: Date.now(), outcome });
   }
 
   // Deletes a result that cannot be decoded, unless a request replaced it since it was read.
@@ -310,12 +315,12 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     } catch (error) {
       state.completed = true;
       takeKnown(scope, slot);
-      if (!context.signal.aborted && isLatest(query, request)) void change(scope, slot, undefined, true, undefined);
+      if (!context.signal.aborted && isLatest(query, request)) void change(scope, slot, { kind: "delete" });
       throw error;
     }
     state.completed = true;
     const before = takeKnown(scope, slot);
-    if (isLatest(query, request)) void change(scope, slot, data, false, before);
+    if (isLatest(query, request)) void change(scope, slot, { kind: "put", data, before });
     return data;
   }
 
@@ -433,7 +438,7 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     get: async (key, schema) => (active && (await load(active, hashKey(key), schema, false))?.data) as never,
 
     async set(key, data) {
-      if (active) await change(active, hashKey(key), data, false, undefined);
+      if (active) await change(active, hashKey(key), { kind: "put", data });
     },
   };
 }
