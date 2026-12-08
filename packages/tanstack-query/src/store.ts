@@ -7,6 +7,8 @@ import type { QueryKey } from "@tanstack/query-core";
 
 export const DEFAULT_NAME = "qc";
 export const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a stored result stays usable, unless the persister says otherwise. */
+export const DEFAULT_MAX_AGE_MS = 7 * DAY_MS;
 
 export type Hit = { text: string; storedAt: number };
 export type Conn = {

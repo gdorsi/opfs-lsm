@@ -96,13 +96,13 @@ function sourceSync(): string[] {
   need("writes.ts", /const epoch = await conn\.epoch;\s*if \(!epoch\) return;\s*const tx = conn\.db\.transaction\(\["r", "t", "meta"\], "readwrite"\);/, "apply takes conn.epoch, then runs one readwrite transaction over r, t and meta");
   need(
     "writes.ts",
-    /const keep = \(same: boolean\) => \{\s*if \(!same\) results\.put\(change\.text, key\);\s*tx\.objectStore\("t"\)\.put\(change\.at, key\);\s*\};\s*if \(!change\.unchanged\) return keep\(false\);\s*[^\n]*\n\s*const stored = results\.get\(key\);\s*stored\.onsuccess = \(\) => keep\(stored\.result === change\.text\);/,
+    /const keep = \(same: boolean\) => \{\s*if \(!same\) results\.put\(change\.text, key\);\s*tx\.objectStore\("t"\)\.put\(change\.at, key\);\s*\};\s*if \(change\.text !== change\.before\) return keep\(false\);\s*[^\n]*\n\s*const stored = results\.get\(key\);\s*stored\.onsuccess = \(\) => keep\(stored\.result === change\.text\);/,
     "an unchanged result puts only storedAt while the stored text is still its text, else the text too",
   );
   need("writes.ts", /stored\.onsuccess = \(\) => stored\.result === change\.only && remove\(\);/, "a delete with `only` lands while the stored text is that one");
   need("writes.ts", /tx\.objectStore\("meta"\)\.put\(next, "epoch"\);\s*tx\.objectStore\("r"\)\.clear\(\);\s*tx\.objectStore\("t"\)\.clear\(\);/, "wipe sets a new epoch and clears r and t in one transaction");
   need("writes.ts", /conn\.epoch = Promise\.resolve\(next\);/, "the tab that wipes holds the new epoch");
-  need("index.ts", /unchanged: text !== undefined && text === before/, "a result is unchanged when its text is the one `before` read");
+  need("index.ts", /\{ kind: "put", scope, slot, at, text, before: outcome\.before \}/, "a put carries the text `before` read, so apply finds it unchanged when the two match");
   need("index.ts", /const waiting = queued\.get\(key\);\s*if \(waiting\) \{\s*waiting\.job = job;\s*return waiting\.done;/, "schedule keeps one waiting job per slot, the latest");
   need("index.ts", /\(running\.get\(key\) \?\? Promise\.resolve\(\)\)\.then\(idle\)/, "a job starts after the one that runs has ended and the tab is idle");
   need("index.ts", /if \(next\.generation !== generation\) return;/, "a waiting job of an ended scope is dropped");
@@ -112,7 +112,7 @@ function sourceSync(): string[] {
   need("index.ts", /channel\.onmessage = \(\) => \{\s*end\(\);[\s\S]*?conn\.epoch = readEpoch\(conn\.db\)/, "a clear message ends the scope and rereads the epoch");
   need("index.ts", /async clear\(\) \{\s*end\(\);[\s\S]*?await safely\(wipe, undefined\);\s*channel\?\.postMessage\("clear"\);/, "clear ends the scope, wipes, then posts the message");
   need("index.ts", /if \(request < \(lastAnswered\.get\(query\) \?\? 0\)\) return false;/, "an answer older than the last that arrived is not stored");
-  need("index.ts", /const before = takeKnown\(scope, slot\);\s*if \(isLatest\(query, request\)\) void change\(scope, slot, data, false, before\);/, "a delivered answer takes `known` as `before`");
+  need("index.ts", /const before = takeKnown\(scope, slot\);\s*if \(isLatest\(query, request\)\) void change\(scope, slot, \{ kind: "put", data, before \}\);/, "a delivered answer takes `known` as `before`");
   need("index.ts", /if \(!state\.completed && scope\.ready\) known\.set\(knownKey\(name, scope\.ready, slot\), stored\.text\);/, "a stored result is known only while its refetch has not answered");
   need("index.ts", /if \(!found\.decoded\) \{\s*takeKnown\(scope, slot\);\s*void discard\(scope, slot, found\.hit\.text\);/, "a stored result the schema rejects clears `known` and is discarded");
   return out;

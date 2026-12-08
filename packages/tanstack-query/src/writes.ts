@@ -2,11 +2,14 @@
 import { finished, request, type Conn } from "./store.js";
 
 /**
- * A result to store, to store again with a new `storedAt` only, or to delete. An `unchanged` result stores its text
- * too unless the stored text is already that one. With `only`, a delete lands only while the stored text is that
- * one, so it never removes a result written after it was read.
+ * A result to store or to delete. A put whose text is the one read as `before` stores only a new `storedAt`, unless
+ * the stored text is no longer that one. With `only`, a delete lands only while the stored text is that one, so it
+ * never removes a result written after it was read.
  */
-export type Change = { scope: string; slot: string; at: number; text: string | undefined; unchanged: boolean; only?: string };
+export type Change = { scope: string; slot: string } & (
+  | { kind: "put"; text: string; at: number; before?: string | undefined }
+  | { kind: "delete"; only?: string }
+);
 
 const isQuota = (error: unknown) => error instanceof DOMException && error.name === "QuotaExceededError";
 
@@ -23,7 +26,7 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
   current.onsuccess = () => {
     if (current.result !== epoch) return;
     const key = [change.scope, change.slot];
-    if (change.text === undefined) {
+    if (change.kind === "delete") {
       const remove = () => {
         tx.objectStore("r").delete(key);
         tx.objectStore("t").delete(key);
@@ -38,7 +41,7 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
       if (!same) results.put(change.text, key);
       tx.objectStore("t").put(change.at, key);
     };
-    if (!change.unchanged) return keep(false);
+    if (change.text !== change.before) return keep(false);
     // Another tab may have stored another result since this one was read.
     const stored = results.get(key);
     stored.onsuccess = () => keep(stored.result === change.text);
@@ -57,7 +60,7 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
 
 /** Deletes a result that cannot be decoded, unless it was written again since it was read as `text`. */
 export const discard = (conn: Conn, scope: string, slot: string, text: string) =>
-  apply(conn, { scope, slot, at: Date.now(), text: undefined, unchanged: false, only: text });
+  apply(conn, { kind: "delete", scope, slot, only: text });
 
 /** A new epoch and an empty store in one transaction: no write of a tab that read the old epoch lands after it. */
 export async function wipe(conn: Conn): Promise<void> {
