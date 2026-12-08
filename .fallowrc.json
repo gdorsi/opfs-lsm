@@ -47,19 +47,9 @@
     "cloudflared"
   ],
   "ignoreDependencies": [
-    "lucide-react",
     "@tanstack/query-core",
     "@opfs-lsm/kv",
     "vue",
     "@automerge/automerge-repo-storage-indexeddb"
-  ],
-  "ignoreExports": [
-    {
-      "file": "packages/kv/src/store/engine.ts",
-      "exports": [
-        "encodeRun",
-        "encodeSst"
-      ]
-    }
   ]
 }

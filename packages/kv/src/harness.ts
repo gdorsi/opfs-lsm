@@ -3,24 +3,13 @@
  * picks. Apps reach `openDb` only, so the in-process host and the memory fs
  * stay out of their bundle.
  */
-import {
-  canUseBrowserOpfs,
-  destroyDbWith,
-  NEEDS_BROWSER,
-  openOn,
-  type Db,
-  type OpenKnobs,
-  type OpenOptions,
-} from "./db.js";
+import { destroyDbWith, onOpfs, openOn, type Db, type OpenKnobs, type OpenOptions } from "./db.js";
 import { checkDbName, type DbName } from "./check.js";
-import { StorageUnavailableError } from "./errors.js";
 import { createLocalIngestClient } from "./host/engine-host.js";
 import { MeteredHost } from "./host/metered-host.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { IngestClient } from "./host/protocol.js";
-import type { AsyncFs, RemovableFs } from "./opfs/async-fs.js";
-import { openParent } from "./opfs/browser-fs.js";
-import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
+import type { AsyncFs, ReadFs, RemovableFs } from "./opfs/async-fs.js";
 import { CountingReadFs } from "./opfs/counting-fs.js";
 import { MemoryFs } from "./opfs/memory-fs.js";
 
@@ -33,27 +22,23 @@ type Backing =
   | { readonly fs: AsyncFs; readonly ingest: IngestClient }
   | { readonly fs?: undefined; readonly ingest?: IngestClient };
 
+type HarnessKnobs = OpenKnobs & {
+  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingReadFs`, so `readStats` can count the tab's IO. */
+  readonly wrapFs?: (fs: ReadFs) => ReadFs;
+};
+
 /** What `openDbWith` takes. `openHarnessDb` builds it. */
-type OpenWithOptions = OpenOptions & OpenKnobs & Backing;
+type OpenWithOptions = OpenOptions & HarnessKnobs & Backing;
 
 /** `openDb` on a backing and with knobs the caller picks. */
 export async function openDbWith(options: OpenWithOptions): Promise<Db> {
+  const { fs, ingest, wrapFs = (fs: ReadFs) => fs } = options;
+  const ingestOf = ingest ? () => keepOpen(ingest) : meteredWorker;
   return openOn(options, () => {
-    if (!options.fs && !canUseBrowserOpfs()) throw new StorageUnavailableError(NEEDS_BROWSER);
-    const parent = options.fs ? undefined : openParent();
-    parent?.catch(() => undefined);
-    const preloaded = parent && preloadReadWorker();
+    const connect = fs ? (name: DbName) => ({ ingest: ingestOf(name), fs }) : onOpfs(ingestOf)();
     return (name) => {
-      try {
-        const ingest = options.ingest ? keepOpen(options.ingest) : meteredWorker(name);
-        const fs = options.fs ?? openWorkerReadFs(name, parent!);
-        return {
-          fs: options.wrapFs?.(fs) ?? fs,
-          ingest,
-        };
-      } finally {
-        preloaded?.();
-      }
+      const parts = connect(name);
+      return { ...parts, fs: wrapFs(parts.fs) };
     };
   });
 }
@@ -74,7 +59,7 @@ function meteredWorker(name: DbName): IngestClient {
 }
 
 export type HarnessOpenOptions = OpenOptions &
-  OpenKnobs & {
+  HarnessKnobs & {
     /**
      * SST/generation filesystem used for reads on this tab.
      * Must match what the ingest host publishes to. Omit for OPFS.

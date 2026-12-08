@@ -72,8 +72,6 @@ export type OpenKnobs = {
   readonly maxWalBytes?: number;
   /** Replaces `ROW_POST_MS`. At 0 every row is posted when it lands, so a simulation owns all the timing. */
   readonly rowPostMs?: number;
-  /** Wraps the fs this tab reads runs through. `openHarnessDb` passes a `CountingReadFs`, so `readStats` can count the tab's IO. */
-  readonly wrapFs?: (fs: ReadFs) => ReadFs;
   /**
    * Bytes this tab's memtable may hold: the rows written and not yet flushed
    * to OPFS, counted as key bytes, value bytes and an estimate per row.
@@ -105,7 +103,7 @@ const MIN_CACHE_BYTES = 1024 * 1024;
  * them. `openDb` passes the browser's, and `@opfs-lsm/kv/testing` builds one
  * from a test's options.
  */
-type OpenParts = {
+export type OpenParts = {
   readonly fs: ReadFs;
   /** Closed with the handle. */
   readonly ingest: IngestClient;
@@ -264,7 +262,7 @@ export interface Db {
 }
 
 /** A page with SharedWorker also has Worker, which `openDb` starts where SharedWorker is missing. */
-export function canUseBrowserOpfs(): boolean {
+function canUseBrowserOpfs(): boolean {
   return (
     typeof Worker !== "undefined" &&
     typeof navigator !== "undefined" &&
@@ -297,27 +295,27 @@ export function dbInternals(db: Db): DbInternals {
 }
 
 export async function openDb(options: OpenOptions): Promise<Db> {
-  return openOn(options, () => {
+  return openOn(options, onOpfs(workerIngest));
+}
+
+/** The `prepare` of `openOn` for a database in OPFS whose handle takes `ingestOf(name)` as its ingest client. */
+export function onOpfs(ingestOf: (name: DbName) => IngestClient): () => (name: DbName) => OpenParts {
+  return () => {
     // Before the open lock: a page that is not a secure context has no Web Locks either.
-    if (!canUseBrowserOpfs()) throw new StorageUnavailableError(NEEDS_BROWSER);
+    if (!canUseBrowserOpfs()) throw new StorageUnavailableError("openDb needs a Worker and navigator.storage.getDirectory");
     // `opfs-lsm/` names no database, so its lookup runs while the lock is requested.
     const parent = openParent();
     parent.catch(() => undefined);
     const preloaded = preloadReadWorker();
     return (name) => {
       try {
-        return {
-          ingest: workerIngest(name),
-          fs: openWorkerReadFs(name, parent),
-        };
+        return { ingest: ingestOf(name), fs: openWorkerReadFs(name, parent) };
       } finally {
         preloaded();
       }
     };
-  });
+  };
 }
-
-export const NEEDS_BROWSER = "openDb needs a Worker and navigator.storage.getDirectory";
 
 /**
  * A client of the package SharedWorker for `name`, or of a dedicated Worker
