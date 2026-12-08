@@ -68,6 +68,9 @@ importers:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.7
       typescript:
         specifier: ^5.9.0
         version: 5.9.3

@@ -56,6 +56,27 @@
     },
     {
       "files": [
+        "bench/driver/dexie-reads.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/examples/**",
+                  "@opfs-lsm/example-*"
+                ],
+                "message": "bench/ measures the packages, never the example apps."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
         "bench/contenders/tracker/**",
         "bench/contenders/tanstack-live/**",
         "bench/page/tracker.ts",
