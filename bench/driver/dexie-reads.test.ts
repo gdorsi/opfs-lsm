@@ -31,9 +31,9 @@ const INDEXES: Record<keyof TrackerSpec, readonly string[]> = {
   search: ["issues.[projectId+updatedAt+title]"],
 };
 
-/** The source of every IndexedDB read request, as `store` or `store.index`. */
+/** The source of every IndexedDB read request, as `store` or `store.index`, and its method. */
 function logReads() {
-  const reads: string[] = [];
+  const reads: { source: string; method: string }[] = [];
   for (const [proto, sourceOf] of [
     [IDBObjectStore.prototype, (s: IDBObjectStore) => s.name],
     [IDBIndex.prototype, (i: IDBIndex) => `${i.objectStore.name}.${i.name}`],
@@ -41,7 +41,7 @@ function logReads() {
     for (const method of ["get", "getAll", "getAllKeys", "getKey", "count", "openCursor", "openKeyCursor"] as const) {
       const original = (proto as unknown as Record<string, (...args: unknown[]) => unknown>)[method]!;
       (proto as unknown as Record<string, unknown>)[method] = function (this: never, ...args: unknown[]) {
-        reads.push((sourceOf as (s: never) => string)(this));
+        reads.push({ source: (sourceOf as (s: never) => string)(this), method });
         return original.apply(this, args);
       };
     }
@@ -78,8 +78,9 @@ test("every tracker goal of the Dexie contender answers as the oracle, reads thr
     for (const binding of TRACKER.goals[goal].curate(oracle, picker(seedOf(1, goal)))) {
       reads.length = 0;
       assert.equal(differ((await ask(binding)) as never, want(binding) as never), undefined, `${goal} ${JSON.stringify(binding)}`);
-      const indexes = [...new Set(reads.filter((r) => r.includes(".")))];
+      const indexes = [...new Set(reads.flatMap((r) => (r.source.includes(".") ? [r.source] : [])))];
       assert.deepEqual(indexes, INDEXES[goal], goal);
+      assert.deepEqual(reads.filter((r) => !r.source.includes(".") && r.method !== "get"), [], `${goal}: a store read that is not a get by key`);
       indexes.forEach((i) => used.add(i));
     }
   }
