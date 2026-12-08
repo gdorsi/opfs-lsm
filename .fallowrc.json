@@ -48,6 +48,7 @@
   ],
   "ignoreDependencies": [
     "@tanstack/query-core",
+    "@opfs-lsm/kv",
     "vue",
     "@automerge/automerge-repo-storage-indexeddb"
   ]
