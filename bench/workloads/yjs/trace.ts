@@ -48,7 +48,8 @@ export default defineWorkload({
         const head = trace().slice(0, edits - typedKeys(ctx.size, edits));
         const store = await ctx.store();
         const doc = new Y.Doc();
-        const binding = await ctx.time("attach", 0, () => store.attach("trace", doc), 0);
+        // Untimed, like the store open: y-indexeddb opens a database per doc here, while kv's open stays out of the span.
+        const binding = await store.attach("trace", doc);
         const live = (session = { doc, binding, count: (n) => ctx.bytes(n) });
         doc.on("update", (u: Uint8Array) => live.count(u.byteLength));
         for (const edit of head) await ctx.time("edit", 0, async () => apply(doc, edit));
