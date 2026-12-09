@@ -16,7 +16,7 @@ import {
   type LoadSubsetOptions,
 } from "@tanstack/db";
 import { MAX_RANGES } from "@opfs-lsm/docstore/internal";
-import { planLoad } from "../src/plan.ts";
+import { loadReads, planRead } from "../src/plan.ts";
 
 const ref = (path: string) => new IR.PropRef(path.split("."));
 const sorted = (...by: string[]): IndexInfo => ({ kind: "sorted", by, unique: false });
@@ -32,7 +32,7 @@ const desc = (path: string, nulls: "first" | "last" = "last"): IR.OrderBy => [
   { expression: ref(path), compareOptions: { direction: "desc", nulls, stringSort: "lexical" } },
 ];
 
-const plan = (options: LoadSubsetOptions) => planLoad(options, INDEXES).map((r) => r.plan);
+const plan = (options: LoadSubsetOptions) => loadReads(options).map((r) => planRead(r, INDEXES));
 
 test("a pinned id reads those documents", () => {
   assert.deepEqual(plan({ where: inArray(ref("id"), ["a", "b"]) }), [{ kind: "ids", ids: ["a", "b"] }]);
@@ -125,7 +125,7 @@ test("without a like, a text index serves its order and its tie load when no sor
   assert.ok(both?.kind === "ranges" && both.ranges.every((r) => r.index === "byModified"));
 
   const textOnly = new Map([...INDEXES].filter(([name]) => name !== "byModified" && name !== "byStatus"));
-  const only = (options: LoadSubsetOptions) => planLoad(options, textOnly).map((r) => r.plan);
+  const only = (options: LoadSubsetOptions) => loadReads(options).map((r) => planRead(r, textOnly));
   assert.deepEqual(only({ where, orderBy: desc("modified"), limit: 5 }), [
     {
       kind: "ranges",
@@ -143,7 +143,7 @@ test("between indexes that pin as many fields, a load reads the one they pin who
   ]);
   const where = and(eq(ref("deleted"), false), inArray(ref("status"), [1]), eq(ref("modified"), 7));
   assert.deepEqual(
-    planLoad({ where }, indexes).map((r) => r.plan),
+    loadReads({ where }).map((r) => planRead(r, indexes)),
     [{ kind: "ranges", ranges: [{ index: "search", eq: [false, 7] }] }],
   );
 });
@@ -165,9 +165,8 @@ test("past MAX_RANGES pinned combinations, the index pins fewer components", () 
 test("a cursor is two reads, the first rows after it and every row tied with it", () => {
   const where = eq(ref("deleted"), false);
   const cursor = { whereFrom: lt(ref("modified"), 5), whereCurrent: eq(ref("modified"), 5) };
-  const reads = planLoad({ where, orderBy: desc("modified"), cursor, limit: 3, offset: 9 }, INDEXES);
   assert.deepEqual(
-    reads.map((r) => r.plan),
+    plan({ where, orderBy: desc("modified"), cursor, limit: 3, offset: 9 }),
     [
       {
         kind: "ranges",

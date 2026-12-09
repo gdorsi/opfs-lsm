@@ -11,7 +11,7 @@ import type {
   UtilsRecord,
 } from "@tanstack/db";
 import { closedError } from "@opfs-lsm/docstore/internal";
-import { compile, planLoad, type Order } from "./plan.js";
+import { compile, loadReads, planRead, type Order, type Read } from "./plan.js";
 import { atOrBefore, boundaryOf, read, type Boundary, type Snapshot } from "./read.js";
 
 /**
@@ -263,8 +263,8 @@ type DemandState =
 type Demand = {
   readonly options: LoadSubsetOptions;
   readonly match: Match;
-  /** The `where` of each read `planLoad` makes of `options`, compiled, by position. */
-  readonly matches: readonly Match[];
+  /** Each read of `options`, with its `where` compiled. */
+  readonly reads: readonly { readonly read: Read; readonly match: Match }[];
   readonly first: First | undefined;
   state: DemandState;
 };
@@ -343,11 +343,11 @@ class DemandRun {
     if (this.phase.kind === "stopped") return Promise.reject(new Error("the sync run has stopped"));
     let demand: Demand;
     try {
-      const reads = planLoad(options, this.docs.indexes);
-      const matches = reads.map((r) => compile(r.where));
-      const { plan } = reads[0]!;
-      const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match: matches[0]! } : undefined;
-      demand = { options, match: options.cursor ? compile(options.where) : matches[0]!, matches, first, state: { kind: "released" } };
+      const reads = loadReads(options).map((read) => ({ read, match: compile(read.where) }));
+      const { match } = reads[0]!;
+      const plan = planRead(reads[0]!.read, this.docs.indexes);
+      const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match } : undefined;
+      demand = { options, match: options.cursor ? compile(options.where) : match, reads, first, state: { kind: "released" } };
     } catch (err) {
       return Promise.reject(err);
     }
@@ -560,7 +560,7 @@ class DemandRun {
  * alone sets the boundary.
  */
 async function readDemand(snap: Snapshot, demand: Demand): Promise<{ docs: JsonDoc[]; boundary: Boundary | undefined }> {
-  const found = await Promise.all(planLoad(demand.options, snap.indexes).map((r, i) => read(snap, r.plan, demand.matches[i]!)));
+  const found = await Promise.all(demand.reads.map((r) => read(snap, planRead(r.read, snap.indexes), r.match)));
   const byId = new Map<string, JsonDoc>();
   for (const f of found) for (const doc of f.docs) byId.set(doc.id, doc);
   return { docs: [...byId.values()], boundary: found[0]!.boundary };

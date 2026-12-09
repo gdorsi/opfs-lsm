@@ -16,7 +16,7 @@ import { collection, defineSchema, DocStoreError, openDocStore } from "@opfs-lsm
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { IR, type LoadSubsetOptions } from "@tanstack/db";
 import fc from "fast-check";
-import { planLoad } from "../../src/plan.ts";
+import { loadReads, planRead } from "../../src/plan.ts";
 
 const schema = defineSchema({ version: 1, collections: { docs: collection<{ id: string }>() } });
 const kv = await openHarnessDb({ name: `implicitid${process.pid}`, forceMemory: true });
@@ -24,9 +24,9 @@ const coll = (await openDocStore({ db: kv, ...schema })).collection("docs");
 
 function planned(id: string): boolean {
   const options = { where: new IR.Func("in", [new IR.PropRef(["id"]), new IR.Value([id])]) } as LoadSubsetOptions;
-  const [r] = planLoad(options, coll.indexes);
-  if (r?.plan.kind !== "ids") throw new Error(`an id pin planned as ${r?.plan.kind}`);
-  return r.plan.ids.includes(id);
+  const plan = planRead(loadReads(options)[0]!, coll.indexes);
+  if (plan.kind !== "ids") throw new Error(`an id pin planned as ${plan.kind}`);
+  return plan.ids.includes(id);
 }
 
 async function taken(id: string): Promise<boolean> {
