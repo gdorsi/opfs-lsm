@@ -465,25 +465,21 @@ export function preloadEngine(): Promise<void> {
   return initOnce;
 }
 
-/** The hits of `patterns` in one block, on whichever instance is current. */
-export function scanBlock(block: Uint8Array, patterns: Uint8Array): Uint8Array {
-  return onEngine("sst block corrupt", () => scanBlockContainsIn(engine!, block, patterns));
-}
-
 /**
- * `run`, and once more after a trap: the fresh instance says whether the
- * block is corrupt or the old instance was spent.
+ * The hits of `patterns` in one block, on whichever instance is current, and
+ * once more after a trap: the fresh instance says whether the block is
+ * corrupt or the old instance was spent. A bad status means the bytes are
+ * corrupt, or the module ran out of memory, and is thrown as is.
  */
-function onEngine<T>(what: string, run: () => T): T {
-  try {
-    return run();
-  } catch (err) {
-    if (!afterTrap(err)) throw corrupt(err, what);
+export function scanBlock(block: Uint8Array, patterns: Uint8Array): Uint8Array {
+  for (let retried = false; ; retried = true) {
     try {
-      return run();
-    } catch (again) {
-      afterTrap(again);
-      throw corrupt(again, what);
+      return scanBlockContainsIn(engine!, block, patterns);
+    } catch (err) {
+      if (!afterTrap(err) || retried) {
+        if (err instanceof CorruptDatabaseError || err instanceof EngineOutOfMemoryError) throw err;
+        throw new CorruptDatabaseError(`sst block corrupt: ${String(err)}`);
+      }
     }
   }
 }
@@ -514,12 +510,6 @@ function guard<T>(call: () => T): T {
     afterTrap(err);
     throw err;
   }
-}
-
-/** A bad status means the bytes are corrupt, or the module ran out of memory, and is thrown as is. */
-function corrupt(err: unknown, what: string): unknown {
-  if (err instanceof CorruptDatabaseError || err instanceof EngineOutOfMemoryError) return err;
-  return new CorruptDatabaseError(`${what}: ${String(err)}`);
 }
 
 /** A fresh instance in place of the current one. False when there is no memory for a second one: the old one stays. */
