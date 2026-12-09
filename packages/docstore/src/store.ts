@@ -200,8 +200,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         continue;
       }
       try {
-        // Copied: the bytes are a view of a memtable chunk, which `bound` would keep alive.
-        next = this.boundIn(op.type === "put" ? op.value.slice() : undefined);
+        next = this.boundIn(op.type === "put" ? op.value : undefined);
       } catch {
         // A catalog this library cannot read: the read that meets it throws.
         next = undefined;
@@ -238,9 +237,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   private async readCatalog(snap: ViewSnapshot, name: string): Promise<BoundCollection> {
     const moves = this.moves;
     // Read where it is stored: the catalog is nearly always the one already bound.
-    const [read] = await snap.getMany([CATALOG_KEY], (bytes) =>
-      sameCatalog(bytes, this.bound.bytes) ? this.bound : this.boundIn(bytes.slice()),
-    );
+    const [read] = await snap.getMany([CATALOG_KEY], (bytes) => this.boundIn(bytes));
     const bound = read ?? this.boundIn(undefined);
     // The store stood still since the snapshot was taken, so it holds no catalog newer than this one.
     if (moves === this.moves) this.move(bound, snap.seq);
@@ -312,10 +309,13 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     });
   }
 
-  /** The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. */
+  /**
+   * The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. A new catalog
+   * binds a copy: `bytes` can be a view of a memtable chunk or a read buffer, which `bound` would keep alive.
+   */
   private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
     if (!bytes) return bind(NO_CATALOG, initialCatalog(this.declared).catalog, this.declared);
-    return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes, parseCatalog(bytes), this.declared);
+    return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes.slice(), parseCatalog(bytes), this.declared);
   }
 
   /** Bind `bytes`, which a write read at the head of the log. kv does not say at which seq. */
