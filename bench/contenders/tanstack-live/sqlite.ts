@@ -25,7 +25,6 @@ export async function sqliteLive(database: Database): Promise<LiveStore> {
     issues: persisted<Issue>("issues", persistence),
   };
   createIndexes(c, { onDemand: true });
-  await Promise.all(Object.values(c).map((col) => col.preload()));
   return {
     ...liveOps(c, writeHeld(c, holdIds(c))),
     settle: async () => {},

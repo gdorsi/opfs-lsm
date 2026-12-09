@@ -106,8 +106,6 @@ export type YjsBinding = {
   /** Resolves once every write the library started on its own, such as a merge of stored updates, is stored. */
   idle(): Promise<void>;
   detach(): Promise<void>;
-  /** Detach, then delete this doc's stored data. The binding is unusable after. */
-  clear(): Promise<void>;
 };
 
 /** The task-tracker dataset's goals: each contender replays the history through its write API and answers every goal with its own query API. */

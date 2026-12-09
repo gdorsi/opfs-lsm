@@ -56,7 +56,8 @@
     },
     {
       "files": [
-        "bench/driver/dexie-reads.test.ts"
+        "bench/driver/dexie-reads.test.ts",
+        "bench/driver/docstore-reads.test.ts"
       ],
       "rules": {
         "no-restricted-imports": [

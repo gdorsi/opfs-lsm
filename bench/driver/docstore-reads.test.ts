@@ -1,0 +1,141 @@
+import "fake-indexeddb/auto";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
+import { openHarnessDb } from "@opfs-lsm/kv/testing";
+import { kvOnDemand } from "../contenders/tanstack-ondemand/kv.ts";
+import { kvOnDemandLive, schema as liveSchema } from "../contenders/tanstack-live/kv-ondemand.ts";
+import { docstoreTracker, schema } from "../contenders/tracker/docstore.ts";
+import { OWNERS, SCREENS, type LiveScreen } from "../core/families.ts";
+import { TRACKER } from "../datasets/tracker/index.ts";
+import type { TrackerSpec } from "../datasets/tracker/types.ts";
+import { seedOf } from "../page/model.ts";
+import { ownerOf, todoRow } from "../page/tanstack.ts";
+import { differ, picker } from "../workloads/goals-lib.ts";
+import { tanstackWarnings } from "./tanstack-warnings.ts";
+
+/**
+ * The indexes each goal reads, in first-read order, as `collection.index`. Every other read is a get by id: the joins'
+ * getMany of users, labels and projects. The contender names an index in every query, so this checks that each goal
+ * names the one built for it and that no read walks a whole collection.
+ */
+const INDEXES: Record<keyof TrackerSpec, readonly string[]> = {
+  statusCounts: ["issues.byProjectStatus"],
+  statusPage: ["issues.byProjectStatus"],
+  drainedPage: ["issues.byProjectStatus"],
+  deepWindow: ["issues.byNumber"],
+  issueThread: ["projects.byKey", "issues.byNumber", "comments.byIssue"],
+  triagePage: ["issues.byTriage", "comments.byIssue"],
+  labelPage: ["issues.byLabel"],
+  myIssues: ["issues.byAssignee"],
+  recentActivity: ["issues.byUpdated"],
+  assigneeLoad: ["issues.byProjectAssignee"],
+  search: ["issues.byTitle"],
+};
+
+let dbs = 0;
+const openKv = () => openHarnessDb({ name: `bench-docstore-reads-${process.pid}-${++dbs}`, forceMemory: true, maxWalBytes: 1 << 30 });
+
+/** Every read of a docstore snapshot, as `collection.index` (`collection.(rows)` for a read without an index) and its method. */
+let reads: { source: string; method: string }[] | undefined;
+async function logReads() {
+  if (reads) return reads;
+  const kv = await openKv();
+  const probe = (await openDocStore({ db: kv, ...defineSchema({ version: 1, collections: { probe: collection<{ id: string }>() } }) })).collection("probe");
+  const proto = (await probe.view(async (snap) => Object.getPrototypeOf(snap))) as Record<string, (...args: unknown[]) => unknown>;
+  await kv.close();
+  const log: { source: string; method: string }[] = [];
+  reads = log;
+  for (const method of ["get", "getMany", "query", "queryIds", "queryEntries", "count"]) {
+    const original = proto[method]!;
+    proto[method] = function (this: { coll: { name: string } }, ...args: unknown[]) {
+      const index = (args[0] as { index?: string } | undefined)?.index;
+      log.push({ source: `${this.coll.name}.${method.startsWith("get") ? "(id)" : (index ?? "(rows)")}`, method });
+      return original.apply(this, args);
+    };
+  }
+  return log;
+}
+
+test("every tracker goal of the docstore contender answers as the oracle, reads through its index, and every index it declares serves a goal", async () => {
+  const reads = await logReads();
+  const kv = await openKv();
+  const store = await docstoreTracker(kv);
+  const oracle = TRACKER.oracle();
+  const history = TRACKER.history("tiny", 1);
+  for (const tx of [...history.load, ...history.recent()]) {
+    await store.apply(tx);
+    oracle.apply(tx);
+  }
+  const used = new Set<string>();
+  for (const goal of Object.keys(INDEXES) as (keyof TrackerSpec)[]) {
+    const ask = store.goals[goal] as (params: object) => Promise<unknown>;
+    const want = oracle.goals[goal] as (params: object) => unknown;
+    for (const binding of TRACKER.goals[goal].curate(oracle, picker(seedOf(1, goal)))) {
+      reads.length = 0;
+      assert.equal(differ((await ask(binding)) as never, want(binding) as never), undefined, `${goal} ${JSON.stringify(binding)}`);
+      const indexes = [...new Set(reads.flatMap((r) => (r.source.endsWith(".(id)") ? [] : [r.source])))];
+      assert.deepEqual(indexes, INDEXES[goal], goal);
+      indexes.forEach((i) => used.add(i));
+    }
+  }
+  const docs = await openDocStore({ db: kv, ...schema });
+  const declared = Object.keys(schema.collections).flatMap((c) => [...docs.collection(c as keyof typeof schema.collections).indexes.keys()].map((i) => `${c}.${i}`));
+  assert.deepEqual(declared.filter((i) => !used.has(i)), [], "declared indexes no goal reads");
+  await kv.close();
+});
+
+test("every screen of the on-demand docstore contender of tanstack-live answers as the oracle, no load reads every issue, and every index it declares serves a load", async () => {
+  const warnings = await tanstackWarnings(async () => {
+    const reads = await logReads();
+    const kv = await openKv();
+    const store = await kvOnDemandLive(kv);
+    const oracle = TRACKER.oracle();
+    // The screens read no comments, so the workload leaves their events out.
+    const history = [...TRACKER.history("tiny", 1).load].map((tx) => ({ ...tx, events: tx.events.filter((e) => e.entity !== "comments") }));
+    const imports = history.filter((tx) => tx.kind === "import");
+    for (const tx of imports) {
+      await store.apply(tx);
+      oracle.apply(tx);
+    }
+    const bindings = SCREENS.map((s) => [s, TRACKER.goals[s].curate(oracle, picker(seedOf(1, s)))[0]!] as const);
+    reads.length = 0;
+    const screens: LiveScreen[] = [];
+    for (const [s, binding] of bindings) screens.push(await store.open(s, binding as never));
+    for (const tx of history.slice(imports.length)) {
+      await store.apply(tx);
+      oracle.apply(tx);
+    }
+    bindings.forEach(([s, binding], k) => assert.equal(differ(screens[k]!.answer() as never, oracle.goals[s](binding as never) as never), undefined, s));
+    for (const screen of screens) await screen.close();
+
+    const used = new Set(reads.map((r) => r.source));
+    assert.deepEqual([...used].filter((s) => s === "issues.(rows)"), [], "loads that read every issue");
+    const docs = await openDocStore({ db: kv, ...liveSchema });
+    const declared = [...docs.collection("issues").indexes.keys()].map((i) => `issues.${i}`);
+    assert.deepEqual(declared.filter((i) => !used.has(i)), [], `declared indexes no load reads; reads: ${JSON.stringify([...used])}`);
+    await store.close();
+  });
+  assert.deepEqual(warnings, [], "TanStack DB warnings");
+});
+
+test("every load of the on-demand docstore contender of tanstack-ondemand reads through an index, with no TanStack DB warning", async () => {
+  const reads = await logReads();
+  const warnings = await tanstackWarnings(async () => {
+    const store = await kvOnDemand(await openKv());
+    await store.insertMany(Array.from({ length: 2 * OWNERS * 50 }, (_, i) => todoRow(i, 1)));
+    reads.length = 0;
+    for (const q of [
+      { kind: "owner", owner: ownerOf(1) },
+      { kind: "page", owner: ownerOf(2), from: 400, limit: 50 },
+      { kind: "ids", ids: [todoRow(3, 1).id, todoRow(700, 1).id] },
+    ] as const) {
+      const held = await store.hold(q);
+      assert.ok(held.rows.length > 0, q.kind);
+      await held.release();
+    }
+    await store.close();
+  });
+  assert.deepEqual(warnings, [], "TanStack DB warnings");
+  assert.deepEqual([...new Set(reads.map((r) => r.source))].sort(), ["todos.(id)", "todos.byOwner"]);
+});

@@ -26,7 +26,6 @@ export async function sqliteOnDemand(database: Database): Promise<OnDemandStore>
   todos.createIndex((t) => t.createdAt, { indexType: BTreeIndex });
   // inArray(id, …) reads json_extract(value, '$.id'), not the key column, and scans the table without this index.
   todos.createIndex((t) => t.id, { indexType: BTreeIndex });
-  await todos.preload();
   return {
     ...onDemandOps(todos),
     settle: async () => {},
@@ -45,5 +44,5 @@ export default defineContender({
     "persistedCollectionOptions with syncMode on-demand on createBrowserWASQLitePersistence (wa-sqlite, OPFSCoopSyncVFS, in a dedicated WebWorker, single-tab coordinator); createIndex on owner, createdAt and id, which become SQLite expression indexes (one expression each, so a page by owner sorts that owner's rows); insert/update with an array = one TanStack transaction = one SQLite transaction",
   engine: false,
   /** Opens the collection with SQLite's default settings. */
-  open: async (name) => sqliteOnDemand(await openBrowserWASQLiteOPFSDatabase({ databaseName: `tanstack-${name}.sqlite` })),
+  open: async (name) => sqliteOnDemand(await openBrowserWASQLiteOPFSDatabase({ databaseName: `tanstack-ondemand-${name}.sqlite` })),
 });
