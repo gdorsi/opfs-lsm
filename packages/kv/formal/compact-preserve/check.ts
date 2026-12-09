@@ -284,8 +284,8 @@ function dropsTombstonesAtBottomInSource(): boolean {
   const read = (rel: string) => fs.readFileSync(path.resolve(here, rel), "utf8");
   return (
     /dropTombstones:\s*plan\.bottom\s*[,}]/.test(read("../../src/host/compact.ts")) &&
-    // The range is of every input, and the runs it is held against are every run that is no input and not above the output.
-    /const\s+range\s*=\s*span\(inputs\);\s*const\s+(\w+)\s*=\s*runs\.filter\(\(r\)\s*=>\s*r\.level\s*>=?\s*outputLevel\s*&&\s*!inputs\.includes\(r\)\);[\s\S]*?bottom:\s*!\1\.some\(\(r\)\s*=>\s*overlaps\(r\.range,\s*range\)\)/.test(
+    // The range is of every input, and the runs it is held against are every run below the output level, where no input is.
+    /const\s+range\s*=\s*span\(inputs\);\s*const\s+(\w+)\s*=\s*runs\.filter\(\(r\)\s*=>\s*r\.level\s*>\s*outputLevel\);[\s\S]*?bottom:\s*!\1\.some\(\(r\)\s*=>\s*overlaps\(r\.range,\s*range\)\)/.test(
       read("../../src/store/levels.ts"),
     ) &&
     /const put = winner\.tag != TAG_DEL;\s*if \(put \|\| !this\.dropTombstones\)/.test(read("../../engine/merge.ts")) &&
