@@ -33,6 +33,7 @@ export async function kvOnDemandLive(kv: Db): Promise<LiveStore> {
   const transact = { users: users.utils.transact, projects: projects.utils.transact, labels: labels.utils.transact, issues: issues.utils.transact };
   const modify: Modify = (entity, ids, fold) => (transact[entity] as (ids: readonly string[], merge: typeof fold) => Promise<void>)(ids, fold);
   createIndexes(c, { onDemand: true });
+  await Promise.all(Object.values(c).map((col) => col.preload()));
   const common = kvCommon(kv);
   return {
     ...common,

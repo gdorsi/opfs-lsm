@@ -1,14 +1,14 @@
 /**
- * What TanStack DB warns about while `fn` runs: a missing index it falls back to scanning without, or a call its docs
- * call a no-op. A contender that triggers one uses TanStack against its docs.
+ * Every warning printed while `fn` runs, such as TanStack DB's on a missing index or a where clause it falls back to
+ * scanning for. A contender that triggers one uses TanStack against its docs. The one left out: `preload()` on an
+ * on-demand collection loads no rows, but it still waits for the collection to be ready, which the contenders want.
  */
 export async function tanstackWarnings(fn: () => Promise<void>): Promise<string[]> {
   const warnings: string[] = [];
   const warn = console.warn;
   console.warn = (...args: unknown[]) => {
     const text = args.map(String).join(" ");
-    if (/TanStack DB|syncMode "on-demand" is a no-op/.test(text)) warnings.push(text.slice(0, 160));
-    else warn(...args);
+    if (!text.includes('syncMode "on-demand" is a no-op')) warnings.push(text.slice(0, 160));
   };
   try {
     await fn();

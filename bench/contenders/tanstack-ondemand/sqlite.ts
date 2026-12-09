@@ -26,6 +26,8 @@ export async function sqliteOnDemand(database: Database): Promise<OnDemandStore>
   todos.createIndex((t) => t.createdAt, { indexType: BTreeIndex });
   // inArray(id, …) reads json_extract(value, '$.id'), not the key column, and scans the table without this index.
   todos.createIndex((t) => t.id, { indexType: BTreeIndex });
+  // On demand, preload loads no rows but waits for the collection to be ready, so the open stays out of the first query.
+  await todos.preload();
   return {
     ...onDemandOps(todos),
     settle: async () => {},

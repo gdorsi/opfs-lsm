@@ -25,6 +25,8 @@ export async function sqliteLive(database: Database): Promise<LiveStore> {
     issues: persisted<Issue>("issues", persistence),
   };
   createIndexes(c, { onDemand: true });
+  // On demand, preload loads no rows but waits for the collection to be ready, so the open stays out of the first load.
+  await Promise.all(Object.values(c).map((col) => col.preload()));
   return {
     ...liveOps(c, writeHeld(c, holdIds(c))),
     settle: async () => {},

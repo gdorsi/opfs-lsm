@@ -19,6 +19,7 @@ export async function kvOnDemand(kv: Db): Promise<OnDemandStore> {
   );
   // TanStack reads a page in order through its own index of the rows it holds; without one it scans and sorts them.
   todos.createIndex((t) => t.createdAt, { indexType: BTreeIndex });
+  await todos.preload();
   const common = kvCommon(kv);
   return {
     ...common,
