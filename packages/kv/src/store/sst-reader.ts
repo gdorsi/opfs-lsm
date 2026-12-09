@@ -171,7 +171,11 @@ export class SstReader {
         }
         // Not on the first block, so a scan that ends there reads no further.
         if (entered) {
-          ahead ??= readAhead((q) => this.block(q, "probation"), lastBlock(index, bounds, reverse), step);
+          ahead ??= readAhead(
+            (q) => this.block(q, "probation"),
+            stopAt ? Math.max(0, reverse ? findBlock(index, stopAt) : blockBelow(index, stopAt)) : reverse ? 0 : blockCount - 1,
+            step,
+          );
           ahead.extend(b);
         }
         const block = ahead?.take(b) ?? this.block(b, "probation");
@@ -244,11 +248,11 @@ export class SstReader {
 }
 
 /**
- * The blocks a scan asks for before it reaches them, toward `last`. When the
- * blocks already asked for run within half a window of the block the scan
- * enters, it asks for every block up to a window past that one. The window
- * is one block, then twice as many each time, up to `MAX_READ_AHEAD`. What
- * one turn asks for shares one file read.
+ * The blocks a scan asks for before it reaches them, toward `last`, the last
+ * block the scan can reach. When the blocks already asked for run within half
+ * a window of the block the scan enters, it asks for every block up to a
+ * window past that one. The window is one block, then twice as many each
+ * time, up to `MAX_READ_AHEAD`. What one turn asks for shares one file read.
  * The scan keeps what arrives, so entering such a block is not a cache hit
  * and one pass over the data still shows no reuse.
  */
@@ -277,13 +281,6 @@ function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, ste
       return block;
     },
   };
-}
-
-/** The last block a scan of `bounds` can reach: the highest going forward, the lowest going back. */
-function lastBlock(index: BlockIndex, bounds: ScanBounds | undefined, reverse: boolean): number {
-  const bound = reverse ? bounds?.start : bounds?.endExclusive;
-  if (bound) return Math.max(0, reverse ? findBlock(index, bound) : blockBelow(index, bound));
-  return reverse ? 0 : index.sepEnd.length - 1;
 }
 
 const isBelow = (e: BlockEntry, bound: Uint8Array) => e.compareKey(bound, 0) < 0;
