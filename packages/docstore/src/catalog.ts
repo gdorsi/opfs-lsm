@@ -314,7 +314,7 @@ export type BoundCollection = {
   readonly rows: Extract<ScanTarget, { readonly kind: "rows" }>;
   /** Every building or ready index in the catalog, declared by this handle or not. Writes derive entries for exactly these. */
   readonly maintained: readonly BoundIndex[];
-  /** By declared index name: the plan if writes maintain it under the declared spec, ready or building, else why not. */
+  /** By declared index name: the index if writes maintain it under the declared spec, ready or building, else why not. */
   readonly readable: ReadonlyMap<string, BoundIndex | Unreadable>;
   /** The declared indexes that are ready under their declared spec, in declared order: what a query plans over. */
   readonly ready: ReadonlyMap<string, IndexInfo>;
@@ -328,12 +328,12 @@ export type BoundCatalog = {
 };
 
 export function readableTarget(coll: BoundCollection, index: string): ScanTarget {
-  const plan = declaredIndex(coll, index);
-  if (plan.state.kind === "building") badSchema(`a newer schema is building index "${index}" of "${coll.name}"`);
-  return plan.target;
+  const ix = declaredIndex(coll, index);
+  if (ix.state.kind === "building") badSchema(`a newer schema is building index "${index}" of "${coll.name}"`);
+  return ix.target;
 }
 
-/** The plan of declared `index`, ready or building. Throws why writes do not maintain it under the declared spec. */
+/** Declared `index`, ready or building. Throws why writes do not maintain it under the declared spec. */
 export function declaredIndex(coll: BoundCollection, index: string): BoundIndex {
   const r = coll.readable.get(index);
   if (r === undefined) badSchema(`"${coll.name}" has no index "${index}" in this schema`);
@@ -349,7 +349,7 @@ export function declaredIndex(coll: BoundCollection, index: string): BoundIndex 
   }
 }
 
-/** Compile `catalog` for a handle that declared `declared`. `readable` holds an index's plan when its stored spec equals the declared one and it is ready or building. `readableTarget` refuses a building one. */
+/** Compile `catalog` for a handle that declared `declared`. `readable` holds an index when its stored spec equals the declared one and it is ready or building. `readableTarget` refuses a building one. */
 export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: DeclaredSchema): BoundCatalog {
   const collections = new Map<string, BoundCollection>();
   for (const [name, specs] of declared.collections) {

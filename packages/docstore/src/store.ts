@@ -130,12 +130,12 @@ function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
   return bytes;
 }
 
-/** The collection and the plan of an index while it is building. By ids, as `settleIndex` names it. */
-function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly plan: BoundIndex } | undefined {
+/** The collection and an index while it is building. By ids, as `settleIndex` names it. */
+function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly ix: BoundIndex } | undefined {
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
-    const plan = coll.maintained.find((p) => p.id === index);
-    return plan?.state.kind === "building" ? { coll, plan } : undefined;
+    const ix = coll.maintained.find((p) => p.id === index);
+    return ix?.state.kind === "building" ? { coll, ix } : undefined;
   }
   return undefined;
 }
@@ -329,16 +329,16 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   startBackfills(): Promise<unknown> {
     const declared: Promise<void>[] = [];
     for (const coll of this.bound.collections.values()) {
-      for (const plan of coll.maintained) {
-        if (plan.state.kind !== "building") continue;
+      for (const ix of coll.maintained) {
+        if (ix.state.kind !== "building") continue;
         // Start on the next task: kv's first scan copies every memtable row in its
         // bounds at once, which would otherwise run inside `openDocStore`'s call.
         const job: Promise<void> = new Promise((r) => setTimeout(r))
-          .then(() => this.backfill(coll.id, plan.id))
+          .then(() => this.backfill(coll.id, ix.id))
           .finally(() => this.jobs.delete(job));
         job.catch(() => undefined);
         this.jobs.add(job);
-        if (coll.readable.get(plan.name) === plan) declared.push(job);
+        if (coll.readable.get(ix.name) === ix) declared.push(job);
       }
     }
     return Promise.all(declared);
@@ -362,7 +362,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       const bound = this.bound;
       const now = building(bound, collection, index);
       if (!now) return;
-      const { coll, plan } = now;
+      const { coll, ix } = now;
       const rowPrefix = coll.rows.prefix;
       const rows: Entry[] = [];
       const ids: Uint8Array[] = [];
@@ -373,12 +373,12 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       for await (const row of this.db.range(range)) {
         const id = row.key.subarray(rowPrefix.length);
         const doc = decodeDoc(row.value);
-        const got = indexEntries(plan, id, doc);
+        const got = indexEntries(ix, id, doc);
         let entries = Array.isArray(got) ? got : undefined;
         let size = 0;
         if (entries) for (const e of entries) size += ROW_OVERHEAD + e.key.length + e.value.length;
         // One kv batch cannot hold these entries, or the delete of the document with them, so no step may write them.
-        if (size > LIMITS.batchBytes || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", plan)]))) {
+        if (size > LIMITS.batchBytes || (entries && !deletable(row.key, [...entries, ...entriesOf(coll, id, doc, "stored", ix)]))) {
           entries = undefined;
           size = 0;
         }
@@ -404,7 +404,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       for (let i = 0; i < (bad < 0 ? rows.length : bad); i++) {
         for (const e of derived[i]!) {
           puts.push(e);
-          if (plan.target.unique) claims.push({ key: e.key, id: ids[i]! });
+          if (ix.target.unique) claims.push({ key: e.key, id: ids[i]! });
         }
       }
       const out = await this.db.update(

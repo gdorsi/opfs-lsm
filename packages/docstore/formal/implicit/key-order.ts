@@ -31,7 +31,7 @@ const IDS = ["\0", "a", "a\0", "aa", "é", "￿", "😀"];
 const declared = normalizeSchema(schemaAt(1, ["two", "uniq", "tags"]));
 const edit = reconcile(undefined, declared)!;
 const coll = bind(new Uint8Array(8), edit.catalog, declared).collections.get("d")!;
-const plan = (name: string) => coll.maintained.find((p) => p.name === name)!;
+const ix = (name: string) => coll.maintained.find((p) => p.name === name)!;
 const show = (v: unknown) => JSON.stringify(v);
 const fail = (what: string, ctx: unknown): never => {
   console.error(`VIOLATION ${what}: ${show(ctx)}`);
@@ -61,7 +61,7 @@ function sameOrder(what: string, made: Made[], order: (x: Made, y: Made) => numb
 
 let keys = 0;
 {
-  const p = plan("two");
+  const p = ix("two");
   const made: Made[] = [];
   for (const a of D) for (const b of D) for (const id of IDS) {
     const [e] = entries(p, { id, a, b });
@@ -77,7 +77,7 @@ let keys = 0;
   keys += made.length;
 }
 {
-  const p = plan("uniq");
+  const p = ix("uniq");
   const made: Made[] = [];
   for (const u of D) {
     const [e] = entries(p, { id: "a", u });
@@ -91,8 +91,8 @@ let keys = 0;
   keys += made.length;
 }
 {
-  const p = plan("tags");
-  const two = plan("two");
+  const p = ix("tags");
+  const two = ix("two");
   for (const b of [null, "a", 1]) for (const id of IDS) for (const x of D) for (const y of D) {
     const got = entries(p, { id, tags: [x, y, x], b }).map((e) => Array.from(e.key.subarray(4)).join());
     const want = [...new Map([x, y].map((t) => [show(Object.is(t, -0) ? 0 : t), t])).values()].map((t) => Array.from(entries(two, { id, a: t, b })[0]!.key.subarray(4)).join());
