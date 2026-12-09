@@ -130,7 +130,7 @@ beforeAll(() => {
     };
     wal.appendAfter = (async (since: Parameters<typeof appendAfter>[0], decide: Parameters<typeof appendAfter>[1]) => {
       const out = await appendAfter(since, decide);
-      if (out?.seq !== undefined) world?.commit(out.seq, out.ops);
+      if (out?.row) world?.commit(out.row.seq, out.row.ops);
       return out;
     }) as typeof appendAfter;
     return wal;

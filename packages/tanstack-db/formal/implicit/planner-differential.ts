@@ -27,7 +27,7 @@ import { collection, defineSchema, openDocStore, type JsonDoc } from "@opfs-lsm/
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { compileSingleRowExpression, IR, makeComparator, toBooleanPredicate, type LoadSubsetOptions } from "@tanstack/db";
 import fc from "fast-check";
-import { compile, planLoad, type Plan } from "../../src/plan.ts";
+import { compile, loadReads, planRead, type Plan } from "../../src/plan.ts";
 import { atOrBefore, read } from "../../src/read.ts";
 
 type Doc = { id: string; a: number | null; b: string | null; c: boolean | null; m: { r: number | null }; u?: number; t: string; tags: string[] };
@@ -245,7 +245,7 @@ await fc.assert(
     for (const load of loads) {
       const options = toOptions(load);
       if (options.cursor) stats.cursors++;
-      const reads = planLoad(options, coll.indexes).map((r) => ({ ...r, plan: mutate(r.plan) }));
+      const reads = loadReads(options).map((r) => ({ ...r, plan: mutate(planRead(r, coll.indexes)) }));
       for (const r of reads) {
         stats.loads++;
         const naive = compileSingleRowExpression(r.where ?? val(true));

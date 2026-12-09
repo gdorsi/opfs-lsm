@@ -57,7 +57,7 @@ let boundary = 0;
   const sizes = boundOf(collection<any>().index("s", "k", { include: ["f"] }).index("m", "tags[]", { include: ["f"] }));
   const CHARS = ["a", "é", "€", "😀"];
   for (const n of [1, 2, 3, 7, 1000]) {
-    const plan = sizes.maintained.find((p) => p.name === (n === 1 ? "s" : "m"))!;
+    const ix = sizes.maintained.find((p) => p.name === (n === 1 ? "s" : "m"))!;
     const tags = Array.from({ length: n }, (_, i) => i);
     for (const ch of CHARS) {
       const w = utf8.encode(ch).length;
@@ -69,8 +69,8 @@ let boundary = 0;
         const s = ch.repeat(Math.floor(body / w)) + "a".repeat(body % w);
         const doc = stored({ id: "x", k: 1, tags, f: s });
         const want = fieldBytes * n > MAX;
-        const next = indexEntries(plan, ID, doc, "next");
-        const old = indexEntries(plan, ID, doc, "stored");
+        const next = indexEntries(ix, ID, doc, "next");
+        const old = indexEntries(ix, ID, doc, "stored");
         for (const [side, got] of [["next", next], ["stored", old]] as const) {
           const refused = "why" in got && got.why === "fields-too-large";
           if (refused !== want || (!refused && !Array.isArray(got))) fail(`${side} side, ${n} entries of ${fieldBytes} field bytes (${ch})`, got);

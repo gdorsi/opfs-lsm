@@ -106,7 +106,7 @@ export function planCompaction(
     const taken = sources.filter((s) => s.length > 0);
     const inputs = taken.flat();
     const range = span(inputs);
-    const below = runs.filter((r) => r.level > outputLevel && !inputs.includes(r));
+    const below = runs.filter((r) => r.level > outputLevel);
     return {
       kind: "merge",
       sources: taken,

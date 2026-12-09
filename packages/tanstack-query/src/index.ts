@@ -366,12 +366,13 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     return stored.data as T;
   }
 
+  // Only queries stored under their own hash are recorded: preload finds a slot again by hashing the key.
   const persisterFor =
-    (slotOf: (query: Query) => string, track: boolean) =>
+    (slot?: string) =>
     <S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>> =>
     (queryFn, context, query) => {
-      if (track) record(query);
-      return persistUnder(slotOf(query), schema, asRun(queryFn), context, query);
+      if (slot === undefined) record(query);
+      return persistUnder(slot ?? query.queryHash, schema, asRun(queryFn), context, query);
     };
 
   // fetchCurrent's persister: never starts from the stored result.
@@ -385,12 +386,9 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
   };
 
   return {
-    persister: persisterFor((query) => query.queryHash, true),
+    persister: persisterFor(),
 
-    persisterAs(key, schema) {
-      const slot = hashKey(key);
-      return persisterFor(() => slot, false)(schema);
-    },
+    persisterAs: (key, schema) => persisterFor(hashKey(key))(schema),
 
     fetchCurrent: <TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
       queryClient: QueryClient,

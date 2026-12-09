@@ -114,13 +114,6 @@ type SyncAccess = {
   close(): void | Promise<void>;
 };
 
-/** A file being written, by either way: `close` publishes it, and `abort` leaves the published file as it was. */
-type Sink = {
-  write(bytes: Uint8Array): Promise<void>;
-  close(): Promise<void>;
-  abort(): Promise<void>;
-};
-
 /**
  * The adapter the host uses: reads, and the writes. A file is published
  * whole, by the `close` of a `createWritable()`, or by the rename of a staged
@@ -183,29 +176,16 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     await dir.removeEntry(name);
   }
 
-  async create(path: string): Promise<FileWriter> {
-    const file = await (this.writes === "staged" ? this.stage(path) : this.writable(path));
-    let done = false;
-    return {
-      write: (bytes: Uint8Array) => file.write(bytes),
-      finish: async () => {
-        done = true;
-        await file.close();
-      },
-      abort: async () => {
-        if (done) return;
-        done = true;
-        await file.abort();
-      },
-    };
+  create(path: string): Promise<FileWriter> {
+    return this.writes === "staged" ? this.stage(path) : this.writable(path);
   }
 
   /** Default createWritable: new staged version, no keepExistingData. */
-  private async writable(path: string): Promise<Sink> {
+  private async writable(path: string): Promise<FileWriter> {
     const writable = await (await this.fileHandle(path, true)).createWritable();
     return {
       write: (bytes) => writable.write(bytes as Uint8Array<ArrayBuffer>),
-      close: () => writable.close(),
+      finish: () => writable.close(),
       abort: () => writable.abort(),
     };
   }
@@ -217,7 +197,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
    * over it. The handle locks the staged file, so a step that fails closes
    * and removes it: the host writes a refused file again at once.
    */
-  private async stage(path: string): Promise<Sink> {
+  private async stage(path: string): Promise<FileWriter> {
     const [dir, name] = await this.entry(path, true);
     const swap = `${name}.crswap`;
     const handle = (await dir.getFileHandle(swap, { create: true })) as StagedHandle;
@@ -254,7 +234,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
           // A full disk writes the part that fits, and is a refusal like a full quota.
           if (written < bytes.byteLength) throw new DOMException("short write", "QuotaExceededError");
         }),
-      close: () =>
+      finish: () =>
         orAbort(async () => {
           // On disk before the rename, so a power loss leaves the whole file or none.
           await access!.flush();

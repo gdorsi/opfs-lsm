@@ -16,7 +16,7 @@ import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
 import { encodeTuple } from "@opfs-lsm/kv/tuple";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { compileSingleRowExpression, IR, toBooleanPredicate, type LoadSubsetOptions } from "@tanstack/db";
-import { compile, planLoad } from "../../src/plan.ts";
+import { compile, loadReads, planRead } from "../../src/plan.ts";
 import { read } from "../../src/read.ts";
 
 type Doc = { id: string; f1: string; f2: string; f3: string; f4: string; f5: string; f6: string; f7: string; f8: string };
@@ -49,26 +49,27 @@ let loads = 0;
 let longest = 0;
 async function load(options: LoadSubsetOptions, pins: number, what: string): Promise<void> {
   const docs = await coll.view(async (s) => (await s.query({})).docs);
-  for (const r of planLoad(options, coll.indexes)) {
+  for (const r of loadReads(options)) {
+    const plan = planRead(r, coll.indexes);
     loads++;
-    if (r.plan.kind !== "ranges" || r.plan.ranges.length === 0 || r.plan.ranges.some((q) => q.eq.length < pins)) {
-      console.error(`K1 setup: ${what} did not plan as ranges with ${pins} pins: ${JSON.stringify(r.plan).slice(0, 200)}`);
+    if (plan.kind !== "ranges" || plan.ranges.length === 0 || plan.ranges.some((q) => q.eq.length < pins)) {
+      console.error(`K1 setup: ${what} did not plan as ranges with ${pins} pins: ${JSON.stringify(plan).slice(0, 200)}`);
       process.exit(1);
     }
-    for (const q of r.plan.ranges) {
+    for (const q of plan.ranges) {
       const values = [...q.eq, ...[q.gt, q.gte, q.lt, q.lte].filter((v) => v !== undefined)];
       longest = Math.max(longest, encodeTuple(values, new Uint8Array(4)).length);
     }
     let got: string[];
     try {
-      got = (await coll.view((s) => read(s, r.plan, compile(r.where)))).docs.map((d) => d.id).sort();
+      got = (await coll.view((s) => read(s, plan, compile(r.where)))).docs.map((d) => d.id).sort();
     } catch (err) {
       console.error(`K1 violated: ${what}: the load threw ${String(err)}`);
       process.exit(1);
     }
     const keep = compileSingleRowExpression(r.where!);
     const want = docs.filter((d) => toBooleanPredicate(keep(d))).map((d) => d.id).sort();
-    if (!r.plan.first && JSON.stringify(got) !== JSON.stringify(want)) {
+    if (!plan.first && JSON.stringify(got) !== JSON.stringify(want)) {
       console.error(`K1 violated: ${what}: read ${JSON.stringify(got)}, the where keeps ${JSON.stringify(want)}`);
       process.exit(1);
     }
@@ -111,9 +112,9 @@ if (!refused) {
   console.error("K1 setup: docstore took a query key past 8 KiB, so the cap is not what keeps loads running");
   process.exit(1);
 }
-const [unpinned] = planLoad({ where: eq("f1", ofUnits("a", 257)) } as LoadSubsetOptions, coll.indexes);
-if (unpinned?.plan.kind !== "scan") {
-  console.error(`K1 setup: a 257-unit string was pinned: ${JSON.stringify(unpinned?.plan).slice(0, 120)}`);
+const unpinned = planRead({ where: eq("f1", ofUnits("a", 257)) }, coll.indexes);
+if (unpinned.kind !== "scan") {
+  console.error(`K1 setup: a 257-unit string was pinned: ${JSON.stringify(unpinned).slice(0, 120)}`);
   process.exit(1);
 }
 await kv.close();

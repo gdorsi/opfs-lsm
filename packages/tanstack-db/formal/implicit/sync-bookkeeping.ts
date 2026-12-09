@@ -47,7 +47,7 @@ import { collection, defineSchema, openDocStore, type CollectionChange, type Jso
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { compileSingleRowExpression, createCollection, IR, makeComparator, toBooleanPredicate, type LoadSubsetOptions } from "@tanstack/db";
 import { docstoreCollectionOptions } from "../../src/index.ts";
-import { planLoad } from "../../src/plan.ts";
+import { loadReads, planRead } from "../../src/plan.ts";
 
 type Doc = { id: string; g: boolean; n: number | null };
 type Row = { seq: number; doc: JsonDoc };
@@ -391,9 +391,10 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
         shortAt.delete(d);
       }
       const cmp = o.orderBy ? makeComparator(o.orderBy[0]!.compareOptions as any) : undefined;
-      planLoad(o, raw.indexes).forEach((r, i) => {
+      loadReads(o).forEach((r, i) => {
         const keep = predicate(r.where);
-        const limited = r.plan.kind === "ranges" && r.plan.first !== undefined;
+        const plan = planRead(r, raw.indexes);
+        const limited = plan.kind === "ranges" && plan.first !== undefined;
         for (const [id, doc] of now) {
           if (!keep(doc)) continue;
           if (limited && i === 0 && boundary && cmp!((doc as Doc).n, boundary.value) >= 0) continue;

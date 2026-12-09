@@ -42,25 +42,27 @@ export type Plan =
     }
   | { readonly kind: "scan" };
 
-/** One read of a load: the rows `plan` reaches that pass `where`. */
-type Read = { readonly where: BasicExpression<boolean> | undefined; readonly plan: Plan };
+/** One read of a load: the rows that pass `where`, of which only the first `limit` in the order of `clause` when both are set. */
+export type Read = {
+  readonly where: BasicExpression<boolean> | undefined;
+  readonly clause?: IR.OrderByClause | undefined;
+  readonly limit?: number | undefined;
+};
 
 /**
  * The reads that serve one `loadSubset` request. A request with a cursor is
  * two reads: the first `limit` rows after the cursor, and every row tied with
- * it. The cursor replaces the offset. The reads and their `where`s depend on
- * `options` alone, so a later plan over other indexes keeps their positions.
+ * it. The cursor replaces the offset.
  */
-export function planLoad(options: LoadSubsetOptions, indexes: ReadonlyMap<string, IndexInfo>): Read[] {
+export function loadReads(options: LoadSubsetOptions): Read[] {
   const { where, orderBy, cursor } = options;
+  const clause = orderBy?.[0];
   // `limit(Infinity)` is TanStack's way to show every row.
   const limit = options.limit === undefined || options.limit === Infinity ? undefined : options.limit + (cursor ? 0 : (options.offset ?? 0));
-  if (!cursor) return [{ where, plan: planRead(where, orderBy?.[0], limit, indexes) }];
-  const from = where ? and(where, cursor.whereFrom) : cursor.whereFrom;
-  const current = where ? and(where, cursor.whereCurrent) : cursor.whereCurrent;
+  if (!cursor) return [{ where, clause, limit }];
   return [
-    { where: from, plan: planRead(from, orderBy?.[0], limit, indexes) },
-    { where: current, plan: planRead(current, undefined, undefined, indexes) },
+    { where: where ? and(where, cursor.whereFrom) : cursor.whereFrom, clause, limit },
+    { where: where ? and(where, cursor.whereCurrent) : cursor.whereCurrent },
   ];
 }
 
@@ -76,12 +78,8 @@ type Facts = {
   readonly words: Map<string, string[]>;
 };
 
-function planRead(
-  where: BasicExpression<boolean> | undefined,
-  clause: IR.OrderByClause | undefined,
-  limit: number | undefined,
-  indexes: ReadonlyMap<string, IndexInfo>,
-): Plan {
+/** Where `read` finds its rows, over `indexes`. */
+export function planRead({ where, clause, limit }: Read, indexes: ReadonlyMap<string, IndexInfo>): Plan {
   const facts = factsOf(where);
   if ([...facts.pins.values()].some((values) => values.length === 0)) return { kind: "ranges", ranges: [] };
   const ids = facts.pins.get("id");

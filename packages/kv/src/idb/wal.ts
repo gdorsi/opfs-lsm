@@ -477,13 +477,8 @@ type LargeValues = readonly CheckedValue[];
 
 type Decide<R> = (tail: WalTail) => { readonly ops: readonly CheckedOp[]; readonly large?: LargeValues; readonly result: R } | undefined;
 
-type Appended<R> = {
-  readonly seq: Seq | undefined;
-  readonly ops: readonly CheckedOp[];
-  /** The row written: `encodeOps(ops)`. Empty when nothing was. */
-  readonly record: ArrayBuffer;
-  readonly result: R;
-};
+/** `row` is the row written: none when `decide` chose no ops. */
+type Appended<R> = { readonly row?: WalRow; readonly result: R };
 
 /** A committed row of `wal`. Every append the row holds resolves with this one object. */
 export type WalRow = {
@@ -759,7 +754,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     }
     if (!decision || decision.ops.length === 0) {
       await done;
-      return decision && { seq: undefined, ops: [], record: EMPTY_RECORD, result: decision.result };
+      return decision && { result: decision.result };
     }
     const seq = nextSeq(tail.head);
     const record = encodeOps(decision.ops);
@@ -771,7 +766,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     tx.commit();
     await done;
     appendWatcher?.(wal, record.byteLength);
-    return { seq, ops: decision.ops, record, result: decision.result };
+    return { row: { seq, ops: decision.ops, record }, result: decision.result };
   }
 
   async function large(seq: Seq, at: number): Promise<{ readonly value: Uint8Array; readonly bytes: number }> {

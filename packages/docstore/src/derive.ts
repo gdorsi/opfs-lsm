@@ -222,15 +222,15 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
 export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: "stored", skip?: BoundIndex): StoredEntry[];
 export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc, side: Side, skip?: BoundIndex): StoredEntry[] {
   const out: StoredEntry[] = [];
-  for (const plan of coll.maintained) {
-    if (plan === skip) continue;
-    const entries = indexEntries(plan, id, doc, side);
+  for (const ix of coll.maintained) {
+    if (ix === skip) continue;
+    const entries = indexEntries(ix, id, doc, side);
     if (!("why" in entries)) {
       for (const e of entries) out.push(e);
     } else if (side === "next") {
       throw new DocStoreError(
         "document",
-        `index "${plan.name}" of "${coll.name}" cannot hold the value at "${entries.path}" (${entries.why})`,
+        `index "${ix.name}" of "${coll.name}" cannot hold the value at "${entries.path}" (${entries.why})`,
       );
     }
   }
@@ -244,10 +244,10 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
  * at its array field. Whether a document is in an index is decided before
  * its values are checked, so it does not depend on the order of `by`.
  */
-export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc): readonly Entry[] | Unindexable;
-export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | Unindexable;
-export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | Unindexable {
-  const { target, paths } = plan;
+export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc): readonly Entry[] | Unindexable;
+export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | Unindexable;
+export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | Unindexable {
+  const { target, paths } = ix;
   const multi = target.kind === "multi";
   const values: Scalar[] = [];
   let firsts: readonly Scalar[] | undefined;
@@ -276,9 +276,9 @@ export function indexEntries(plan: BoundIndex, id: Uint8Array, doc: StoredDoc, s
 
   let value: Uint8Array | string = id;
   let tail: Uint8Array | undefined = id;
-  if (plan.text) {
-    const text = readPath(doc, plan.text) ?? null;
-    if (text !== null && typeof text !== "string") return { path: plan.text.join("."), why: "text-not-string" };
+  if (ix.text) {
+    const text = readPath(doc, ix.text) ?? null;
+    if (text !== null && typeof text !== "string") return { path: ix.text.join("."), why: "text-not-string" };
     value = textValue(text ?? "");
   } else if (target.unique) tail = undefined;
   else value = target.include ? fieldsValue(doc, target.include, side) : EMPTY;

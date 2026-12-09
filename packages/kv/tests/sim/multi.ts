@@ -70,7 +70,7 @@ export function installSeams(): Restore {
     wal.appendAfter = (async (since: number, decide: Parameters<typeof appendAfter>[1]) => {
       const op = currentOp.getStore();
       const out = await appendAfter(since, decide);
-      if (out?.seq !== undefined) world?.history.commit(op, out.ops, out.seq);
+      if (out?.row) world?.history.commit(op, out.row.ops, out.row.seq);
       return out;
     }) as typeof appendAfter;
     return wal;

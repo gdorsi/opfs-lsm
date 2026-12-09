@@ -72,32 +72,32 @@ class Run {
 
   /** The document's entries in `index` before the change: what the write removed, and what it holds now that the write did not add. */
   before(index: string, id: string, slot: number | undefined): IndexEntry[] {
-    const plan = this.plan(index);
+    const ix = this.ix(index);
     let ops = this.byIndex.get(index);
-    if (!ops) this.byIndex.set(index, (ops = this.group(plan)));
+    if (!ops) this.byIndex.set(index, (ops = this.group(ix)));
     const mine = ops.get(id);
     const keys = mine ? mine.removed.slice() : [];
     if (slot !== undefined) {
-      const now = indexEntries(plan, utf8Bytes(id), this.doc(slot));
+      const now = indexEntries(ix, utf8Bytes(id), this.doc(slot));
       const added = new Set(mine?.added.map(keyString));
       if (Array.isArray(now)) for (const e of now) if (!added.has(keyString(e.key))) keys.push(e.key);
     }
     keys.sort(compareBytes);
-    return decodeEntries(plan.target, keys.map((key) => ({ key, value: undefined })), 0);
+    return decodeEntries(ix.target, keys.map((key) => ({ key, value: undefined })), 0);
   }
 
-  private plan(index: string): BoundIndex {
+  private ix(index: string): BoundIndex {
     // A building index is written like a ready one, so before reads it too.
-    const plan = declaredIndex((this.coll ??= this.bound()), index);
-    if (!keyOnly(plan.target)) badQuery(`before cannot read "${index}"`);
-    return plan;
+    const ix = declaredIndex((this.coll ??= this.bound()), index);
+    if (!keyOnly(ix.target)) badQuery(`before cannot read "${index}"`);
+    return ix;
   }
 
-  private group(plan: BoundIndex): EntryOps {
+  private group(ix: BoundIndex): EntryOps {
     const out: EntryOps = new Map();
     for (const op of this.entries) {
-      if (!hasPrefix(op.key, plan.target.prefix)) continue;
-      const id = keyId(plan.target, op.key);
+      if (!hasPrefix(op.key, ix.target.prefix)) continue;
+      const id = keyId(ix.target, op.key);
       let mine = out.get(id);
       if (!mine) out.set(id, (mine = { removed: [], added: [] }));
       (op.type === "del" ? mine.removed : mine.added).push(op.key);
