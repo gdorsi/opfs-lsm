@@ -671,7 +671,7 @@ class DbImpl implements Db {
       return this.announce();
     }
     if (data.kind === "full") return void this.full.answer(data.full).catch(() => undefined);
-    // An `ingest`, or a message this build does not know: catch up from the WAL.
+    // Every other kind catches up from the WAL: `ingest`, `full-pull`, `full-done`, and any this build does not know.
     void this.sync().catch(() => undefined);
   }
 
