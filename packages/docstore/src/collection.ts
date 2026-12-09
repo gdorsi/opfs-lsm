@@ -253,8 +253,6 @@ function planRows(
 }
 
 export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, Ix, In> {
-  private readonly watchers = new Set<(event: CollectionChange<T, Ix>) => void>();
-  private unfollow: (() => void) | undefined;
   /** What a query takes of this handle. A query is built and run over stored documents, whatever `T` is. */
   private readonly source: Source;
 
@@ -266,12 +264,26 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
   ) {
     /** The reads of queries in flight. */
     const reads = new Set<Promise<unknown>>();
+    /** Every watcher of this handle shares one `changes` listener, so an event's documents are parsed once. */
+    const watchers = new Set<(event: CollectionChange<JsonDoc>) => void>();
+    let unfollow: (() => void) | undefined;
     this.source = {
       // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
       get indexes() {
         return store.collectionNow(name)?.ready ?? indexes;
       },
-      follow: (listener) => this.follow(listener as never),
+      follow: (listener) => {
+        unfollow ??= this.changes((event) => {
+          for (const watcher of watchers) watcher(event as never);
+        });
+        watchers.add(listener);
+        return () => {
+          watchers.delete(listener);
+          if (watchers.size > 0) return;
+          unfollow!();
+          unfollow = undefined;
+        };
+      },
       // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
       // reads in flight, not for later ones: watchers that keep reading would hold it back for good.
       view: async (body, afterReads) => {
@@ -406,19 +418,5 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
 
   changes(listener: (change: CollectionChange<T, Ix>) => void): () => void {
     return followCollection(this.store, this.name, listener);
-  }
-
-  /** `changes` for a watcher. Every watcher of this handle shares one listener, so an event's documents are parsed once. */
-  private follow(listener: (event: CollectionChange<T, Ix>) => void): () => void {
-    this.unfollow ??= this.changes((event) => {
-      for (const watcher of this.watchers) watcher(event);
-    });
-    this.watchers.add(listener);
-    return () => {
-      this.watchers.delete(listener);
-      if (this.watchers.size > 0) return;
-      this.unfollow!();
-      this.unfollow = undefined;
-    };
   }
 }
