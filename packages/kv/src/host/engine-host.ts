@@ -869,10 +869,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * Free the large values no state refers to any more (`collectValues`),
    * after a sweep, which leaves the recorded manifest alone in `m/`. When
    * some still wait, `freeIdle` runs once the first has waited long enough.
-   * A host that writes no run file frees none, as it truncates no WAL either.
    */
   async function freeValues(fs: AsyncFs, wal: IdbWal): Promise<void> {
-    if (!writes) return;
     const wait = await collectValues(wal, fs, doomed, now(), valueGraceMs);
     if (wait !== undefined) freeAfter(wait);
   }
