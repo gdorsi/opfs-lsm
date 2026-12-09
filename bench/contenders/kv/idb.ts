@@ -93,7 +93,9 @@ export default defineContender({
         }
         return request<Uint8Array[]>(s.getAll(boundFrom(from), limit));
       },
-      count: (start, endExclusive) => request(store("readonly").count(IDBKeyRange.bound(k(start), k(endExclusive), false, true))),
+      count: async (start, endExclusive) =>
+        // An empty range: IDBKeyRange.bound throws a DataError on it, where kv counts 0.
+        indexedDB.cmp(k(start), k(endExclusive)) >= 0 ? 0 : request(store("readonly").count(IDBKeyRange.bound(k(start), k(endExclusive), false, true))),
       // A transaction opened after another connection's commit reads it.
       sync: async () => {},
       async update(key, f) {

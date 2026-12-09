@@ -16,7 +16,8 @@ function bucketOf(us: number): number {
 }
 
 function valueOf(bucket: number): number {
-  if (bucket < SUB) return bucket;
+  // A bucket under SUB holds [bucket, bucket + 1) µs: its midpoint, as for the larger buckets.
+  if (bucket < SUB) return bucket + 0.5;
   const exp = Math.floor((bucket - SUB) / SUB);
   const base = SUB * 2 ** exp;
   return base + ((bucket - SUB - exp * SUB + 0.5) / SUB) * base;

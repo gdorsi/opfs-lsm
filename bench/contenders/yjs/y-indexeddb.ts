@@ -48,16 +48,6 @@ export default defineContender({
             await flush();
             await persistence.destroy();
           },
-          async clear() {
-            live.delete(binding);
-            await persistence.clearData();
-            // clearData does not wait for its deleteDatabase; a second request for the same name completes after it.
-            await new Promise<void>((resolve, reject) => {
-              const req = indexedDB.deleteDatabase(dbName);
-              req.onsuccess = () => resolve();
-              req.onerror = () => reject(req.error);
-            });
-          },
         };
         live.add(binding);
         return binding;

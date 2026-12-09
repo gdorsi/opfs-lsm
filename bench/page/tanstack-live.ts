@@ -23,13 +23,14 @@ export type Modify = (entity: Entity, ids: readonly string[], fold: Fold) => Pro
  * TanStack DB indexes, which are opt-in, on what the screens filter and sort
  * by. `createIndex` takes one expression.
  *
- * `onDemand` is for a collection whose `createIndex` becomes a SQL index. It
- * adds `id` of the collections a join or a write loads by key (labels load
- * whole), since such a collection reads the field, not its key column. It
- * leaves out `status`: every screen that filters on it also pins `projectId`
- * or `assigneeId`, whose index answers it, so a `status` index would cost
- * every write and serve no load. `sqlite-plans.test.ts` checks that each
- * declared index serves a load.
+ * `onDemand` is for a collection that loads rows when a query asks. It adds
+ * `id` of the collections a join or a write loads by key (labels load whole),
+ * since such a collection reads the field, not its key column, and TanStack
+ * otherwise joins by scanning the rows it holds. It leaves out `status`:
+ * every screen that filters on it also pins `projectId` or `assigneeId`,
+ * whose index answers it, so a `status` index would cost every write and
+ * serve no load. On SQLite each one becomes a SQL index, and
+ * `sqlite-plans.test.ts` checks that each serves a load.
  */
 export function createIndexes(c: Collections, { onDemand }: { onDemand: boolean }): void {
   for (const field of onDemand ? (["projectId", "assigneeId", "updatedAt"] as const) : (["status", "projectId", "assigneeId", "updatedAt"] as const)) {
