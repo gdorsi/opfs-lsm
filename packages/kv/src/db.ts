@@ -1021,12 +1021,12 @@ class DbImpl implements Db {
    * nothing and is retried. A tail that names a generation this tab lacks
    * appends nothing either: the tab loads it and tries again (`retrying`).
    * It first waits out a full memtable (`Backpressure.admit`). Resolves with the
-   * appended seq, undefined when `plan` chose no ops, and `plan`'s result.
+   * appended row, none when `plan` chose no ops, and `plan`'s result.
    */
   private async write<R>(
     plan: () => Maybe<Batch & { readonly result: R }>,
     warm: () => Promise<unknown>,
-  ): Promise<{ readonly seq: Seq | undefined; readonly result: R }> {
+  ): Promise<{ readonly row?: WalRow; readonly result: R }> {
     // Only its turn: the handle is checked open again below.
     await this.pressure.admit();
     const out = await this.retrying(async () => {
@@ -1051,7 +1051,7 @@ class DbImpl implements Db {
         await miss?.ready.catch(() => undefined);
       }
     });
-    if (out.seq !== undefined) await this.landed({ seq: out.seq, ops: out.ops, record: out.record });
+    if (out.row) await this.landed(out.row);
     return out;
   }
 
@@ -1255,7 +1255,7 @@ class DbImpl implements Db {
     }
     const out = await this.write(plan, warm);
     // The transaction took the seq this update started at: no other write is in the way.
-    if (out.seq === next) this.beaten = false;
+    if (out.row?.seq === next) this.beaten = false;
     return out.result;
   }
 
