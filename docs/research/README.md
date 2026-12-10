@@ -51,6 +51,7 @@ A note's `Status:` line starts with one of four words:
 | Note | Status | Learning |
 |---|---|---|
 | [wasm-engine-language.md](wasm-engine-language.md) | shipped, 2026-11-23 | The engine was ported from Rust to Zig and to AssemblyScript with the same bytes out. AssemblyScript was 6.5 kB gzipped against 13.3 kB for Rust and 12.8 kB for Zig, used less memory, and ran as fast within the noise. The speed gains came from implementation choices, not from the language. |
+| [engine-loop-micro-opts.md](engine-loop-micro-opts.md) | rejected, 2026-12-10 | A `contains()` that tried eight start bytes at a time scanned blocks 0.59 to 0.96 of the time, and the `search` goal did not move: warm 0.291 against 0.288 ms over 4 runs a side. A ping-pong `mergeSort` saved nothing, a pre-reserved `Writer.cut()` 5% of an encode and no replay time, and Barrett reduction in the Bloom filter was 1.05 to 1.19 times slower than `%`. Capping `commonPrefix` cannot save work. |
 
 ## kv correctness
 
