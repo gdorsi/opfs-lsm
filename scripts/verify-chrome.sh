@@ -139,7 +139,7 @@ run_capture() {
 
 cmd_drive() {
   local feature="${1:-}"
-  [[ -n "$feature" ]] || die "usage: pnpm verify:chrome drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze|bench <selector…> [flags]|bench-smoke>"
+  [[ -n "$feature" ]] || die "usage: pnpm verify:chrome drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze|noworker|bench <selector…> [flags]|bench-smoke>"
   shift
   cmd_doctor >/dev/null
 
@@ -168,6 +168,9 @@ cmd_drive() {
     freeze)
       run_capture freeze env TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
       ;;
+    noworker)
+      run_capture noworker env TWO_TAB_NOWORKER=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
+      ;;
     bench)
       (( $# > 0 )) || die "usage: pnpm verify:chrome drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]"
       run_capture bench pnpm bench "$@"
@@ -195,7 +198,7 @@ pnpm verify:chrome — real-Chrome proofs for @opfs-lsm
 
   pnpm verify:chrome doctor
   pnpm verify:chrome launch
-  pnpm verify:chrome drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze>
+  pnpm verify:chrome drive <two-tab|two-tab-nobc|two-tab-local|two-tab-dedicated|two-tab-staged|quota|destroy|freeze|noworker>
   pnpm verify:chrome drive bench <selector…> [--size tiny|small|large] [--reps N] [--contenders a,b] [--seed N]
   pnpm verify:chrome drive bench-smoke
   pnpm verify:chrome cleanup

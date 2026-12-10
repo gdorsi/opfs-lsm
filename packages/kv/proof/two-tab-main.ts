@@ -13,6 +13,7 @@
  *   ?scenario=quota    databases with a reserve under an origin limit the script sets, with a handler in each tab and with none
  *   ?scenario=destroy  destroyDb with other tabs open: one live, one crashed, one frozen, one navigated away
  *   ?scenario=freeze   another tab's dedicated Worker host frozen, idle and then holding the ingest lock
+ *   ?scenario=noworker&worker=404|csp  the host worker does not load: flushes and repairs reject, writes go on
  *   ?role=holder&tag=t&db=name  a tab that holds `name` open for the destroy scenario, read through DevTools
  *   ?hosts=dedicated   each tab hosts its handles in dedicated Workers that write (host-modes.ts)
  *   ?staged=1          no createWritable, so each tab hosts its handles in dedicated Workers that stage their files
@@ -28,6 +29,7 @@ const DB_NAME = params.get("name") ?? "two-tab";
 const QUOTA = params.get("scenario") === "quota";
 const DESTROY = params.get("scenario") === "destroy";
 const FREEZE = params.get("scenario") === "freeze";
+const NOWORKER = params.get("scenario") === "noworker";
 
 const statusEl = document.getElementById("status")!;
 const out = document.getElementById("out")!;
@@ -555,6 +557,49 @@ async function destroyScenario(): Promise<void> {
   await destroyPast(mod, "d", `${DB_NAME}-frozen`, "freeze", "resume", "frozen tab");
   await destroyPast(mod, "e", `${DB_NAME}-bfcache`, "away", "back", "tab navigated away");
   log("destroy ok");
+}
+
+/** How `p` ends within `ms`: "resolved", the name of its error, or "pending". */
+function outcome(p: Promise<unknown>, ms: number): Promise<string> {
+  return Promise.race([
+    p.then(
+      () => "resolved",
+      (err: Error) => err.name,
+    ),
+    sleep(ms).then(() => "pending"),
+  ]);
+}
+
+/**
+ * The script fails the load of the host worker, with a 404 or with a
+ * Content-Security-Policy. The database opens on its WAL, a flush rejects
+ * with `StorageUnavailableError`, writes past the memtable limit go on, and
+ * an open that needs a repair rejects.
+ */
+async function noWorkerScenario(): Promise<void> {
+  log(`mode=${modeLabel()}`);
+  log(`worker load failed by ${params.get("worker")}`);
+  const mod = await import("../dist/index.js");
+  const testing = await import("../dist/testing.js");
+  const name = `${DB_NAME}-noworker`;
+  const db = await mod.openDb({ name, memtableBytes: MiB });
+  await db.put(enc.encode("k"), enc.encode("v"));
+  const flush = await outcome(testing.ingest(db), 5_000);
+  log(`flush: ${flush}`);
+  const value = new Uint8Array(16 * 1024);
+  const writes = await outcome(
+    (async () => {
+      for (let i = 0; i < 128; i++) await db.put(enc.encode(`w${i}`), value);
+    })(),
+    5_000,
+  );
+  log(`2 MiB of puts past a 1 MiB memtable: ${writes}`);
+  await db.close();
+  await mod.destroyDb(name);
+  const reopen = await outcome(mod.openDb({ name }), 5_000);
+  log(`open that needs a repair: ${reopen}`);
+  must(flush === "StorageUnavailableError" && writes === "resolved" && reopen === "StorageUnavailableError", "a call to the host worker did not settle as it should");
+  log("noworker ok");
 }
 
 /** The rows of `db` whose key starts with each prefix, after a `sync`. */
@@ -1309,6 +1354,7 @@ async function run(): Promise<void> {
 
   if (DESTROY) return destroyScenario();
   if (FREEZE) return freezeScenario();
+  if (NOWORKER) return noWorkerScenario();
   const open = (name: string) => openHandle(mod, testing, name);
   const db = await open(DB_NAME);
   if (QUOTA) await quotaScenario(await remoteOther());
