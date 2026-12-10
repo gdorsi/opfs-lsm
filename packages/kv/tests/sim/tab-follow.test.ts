@@ -252,7 +252,7 @@ class World {
       for (const op of e.ops) {
         if (op.type === "put") tab.replica.set(keyToString(op.key), { key: op.key, value: op.value, seq: e.seq });
         else if (op.type === "del") tab.replica.delete(keyToString(op.key));
-        else {
+        else if (op.type === "deleteRange") {
           for (const [id, row] of tab.replica) {
             const inside = compareBytes(row.key, op.start) >= 0 && (!op.endExclusive || compareBytes(row.key, op.endExclusive) < 0);
             if (inside && row.seq <= op.through) tab.replica.delete(id);

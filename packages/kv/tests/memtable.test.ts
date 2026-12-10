@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import { asSeq } from "../src/seq.js";
 import type { CheckedKey, CheckedOp, CheckedValue } from "../src/check.js";
-import { Memtable, type MemRange, type MemRow, type MemRows } from "../src/store/memtable.js";
+import { resolveOps } from "../src/idb/wal.js";
+import { Memtable, type MemRange, type MemRow, type MemRows, type WalRecord } from "../src/store/memtable.js";
 import { noLarge } from "./runs.js";
 
 const enc = new TextEncoder();
 const keyOf = (i: number) => enc.encode(`k${String(i).padStart(5, "0")}`) as CheckedKey;
+/** A record as the tab applies it: each range delete resolved against its seq. */
+const record = (seq: number, ops: readonly CheckedOp[]): WalRecord => ({ seq: asSeq(seq), ops: resolveOps(ops, asSeq(seq)) });
 
-function sorted(model: Map<number, MemRow>): MemRow[] {
+function sorted(model: ReadonlyMap<unknown, MemRow>): MemRow[] {
   return [...model.values()].sort((a, b) => compareBytes(a.key, b.key));
 }
 
@@ -27,7 +30,7 @@ function seqs(rows: readonly MemRow[] | MemRange): number[] {
 /** What a table with one empty-valued row says a row costs besides its key and value. */
 function rowOverhead(): number {
   const mem = new Memtable(noLarge);
-  mem.apply({ seq: 1, ops: [{ type: "put", key: enc.encode("k") as CheckedKey, value: new Uint8Array(0) as CheckedValue }] });
+  mem.apply(record(1, [{ type: "put", key: enc.encode("k") as CheckedKey, value: new Uint8Array(0) as CheckedValue }]));
   return mem.bytes - 1;
 }
 
@@ -64,16 +67,16 @@ describe("Memtable", () => {
           }
           const del = rand(10) === 0;
           ops.push(del ? { type: "del", key } : { type: "put", key, value: enc.encode(`v${seq}`) as CheckedValue });
-          model.set(k, del ? { key, seq, kind: "del" } : { key, seq, kind: "put", value: enc.encode(`v${seq}`) });
+          model.set(k, del ? { key, seq: asSeq(seq), kind: "del" } : { key, seq: asSeq(seq), kind: "put", value: enc.encode(`v${seq}`) });
         }
-        expect(mem.apply({ seq, ops })).toBe("applied");
+        expect(mem.apply(record(seq, ops))).toBe("applied");
       } else if (roll < 88) {
         pins.push({ rows: mem.pin(), want: sorted(model) });
       } else if (roll < 92) {
         ranges.push({ live: mem.range(), want: sorted(model) });
       } else if (roll < 95) {
         const through = seq - rand(50);
-        mem.advanceTo(through);
+        mem.advanceTo(asSeq(through));
         for (const [k, row] of model) if (row.seq <= through) model.delete(k);
       } else {
         expect(mem.bytes).toBe(modelBytes());
@@ -117,8 +120,8 @@ describe("Memtable", () => {
       const tail = Array.from({ length: rand(4) }, () => "ab\u00ff"[rand(3)]).join("") + (rand(3) === 0 ? "" : String(rand(900)));
       const key = Uint8Array.from(stems[rand(stems.length)]! + tail, (c) => c.charCodeAt(0)) as CheckedKey;
       keys.push(key);
-      mem.apply({ seq, ops: [{ type: "put", key, value: new Uint8Array(0) as CheckedValue }] });
-      model.set(key.join(), { key, seq, kind: "put", value: new Uint8Array(0) });
+      mem.apply(record(seq, [{ type: "put", key, value: new Uint8Array(0) as CheckedValue }]));
+      model.set(key.join(), { key, seq: asSeq(seq), kind: "put", value: new Uint8Array(0) });
     }
     const want = sorted(model);
     expect(want.length).toBeGreaterThan(1024);
@@ -141,14 +144,14 @@ describe("Memtable", () => {
       const mem = new Memtable(noLarge);
       const model = new Map<number, MemRow>();
       let seq = 0;
-      const write = (ops: CheckedOp[]) => expect(mem.apply({ seq: ++seq, ops })).toBe("applied");
+      const write = (ops: CheckedOp[]) => expect(mem.apply(record(++seq, ops))).toBe("applied");
       // Several chunks, some rows newer than the range deletes' `through`.
       for (let b = 0; b < 6; b++) {
         const ops: CheckedOp[] = [];
         for (let n = 0; n < 1000; n++) {
           const k = rand(8000);
           ops.push({ type: "put", key: keyOf(k), value: new Uint8Array(0) as CheckedValue });
-          model.set(k, { key: keyOf(k), seq: seq + 1, kind: "put", value: new Uint8Array(0) });
+          model.set(k, { key: keyOf(k), seq: asSeq(seq + 1), kind: "put", value: new Uint8Array(0) });
         }
         write(ops);
       }
@@ -169,7 +172,7 @@ describe("Memtable", () => {
         // A write into the emptied span lands in a chunk the delete kept.
         const k = start + rand(100);
         write([{ type: "put", key: keyOf(k), value: new Uint8Array(0) as CheckedValue }]);
-        model.set(k, { key: keyOf(k), seq, kind: "put", value: new Uint8Array(0) });
+        model.set(k, { key: keyOf(k), seq: asSeq(seq), kind: "put", value: new Uint8Array(0) });
         expect(seqs(mem.range())).toEqual(seqs(sorted(model)));
         expect(mem.get(keyOf(k))?.seq).toBe(seq);
         taken.push({ live: mem.range(), want: sorted(model) });
@@ -190,23 +193,23 @@ describe("Memtable", () => {
     const mem = new Memtable(noLarge);
     expect(mem.bytes).toBe(0);
 
-    mem.apply({ seq: 1, ops: [put("a", "1234"), put("b", "12")] });
+    mem.apply(record(1, [put("a", "1234"), put("b", "12")]));
     expect(mem.bytes).toBe(rows([1, 4], [1, 2]));
 
     // An overwrite swaps the row's bytes for the new row's, even while a pin holds the old one.
     const pin = mem.pin();
-    mem.apply({ seq: 2, ops: [put("a", "123456789")] });
+    mem.apply(record(2, [put("a", "123456789")]));
     expect(mem.bytes).toBe(rows([1, 9], [1, 2]));
     expect(pin.get(enc.encode("a"))?.value?.byteLength).toBe(4);
 
     // A delete keeps the key and drops the value.
-    mem.apply({ seq: 3, ops: [{ type: "del", key: enc.encode("b") as CheckedKey }] });
+    mem.apply(record(3, [{ type: "del", key: enc.encode("b") as CheckedKey }]));
     expect(mem.bytes).toBe(rows([1, 9], [1, 0]));
 
     // Rows the installed generation covers leave.
-    mem.advanceTo(2);
+    mem.advanceTo(asSeq(2));
     expect(mem.bytes).toBe(rows([1, 0]));
-    mem.advanceTo(3);
+    mem.advanceTo(asSeq(3));
     expect(mem.bytes).toBe(0);
   });
 
@@ -214,21 +217,21 @@ describe("Memtable", () => {
     const mem = new Memtable(noLarge);
     const fill: CheckedOp[] = [];
     for (let k = 0; k < 5000; k++) fill.push({ type: "put", key: keyOf(k), value: enc.encode("v") as CheckedValue });
-    mem.apply({ seq: asSeq(1), ops: fill });
+    mem.apply(record(1, fill));
     const inside = mem as unknown as { chunks: unknown[]; firsts: CheckedKey[] };
     expect(inside.chunks.length).toBeGreaterThan(2);
     const before = mem.range();
     const want = rowsOf(before);
     // From the second chunk to the end: every chunk but the first is emptied.
-    mem.apply({ seq: asSeq(2), ops: [{ type: "deleteRange", start: inside.firsts[1]!, through: asSeq(1) }] });
+    mem.apply(record(2, [{ type: "deleteRange", start: inside.firsts[1]!, through: asSeq(1) }]));
     expect(inside.chunks.length).toBe(1);
     expect(rowsOf(mem.range()).length).toBeGreaterThan(0);
     // The first chunk stays, empty, since its first key is the empty key.
-    mem.apply({ seq: asSeq(3), ops: [{ type: "deleteRange", start: new Uint8Array(0) as CheckedKey, through: asSeq(2) }] });
+    mem.apply(record(3, [{ type: "deleteRange", start: new Uint8Array(0) as CheckedKey, through: asSeq(2) }]));
     expect(inside.chunks.length).toBe(1);
     expect(rowsOf(mem.range())).toEqual([]);
     expect(rowsOf(before)).toEqual(want);
-    mem.apply({ seq: asSeq(4), ops: [{ type: "put", key: keyOf(4000), value: enc.encode("w") as CheckedValue }] });
+    mem.apply(record(4, [{ type: "put", key: keyOf(4000), value: enc.encode("w") as CheckedValue }]));
     expect(seqs(mem.range())).toEqual([4]);
     expect(mem.get(keyOf(4000))?.seq).toBe(4);
   });
@@ -237,7 +240,7 @@ describe("Memtable", () => {
     const mem = new Memtable(noLarge);
     const fill: CheckedOp[] = [];
     for (let k = 0; k < 3000; k++) fill.push({ type: "put", key: keyOf(k), value: enc.encode("v") as CheckedValue });
-    mem.apply({ seq: asSeq(1), ops: fill });
+    mem.apply(record(1, fill));
     const inside = mem as unknown as { firsts: Uint8Array[]; owned: boolean[] };
     const range = mem.range({ endExclusive: inside.firsts[1]! });
     expect(rowsOf(range).length).toBeGreaterThan(0);

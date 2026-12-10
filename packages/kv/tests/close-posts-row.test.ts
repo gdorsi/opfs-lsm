@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { __resetMemoryFsForTests, destroyHarnessDb, openHarnessDb, type ChangeEvent } from "../src/testing.js";
+import type { ChangeEvent } from "../src/index.js";
+import { __resetMemoryFsForTests, destroyHarnessDb, openHarnessDb } from "../src/testing.js";
 
 const NAME = "close-posts-row";
 const enc = new TextEncoder();

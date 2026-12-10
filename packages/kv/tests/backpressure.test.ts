@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Backpressure, memtableCaps } from "../src/backpressure.js";
 import type { Db } from "../src/index.js";
+import { GENERATION_NONE } from "../src/seq.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import {
   EngineHost,
@@ -20,8 +21,8 @@ const value = (i: number) => new Uint8Array(16 * 1024).fill(i % 251);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** True when `promise` settles within `ms`. */
-function settlesWithin(promise: Promise<unknown>, ms = 15): Promise<boolean> {
-  return Promise.race([promise.then(() => true), sleep(ms).then(() => false)]);
+function settlesWithin(admitted: unknown, ms = 15): Promise<boolean> {
+  return Promise.race([Promise.resolve(admitted).then(() => true), sleep(ms).then(() => false)]);
 }
 
 describe("memtableCaps", () => {
@@ -187,7 +188,7 @@ type Call = { readonly waitForCompaction: boolean };
  */
 function tabLink(
   fs: MemoryFs,
-  ingest: (call: Call, host: IngestClient) => Promise<{ generation: number }>,
+  ingest: (call: Call, host: IngestClient) => ReturnType<IngestClient["ingest"]>,
 ) {
   const host = createLocalIngestClient(new EngineHost(() => fs));
   const calls: Call[] = [];
@@ -270,7 +271,7 @@ describe("a writer against memtableBytes", () => {
     const fs = new MemoryFs();
     const { client, calls } = tabLink(fs, async () => {
       await sleep(1);
-      return { generation: 0 };
+      return { generation: GENERATION_NONE };
     });
     const db = await open(fs, client, { memtableBytes: MiB });
 

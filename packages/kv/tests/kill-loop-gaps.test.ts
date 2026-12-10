@@ -12,6 +12,7 @@ import {
 } from "../src/testing.js";
 import { checkDatabase, deleteWal } from "./sim/check-database.js";
 import { FaultFs, Faults } from "./sim/fault-fs.js";
+import { asGeneration } from "../src/seq.js";
 
 const NAME = "kill-loop-gaps";
 const enc = new TextEncoder();
@@ -36,14 +37,14 @@ describe("a createWritable swap file a browser crash left in m/", () => {
   it("goes with the manifests reclaim removes, and once its generation is recorded", async () => {
     const fs = new MemoryFs();
     for (const path of [mft(4), `${mft(4)}.crswap`, mft(5), `${mft(5)}.crswap`]) await touch(fs, path);
-    await reclaimManifests(fs, 5);
+    await reclaimManifests(fs, asGeneration(5));
     expect(fs.publishedPaths()).toEqual([mft(5)]);
   });
 
   it("stays while a write of its manifest can still be in progress", async () => {
     const fs = new MemoryFs();
     for (const path of [mft(5), `${mft(6)}.crswap`]) await touch(fs, path);
-    await reclaimManifests(fs, 5);
+    await reclaimManifests(fs, asGeneration(5));
     expect(fs.publishedPaths()).toEqual([mft(5), `${mft(6)}.crswap`]);
   });
 

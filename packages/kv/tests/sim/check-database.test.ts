@@ -9,6 +9,7 @@ import {
 import { publishGeneration } from "../../src/host/publish.js";
 import { loadGeneration } from "../../src/store/generation.js";
 import { checkDatabase, deleteWal, walMeta, walStore } from "./check-database.js";
+import { asGeneration } from "../../src/seq.js";
 
 const utf = (s: string) => new TextEncoder().encode(s);
 const NAME = "check-db";
@@ -56,7 +57,7 @@ describe("checkDatabase", () => {
 
   it("reports a run whose bytes changed", async () => {
     const { fs } = await seeded();
-    const meta = await loadGeneration(fs, await recordedGeneration());
+    const meta = await loadGeneration(fs, asGeneration(await recordedGeneration()));
     const path = meta!.runs[0]!.path;
     const bytes = (await fs.read(path, 0, Infinity))!;
     bytes[0] = bytes[0]! ^ 0xff;
@@ -69,7 +70,7 @@ describe("checkDatabase", () => {
 
   it("reports a listed run that is gone", async () => {
     const { fs } = await seeded();
-    const meta = await loadGeneration(fs, await recordedGeneration());
+    const meta = await loadGeneration(fs, asGeneration(await recordedGeneration()));
     await fs.remove(meta!.runs[0]!.path);
     expect((await checkDatabase(fs, NAME)).problems.join("\n")).toMatch(/missing/);
   });
@@ -77,14 +78,14 @@ describe("checkDatabase", () => {
   it("reports L0 runs listed oldest first", async () => {
     const { fs } = await seeded();
     const generation = await recordedGeneration();
-    const meta = (await loadGeneration(fs, generation))!;
+    const meta = (await loadGeneration(fs, asGeneration(generation)))!;
     // One L0 run after compaction; flush another so there are two.
     const db = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
     await db.put(utf("k5"), utf("newest"));
     await ingest(db);
     await db.close();
     const g2 = await recordedGeneration();
-    const m2 = (await loadGeneration(fs, g2))!;
+    const m2 = (await loadGeneration(fs, asGeneration(g2)))!;
     const l0 = m2.runs.filter((r) => r.path.startsWith("l0/"));
     expect(l0).toHaveLength(2);
     await publishGeneration(fs, { ...m2, runs: [l0[1]!, l0[0]!, ...m2.runs.slice(2)] });
@@ -97,7 +98,7 @@ describe("checkDatabase", () => {
   it("reports overlapping runs in one level", async () => {
     const { fs } = await seeded();
     const generation = await recordedGeneration();
-    const meta = (await loadGeneration(fs, generation))!;
+    const meta = (await loadGeneration(fs, asGeneration(generation)))!;
     const l1 = meta.runs.find((r) => r.path.startsWith("l1/"))!;
     await publishGeneration(fs, { ...meta, runs: [...meta.runs, l1] });
     expect((await checkDatabase(fs, NAME)).problems.join("\n")).toMatch(/L1 runs overlap/);

@@ -19,6 +19,7 @@ type TestingApi = {
   openHarnessDb: typeof import("@opfs-lsm/kv/testing").openHarnessDb;
   __resetMemoryFsForTests: typeof import("@opfs-lsm/kv/testing").__resetMemoryFsForTests;
   MemoryFs: typeof import("@opfs-lsm/kv/testing").MemoryFs;
+  ingest: typeof import("@opfs-lsm/kv/testing").ingest;
 };
 
 let api: Api;

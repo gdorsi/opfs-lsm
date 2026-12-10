@@ -102,6 +102,6 @@ describe.each([
     const { runs } = await mergeRuns(bodies, { targetBytes: 2048, ...(open && { open }) });
     expect(runs.length).toBeGreaterThan(3);
     for (const run of runs) expect(run.end.refs).toEqual(entryRefs(decodeSst(run.body)));
-    expect(runs.flatMap((run) => pairs(run.end.refs))).toEqual(entries.filter((e) => e.kind === "put" && e.large).map((e) => [e.seq, e.value![0]]));
+    expect(runs.flatMap((run) => pairs(run.end.refs))).toEqual(entries.flatMap((e) => (e.kind === "put" && e.large ? [[e.seq, e.value[0]]] : [])));
   });
 });

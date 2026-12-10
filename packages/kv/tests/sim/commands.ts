@@ -16,6 +16,7 @@ import { loadGeneration } from "../../src/store/generation.js";
 import { compareBytes } from "../../src/bytes.js";
 import { applyOps, Oracle, Reader, show, type OracleEntry, type OracleOp, type OracleRange, type ViewCheck } from "./oracle.js";
 import { compactHost } from "../compact-host.js";
+import { asGeneration } from "../../src/seq.js";
 
 /**
  * fast-check commands for one `Db` handle over MemoryFs and fake-indexeddb,
@@ -703,7 +704,7 @@ class CheckCmd implements Cmd {
       generation = now;
     }
     await expectHealthy(m, r, r.background);
-    if (generation) expect((await loadGeneration(r.fs, generation))!.marks, "marks left once compaction settles").toEqual([]);
+    if (generation) expect((await loadGeneration(r.fs, asGeneration(generation)))!.marks, "marks left once compaction settles").toEqual([]);
     if (r.background) {
       await r.open();
       m.reader.synced(m.oracle.head);

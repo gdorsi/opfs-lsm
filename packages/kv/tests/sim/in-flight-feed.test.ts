@@ -109,7 +109,7 @@ class Mirror {
     for (const op of e.ops) {
       if (op.type === "put") this.rows.set(text(op.key), text(op.value));
       else if (op.type === "del") this.rows.delete(text(op.key));
-      else {
+      else if (op.type === "deleteRange") {
         // No write here names a `through`, so a range delete removes every row before it.
         const start = text(op.start);
         const end = op.endExclusive && text(op.endExclusive);

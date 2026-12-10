@@ -285,7 +285,8 @@ describe("a scan over a range delete", () => {
       tx.put(b("m/150"), b("new"));
     });
 
-    for (const range of [M, { ...M, reverse: true }, { ...M, valueContains: [b("new")] }, { ...M, valueContains: [b("v:")] }]) {
+    const ranges: Range[] = [M, { ...M, reverse: true }, { ...M, valueContains: [b("new")] }, { ...M, valueContains: [b("v:")] }];
+    for (const range of ranges) {
       const rows = range.valueContains?.[0]?.[0] === 0x76 ? [] : ["m/150=new"];
       expect(await cold(range), "the delete in the memtable").toEqual({ rows, reads: 0, bytes: 0 });
     }

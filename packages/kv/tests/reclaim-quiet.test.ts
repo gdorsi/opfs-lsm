@@ -43,7 +43,7 @@ afterEach(async () => {
 const newHost = (idleFlushMs = 20) => new EngineHost(findBrowserFs, { idleFlushMs });
 
 async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
-  const db = await openHarnessDb({ name: NAME, ingest: client, maxWalBytes: 1e12, wrapFs });
+  const db = await openHarnessDb({ name: NAME, ingest: client, maxWalBytes: 1e12, ...(wrapFs && { wrapFs }) });
   open.push(db);
   return db;
 }

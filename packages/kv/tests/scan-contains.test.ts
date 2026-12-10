@@ -8,18 +8,19 @@ import type { SstEntry } from "../src/store/sst.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import type { LayerCursor } from "../src/store/cursor.js";
 import { bytesFile, drain, readerOfBytes, readerOf } from "./runs.js";
+import { asSeq } from "../src/seq.js";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 const entries: SstEntry[] = [
-  ...Array.from({ length: 600 }, (_, i) => ({
-    kind: "put" as const,
+  ...Array.from({ length: 600 }, (_, i): SstEntry => ({
+    kind: "put",
     key: enc.encode(`k/${String(i).padStart(5, "0")}`),
     value: enc.encode(` w${i % 7} c${i % 3}`),
-    seq: i + 1,
+    seq: asSeq(i + 1),
   })),
-  { kind: "del", key: enc.encode("k/00007z"), seq: 999 },
+  { kind: "del", key: enc.encode("k/00007z"), seq: asSeq(999) },
 ];
 
 const pats = (...s: string[]) => s.map((x) => enc.encode(x));
