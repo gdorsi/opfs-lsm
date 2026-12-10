@@ -391,7 +391,7 @@ async function openStores(
   try {
     const wal = await openTabWal(
       name,
-      () => (heldDb ? heldDb.close("destroyed") : tabFs.quiesce?.()),
+      () => (heldDb ? heldDb.closeWith("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -1320,14 +1320,18 @@ class DbImpl implements Db {
     return result;
   }
 
+  close(): Promise<void> {
+    return this.closeWith("close");
+  }
+
   /**
    * Close the handle, with `reason` in its `closed` event. "destroyed": the
    * WAL connection was asked to close, by `destroyDb`'s fence or by the
    * browser deleting the database. A read that fails afterwards rejects
    * with `ClosedError`: the files may be gone. A later call returns the
-   * first one's promise.
+   * first one's promise. Not on `Db`: only the open's WAL hook passes "destroyed".
    */
-  close(reason: "close" | "destroyed" = "close"): Promise<void> {
+  closeWith(reason: "close" | "destroyed"): Promise<void> {
     if (this.closed) return this.closed;
     this.closed = (async () => {
       // Before the connection closes: `destroyDb` removes the folder once every connection has.
@@ -1337,7 +1341,7 @@ class DbImpl implements Db {
       if (this.loaded) this.release(this.loaded);
       this.loaded = undefined;
     })();
-    this.unannounced.push({ kind: "closed", reason: reason === "destroyed" ? reason : "close" });
+    this.unannounced.push({ kind: "closed", reason });
     this.announce();
     this.full.close();
     this.rows?.close();
