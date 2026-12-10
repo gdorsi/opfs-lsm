@@ -503,13 +503,12 @@ type Run = {
 type Layers = {
   readonly generation: Generation;
   /**
-   * The memtable's `ingestedThrough` this state was pinned at: with
-   * `generation` it names the state every holder of these layers reads.
-   * Undefined for the state a handle starts with, which the open lock covers.
+   * The state's pin. `through` is the memtable's `ingestedThrough` it was
+   * pinned at: with `generation` it names the state every holder of these
+   * layers reads. `unpin` lets go of it. Absent on the state a handle starts
+   * with, which the open lock covers.
    */
-  readonly through?: Seq;
-  /** Lets go of the state's pin. */
-  readonly unpin?: () => void;
+  readonly pin?: { readonly through: Seq; readonly unpin: () => void };
   readonly runs: readonly Run[];
   /** The readers as scan sources, newest first. */
   readonly levels: readonly RunLevel[];
@@ -772,8 +771,7 @@ class DbImpl implements Db {
     if (this.loaded) this.release(this.loaded);
     this.loaded = {
       generation,
-      through: ingestedThrough,
-      unpin,
+      pin: { through: ingestedThrough, unpin },
       runs: held,
       levels: runLevels(meta.runs.map((r) => r.level), held.map((r) => r.reader)),
       marks: meta.marks,
@@ -813,7 +811,7 @@ class DbImpl implements Db {
   private release(layers: Layers): void {
     if (--layers.refs > 0) return;
     this.dropRuns(layers.runs);
-    layers.unpin?.();
+    layers.pin?.unpin();
   }
 
   /**
@@ -827,7 +825,7 @@ class DbImpl implements Db {
     const old = this.installed;
     const through = this.mem.ingestedThrough;
     for (const run of old.runs) run.layers += 1;
-    this.installed = { ...old, through, unpin: holdPin(this.name, `${old.generation}.${through}`), refs: 1 };
+    this.installed = { ...old, pin: { through, unpin: holdPin(this.name, `${old.generation}.${through}`) }, refs: 1 };
     this.release(old);
   }
 
@@ -878,7 +876,7 @@ class DbImpl implements Db {
     }
     if (this.installed.generation === tail.generation) {
       this.advance(tail.ingestedThrough);
-      if (this.installed.through !== this.mem.ingestedThrough) this.repin();
+      if (this.installed.pin?.through !== this.mem.ingestedThrough) this.repin();
     }
     for (const record of tail.records) {
       if (this.applyRecord(record) === "gap") {

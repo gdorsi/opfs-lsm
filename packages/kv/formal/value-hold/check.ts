@@ -84,18 +84,18 @@ function sourceSync(): string[] {
   need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, reserveBytes, engine, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
   need(
     "db.ts",
-    /const unpin = holdPin\(this\.name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?this\.loaded = \{\s*generation,\s*through: ingestedThrough,\s*unpin,/,
+    /const unpin = holdPin\(this\.name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?this\.loaded = \{\s*generation,\s*pin: \{ through: ingestedThrough, unpin \},/,
     "a load pins the state its tail names before its layers can be installed",
   );
-  need("db.ts", /if \(--layers\.refs > 0\) return;\s*this\.dropRuns\(layers\.runs\);\s*layers\.unpin\?\.\(\);/, "layers let go of their pin with their last holder");
+  need("db.ts", /if \(--layers\.refs > 0\) return;\s*this\.dropRuns\(layers\.runs\);\s*layers\.pin\?\.unpin\(\);/, "layers let go of their pin with their last holder");
   need(
     "db.ts",
-    /if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*if \(this\.installed\.through !== this\.mem\.ingestedThrough\) this\.repin\(\);/,
+    /if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*if \(this\.installed\.pin\?\.through !== this\.mem\.ingestedThrough\) this\.repin\(\);/,
     "catchUp pins the state again when the memtable moved under the installed layers",
   );
   need(
     "db.ts",
-    /for \(const run of old\.runs\) run\.layers \+= 1;\s*this\.installed = \{ \.\.\.old, through, unpin: holdPin\(this\.name, `\$\{old\.generation\}\.\$\{through\}`\), refs: 1 \};\s*this\.release\(old\);/,
+    /for \(const run of old\.runs\) run\.layers \+= 1;\s*this\.installed = \{ \.\.\.old, pin: \{ through, unpin: holdPin\(this\.name, `\$\{old\.generation\}\.\$\{through\}`\) \}, refs: 1 \};\s*this\.release\(old\);/,
     "repin installs a copy of the layers under a pin of the state read now, asked for before the old ones are let go",
   );
   need(
