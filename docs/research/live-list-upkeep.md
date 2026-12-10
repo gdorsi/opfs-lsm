@@ -16,8 +16,9 @@ and do the four changes cut it?
 
 ## Where the upkeep went
 
-`tanstack-live/screens` never runs `watch`, `watchCount` or `Change.before`: the TanStack adapter
-reads `changes()` only, for every collection, with or without a screen open.
+`tanstack-live/screens` never ran `watch`, `watchCount` or `Change.before`: the TanStack adapter
+read `changes()` only, for every collection, with or without a screen open. The profile came from
+`node bench/probes/cpu-profile.ts tanstack-live/screens sync-live --contender tanstack-live/kv-ondemand`.
 
 | `sync-live`, `kv-ondemand`, `small` (CPU profile) | tab self time |
 |---|---|
@@ -28,7 +29,7 @@ reads `changes()` only, for every collection, with or without a screen open.
 | tab busy, the phase in all | 2,105 ms |
 
 The IndexedDB contender, which has no docstore, paid a like upkeep: 2.79 to 5.00 ms a batch in the
-published table. The screens' cost is TanStack's, and the feed is at most 0.5% of the phase.
+published table. The screens' cost was TanStack's, and the feed was about 0.5% of the phase.
 
 ## The changes, measured in Node
 
@@ -55,3 +56,8 @@ record of the new snapshot. kv can announce a record after a view already holds 
 hides the records it skipped. The safe version kept the feed's shown seq and fell back to `sameJson`
 otherwise. `tests/live.test.ts` ("the documents a watch hands out again") pins both cases and a
 write to another collection under the same id.
+
+## Not measured
+
+No `tanstack-live/screens` A/B ran in Chrome: the profile put the feed's share below run-to-run
+noise. The probe's source is in the evidence comment of PR #611.
