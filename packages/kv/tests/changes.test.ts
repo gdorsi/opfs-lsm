@@ -16,11 +16,10 @@ function wipe(): Promise<void> {
   });
 }
 
-const open = (writerId: string, rowPostMs?: number): Promise<Db> =>
+const open = (rowPostMs?: number): Promise<Db> =>
   openHarnessDb({
     name: NAME,
     forceMemory: true,
-    writerId,
     maxWalBytes: 1 << 30,
     ...(rowPostMs === undefined ? {} : { rowPostMs }),
   });
@@ -39,12 +38,12 @@ function tapRows(): { readonly messages: number[][]; close(): void } {
 }
 
 /** A handle that gets no BroadcastChannel message, so it learns of other writes only through `sync()`. */
-async function openWithoutBus(writerId: string): Promise<Db> {
+async function openWithoutBus(): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   g.BroadcastChannel = undefined;
   try {
-    return await open(writerId);
+    return await open();
   } finally {
     g.BroadcastChannel = real;
   }
@@ -94,7 +93,7 @@ async function track(db: Promise<Db>): Promise<Db> {
 
 describe("changes()", () => {
   it("announces a write with its ops before the write resolves with its seq, and closed last", async () => {
-    const db = await track(open("w1"));
+    const db = await track(open());
     const events = record(db);
 
     const first = await db.batch((tx) => {
@@ -124,7 +123,7 @@ describe("changes()", () => {
   });
 
   it("ends only its own subscription when one function subscribed twice", async () => {
-    const db = await track(open("w1"));
+    const db = await track(open());
     const heard: ChangeEvent[] = [];
     const listener = (e: ChangeEvent) => void heard.push(e);
     const stopFirst = db.changes(listener);
@@ -136,9 +135,9 @@ describe("changes()", () => {
   });
 
   it("announces another handle's write once, over BroadcastChannel or through sync()", async () => {
-    const a = await track(open("wa"));
-    const bus = await track(open("wb"));
-    const nobus = await track(openWithoutBus("wc"));
+    const a = await track(open());
+    const bus = await track(open());
+    const nobus = await track(openWithoutBus());
     const onBus = record(bus);
     const onNobus = record(nobus);
     const arrived = until(bus, (e) => e.kind === "append");
@@ -156,8 +155,8 @@ describe("changes()", () => {
   });
 
   it("posts a lone row at once, and the rows that land soon after it in one message", async () => {
-    const a = await open("wa", NEVER);
-    const bus = await track(open("wb"));
+    const a = await open(NEVER);
+    const bus = await track(open());
     const onBus = record(bus);
     const tap = tapRows();
     try {
@@ -183,8 +182,8 @@ describe("changes()", () => {
 
   it("posts a waiting row once the window has passed, with no later write", async () => {
     // Long enough that the second put lands inside it, so only the timer can post its row.
-    const a = await track(open("wa", 200));
-    const bus = await track(open("wb"));
+    const a = await track(open(200));
+    const bus = await track(open());
     const tap = tapRows();
     try {
       const first = await a.put(b("k0"), b("v0"));
@@ -199,9 +198,9 @@ describe("changes()", () => {
   });
 
   it("reads a row that still waits from the WAL when a later seq arrives first, and announces it once", async () => {
-    const a = await track(open("wa", NEVER));
-    const c = await track(open("wc"));
-    const bus = await track(open("wb"));
+    const a = await track(open(NEVER));
+    const c = await track(open());
+    const bus = await track(open());
     const onBus = record(bus);
     const first = await a.put(b("k0"), b("v0"));
     const waiting = await a.put(b("k1"), b("v1"));
@@ -223,9 +222,9 @@ describe("changes()", () => {
   });
 
   it("reads the WAL when a message skips a seq, and announces every seq once, in order", async () => {
-    const a = await open("wa", NEVER);
-    const c = await open("wc", NEVER);
-    const bus = await track(open("wb"));
+    const a = await open(NEVER);
+    const c = await open(NEVER);
+    const bus = await track(open());
     const onBus = record(bus);
     try {
       // Each writer's first row goes out at once. The later ones wait: 3 and 5 with `a`, 4 with `c`.
@@ -259,8 +258,8 @@ describe("changes()", () => {
   });
 
   it("ignores the rows of a message that a flush already covered", async () => {
-    const a = await open("wa", NEVER);
-    const bus = await track(open("wb"));
+    const a = await open(NEVER);
+    const bus = await track(open());
     try {
       const first = await a.put(b("k0"), b("v0"));
       await a.put(b("k1"), b("v1"));
@@ -285,7 +284,7 @@ describe("changes()", () => {
     vi.stubGlobal("document", page);
     const tap = tapRows();
     try {
-      const a = await track(open("wa", NEVER));
+      const a = await track(open(NEVER));
       const first = await a.put(b("k0"), b("v0"));
       await a.put(b("k1"), b("v1"));
       await vi.waitFor(() => expect(tap.messages).toEqual([[first]]));
@@ -305,8 +304,8 @@ describe("changes()", () => {
   });
 
   it("applies another handle's batch from BroadcastChannel, every put and delete in order, with no sync()", async () => {
-    const a = await track(open("wa"));
-    const bus = await track(open("wb"));
+    const a = await track(open());
+    const bus = await track(open());
     await a.batch((tx) => {
       for (let i = 0; i < 2_000; i += 2) tx.put(b(`k${i}`), b("old"));
     });
@@ -329,8 +328,8 @@ describe("changes()", () => {
   });
 
   it("announces every seq once on each handle, in order, readable when announced, under interleaved writers", async () => {
-    const one = await track(open("w1"));
-    const two = await track(openWithoutBus("w2"));
+    const one = await track(open());
+    const two = await track(openWithoutBus());
     const handles = [one, two];
     const reads: { seq: number; want: Uint8Array | undefined; got: Promise<Uint8Array | undefined> }[] = [];
     const logs = handles.map((db) => {
@@ -367,9 +366,9 @@ describe("changes()", () => {
   });
 
   it("announces the row of an update that another write beat as an append with no ops, once on each handle", async () => {
-    const writer = await track(openWithoutBus("w1"));
-    const other = await track(openWithoutBus("w2"));
-    const watcher = await track(openWithoutBus("w3"));
+    const writer = await track(openWithoutBus());
+    const other = await track(openWithoutBus());
+    const watcher = await track(openWithoutBus());
     const logs = [writer, other, watcher].map(record);
     const first = await other.put(b("k"), b("1"));
     // `writer` has not heard of that put, so the row of its first run takes a seq it is not valid at.
@@ -389,8 +388,8 @@ describe("changes()", () => {
   });
 
   it("a handle that falls behind a flush gets one gap, then reads what the writer reads", async () => {
-    const writer = await track(open("wa"));
-    const behind = await track(openWithoutBus("wb"));
+    const writer = await track(open());
+    const behind = await track(openWithoutBus());
     await writer.put(b("x"), b("0"));
     await behind.sync();
     const events = record(behind);
@@ -410,12 +409,12 @@ describe("changes()", () => {
 
   it("a repair that leaves the memtable where it was announces nothing twice", async () => {
     const fs = new MemoryFs();
-    const openOn = (writerId: string) => openHarnessDb({ name: NAME, fs, writerId, maxWalBytes: 1 << 30 });
+    const openOn = () => openHarnessDb({ name: NAME, fs, maxWalBytes: 1 << 30 });
     const g = globalThis as { BroadcastChannel?: unknown };
     const real = g.BroadcastChannel;
     g.BroadcastChannel = undefined;
-    const behind = await track(openOn("wa")).finally(() => (g.BroadcastChannel = real));
-    const writer = await track(openOn("wb"));
+    const behind = await track(openOn()).finally(() => (g.BroadcastChannel = real));
+    const writer = await track(openOn());
     const events = record(behind);
 
     const first = await behind.put(b("a"), b("1"));

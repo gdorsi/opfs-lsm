@@ -37,10 +37,9 @@ afterEach(async () => {
   __resetMemoryFsForTests(NAME);
 });
 
-async function open(host: EngineHost, fs: AsyncFs, writerId: string, maxWalBytes: number) {
+async function open(host: EngineHost, fs: AsyncFs, maxWalBytes: number) {
   const db = await openHarnessDb({
     name: NAME,
-    writerId,
     fs,
     maxWalBytes,
     ingest: createLocalIngestClient(host),
@@ -52,8 +51,8 @@ async function open(host: EngineHost, fs: AsyncFs, writerId: string, maxWalBytes
 async function twoTabs(maxWalBytes: number) {
   const fs = new MemoryFs();
   const host = new EngineHost(() => fs);
-  const a = await open(host, fs, "a", maxWalBytes);
-  const b = await open(host, fs, "b", maxWalBytes);
+  const a = await open(host, fs, maxWalBytes);
+  const b = await open(host, fs, maxWalBytes);
   return { fs, a, b };
 }
 
@@ -143,20 +142,20 @@ describe("ingest policy", () => {
   it("a reopened database uses the stored WAL size", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs);
-    const writer = await open(host, fs, "a", 1 << 30);
+    const writer = await open(host, fs, 1 << 30);
     await writer.put(utf("a"), new Uint8Array(40));
     await writer.close();
 
-    const under = await open(host, fs, "b", 100);
+    const under = await open(host, fs, 100);
     await settle();
     expect(await loadLatestGeneration(fs)).toBeUndefined();
     expect((await under.get(utf("a")))?.byteLength).toBe(40);
     await under.close();
 
-    const more = await open(host, fs, "c", 1 << 30);
+    const more = await open(host, fs, 1 << 30);
     await more.put(utf("b"), new Uint8Array(80));
     await more.close();
-    const over = await open(host, fs, "d", 50);
+    const over = await open(host, fs, 50);
     await vi.waitFor(
       async () => expect((await loadLatestGeneration(fs))?.runs).toHaveLength(1),
       WAIT,
@@ -268,7 +267,6 @@ describe("ingest policy", () => {
       const host = new EngineHost(() => fs);
       const writer = await openHarnessDb({
         name,
-        writerId: "w",
         fs,
         ingest: createLocalIngestClient(host),
         maxWalBytes: 1 << 30,
@@ -278,7 +276,6 @@ describe("ingest policy", () => {
       await writer.close();
       const reader = await openHarnessDb({
         name,
-        writerId: "r",
         fs,
         ingest: createLocalIngestClient(host),
         maxWalBytes: limit,
@@ -331,7 +328,6 @@ describe("ingest policy", () => {
     const host = new EngineHost(() => fs);
     const db = await openHarnessDb({
       name,
-      writerId: "a",
       fs,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1 << 30,
@@ -346,7 +342,6 @@ describe("ingest policy", () => {
     expect((await checkDatabase(fs, name)).problems).toEqual([]);
     const reopened = await openHarnessDb({
       name,
-      writerId: "b",
       fs,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1 << 30,
@@ -360,7 +355,7 @@ describe("ingest policy", () => {
   it("flushes asked for together publish one run", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs);
-    const db = await open(host, fs, "a", 1e9);
+    const db = await open(host, fs, 1e9);
     await db.put(utf("a"), utf("1"));
     const flushes = await Promise.all([host.ingest(NAME), host.ingest(NAME)]);
     expect(flushes.map((f) => f.generation)).toEqual([1, 1]);
@@ -389,7 +384,7 @@ describe("ingest policy", () => {
   ] as const) {
     it(`counts ${what} toward maxWalBytes, though their ops hold no byte`, async () => {
       const fs = new MemoryFs();
-      const db = await open(new EngineHost(() => fs), fs, "a", 256);
+      const db = await open(new EngineHost(() => fs), fs, 256);
       for (let i = 0; i < 20; i++) await write(db);
       await flushed(fs);
       expect((await loadLatestGeneration(fs))?.through, "seqs the flush folded").toBeGreaterThan(0);
@@ -421,13 +416,13 @@ describe("ingest policy", () => {
 
   it("ingests a WAL left over the limit when the database opens again", async () => {
     const fs = new MemoryFs();
-    const before = await open(new EngineHost(() => fs), fs, "a", 1e9);
+    const before = await open(new EngineHost(() => fs), fs, 1e9);
     await before.put(utf("k"), new Uint8Array(150));
     await before.close();
     await settle();
     expect(await loadLatestGeneration(fs)).toBeUndefined();
 
-    const reloaded = await open(new EngineHost(() => fs), fs, "b", 100);
+    const reloaded = await open(new EngineHost(() => fs), fs, 100);
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toHaveLength(1), WAIT);
     expect((await reloaded.get(utf("k")))?.byteLength).toBe(150);
     await reloaded.close();
@@ -436,8 +431,8 @@ describe("ingest policy", () => {
   it("ingests writes from a tab that closes right after them", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs);
-    const reader = await open(host, fs, "reader", 100);
-    const writer = await open(host, fs, "writer", 100);
+    const reader = await open(host, fs, 100);
+    const writer = await open(host, fs, 100);
     // Let the open's WAL measurement finish, so only the append can trigger.
     await settle();
     await writer.put(utf("k"), new Uint8Array(150));
@@ -453,7 +448,7 @@ describe("ingest policy", () => {
     const { fs, state } = l0Fs();
     let release!: () => void;
     state.hold = new Promise<void>((r) => (release = r));
-    const db = await open(new EngineHost(() => fs), fs, "a", 100);
+    const db = await open(new EngineHost(() => fs), fs, 100);
     await db.put(utf("k0"), new Uint8Array(150));
     await vi.waitFor(() => expect(state.started).toBe(1), WAIT);
     for (let i = 1; i <= 4; i++) await db.put(utf(`k${i}`), new Uint8Array(150));
@@ -473,7 +468,7 @@ describe("ingest policy", () => {
   it("counts the rows written while an ingest finds nothing left to fold", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs, { idleFlushMs: 60_000 });
-    const db = await open(host, fs, "a", 100);
+    const db = await open(host, fs, 100);
     await db.put(utf("a"), new Uint8Array(60));
     await settle();
     // Another SharedWorker compacts throughout, and holds the ingest lock.
@@ -508,7 +503,7 @@ describe("ingest policy", () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs, { idleFlushMs: 60_000 });
     const other = new EngineHost(() => fs);
-    const db = await open(host, fs, "a", 100);
+    const db = await open(host, fs, 100);
     const releaseIngest = await holdLock(ingestLock(NAME));
     onTestFinished(releaseIngest);
     await db.put(utf("a"), new Uint8Array(60));
@@ -534,7 +529,7 @@ describe("ingest policy", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fs, state } = l0Fs();
     state.fail = true;
-    const db = await open(new EngineHost(() => fs), fs, "a", 100);
+    const db = await open(new EngineHost(() => fs), fs, 100);
     await db.put(utf("a"), new Uint8Array(120));
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1), WAIT);
 
@@ -554,7 +549,7 @@ describe("ingest policy", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fs, state } = l0Fs();
     state.fail = true;
-    const db = await open(new EngineHost(() => fs), fs, "a", 100);
+    const db = await open(new EngineHost(() => fs), fs, 100);
     await db.put(utf("a"), new Uint8Array(120));
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1), WAIT);
 
@@ -571,8 +566,8 @@ describe("ingest policy", () => {
   it("holds the host to the smallest maxWalBytes of the open tabs, whichever opened last", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs);
-    await open(host, fs, "small", 100);
-    const large = await open(host, fs, "large", 1e9);
+    await open(host, fs, 100);
+    const large = await open(host, fs, 1e9);
     await settle();
     await large.put(utf("k"), new Uint8Array(150));
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.through).toBe(1), WAIT);
@@ -580,7 +575,7 @@ describe("ingest policy", () => {
 
   it("flushes a quiet database once an eighth of maxWalBytes waits", async () => {
     const fs = new MemoryFs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 800);
     await db.put(utf("a"), new Uint8Array(120));
     await flushed(fs);
     expect((await loadLatestGeneration(fs))?.through).toBe(1);
@@ -589,7 +584,7 @@ describe("ingest policy", () => {
 
   it("flushes a database whose writer never pauses, once a row has waited the due time", async () => {
     const fs = new MemoryFs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 60_000, idleFlushDueMs: 100 }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 60_000, idleFlushDueMs: 100 }), fs, 800);
     let generation: Awaited<ReturnType<typeof loadLatestGeneration>>;
     for (let i = 0; i < 30 && !(generation = await loadLatestGeneration(fs)); i++) {
       await db.put(utf(`k${i}`), new Uint8Array(20));
@@ -613,7 +608,6 @@ describe("ingest policy", () => {
     // The reserve is still unwritten, which is when the idle flush starts a pass.
     const db = await openHarnessDb({
       name,
-      writerId: "a",
       fs,
       maxWalBytes: 8000,
       reserveBytes: 4096,
@@ -631,7 +625,7 @@ describe("ingest policy", () => {
 
   it("leaves a quiet database alone below that share", async () => {
     const fs = new MemoryFs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 800);
     await db.put(utf("a"), new Uint8Array(50));
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await loadLatestGeneration(fs)).toBeUndefined();
@@ -640,7 +634,7 @@ describe("ingest policy", () => {
 
   it("leaves a quiet database alone after range deletes that cover no whole run", async () => {
     const fs = new MemoryFs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 800);
     await db.batch((tx) => {
       tx.put(utf("a/1"), new Uint8Array(60));
       tx.put(utf("b/1"), new Uint8Array(60));
@@ -657,7 +651,7 @@ describe("ingest policy", () => {
   it("starts no flush at a quiet point for a range delete a flush already folded", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs, { idleFlushMs: 20 });
-    const db = await open(host, fs, "a", 800);
+    const db = await open(host, fs, 800);
     await db.put(utf("a"), new Uint8Array(120));
     await flushed(fs);
     const releaseCompaction = await holdLock(compactLock(NAME));
@@ -676,7 +670,7 @@ describe("ingest policy", () => {
 
   it("frees the large values a lone range delete hides on a quiet database", async () => {
     const fs = new MemoryFs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20, valueGraceMs: 0 }), fs, "a", MiB);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20, valueGraceMs: 0 }), fs, MiB);
     for (let i = 0; i < 3; i++) await db.put(utf(`img/${i}`), new Uint8Array(MiB + 1));
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.through).toBe(3), WAIT);
     await db.batch((tx) => tx.deleteRange({}));
@@ -688,13 +682,13 @@ describe("ingest policy", () => {
 
   it("adds up range deletes heard a quiet point apart", async () => {
     const fs = new MemoryFs();
-    const writer = await open(new EngineHost(() => fs), fs, "a", 16_000);
+    const writer = await open(new EngineHost(() => fs), fs, 16_000);
     await writer.put(utf("a/1"), new Uint8Array(1200));
     await ingest(writer);
     await writer.put(utf("b/1"), new Uint8Array(1200));
     await ingest(writer);
     await writer.close();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "b", 16_000);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 16_000);
     const { through } = (await loadLatestGeneration(fs))!;
     await db.batch((tx) => tx.deleteRange({ start: utf("a/"), endExclusive: utf("b/") }));
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -706,12 +700,12 @@ describe("ingest policy", () => {
   it("frees the runs of a range delete whose tab closed before the quiet point, once a tab opens", async () => {
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs, { idleFlushMs: 20 });
-    const db = await open(host, fs, "a", MiB);
+    const db = await open(host, fs, MiB);
     await db.put(utf("k"), new Uint8Array(200 * 1024));
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toHaveLength(1), WAIT);
     await db.batch((tx) => tx.deleteRange({}));
     await db.close();
-    const again = await open(host, fs, "b", MiB);
+    const again = await open(host, fs, MiB);
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toEqual([]), WAIT);
     expect(await again.get(utf("k"))).toBeUndefined();
   });
@@ -719,7 +713,7 @@ describe("ingest policy", () => {
   it("waits for another maxWalBytes after a failed flush, whatever range deletes hide", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fs, state } = l0Fs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 800);
     await db.put(utf("a"), new Uint8Array(790));
     await flushed(fs);
     state.fail = true;
@@ -739,7 +733,7 @@ describe("ingest policy", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fs, state } = l0Fs();
     state.fail = true;
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 800);
     await db.put(utf("a"), new Uint8Array(120));
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1), WAIT);
 
@@ -759,26 +753,26 @@ describe("ingest policy", () => {
     const { fs, state } = l0Fs();
     state.fail = true;
     const host = new EngineHost(() => fs);
-    const db = await open(host, fs, "a", 100);
+    const db = await open(host, fs, 100);
     await db.put(utf("a"), new Uint8Array(120));
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1), WAIT);
 
     state.fail = false;
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await loadLatestGeneration(fs)).toBeUndefined();
-    await open(host, fs, "b", 100);
+    await open(host, fs, 100);
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.through).toBe(1), WAIT);
     expect(errors).toHaveBeenCalledTimes(1);
   });
 
   it("flushes the tail an open finds, once the database is quiet", async () => {
     const fs = new MemoryFs();
-    const first = await open(new EngineHost(() => fs), fs, "a", 800);
+    const first = await open(new EngineHost(() => fs), fs, 800);
     await first.put(utf("a"), new Uint8Array(120));
     await first.close();
     opened.length = 0;
     expect(await loadLatestGeneration(fs)).toBeUndefined();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, "b", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 800);
     await flushed(fs);
     expect(new Uint8Array((await db.get(utf("a")))!)).toHaveLength(120);
     await db.close();
@@ -799,7 +793,7 @@ describe("ingest policy", () => {
       clear(timer);
     });
     const fs = new MemoryFs();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs }), fs, "a", 800);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs }), fs, 800);
     // The host is still measuring the WAL when the tab leaves.
     await db.close();
     await settle();

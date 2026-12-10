@@ -34,7 +34,6 @@ describe("L0 compaction", () => {
     const fs = new MemoryFs();
     const db = await openHarnessDb({
       name: "compact",
-      writerId: "w1",
       fs,
       forceMemory: true,
       maxWalBytes: 1 << 30,
@@ -79,7 +78,6 @@ describe("L0 compaction", () => {
     const host = new EngineHost(() => hostFs);
     const db = await openHarnessDb({
       name: "compact",
-      writerId: "w1",
       fs,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1e12,
@@ -124,7 +122,7 @@ describe("L0 compaction", () => {
       create: (path) => fs.create(path),
     };
     const host = new EngineHost(() => hostFs);
-    const db = await openHarnessDb({ name: "compact", writerId: "w1", fs, ingest: createLocalIngestClient(host), maxWalBytes: 1e12 });
+    const db = await openHarnessDb({ name: "compact", fs, ingest: createLocalIngestClient(host), maxWalBytes: 1e12 });
     for (let i = 0; i < 4; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
       await host.ingest("compact");

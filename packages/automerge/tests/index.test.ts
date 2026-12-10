@@ -271,8 +271,8 @@ test("second handle misses a save until it syncs", async () => {
 
 test("a load's incremental read sees the state its snapshot read saw, while another tab compacts", async () => {
   const name = dbName();
-  const a = await openHarnessDb({ name, forceMemory: true, writerId: "tab-a" });
-  const b = await openHarnessDb({ name, forceMemory: true, writerId: "tab-b" });
+  const a = await openHarnessDb({ name, forceMemory: true });
+  const b = await openHarnessDb({ name, forceMemory: true });
   const storageA = kvStorage(a);
   await storageA.save(["doc", "snapshot", "s1"], Uint8Array.of(1));
   await storageA.save(["doc", "incremental", "i1"], Uint8Array.of(2));

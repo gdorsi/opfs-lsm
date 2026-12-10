@@ -40,10 +40,9 @@ async function runsFlushed(
   const host = new EngineHost(() => fs);
   const { client, close } = connect(host);
   const tabs = [];
-  for (const [i, compactionMemoryBytes] of budgets.entries()) {
+  for (const compactionMemoryBytes of budgets) {
     const options: HarnessOpenOptions = {
       name: NAME,
-      writerId: `w${i}`,
       fs,
       ingest: client,
       maxWalBytes: 1e12,

@@ -20,19 +20,19 @@ function wipe(): Promise<void> {
 let fs: MemoryFs;
 const opened: Db[] = [];
 
-async function open(writerId = "w1"): Promise<Db> {
-  const db = await openHarnessDb({ name: NAME, fs, writerId, maxWalBytes: 1 << 30 });
+async function open(): Promise<Db> {
+  const db = await openHarnessDb({ name: NAME, fs, maxWalBytes: 1 << 30 });
   opened.push(db);
   return db;
 }
 
 /** A handle that gets no BroadcastChannel message, so it learns of other writes only through `sync()`. */
-async function openWithoutBus(writerId: string): Promise<Db> {
+async function openWithoutBus(): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   g.BroadcastChannel = undefined;
   try {
-    return await open(writerId);
+    return await open();
   } finally {
     g.BroadcastChannel = real;
   }
@@ -62,15 +62,15 @@ describe("openDb", () => {
   });
 
   it("close() closes this handle only, and a new handle opens on the same rows", async () => {
-    const a = await open("wa");
-    const other = await open("wb");
+    const a = await open();
+    const other = await open();
     await a.put(b("k"), b("1"));
     await a.close();
     await expect(a.get(b("k"))).rejects.toBeInstanceOf(ClosedError);
     await other.sync();
     expect(s(await other.get(b("k")))).toBe("1");
     await other.put(b("k"), b("2"));
-    const again = await open("wc");
+    const again = await open();
     expect(s(await again.get(b("k")))).toBe("2");
   });
 });
@@ -96,9 +96,9 @@ describe("get and getMany", () => {
 
 describe("changes() on another handle", () => {
   it("reports a range delete with its `through` resolved below the record, over BroadcastChannel and through sync()", async () => {
-    const writer = await open("wa");
-    const onBus = await open("wb");
-    const viaSync = await openWithoutBus("wc");
+    const writer = await open();
+    const onBus = await open();
+    const viaSync = await openWithoutBus();
     const record = (db: Db) => {
       const events: ChangeEvent[] = [];
       db.changes((e) => events.push(e));

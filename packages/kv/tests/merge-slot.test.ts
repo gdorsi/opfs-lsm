@@ -103,7 +103,6 @@ async function database(name: string) {
   const host = new EngineHost(() => fs);
   const db = await openHarnessDb({
     name,
-    writerId: `${name}-w`,
     fs: inner,
     ingest: createLocalIngestClient(host),
     maxWalBytes: 1e12,

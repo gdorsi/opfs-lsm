@@ -78,9 +78,9 @@ async function run(seed: number): Promise<void> {
   // Every third seed lets the host flush on its own, racing the commands.
   const maxWalBytes = seed % 3 === 0 ? (cold ? 1024 : 96) * 1024 : 1 << 30;
   const options = { name, fs, ingest: createLocalIngestClient(host), maxWalBytes, rowPostMs: 0, ...(cold ? { cacheBytes: 1 << 20 } : {}) };
-  const d = await openHarnessDb({ ...options, writerId: "w1" });
+  const d = await openHarnessDb({ ...options });
   opened.push(d);
-  const follower = await openHarnessDb({ ...options, ingest: createLocalIngestClient(host), writerId: "w2" });
+  const follower = await openHarnessDb({ ...options, ingest: createLocalIngestClient(host) });
   opened.push(follower);
   const firstsOf = () => (d as unknown as { mem: { firsts: Uint8Array[] } }).mem.firsts;
 

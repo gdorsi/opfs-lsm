@@ -137,7 +137,6 @@ void openDbWith({ name: "a", memtableBytes: 1, compactionMemoryBytes: 1, reserve
       name: NAME,
       fs,
       forceMemory: true,
-      writerId: "w1",
       maxWalBytes: 1 << 30,
     });
     closeDb = () => db.close();

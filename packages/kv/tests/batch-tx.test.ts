@@ -23,7 +23,7 @@ afterEach(() => {
   __resetMemoryFsForTests(NAME);
 });
 
-const open = () => openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+const open = () => openHarnessDb({ name: NAME, forceMemory: true });
 
 describe("batch tx", () => {
   it("stores what a reused key and value buffer held at each put", async () => {

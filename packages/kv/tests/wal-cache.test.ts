@@ -41,14 +41,12 @@ describe("memtable reads", () => {
     const maxWalBytes = 1 << 30;
     const a = await openHarnessDb({
       name: NAME,
-      writerId: "w1",
       fs,
       ingest,
       maxWalBytes,
     });
     const b = await openHarnessDb({
       name: NAME,
-      writerId: "w2",
       fs,
       ingest,
       maxWalBytes,

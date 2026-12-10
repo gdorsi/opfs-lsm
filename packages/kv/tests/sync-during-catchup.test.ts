@@ -55,11 +55,10 @@ describe("sync() while a catch-up is in flight", () => {
   it("still catches up to a write acked after that catch-up read the WAL", async () => {
     let gate!: ReturnType<typeof gated>;
     // The writer posts its first row at once and holds later ones for a minute, so only the WAL carries the write under test.
-    const writer = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w", rowPostMs: 60_000 });
+    const writer = await openHarnessDb({ name: NAME, forceMemory: true, rowPostMs: 60_000 });
     const reader = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "r",
       wrapFs: (fs) => (gate = gated(fs)).fs,
     });
     await writer.put(b(1), b(1));

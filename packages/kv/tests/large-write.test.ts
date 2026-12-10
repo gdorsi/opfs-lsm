@@ -14,8 +14,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-async function open(name: string, fs = new MemoryFs(), writerId?: string): Promise<Db> {
-  const db = await openLarge(name, fs, writerId ? { writerId } : {});
+async function open(name: string, fs = new MemoryFs()): Promise<Db> {
+  const db = await openLarge(name, fs);
   opened.push(db);
   return db;
 }
@@ -98,8 +98,8 @@ describe("a large put", () => {
   it("stores the large value an update writes, under the seq the update took", async () => {
     const name = freshName("large-write");
     const fs = new MemoryFs();
-    const db = await open(name, fs, "w1");
-    const other = await open(name, fs, "w2");
+    const db = await open(name, fs);
+    const other = await open(name, fs);
     await db.put(utf("n"), utf("0"));
     // The other handle writes first, so the update's row loses its seq and it writes in a transaction of its own.
     await Promise.all([other.put(utf("x"), utf("y")), db.update([utf("n")], (_values, tx) => tx.put(utf("big"), bytesOf(INLINE_MAX + 5, 9)))]);
@@ -186,8 +186,8 @@ describe("the change event of a large put", () => {
   it("names the key and carries no value, in the writer and in another handle", async () => {
     const name = freshName("large-changes");
     const fs = new MemoryFs();
-    const writer = await open(name, fs, "w1");
-    const reader = await open(name, fs, "w2");
+    const writer = await open(name, fs);
+    const reader = await open(name, fs);
     const seen: Record<string, ChangeEvent[]> = { writer: [], reader: [] };
     writer.changes((event) => seen.writer!.push(event));
     reader.changes((event) => seen.reader!.push(event));

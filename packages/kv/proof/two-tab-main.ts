@@ -720,7 +720,6 @@ function modeLabel(): string {
 async function openHandle(
   mod: typeof import("../dist/index.js"),
   testing: typeof import("../dist/testing.js"),
-  writerId: string,
   name: string,
   shared?: {
     folder(name: string): ReturnType<typeof testing.openBrowserFs>;
@@ -729,7 +728,6 @@ async function openHandle(
 ): Promise<Handle> {
   const db = await testing.openHarnessDb({
     name,
-    writerId,
     maxWalBytes,
     ...(shared ? { fs: await shared.folder(name), ingest: shared.ingest } : {}),
   });
@@ -1285,23 +1283,21 @@ async function run(): Promise<void> {
     // As the SharedWorker does: the host looks up the folder per operation and never creates it.
     const host = new testing.EngineHost((name) => testing.findBrowserFs(name));
     const shared = { folder, ingest: testing.createLocalIngestClient(host) };
-    const open = (writerId: string) => (name: string) => openHandle(mod, testing, writerId, name, shared);
-    const openA = open("tab-a");
-    const openB = open("tab-b");
-    const self = await openA(DB_NAME);
-    const otherDb = await openB(DB_NAME);
+    const open = (name: string) => openHandle(mod, testing, name, shared);
+    const self = await open(DB_NAME);
+    const otherDb = await open(DB_NAME);
     const other: OtherTab = {
-      ...tabOf(otherDb, openB),
+      ...tabOf(otherDb, open),
       watchFull: () => Promise.reject(new Error("the quota scenario needs two tabs")),
     };
-    await scenario(self, other, openA);
+    await scenario(self, other, open);
     await self.close();
     await otherDb.close();
     return;
   }
 
   if (ROLE === "b") {
-    const open = (name: string) => openHandle(mod, testing, "tab-b", name);
+    const open = (name: string) => openHandle(mod, testing, name);
     const db = await open(DB_NAME);
     log("mode=" + modeLabel());
     log("tab B ready");
@@ -1313,7 +1309,7 @@ async function run(): Promise<void> {
 
   if (DESTROY) return destroyScenario();
   if (FREEZE) return freezeScenario();
-  const open = (name: string) => openHandle(mod, testing, "tab-a", name);
+  const open = (name: string) => openHandle(mod, testing, name);
   const db = await open(DB_NAME);
   if (QUOTA) await quotaScenario(await remoteOther());
   else await scenario(db, await remoteOther(), open);

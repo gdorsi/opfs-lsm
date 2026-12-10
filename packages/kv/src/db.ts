@@ -4,11 +4,9 @@ import {
   CheckedBatch,
   checkDbName,
   checkKey,
-  newWriterId,
   type BatchOp,
   type CheckedKey,
   type DbName,
-  type WriterId,
 } from "./check.js";
 import {
   ClosedError,
@@ -59,8 +57,6 @@ export type OpenOptions = {
 
 /** Open options for tests and benches, on top of the public ones. */
 export type OpenKnobs = {
-  /** Stable writer id (tests / debugging). Default: random UUID. */
-  readonly writerId?: string;
   /**
    * Flush the WAL into an L0 run once the records waiting for ingest hold this
    * many key and value bytes. It counts every op as written, so overwrites and
@@ -395,7 +391,7 @@ async function openStores(
   try {
     const wal = await openTabWal(
       name,
-      () => (heldDb ? heldDb.close("destroyed") : tabFs.quiesce?.()),
+      () => (heldDb ? heldDb.closeWith("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -408,7 +404,6 @@ async function openStores(
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
     const db = new DbImpl(
       name,
-      (options.writerId ?? newWriterId()) as WriterId,
       wal,
       tabFs,
       cache,
@@ -508,13 +503,12 @@ type Run = {
 type Layers = {
   readonly generation: Generation;
   /**
-   * The memtable's `ingestedThrough` this state was pinned at: with
-   * `generation` it names the state every holder of these layers reads.
-   * Undefined for the state a handle starts with, which the open lock covers.
+   * The state's pin. `through` is the memtable's `ingestedThrough` it was
+   * pinned at: with `generation` it names the state every holder of these
+   * layers reads. `unpin` lets go of it. Absent on the state a handle starts
+   * with, which the open lock covers.
    */
-  readonly through?: Seq;
-  /** Lets go of the state's pin. */
-  readonly unpin?: () => void;
+  readonly pin?: { readonly through: Seq; readonly unpin: () => void };
   readonly runs: readonly Run[];
   /** The readers as scan sources, newest first. */
   readonly levels: readonly RunLevel[];
@@ -630,7 +624,6 @@ class DbImpl implements Db {
 
   constructor(
     readonly name: DbName,
-    readonly writerId: WriterId,
     readonly wal: TabWal,
     readonly fs: ReadFs,
     private readonly cache: PageCache,
@@ -646,7 +639,7 @@ class DbImpl implements Db {
     if (typeof BroadcastChannel !== "undefined") {
       this.bus = new BroadcastChannel(layersChannel(name));
       this.bus.addEventListener("message", (ev: MessageEvent<BusMessage>) => this.onMessage(ev.data));
-      this.rows = rowPost(this.bus, writerId, rowPostMs);
+      this.rows = rowPost(this.bus, rowPostMs);
     }
     this.full = storageFullResponder(name, this.bus);
   }
@@ -654,7 +647,6 @@ class DbImpl implements Db {
   private onMessage(data: BusMessage): void {
     if (this.closed) return;
     if (data.kind === "rows") {
-      if (data.writerId === this.writerId) return;
       for (const row of data.rows) {
         // The catch-up reads the rest of the message's rows too.
         if (this.applyRecord({ seq: row.seq, ops: decodeOps(row.record, row.seq) }) === "gap") {
@@ -665,7 +657,7 @@ class DbImpl implements Db {
       return this.announce();
     }
     if (data.kind === "full") return void this.full.answer(data.full).catch(() => undefined);
-    // Every other kind catches up from the WAL: `ingest`, `full-pull`, `full-done`, and any this build does not know.
+    // Every other kind catches up from the WAL: `generation`, `full-pull`, `full-done`, and any this build does not know.
     void this.sync().catch(() => undefined);
   }
 
@@ -779,8 +771,7 @@ class DbImpl implements Db {
     if (this.loaded) this.release(this.loaded);
     this.loaded = {
       generation,
-      through: ingestedThrough,
-      unpin,
+      pin: { through: ingestedThrough, unpin },
       runs: held,
       levels: runLevels(meta.runs.map((r) => r.level), held.map((r) => r.reader)),
       marks: meta.marks,
@@ -820,7 +811,7 @@ class DbImpl implements Db {
   private release(layers: Layers): void {
     if (--layers.refs > 0) return;
     this.dropRuns(layers.runs);
-    layers.unpin?.();
+    layers.pin?.unpin();
   }
 
   /**
@@ -834,7 +825,7 @@ class DbImpl implements Db {
     const old = this.installed;
     const through = this.mem.ingestedThrough;
     for (const run of old.runs) run.layers += 1;
-    this.installed = { ...old, through, unpin: holdPin(this.name, `${old.generation}.${through}`), refs: 1 };
+    this.installed = { ...old, pin: { through, unpin: holdPin(this.name, `${old.generation}.${through}`) }, refs: 1 };
     this.release(old);
   }
 
@@ -885,7 +876,7 @@ class DbImpl implements Db {
     }
     if (this.installed.generation === tail.generation) {
       this.advance(tail.ingestedThrough);
-      if (this.installed.through !== this.mem.ingestedThrough) this.repin();
+      if (this.installed.pin?.through !== this.mem.ingestedThrough) this.repin();
     }
     for (const record of tail.records) {
       if (this.applyRecord(record) === "gap") {
@@ -1327,14 +1318,18 @@ class DbImpl implements Db {
     return result;
   }
 
+  close(): Promise<void> {
+    return this.closeWith("close");
+  }
+
   /**
    * Close the handle, with `reason` in its `closed` event. "destroyed": the
    * WAL connection was asked to close, by `destroyDb`'s fence or by the
    * browser deleting the database. A read that fails afterwards rejects
    * with `ClosedError`: the files may be gone. A later call returns the
-   * first one's promise.
+   * first one's promise. Not on `Db`: only the open's WAL hook passes "destroyed".
    */
-  close(reason: "close" | "destroyed" = "close"): Promise<void> {
+  closeWith(reason: "close" | "destroyed"): Promise<void> {
     if (this.closed) return this.closed;
     this.closed = (async () => {
       // Before the connection closes: `destroyDb` removes the folder once every connection has.
@@ -1344,7 +1339,7 @@ class DbImpl implements Db {
       if (this.loaded) this.release(this.loaded);
       this.loaded = undefined;
     })();
-    this.unannounced.push({ kind: "closed", reason: reason === "destroyed" ? reason : "close" });
+    this.unannounced.push({ kind: "closed", reason });
     this.announce();
     this.full.close();
     this.rows?.close();

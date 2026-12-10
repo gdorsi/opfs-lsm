@@ -291,7 +291,7 @@ asks a tab to free space. kv never removes a row itself. The steps are in [reser
 
 ### Seeing other tabs' writes
 
-After an append commits, a tab posts `{ kind: "rows", writerId, rows }` on the
+After an append commits, a tab posts `{ kind: "rows", rows }` on the
 BroadcastChannel `opfs-lsm-layers/<name>`: the WAL rows it appended, each `{ seq, record }`. A row is posted when it commits, unless the tab posted in
 the last 4 ms. Then it waits for the first commit past that time, a timer, or `close`, and one
 message carries every row that waited: a post costs per message, not per row. A row that commits after `close` is posted at once. A hidden page
@@ -312,7 +312,7 @@ reads the manifest file for their block indexes. The load fails without the file
 Recovery never reads the copy. An open also reads ahead of IndexedDB, which answers last in a cold tab: meanwhile it lists `m/`, reads the
 newest manifest and opens its first 16 runs. The first load takes the open runs, and the manifest when it is its generation's. The open closes the rest.
 
-After a flush or a compaction step, the host posts `{ kind: "ingest" }` on the channel, and tabs call `sync`.
+After a flush or a compaction step, the host posts `{ kind: "generation" }` on the channel, and tabs call `sync`.
 
 ### Loading a generation under churn
 
@@ -477,7 +477,7 @@ A pass runs up to 8 steps, sweeps if it installs none, and starts another if it 
 starts after it, which the requests during a pass share, or, if that pass used all 8, with the first pass after it that did not.
 
 A sweep leaves a run that a tab holds open, and deletes nothing while a tab holds the reclaim lock, so a host can stop before the runs that it replaced are gone. Each host therefore keeps, in memory, the `generation` and `destroyedTop` that `meta` held at its last sweep that left no run. While `meta` holds other values, the host owes a sweep, whichever host wrote them. A host also owes a sweep once its first tab opens the database.
-The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `ingest` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or the reclaim lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
+The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `generation` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or the reclaim lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
 
 ## Destroy
 

@@ -19,19 +19,19 @@ function wipe(): Promise<void> {
 
 const opened: Db[] = [];
 
-async function open(writerId: string): Promise<Db> {
-  const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId, maxWalBytes: 1 << 30 });
+async function open(): Promise<Db> {
+  const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
   opened.push(db);
   return db;
 }
 
 /** A handle that posts nothing on the channel, so another handle learns of its writes only from the WAL. */
-async function openWithoutBus(writerId: string): Promise<Db> {
+async function openWithoutBus(): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   g.BroadcastChannel = undefined;
   try {
-    return await open(writerId);
+    return await open();
   } finally {
     g.BroadcastChannel = real;
   }
@@ -49,8 +49,8 @@ afterEach(async () => {
 
 describe("a message on the layers channel of a kind this build does not know", () => {
   it("makes the handle catch up from the WAL, as a tab of a newer build counts on", async () => {
-    const reader = await open("reader");
-    const silent = await openWithoutBus("silent");
+    const reader = await open();
+    const silent = await openWithoutBus();
     await silent.put(b("k"), b("v"));
     expect(await reader.get(b("k")), "nothing told the reader of the write yet").toBeUndefined();
 

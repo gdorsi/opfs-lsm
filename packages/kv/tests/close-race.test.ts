@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe("close during a write", () => {
   it("resolves a put whose append committed before close", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const put = db.put(enc.encode("k"), enc.encode("v"));
     await db.close();
     const outcome = await put.then(
@@ -34,7 +34,7 @@ describe("close during a write", () => {
       (err: unknown) => (err instanceof Error ? `${err.name}: ${err.message}` : String(err)),
     );
 
-    const reopened = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w2" });
+    const reopened = await openHarnessDb({ name: NAME, forceMemory: true });
     const stored = await reopened.get(enc.encode("k"));
     await reopened.close();
 
@@ -43,7 +43,7 @@ describe("close during a write", () => {
   });
 
   it("resolves an update whose body ran before close, and its write is stored", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     let ran!: () => void;
     const inBody = new Promise<void>((resolve) => (ran = resolve));
     const update = db.update([enc.encode("k")], (_values, tx) => {
@@ -55,14 +55,14 @@ describe("close during a write", () => {
     await db.close();
     expect(await update).toBe("done");
 
-    const reopened = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w2" });
+    const reopened = await openHarnessDb({ name: NAME, forceMemory: true });
     const stored = await reopened.get(enc.encode("k"));
     await reopened.close();
     expect(stored && dec.decode(stored)).toBe("v");
   });
 
   it("rejects an update with ClosedError when close comes in the same turn, and writes nothing", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     let runs = 0;
     const update = db.update([enc.encode("k")], (_values, tx) => {
       runs += 1;
@@ -72,14 +72,14 @@ describe("close during a write", () => {
     await expect(update).rejects.toBeInstanceOf(ClosedError);
     expect(runs).toBe(0);
 
-    const reopened = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w2" });
+    const reopened = await openHarnessDb({ name: NAME, forceMemory: true });
     expect(await reopened.get(enc.encode("k"))).toBeUndefined();
     await reopened.close();
   });
 
   it("resolves a put whose append committed before close while its catch-up waited on a sync", async () => {
-    const writer = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w0" });
-    const db = await openWithoutBus("w1");
+    const writer = await openHarnessDb({ name: NAME, forceMemory: true });
+    const db = await openWithoutBus();
     // Another tab's write this handle has not read, so its own row lands past a gap.
     await writer.put(enc.encode("other"), enc.encode("1"));
     const barrier = await rawWal();
@@ -95,7 +95,7 @@ describe("close during a write", () => {
     expect(await outcome(put)).toBe("resolved");
     expect(await outcome(sync)).toBe("resolved");
 
-    const reopened = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w2" });
+    const reopened = await openHarnessDb({ name: NAME, forceMemory: true });
     const stored = await reopened.get(enc.encode("k"));
     await reopened.close();
     await writer.close();
@@ -105,12 +105,12 @@ describe("close during a write", () => {
 
 describe("close during a sync", () => {
   it("settles every sync made before close as a lone one does", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const lone = db.sync();
     await db.close();
     expect(await outcome(lone)).toBe("resolved");
 
-    const again = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const again = await openHarnessDb({ name: NAME, forceMemory: true });
     const first = again.sync();
     const second = again.sync();
     await again.close();
@@ -126,12 +126,12 @@ function outcome(p: Promise<unknown>): Promise<string> {
 }
 
 /** A handle that gets no BroadcastChannel message, so it learns of other writes only from the WAL. */
-async function openWithoutBus(writerId: string): Promise<Db> {
+async function openWithoutBus(): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   g.BroadcastChannel = undefined;
   try {
-    return await openHarnessDb({ name: NAME, forceMemory: true, writerId });
+    return await openHarnessDb({ name: NAME, forceMemory: true });
   } finally {
     g.BroadcastChannel = real;
   }

@@ -364,7 +364,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           }
         }
       } finally {
-        if (foldedBytes > 0) announceGeneration(name);
+        if (foldedBytes > 0) announce(name, { kind: "generation" });
       }
     });
   }
@@ -474,7 +474,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           void onReserve({ kind: "pull", id: msg.id }).catch(() => undefined);
         } else if (msg.kind === "full-done") {
           void answered().catch(() => undefined);
-        } else if (msg.kind === "ingest") {
+        } else if (msg.kind === "generation") {
           quiet(watch);
         }
       };
@@ -628,7 +628,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         steps += 1;
         meter.compacted(name);
         installLanded();
-        announceGeneration(name);
+        announce(name, { kind: "generation" });
       }
       return steps === MAX_COMPACTION_STEPS ? "more" : "done";
     } finally {
@@ -947,11 +947,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
 }
 
 type HostedDb = ReturnType<typeof hostedDb>;
-
-/** Tell the tabs to install the new generation and drop the merged runs. */
-function announceGeneration(dbName: DbName): void {
-  announce(dbName, { kind: "ingest" });
-}
 
 /** Post `message` on the layers channel, whether or not a tab of this host still watches. */
 function announce(dbName: DbName, message: BusMessage): void {

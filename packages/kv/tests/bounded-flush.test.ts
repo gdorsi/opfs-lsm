@@ -76,7 +76,6 @@ async function setup(flushRunBytes: number, l0StopRuns?: number) {
   const host = new EngineHost(() => fs, limits);
   const db = await openHarnessDb({
     name: NAME,
-    writerId: "w1",
     fs: inner,
     ingest: createLocalIngestClient(host),
     maxWalBytes: 1e12,
@@ -139,7 +138,6 @@ describe("a flush of a large backlog", () => {
     // A tab that opens now reads only the runs, so their order is what it sees.
     const fresh = await openHarnessDb({
       name: NAME,
-      writerId: "w2",
       fs: inner,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1e12,

@@ -28,8 +28,8 @@ async function raiseHead(head: number): Promise<void> {
   wal.close();
 }
 
-const open = (writerId: string) =>
-  openHarnessDb({ name: NAME, forceMemory: true, writerId, maxWalBytes: 1 << 30 });
+const open = () =>
+  openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
 
 beforeEach(async () => {
   __resetMemoryFsForTests(NAME);
@@ -42,10 +42,10 @@ afterEach(() => {
 
 describe("blind writes", () => {
   it("continue past a head that recovery moved past the records", async () => {
-    await (await open("w0")).close();
+    await (await open()).close();
     await raiseHead(50);
 
-    const db = await open("w1");
+    const db = await open();
     const seqs: number[] = [];
     db.changes((e: ChangeEvent) => {
       if (e.kind === "append") seqs.push(e.seq!);
@@ -55,15 +55,15 @@ describe("blind writes", () => {
     expect(seqs).toEqual([51, 52]);
     await db.close();
 
-    const reopened = await open("w2");
+    const reopened = await open();
     expect(text(await reopened.get(enc.encode("a")))).toBe("1");
     expect(text(await reopened.get(enc.encode("b")))).toBe("2");
     await reopened.close();
   });
 
   it("read their own write and every earlier one at the ack when another tab appended first", async () => {
-    const one = await open("w1");
-    const two = await open("w2");
+    const one = await open();
+    const two = await open();
     await one.put(enc.encode("first"), enc.encode("1"));
     await two.put(enc.encode("second"), enc.encode("2"));
     expect(text(await two.get(enc.encode("second")))).toBe("2");
@@ -75,7 +75,7 @@ describe("blind writes", () => {
 
 describe("keys and values", () => {
   it("rejects a key or a value whose buffer was detached, and stores empty ones", async () => {
-    const db = await open("w1");
+    const db = await open();
     const detached = () => {
       const bytes = enc.encode("gone");
       structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
@@ -90,7 +90,7 @@ describe("keys and values", () => {
   });
 
   it("rejects a key or a value that is not a Uint8Array, and leaves every stored value as written", async () => {
-    const db = await open("w1");
+    const db = await open();
     const stored = new Uint8Array(100).fill(1);
     await db.put(enc.encode("a"), stored);
     for (const bad of [new ArrayBuffer(100), new DataView(new ArrayBuffer(100)), new Uint16Array(100), "text", null]) {

@@ -11,8 +11,8 @@ afterEach(async () => {
 });
 
 it("a write acked by a handle that closes right after reaches another tab without a sync", async () => {
-  const reader = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "reader" });
-  const writer = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "writer" });
+  const reader = await openHarnessDb({ name: NAME, forceMemory: true });
+  const writer = await openHarnessDb({ name: NAME, forceMemory: true });
   const seen: ChangeEvent[] = [];
   reader.changes((event) => seen.push(event));
 
@@ -27,8 +27,8 @@ it("a write acked by a handle that closes right after reaches another tab withou
 });
 
 it("control: a write acked before its handle closes reaches another tab without a sync", async () => {
-  const reader = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "reader" });
-  const writer = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "writer" });
+  const reader = await openHarnessDb({ name: NAME, forceMemory: true });
+  const writer = await openHarnessDb({ name: NAME, forceMemory: true });
   const seen: ChangeEvent[] = [];
   reader.changes((event) => seen.push(event));
 

@@ -318,10 +318,10 @@ describe("the host's flush limit", () => {
   it("flushes the WAL at 7/8 of the smallest memtableBytes any tab opened with", async () => {
     const fs = new MemoryFs();
     const host = createLocalIngestClient(new EngineHost(() => fs));
-    const tab = (writerId: string, memtableBytes?: number) =>
-      open(fs, host, { writerId, ...(memtableBytes === undefined ? {} : { memtableBytes }) });
-    const writer = await tab("writer");
-    await tab("small", MiB);
+    const tab = (memtableBytes?: number) =>
+      open(fs, host, memtableBytes === undefined ? {} : { memtableBytes });
+    const writer = await tab();
+    await tab(MiB);
 
     // 40 puts are 640 KiB of ops, under the 896 KiB the small tab asks for.
     for (let i = 0; i < 40; i++) await writer.put(key(i), value(i));

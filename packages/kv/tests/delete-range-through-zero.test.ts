@@ -16,8 +16,8 @@ function backing() {
   const host = new EngineHost(() => fs);
   return { fs, host, ingest: createLocalIngestClient(host) as IngestClient, name: `db-${process.pid}-${n++}` };
 }
-async function open(b: ReturnType<typeof backing>, writerId: string): Promise<Db> {
-  const d = await openHarnessDb({ name: b.name, fs: b.fs, ingest: b.ingest, maxWalBytes: 1e12, writerId });
+async function open(b: ReturnType<typeof backing>): Promise<Db> {
+  const d = await openHarnessDb({ name: b.name, fs: b.fs, ingest: b.ingest, maxWalBytes: 1e12 });
   opened.push(d);
   return d;
 }
@@ -29,7 +29,7 @@ const all = async (d: Db) => {
 
 it("a range delete with `through: 0` removes nothing, reports through 0, and survives flush, compaction and a fresh open", async () => {
   const b = backing();
-  const d = await open(b, "w1");
+  const d = await open(b);
   await d.put(enc.encode("a"), enc.encode("1"));
   await d.put(enc.encode("b"), enc.encode("2"));
   const events: ChangeEvent[] = [];
@@ -41,13 +41,13 @@ it("a range delete with `through: 0` removes nothing, reports through 0, and sur
   await ingest(d);
   await b.host.ingest(b.name, true);
   expect(await all(d)).toEqual(["a=1", "b=2"]);
-  const fresh = await open(b, "w2");
+  const fresh = await open(b);
   expect(await all(fresh)).toEqual(["a=1", "b=2"]);
 });
 
 it("a default range delete in a database's first record resolves to through 0, and a fresh handle opens after it is flushed", async () => {
   const b = backing();
-  const d = await open(b, "w1");
+  const d = await open(b);
   const first = await d.batch((tx) => {
     tx.deleteRange({ start: enc.encode("a") });
     tx.put(enc.encode("a"), enc.encode("kept"));
@@ -56,6 +56,6 @@ it("a default range delete in a database's first record resolves to through 0, a
   await d.put(enc.encode("b"), enc.encode("2"));
   await ingest(d);
   await b.host.ingest(b.name, true);
-  const fresh = await open(b, "w2");
+  const fresh = await open(b);
   expect(await all(fresh)).toEqual(["a=kept", "b=2"]);
 });

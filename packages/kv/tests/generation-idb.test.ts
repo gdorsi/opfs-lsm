@@ -123,7 +123,7 @@ function observedFs(inner: MemoryFs) {
 
 describe("generation recorded in IndexedDB", () => {
   it("a view pinned before a batch sees none of it after ingest", async () => {
-    const db = await openHarnessDb({ name: NAME, writerId: "w1", fs: new MemoryFs(), maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), maxWalBytes });
     await db.put(utf("z"), utf("0"));
     await ingest(db);
     await db.put(utf("a"), utf("1"));
@@ -144,7 +144,7 @@ describe("generation recorded in IndexedDB", () => {
 
   it("keeps only the recorded generation's manifest and every key reads back", async () => {
     const inner = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     for (let i = 0; i < 6; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
       await ingest(db);
@@ -158,7 +158,7 @@ describe("generation recorded in IndexedDB", () => {
 
   it("a get after ingest does not list OPFS", async () => {
     const o = observedFs(new MemoryFs());
-    const db = await openHarnessDb({ name: NAME, writerId: "w1", fs: o.fs, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: o.fs, maxWalBytes });
     for (let i = 0; i < 20; i++) await db.put(utf(`k${i}`), utf(`v${i}`));
     await ingest(db);
     const before = o.lists();
@@ -171,7 +171,7 @@ describe("generation recorded in IndexedDB", () => {
 
   it("stores the head of the manifest it records, at a flush and at a compaction", async () => {
     const inner = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     expect(await manifestCopy()).toBeUndefined();
     // Six flushes pass the L0 trigger, so the last recorded generation is a compaction's.
     for (let i = 0; i < 6; i++) {
@@ -189,7 +189,7 @@ describe("generation recorded in IndexedDB", () => {
 
   it("a reopen reads the tail once and opens the runs before the manifest file is read", async () => {
     const inner = new MemoryFs();
-    const first = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const first = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     for (let i = 0; i < 20; i++) await first.put(utf(`k${i}`), utf(`v${i}`));
     await ingest(first);
     await first.put(utf("tail"), utf("t"));
@@ -208,7 +208,7 @@ describe("generation recorded in IndexedDB", () => {
       };
       return wal;
     });
-    const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes });
+    const reopening = openHarnessDb({ name: NAME, fs: o.fs, maxWalBytes });
     await o.isHeld;
     // The held read can be the one the open starts before IndexedDB answers, so the run opens a moment later.
     await vi.waitFor(() => expect(o.opened).toHaveLength(1));
@@ -224,7 +224,7 @@ describe("generation recorded in IndexedDB", () => {
   /** One run and a WAL tail, closed. */
   const oneRunAndTail = async (): Promise<MemoryFs> => {
     const inner = new MemoryFs();
-    const first = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const first = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     for (let i = 0; i < 20; i++) await first.put(utf(`k${i}`), utf(`v${i}`));
     await ingest(first);
     await first.put(utf("tail"), utf("t"));
@@ -250,7 +250,7 @@ describe("generation recorded in IndexedDB", () => {
   it("a reopen reads the newest manifest and opens its run while IndexedDB still opens, once", async () => {
     const o = observedFs(await oneRunAndTail());
     const release = heldWalOpen();
-    const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes });
+    const reopening = openHarnessDb({ name: NAME, fs: o.fs, maxWalBytes });
     await vi.waitFor(() => expect(o.opened).toHaveLength(1));
     release();
     const db = await reopening;
@@ -278,7 +278,7 @@ describe("generation recorded in IndexedDB", () => {
         return o.fs.list(dir);
       },
     };
-    const db = await openHarnessDb({ name: NAME, writerId: "w2", fs, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     expect(o.opened).toHaveLength(1);
     release();
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -302,7 +302,7 @@ describe("generation recorded in IndexedDB", () => {
     await publishGeneration(inner, { ...recorded, generation: asGeneration(recorded.generation + 5), runs: [{ ...run, path: "l0/copy.sst" }] });
     const o = observedFs(inner);
     const release = heldWalOpen();
-    const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes });
+    const reopening = openHarnessDb({ name: NAME, fs: o.fs, maxWalBytes });
     await vi.waitFor(() => expect(o.opened).toEqual(["l0/copy.sst"]));
     release();
     const db = await reopening;
@@ -325,7 +325,7 @@ describe("generation recorded in IndexedDB", () => {
     const run = recorded.runs[0]!;
     const o = observedFs(inner);
     const release = heldWalOpen();
-    const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes });
+    const reopening = openHarnessDb({ name: NAME, fs: o.fs, maxWalBytes });
     await vi.waitFor(() => expect(o.opened).toEqual([run.path]));
     release();
     const db = await reopening;
@@ -354,7 +354,7 @@ describe("generation recorded in IndexedDB", () => {
       create: (path) => inner.create(path),
     };
     const release = heldWalOpen();
-    const reopening = openHarnessDb({ name: NAME, writerId: "w2", fs, maxWalBytes });
+    const reopening = openHarnessDb({ name: NAME, fs, maxWalBytes });
     await vi.waitFor(() => expect(early).toBe(false));
     release();
     const db = await reopening;
@@ -369,7 +369,7 @@ describe("generation recorded in IndexedDB", () => {
       await vi.waitFor(() => expect(o.opened).toHaveLength(1));
       throw new Error("no IndexedDB");
     });
-    await expect(openHarnessDb({ name: NAME, writerId: "w2", fs: o.fs, maxWalBytes })).rejects.toThrow("no IndexedDB");
+    await expect(openHarnessDb({ name: NAME, fs: o.fs, maxWalBytes })).rejects.toThrow("no IndexedDB");
     spy.mockRestore();
     await vi.waitFor(() => expect(o.closed).toEqual(o.opened));
   });
@@ -377,7 +377,7 @@ describe("generation recorded in IndexedDB", () => {
   /** A database of one run holding `a`, closed, with byte `at` of its manifest file changed. `at` counts from the end when negative. */
   const damagedManifest = async (at: number): Promise<MemoryFs> => {
     const inner = new MemoryFs();
-    const first = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const first = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     await first.put(utf("a"), utf("1"));
     await ingest(first);
     await first.close();
@@ -392,19 +392,19 @@ describe("generation recorded in IndexedDB", () => {
 
   it("a reopen refuses a manifest file whose head does not decode, though the copy does", async () => {
     const inner = await damagedManifest(8);
-    await expect(openHarnessDb({ name: NAME, writerId: "w2", fs: inner, maxWalBytes })).rejects.toThrow(CorruptDatabaseError);
+    await expect(openHarnessDb({ name: NAME, fs: inner, maxWalBytes })).rejects.toThrow(CorruptDatabaseError);
   });
 
   it("a reopen takes a manifest file with a damaged block index, and a read of that run fails", async () => {
     const inner = await damagedManifest(-1);
-    const db = await openHarnessDb({ name: NAME, writerId: "w2", fs: inner, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     await expect(db.get(utf("a"))).rejects.toThrow(CorruptDatabaseError);
     await db.close();
   });
 
   it("a reopen reads the manifest file when the copy is another generation's", async () => {
     const inner = new MemoryFs();
-    const first = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const first = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     await first.put(utf("a"), utf("1"));
     await ingest(first);
     const stale = await manifestCopy();
@@ -413,7 +413,7 @@ describe("generation recorded in IndexedDB", () => {
     await first.close();
     await putManifestCopy(stale!);
 
-    const db = await openHarnessDb({ name: NAME, writerId: "w2", fs: inner, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     expect(text(await db.get(utf("a")))).toBe("1");
     expect(text(await db.get(utf("b")))).toBe("2");
     await db.close();
@@ -421,7 +421,7 @@ describe("generation recorded in IndexedDB", () => {
 
   it("a reopen reads the manifest file when the copy does not decode", async () => {
     const inner = new MemoryFs();
-    const first = await openHarnessDb({ name: NAME, writerId: "w1", fs: inner, maxWalBytes });
+    const first = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     await first.put(utf("a"), utf("1"));
     await ingest(first);
     await first.close();
@@ -429,7 +429,7 @@ describe("generation recorded in IndexedDB", () => {
     damaged[damaged.length - 1]! ^= 0xff;
     await putManifestCopy(damaged);
 
-    const db = await openHarnessDb({ name: NAME, writerId: "w2", fs: inner, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: inner, maxWalBytes });
     expect(text(await db.get(utf("a")))).toBe("1");
     await db.close();
   });

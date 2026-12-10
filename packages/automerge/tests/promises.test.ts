@@ -13,8 +13,8 @@ function dbName(): string {
 
 type Doc = { items: string[]; count?: number };
 
-async function openRepo(name: string, writerId?: string) {
-  const db = await openHarnessDb({ name, forceMemory: true, ...(writerId ? { writerId } : {}) });
+async function openRepo(name: string) {
+  const db = await openHarnessDb({ name, forceMemory: true });
   return { db, repo: new Repo({ storage: kvStorage(db), network: [] }) };
 }
 
@@ -45,8 +45,8 @@ test("two tabs saving changes to one document both survive a reload", async () =
   await seed.repo.flush();
   await seed.repo.shutdown();
 
-  const a = await openRepo(name, "tab-a");
-  const b = await openRepo(name, "tab-b");
+  const a = await openRepo(name);
+  const b = await openRepo(name);
   const ha = await a.repo.find<Doc>(url);
   const hb = await b.repo.find<Doc>(url);
   for (let i = 0; i < 30; i++) {
