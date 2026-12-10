@@ -35,7 +35,6 @@ describe("L0 compaction", () => {
     const db = await openHarnessDb({
       name: "compact",
       fs,
-      forceMemory: true,
       maxWalBytes: 1 << 30,
     });
 

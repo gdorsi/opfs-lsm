@@ -30,7 +30,7 @@ afterEach(() => {
   __resetMemoryFsForTests(NAME);
 });
 
-const open = (fs: MemoryFs) => openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+const open = (fs: MemoryFs) => openHarnessDb({ name: NAME, fs, maxWalBytes });
 
 function putOps(key: string, value: string) {
   const batch = new CheckedBatch();
@@ -240,10 +240,10 @@ describe("update", () => {
 
   it("reads an ingested key in a tab that has not loaded the SST yet", async () => {
     const fs = new MemoryFs();
-    const writer = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const writer = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     await writer.put(utf("k"), utf("1"));
     await ingest(writer);
-    const reader = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const reader = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const seen = await reader.update([utf("k"), utf("absent")], (values) =>
       values.map(text),
     );
@@ -253,7 +253,7 @@ describe("update", () => {
   });
 
   it("writes nothing when the body throws", async () => {
-    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), maxWalBytes });
     await expect(
       db.update([utf("k")], (_values, tx) => {
         tx.put(utf("k"), utf("x"));
@@ -319,7 +319,7 @@ describe("update with tx.read", () => {
     const fs = new MemoryFs();
     await twoRuns(fs);
     // A cache that keeps nothing: the update holds what it loaded until its body has run.
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes, cacheBytes: 1 });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes, cacheBytes: 1 });
     const groups = watchWalGroups();
     const count = { runs: 0 };
     expect(await bumpAt(db, count)).toBe("n/1=8");
@@ -411,7 +411,7 @@ describe("update with tx.read", () => {
 describe("rangeJoin", () => {
   it("joins each entry to its target across the log and an SST", async () => {
     const fs = new MemoryFs();
-    const writer = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const writer = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     await writer.batch((tx) => {
       tx.put(utf("doc/1"), utf("one"));
       tx.put(utf("idx/1"), utf("doc/1"));
@@ -422,7 +422,7 @@ describe("rangeJoin", () => {
       tx.put(utf("idx/2"), utf("doc/2"));
       tx.put(utf("idx/3"), utf("doc/missing"));
     });
-    const reader = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const reader = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const hits = await reader.view((snap) => snap.rangeJoin(prefixBound(utf("idx/")), (e) => e.value));
     expect(hits.map((h) => [text(h.entry.key), text(h.joined)])).toEqual([
       ["idx/1", "one"],
@@ -434,7 +434,7 @@ describe("rangeJoin", () => {
   });
 
   it("does not see a write that lands during the view", async () => {
-    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), maxWalBytes });
     await db.batch((tx) => {
       tx.put(utf("doc/1"), utf("one"));
       tx.put(utf("idx/1"), utf("doc/1"));
@@ -451,7 +451,7 @@ describe("rangeJoin", () => {
   });
 
   it("asks keyOf once per entry and joins keys that repeat", async () => {
-    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), maxWalBytes });
     await db.batch((tx) => {
       tx.put(utf("doc/1"), utf("one"));
       for (const i of [1, 2, 3]) tx.put(utf(`idx/${i}`), utf(i === 2 ? "doc/none" : "doc/1"));
@@ -471,7 +471,7 @@ describe("rangeJoin", () => {
 
   it("joins the entries of a reverse range, last first", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     await db.batch((tx) => {
       for (const i of [1, 2, 3, 4]) {
         tx.put(utf(`doc/${i}`), utf(`doc ${i}`));

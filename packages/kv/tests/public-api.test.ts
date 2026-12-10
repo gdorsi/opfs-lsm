@@ -136,7 +136,6 @@ void openDbWith({ name: "a", memtableBytes: 1, compactionMemoryBytes: 1, reserve
     const db = await testing.openHarnessDb({
       name: NAME,
       fs,
-      forceMemory: true,
       maxWalBytes: 1 << 30,
     });
     closeDb = () => db.close();
