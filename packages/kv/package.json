@@ -73,6 +73,7 @@
     "probe:wasm-memory": "tsx scripts/wasm-memory.ts",
     "engine:gate": "tsx scripts/engine-gate.ts",
     "lint:engine": "tsx checked/lint-engine.ts",
+    "typecheck": "tsc -p tsconfig.test.json",
     "mutant-canary": "tsx scripts/mutant-canary.ts",
     "formal:ingest-visibility": "tsx formal/ingest-visibility/check.ts",
     "formal:kv": "tsx formal/run-all.ts",
