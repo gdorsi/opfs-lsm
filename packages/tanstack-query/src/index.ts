@@ -225,29 +225,23 @@ export function createQueryPersister(options: QueryPersisterOptions = {}): Query
     return { storedAt: found.hit.storedAt, text: found.hit.text, data: found.decoded.data };
   }
 
-  // At most one change per result runs at a time, and the latest one wins while another is queued.
-  const queued = new Map<string, { job: Job; done: Promise<void> }>();
-  const running = new Map<string, Promise<void>>();
+  // The changes waiting for the tab to be idle, the latest per result. They land in one transaction, once the one
+  // before has ended.
+  const waiting = new Map<string, Job>();
+  let flush: Promise<void> | undefined;
+  let written = Promise.resolve();
 
   function schedule(job: Job): Promise<void> {
-    const key = `${job.scope}\0${job.slot}`;
-    const waiting = queued.get(key);
-    if (waiting) {
-      waiting.job = job;
-      return waiting.done;
-    }
-    const entry = { job, done: Promise.resolve() };
-    entry.done = (running.get(key) ?? Promise.resolve()).then(idle).then(async () => {
-      queued.delete(key);
-      const { job: next } = entry;
-      if (next.generation !== generation) return;
-      const change = changeOf(next);
-      if (change) await safely((conn) => apply(conn, change), undefined);
+    waiting.set(`${job.scope}\0${job.slot}`, job);
+    if (flush) return flush;
+    flush = written.then(idle).then(async () => {
+      flush = undefined;
+      const changes = [...waiting.values()].flatMap((next) => (next.generation === generation ? (changeOf(next) ?? []) : []));
+      waiting.clear();
+      if (changes.length > 0) await safely((conn) => apply(conn, changes), undefined);
     });
-    queued.set(key, entry);
-    running.set(key, entry.done);
-    void entry.done.finally(() => running.get(key) === entry.done && running.delete(key));
-    return entry.done;
+    written = flush;
+    return flush;
   }
 
   const takeKnown = (scope: Scope, slot: string) => {

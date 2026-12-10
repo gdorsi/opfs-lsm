@@ -103,9 +103,9 @@ function sourceSync(): string[] {
   need("writes.ts", /tx\.objectStore\("meta"\)\.put\(next, "epoch"\);\s*tx\.objectStore\("r"\)\.clear\(\);\s*tx\.objectStore\("t"\)\.clear\(\);/, "wipe sets a new epoch and clears r and t in one transaction");
   need("writes.ts", /conn\.epoch = Promise\.resolve\(next\);/, "the tab that wipes holds the new epoch");
   need("index.ts", /\{ kind: "put", scope, slot, at, text, before: outcome\.before \}/, "a put carries the text `before` read, so apply finds it unchanged when the two match");
-  need("index.ts", /const waiting = queued\.get\(key\);\s*if \(waiting\) \{\s*waiting\.job = job;\s*return waiting\.done;/, "schedule keeps one waiting job per slot, the latest");
-  need("index.ts", /\(running\.get\(key\) \?\? Promise\.resolve\(\)\)\.then\(idle\)/, "a job starts after the one that runs has ended and the tab is idle");
-  need("index.ts", /if \(next\.generation !== generation\) return;/, "a waiting job of an ended scope is dropped");
+  need("index.ts", /waiting\.set\(`\$\{job\.scope\}\\0\$\{job\.slot\}`, job\);/, "schedule keeps one waiting job per slot, the latest");
+  need("index.ts", /flush = written\.then\(idle\)/, "a job starts after the one that runs has ended and the tab is idle");
+  need("index.ts", /next\.generation === generation \? \(changeOf\(next\) \?\? \[\]\) : \[\]/, "a waiting job of an ended scope is dropped");
   need("index.ts", /if \(!id \|\| scope\.generation !== generation\) return;\s*await schedule\(/, "change drops a request of an ended scope");
   need("index.ts", /if \(!id \|\| scope\.generation !== generation\) return;\s*await safely\(\(conn\) => discardStored\(conn, id, slot, only\), undefined\);/, "discard checks the generation, then deletes only the rejected text");
   need("index.ts", /active = undefined;\s*generation\+\+;/, "end ends the scope and bumps the generation");
