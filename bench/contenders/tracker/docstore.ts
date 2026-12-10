@@ -46,7 +46,6 @@ export async function docstoreTracker(kv: Db): Promise<TrackerStore> {
   const labels = store.collection("labels");
   const issues = store.collection("issues");
   const comments = store.collection("comments");
-  const collections = { users, projects, labels, issues, comments };
 
   async function keysOf(list: readonly Pick<Issue, "projectId">[]): Promise<Map<string, string>> {
     const found = await projects.getMany(distinct(list.map((i) => i.projectId)));
@@ -88,14 +87,16 @@ export async function docstoreTracker(kv: Db): Promise<TrackerStore> {
     ...kvCommon(kv),
     async apply(tx) {
       for (let at = 0; at < tx.events.length; at += WRITE_EVENTS) {
-        for (const [entity, change] of changesOf({ ...tx, events: tx.events.slice(at, at + WRITE_EVENTS) })) {
-          const c = collections[entity] as unknown as {
-            putMany(rows: readonly object[]): Promise<void>;
-            modifyMany(ids: readonly string[], fn: (docs: readonly ({ id: string } | undefined)[]) => readonly (object | null)[]): Promise<void>;
-          };
-          if (change.kind === "create") await c.putMany(change.rows);
-          else await c.modifyMany(change.ids, (docs) => change.fold(docs));
-        }
+        await store.batch((batch) => {
+          for (const [entity, change] of changesOf({ ...tx, events: tx.events.slice(at, at + WRITE_EVENTS) })) {
+            const c = batch.collection(entity) as unknown as {
+              putMany(rows: readonly object[]): void;
+              modifyMany(ids: readonly string[], fn: (docs: readonly ({ id: string } | undefined)[]) => readonly (object | null)[]): void;
+            };
+            if (change.kind === "create") c.putMany(change.rows);
+            else c.modifyMany(change.ids, (docs) => change.fold(docs));
+          }
+        });
       }
     },
     goals: {
@@ -154,7 +155,7 @@ export default defineContender({
   family: "tracker",
   durability: "idb-default",
   fastPath:
-    "openDocStore on openDb; a collection per entity, issues indexed 8 ways; a card list = queryEntries on an index that includes the card's fields; count on index entries; a deep window = query with offset; joins = getMany of distinct foreign keys; IN = query with a list of statuses in eq; group-by = one queryEntries scan; a batch = putMany or modifyMany per collection, split into writes of 1,000 events when it has more",
+    "openDocStore on openDb; a collection per entity, issues indexed 8 ways; a card list = queryEntries on an index that includes the card's fields; count on index entries; a deep window = query with offset; joins = getMany of distinct foreign keys; IN = query with a list of statuses in eq; group-by = one queryEntries scan; a batch = one store.batch of putMany or modifyMany per collection, split into writes of 1,000 events when it has more",
   engine: true,
   open: async (name) => docstoreTracker(await openKv(name)),
 });

@@ -42,7 +42,14 @@ await todos.getMany(["t1", "t9"]); // => [{ id: "t1", ... }, undefined]
 await todos.delete("t1"); // => true if it existed
 await todos.deleteMany(["t2", "t3"]); // => how many existed
 await todos.clear(); // every document, in one write
+
+await store.batch((b) => {
+	b.collection("todos").putMany([t4]);
+	b.collection("users").deleteMany(["u9"]);
+}); // one transaction across collections: every write lands or none does
 ```
+
+A batch's body runs synchronously, with one `putMany`, `modifyMany` or `deleteMany` per collection.
 
 ## Updates
 

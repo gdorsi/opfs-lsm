@@ -34,14 +34,14 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
     note: "collection, defineSchema and openDocStore, which opens kv",
-    budget: 53_872,
+    budget: 54_122,
   },
   {
     id: "tanstack-db",
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore"; export { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db"; export { createCollection } from "@tanstack/db";`,
     note: "docstore + docstoreCollectionOptions + TanStack DB's createCollection",
-    budget: 86_842, // 86,667 measured, plus the 175 bytes of headroom kv and docstore have
+    budget: 87_077, // 86,667 measured, plus the 175 bytes of headroom kv and docstore have, plus the 235 of `store.batch`
   },
   {
     id: "tanstack-query",
