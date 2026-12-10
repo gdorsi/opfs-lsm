@@ -122,11 +122,10 @@ function sourceSync(): string[] {
   need("host/reclaim.ts", /if \(m\[2\] \? n > keepFrom : n >= keepFrom\) continue;/, "reclaimManifests keeps the recorded manifest and every newer one");
   const host = read("host/engine-host.ts");
   const removals = host.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").match(/reclaimManifests\(|reclaimRuns\(|removeUnlessOpen\(|\bsweep\(fs/g)?.length ?? 0;
-  // A flush and the tests' compactOnly call reclaimManifests under unlessHeld, reclaim and sweepIdle call sweep
-  // under it, through `sweepAt`, and sweep (declared once) calls reclaimManifests and reclaimRuns: 2 + 1 + 3.
-  if (removals !== 6) out.push(`host/engine-host.ts: the host removes files at ${removals} sites, the model knows 6`);
+  // A flush calls reclaimManifests under unlessHeld, reclaim and sweepIdle call sweep under it, through
+  // `sweepAt`, and sweep (declared once) calls reclaimManifests and reclaimRuns: 1 + 1 + 3.
+  if (removals !== 5) out.push(`host/engine-host.ts: the host removes files at ${removals} sites, the model knows 5`);
   need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, folded\.generation\)\);/, "a flush removes manifests under unlessHeld");
-  need("host/engine-host.ts", /await unlessHeld\(name, \(\) => reclaimManifests\(fs, generation\)\);/, "compactOnly removes manifests under unlessHeld");
   need("host/compact.ts", /if \(plan\.kind === "drop"\) return \{ inputs, outputs: \[\] \};/, "a drop step writes no file");
   need("host/engine-host.ts", /async function sweepAt\(fs: AsyncFs, wal: IdbWal, toSweep: \(\) => Promise<Generation \| undefined>\): Promise<void> \{\s*const removal = async \(\): Promise<void> => \{[^}]*?await sweep\(fs,[\s\S]*?\};\s*if \(!\(await unlessHeld\(name, removal\)\)/, "sweepAt runs a sweep under unlessHeld");
   need("host/engine-host.ts", /async function reclaim\(fs: AsyncFs, wal: IdbWal\): Promise<void> \{\s*await sweepAt\(/, "reclaim runs under unlessHeld");

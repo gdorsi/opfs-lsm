@@ -918,24 +918,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     await sweepAt(fs, wal, () => standing(wal, fs, trusted));
   }
 
-  /**
-   * Tests only (tests/compact-host.ts). Wait for a fold in flight, reconcile
-   * and remove old manifests as a fold that found nothing to fold does, then
-   * compact until the levels are in shape. Folds no WAL.
-   */
-  async function compactOnly(): Promise<void> {
-    await foldTurn(() =>
-      exclusive(() =>
-        withStores(async ({ wal, fs }) => {
-          const { generation } = await reconcile(wal, fs, trusted);
-          trusted = generation;
-          await unlessHeld(name, () => reclaimManifests(fs, generation));
-        }),
-      ),
-    );
-    await compact();
-  }
-
   return {
     ingest,
     watch: addWatcher,
@@ -943,7 +925,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     refused,
     repair,
     // Reached by tests: compact-host.ts and the idle step of io-error-crash.test.ts.
-    compactOnly,
     compact,
   };
 }
