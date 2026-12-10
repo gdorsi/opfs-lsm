@@ -2,7 +2,7 @@
  * `watch` and `watchCount`: a result that follows the collection's changes.
  */
 import { ClosedError } from "@opfs-lsm/kv";
-import type { CollectionChange, DocChange } from "./changes.js";
+import type { Change, FeedEvent } from "./changes.js";
 import { closedError } from "./errors.js";
 import { entryInRanges, type Ranges, type ReadPlan } from "./plan.js";
 import type { Source } from "./query.js";
@@ -10,7 +10,6 @@ import { readCount, readDocs, type Compiled, type Reads } from "./run.js";
 import { keyOnly, type JsonDoc } from "./schema.js";
 import type { Matcher } from "./where.js";
 
-type Change = DocChange<JsonDoc>;
 type OnError = ((err: unknown) => void) | undefined;
 
 function call(callback: () => void): void {
@@ -45,7 +44,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
   let seq = 0;
   /** Only a read can tell the result, as before the first one. */
   let stale = true;
-  let held: Exclude<CollectionChange<JsonDoc>, { kind: "closed" }>[] | undefined;
+  let held: Exclude<FeedEvent, { kind: "closed" }>[] | undefined;
 
   const end = (err?: unknown) => {
     if (!on) return;
@@ -112,7 +111,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
 /** Whether the document had an entry in the plan's ranges before the change. True when the change cannot tell. */
 function wasInRanges(plan: Ranges, change: Change): boolean {
   if (!keyOnly(plan.index?.info)) return true;
-  return change.before(plan.index!.name as never).some((entry) => entryInRanges(plan, entry.values));
+  return change.before(plan.index!.name).some((entry) => entryInRanges(plan, entry.values));
 }
 
 /** Whether two JSON values are equal, whatever the order of their keys. */

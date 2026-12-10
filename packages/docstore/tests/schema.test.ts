@@ -1,6 +1,7 @@
 import type { Db, ViewSnapshot } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type DocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { encodeCatalog, type StoredCatalog } from "../src/catalog.js";
 import { CATALOG_KEY } from "../src/keys.js";
 import type { Json, Schema } from "../src/schema.js";
@@ -41,9 +42,9 @@ const labelled = defineSchema({
 const tagged = defineSchema({ version: 1, collections: { tagged: collection<Tagged>().index("byTag", "tags[]") } });
 
 const kvs: Db[] = [];
-const stores: Pick<DocStore<Schema>, "whenIdle">[] = [];
+const stores: DocStore<Schema>[] = [];
 afterEach(async () => {
-  await Promise.allSettled(stores.splice(0).map((s) => s.whenIdle()));
+  await Promise.allSettled(stores.splice(0).map((s) => whenIdle(s)));
   await Promise.all(kvs.splice(0).map((kv) => kv.close()));
 });
 
@@ -157,7 +158,7 @@ describe("opening a schema", () => {
     await old.kv.sync();
     expect(await codeOf(old.store.collection("todos").query({ index: "byTitle" }))).toBe("schema");
     expect(await old.store.collection("todos").count({ index: "byCreated" })).toBe(2);
-    await next.store.whenIdle();
+    await whenIdle(next.store);
     expect(await keysUnder(next.kv, oldTitles)).toBe(0);
   });
 
@@ -209,7 +210,7 @@ describe("opening a schema", () => {
       defineSchema({ version, collections: { todos: include ? base.index("list", "createdAt", { include }) : base.index("list", "createdAt") } });
     const fieldsAt = async (version: number, include?: readonly ["title" | "done", ...("title" | "done")[]]) => {
       const { store } = await at(name, byCreatedIn(version, include));
-      await store.whenIdle();
+      await whenIdle(store);
       return (await store.collection("todos").queryEntries({ index: "list" })).entries.map((e) => ("fields" in e ? e.fields : "none"));
     };
     expect(await fieldsAt(2, ["title"])).toStrictEqual(docs.map((d) => ({ title: d.title })));
@@ -253,7 +254,7 @@ describe("opening a schema", () => {
     const first = await at(name, both(1));
     await first.store.collection("notes").putMany([{ id: "n1", body: "x" }, { id: "n2", body: "y" }]);
     const second = await at(name, defineSchema({ version: 2, collections: { todos: byCreated } }));
-    await second.store.whenIdle();
+    await whenIdle(second.store);
     const third = await at(name, both(3));
     expect((await third.store.collection("notes").query({ index: "byBody" })).docs).toEqual([
       { id: "n1", body: "x" },
@@ -324,7 +325,7 @@ describe("opening a schema", () => {
       defineSchema({ version, collections: { todos: include ? byCreated.index("list", "createdAt", { include }) : byCreated.index("list", "createdAt") } });
     const old = await at(name, list(1));
     const next = await at(name, list(2, ["title"]));
-    await next.store.whenIdle();
+    await whenIdle(next.store);
     await old.store.collection("todos").put({ id: "1", title: "from the old handle", createdAt: 1 });
     await old.store.collection("todos").put({ id: "2", createdAt: 2 });
     await next.kv.sync();
@@ -370,7 +371,7 @@ describe("opening a schema", () => {
       label: Array.from({ length: 1000 }, (_, i) => String(i).padStart(1600, "x")),
     });
     const next = await at(name, defineSchema({ version: 2, collections: { todos: todos.index("perLabel", "label[]", { include: ["title"] }) } }));
-    await next.store.whenIdle();
+    await whenIdle(next.store);
     expect(await next.store.collection("todos").count({ index: "perLabel" })).toBe(8200);
   });
 
@@ -401,7 +402,7 @@ describe("opening a schema", () => {
     const stringify = vi.spyOn(JSON, "stringify");
     try {
       const next = await at(name, defineSchema({ version: 2, collections: { todos: todos.index("byTitle", "title", { include: ["createdAt"] }) } }));
-      await next.store.whenIdle();
+      await whenIdle(next.store);
       expect(await next.store.collection("todos").count({ index: "byTitle" })).toBe(300);
       // One include value per row, and a few catalog writes.
       expect(stringify.mock.calls.length).toBeLessThan(320);
@@ -449,7 +450,7 @@ describe("indexes the stored data cannot fill", () => {
     await todos.put({ id: "d", slug: "s", createdAt: 4 });
     expect((await todos.queryIds({ index: "byCreated" })).ids).toEqual(["a", "b", "c", "d"]);
     const failed = await storedPrefix(next.kv, "todos", "bySlug");
-    await next.store.whenIdle();
+    await whenIdle(next.store);
     expect(await keysUnder(next.kv, failed)).toBe(0);
 
     await todos.deleteMany(["b", "d"]);
@@ -465,7 +466,7 @@ describe("indexes the stored data cannot fill", () => {
     const next = await at(name, unique(2));
     expect(await codeOf(next.store.collection("todos").query({ index: "bySlug" }))).toBe("index-failed");
     const failed = await storedPrefix(next.kv, "todos", "bySlug");
-    await next.store.whenIdle();
+    await whenIdle(next.store);
     expect(await keysUnder(next.kv, failed)).toBe(0);
   });
 
@@ -637,7 +638,7 @@ describe("clear", () => {
     await store.collection("todos").putMany(rows(2_500));
     const old = await storedPrefix(kv, "todos");
     await store.collection("todos").clear();
-    await store.whenIdle();
+    await whenIdle(store);
     expect(await keysUnder(kv, old)).toBe(0);
   });
 
@@ -651,7 +652,7 @@ describe("clear", () => {
     const old = await storedPrefix(kv, "todos");
     expect(await keysUnder(kv, old)).toBe(256);
     await store.collection("todos").clear();
-    await store.whenIdle();
+    await whenIdle(store);
     expect(await keysUnder(kv, old)).toBe(0);
   });
 
@@ -702,7 +703,7 @@ describe("clear", () => {
       scans = 0;
       await todos.clear();
       expect({ updates, scans }).toEqual({ updates: [{ reads: 1, puts: 1, deletes: 1 }], scans: 0 });
-      await store.whenIdle();
+      await whenIdle(store);
       expect({ updates: updates.length, scans }).toEqual({ updates: 1, scans: 0 });
     }
   });

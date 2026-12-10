@@ -48,19 +48,14 @@ export type Ranges = {
  */
 export type ReadPlan = { readonly kind: "none" } | { readonly kind: "ids"; readonly ids: readonly string[] } | Ranges;
 
-/** How a read goes, as `explain()` shows it. */
+/** How a read goes, as `explain()` shows it: `scan` reads the rows, `index` the entries of `index`. */
 export type Plan =
   | { readonly kind: "none" }
   | { readonly kind: "ids"; readonly ids: readonly string[] }
-  | {
-      readonly kind: "scan" | "index";
-      readonly index?: string;
-      readonly ranges: number;
-      readonly ordered: boolean;
-      readonly exact: boolean;
-      readonly each?: readonly string[];
-      readonly or?: Plan;
-    };
+  | ({ readonly kind: "scan" } & RangesPlan)
+  | ({ readonly kind: "index"; readonly index: string; readonly each?: readonly string[] } & RangesPlan);
+
+type RangesPlan = { readonly ranges: number; readonly ordered: boolean; readonly exact: boolean; readonly or?: Plan };
 
 /** A query whose key passes 8 KiB is refused. A string this short stays under it on an index of 8 fields, and a longer one is left to the filter. */
 const MAX_STRING_UNITS = 256;
@@ -259,16 +254,11 @@ function higher(a: readonly number[], b: readonly number[]): boolean {
 export function summarize(plan: ReadPlan): Plan {
   if (plan.kind !== "ranges") return plan;
   const { index, eq, split, ordered, exact, or } = plan;
-  const each = index?.info.by.filter((_, i) => i < eq.length && !eq[i]);
-  return {
-    kind: index ? "index" : "scan",
-    ...(index && { index: index.name }),
-    ranges: split.reduce((n, i) => n * (eq[i]?.length ?? 1), 1),
-    ordered,
-    exact,
-    ...(each?.length ? { each } : {}),
-    ...(or && { or: summarize(or) }),
-  };
+  const ranges = split.reduce((n, i) => n * (eq[i]?.length ?? 1), 1);
+  const rest = or && { or: summarize(or) };
+  if (!index) return { kind: "scan", ranges, ordered, exact, ...rest };
+  const each = index.info.by.filter((_, i) => i < eq.length && !eq[i]);
+  return { kind: "index", index: index.name, ranges, ordered, exact, ...(each.length ? { each } : {}), ...rest };
 }
 
 /** Whether an index entry with these values lies in the ranges of the plan. A `match` is not checked: it can only narrow a range. */

@@ -7,7 +7,9 @@ import "fake-indexeddb/auto";
 import type { Db } from "@opfs-lsm/kv";
 import { ingest, openHarnessDb } from "@opfs-lsm/kv/testing";
 import { decodeTuple } from "@opfs-lsm/kv/tuple";
+import type { Change } from "../../../src/changes.js";
 import { openDocStore, type CollectionChange, type DocStore } from "../../../src/index.js";
+import { whenIdle } from "../../../src/internal.js";
 import { compareTuple, oracleEntries, entryOf, entryValue, results, stored, uniqueClash, type Doc } from "./oracle.js";
 import { INDEXES, KEY_ONLY, schemaAt } from "./schema.js";
 
@@ -91,7 +93,7 @@ export class World {
 
   async close(): Promise<void> {
     this.mirror?.stop();
-    await this.store?.whenIdle();
+    if (this.store) await whenIdle(this.store);
     await this.kv?.close();
   }
 
@@ -118,7 +120,7 @@ export class World {
         if (this.catalog.get(index) !== "ready" || !this.names.includes(index)) continue;
         let got: unknown;
         try {
-          got = ch.before(index as never);
+          got = (ch as Change<Doc>).before(index);
         } catch (err) {
           got = { threw: String(err) };
         }
@@ -232,7 +234,7 @@ export class World {
 
   /** Every check of the current state. `universe` is every id a command may name. */
   async check(universe: readonly string[]): Promise<void> {
-    await this.store.whenIdle();
+    await whenIdle(this.store);
     await this.checkKeys();
     await this.checkReads(universe);
     await this.mirror.reaches(this.docs);

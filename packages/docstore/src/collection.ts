@@ -1,6 +1,6 @@
 import type { Entry } from "@opfs-lsm/kv";
 import type { BoundCollection } from "./catalog.js";
-import { followCollection, type CollectionChange } from "./changes.js";
+import { followCollection, type CollectionChange, type FeedEvent } from "./changes.js";
 import { decodeDocs, deletable, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
 import { DocStoreError } from "./errors.js";
 import { bytesEqual, concat, idOf, indexIdOf, keyString, parseId, utf8Bytes, withUtf8, type DocId } from "./keys.js";
@@ -110,12 +110,11 @@ export interface Collection<T extends JsonDoc, Ix, In = T> {
   /**
    * Every change to this collection's documents, from this handle, other
    * handles and other tabs, in kv seq order. A change gives the document
-   * after it, and with `before` its entries in an index before it. Returns
-   * the unsubscribe function. To read the collection and then follow it
-   * without a hole, subscribe first, then `view`, and ignore events with a
-   * seq at or below `snap.seq`.
+   * after it. Returns the unsubscribe function. To read the collection and
+   * then follow it without a hole, subscribe first, then `view`, and ignore
+   * events with a seq at or below `snap.seq`.
    */
-  changes(listener: (change: CollectionChange<T, Ix>) => void): () => void;
+  changes(listener: (change: CollectionChange<T>) => void): () => void;
 }
 
 /** What a write makes of one row: a document to store, null for no row, undefined to leave the row as it is. */
@@ -266,7 +265,7 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     /** The reads of queries in flight. */
     const reads = new Set<Promise<unknown>>();
     /** Every watcher of this handle shares one `changes` listener, so an event's documents are parsed once. */
-    const watchers = new Set<(event: CollectionChange<JsonDoc>) => void>();
+    const watchers = new Set<(event: FeedEvent) => void>();
     let unfollow: (() => void) | undefined;
     this.source = {
       // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
@@ -274,8 +273,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
         return store.collectionNow(name)?.ready ?? indexes;
       },
       follow: (listener) => {
-        unfollow ??= this.changes((event) => {
-          for (const watcher of watchers) watcher(event as never);
+        unfollow ??= followCollection<JsonDoc>(store, name, (event) => {
+          for (const watcher of watchers) watcher(event);
         });
         watchers.add(listener);
         return () => {
@@ -417,7 +416,7 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     });
   }
 
-  changes(listener: (change: CollectionChange<T, Ix>) => void): () => void {
+  changes(listener: (change: CollectionChange<T>) => void): () => void {
     return followCollection(this.store, this.name, listener);
   }
 }

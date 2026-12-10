@@ -4,5 +4,6 @@ export { closedError } from "./errors.js";
 export { isDocId, MAX_RANGES, wordsOf } from "./keys.js";
 export { queryable } from "./plan.js";
 export { LAST_PAGE } from "./run.js";
+export { whenIdle } from "./store.js";
 export type { QueryInput } from "./schema.js";
 export { compareValues } from "./where.js";

@@ -1,6 +1,7 @@
 import type { Db, Entry } from "@opfs-lsm/kv";
 import { describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import type { Schema } from "../src/schema.js";
 import { docstoreKeys, freshName, gate, keysUnder, openKv, storedCatalog, storedPrefix } from "./harness.js";
 
@@ -56,7 +57,7 @@ async function finished<S extends Schema>(schema: S, before: (kv: Db) => Promise
   const kv = await openKv(await loaded());
   try {
     await before(kv);
-    await (await openDocStore({ db: kv, ...schema })).whenIdle();
+    await whenIdle(await openDocStore({ db: kv, ...schema }));
     return await docstoreKeys(kv);
   } finally {
     await kv.close();
@@ -93,7 +94,7 @@ describe("a backfill stopped, then resumed by a handle on the version before", (
     try {
       const prefix = await storedPrefix(kv, "rows", "added");
       expect((await storedCatalog(kv)).collections["rows"]!.indexes["added"]!.state).toEqual({ kind: "building" });
-      await (await openDocStore({ db: kv, ...v1 })).whenIdle();
+      await whenIdle(await openDocStore({ db: kv, ...v1 }));
       const catalog = await storedCatalog(kv);
       expect(catalog.collections["rows"]!.indexes["added"]!.state).toEqual({ kind: "failed", reason: "unique", ids: [rows[1]!.id, "dup"] });
       expect(await keysUnder(kv, prefix)).toBe(0);

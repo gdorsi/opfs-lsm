@@ -2,6 +2,7 @@ import { ingest } from "@opfs-lsm/kv/testing";
 import type { Db, ViewSnapshot } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { CATALOG_KEY, bytesEqual } from "../src/keys.js";
 import { schema } from "./docs.js";
 import { freshName, openKv, openKvWithoutBus, wrapViews } from "./harness.js";
@@ -43,7 +44,7 @@ describe("get and getMany after another handle cleared the collection", () => {
 
     await writer.c.clear();
     await writer.c.put({ id: "x", a: 2 });
-    await writer.store.whenIdle();
+    await whenIdle(writer.store);
     await ingest(writer.kv);
     await reader.kv.sync();
     expect(await reader.c.get("x")).toEqual({ id: "x", a: 2 });
@@ -59,7 +60,7 @@ describe("get and getMany after another handle cleared the collection", () => {
 
     await writer.c.clear();
     await writer.c.put({ id: "x", a: 2 });
-    await writer.store.whenIdle();
+    await whenIdle(writer.store);
 
     const other = reader.kv.update([Uint8Array.of(1)], (_, tx) => tx.put(Uint8Array.of(1), Uint8Array.of(1)));
     while ((await reader.c.query({})).docs[0]?.a !== 2) await new Promise((r) => setImmediate(r));
@@ -78,7 +79,7 @@ describe("get and getMany after another handle cleared the collection", () => {
 
     await writer.c.clear();
     await writer.c.put({ id: "x", a: 2 });
-    await writer.store.whenIdle();
+    await whenIdle(writer.store);
 
     const seq = () => reader.kv.view((snap) => snap.seq);
     const before = await seq();
