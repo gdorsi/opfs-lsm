@@ -33,8 +33,9 @@ export interface DocStore<S extends Schema> {
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>>;
   /**
    * The writes `body` names, to several collections, in one kv transaction:
-   * all land or none do. A collection takes one write per batch, and a second
-   * throws DocStoreError "document". Errors are those of each write.
+   * all land or none do. `body` runs synchronously. A collection takes one
+   * write per batch, and a second, or a body that returns a Promise, throws
+   * DocStoreError "document". Errors are those of each write.
    */
   batch(body: (batch: WriteBatch<S>) => void): Promise<void>;
   /** Closes `db` when `openDocStore` opened it from a `name`. A `db` the app passed stays open: the app closes it. */
@@ -248,18 +249,28 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       if (writes.has(name)) throw new DocStoreError("document", `a batch writes "${name}" twice`);
       writes.set(name, planner);
     };
-    body({
-      collection: (name) => {
-        const coll = this.collection(name) as unknown as CollectionImpl<JsonDoc, unknown, unknown>;
-        return {
-          putMany: (docs) => add(name, coll.putPlanner(docs)),
-          modifyMany: (ids, fn) => add(name, coll.modifyPlanner(ids, fn as never)),
-          deleteMany: (ids) => add(name, coll.deletePlanner(ids)),
-        };
-      },
-    });
-    open = false;
-    if (writes.size > 0) await this.writeAll([...writes]);
+    let ret: unknown;
+    try {
+      ret = body({
+        collection: (name) => {
+          const coll = this.collection(name) as unknown as CollectionImpl<JsonDoc, unknown, unknown>;
+          return {
+            putMany: (docs) => add(name, coll.putPlanner(docs)),
+            modifyMany: (ids, fn) => add(name, coll.modifyPlanner(ids, fn as never)),
+            deleteMany: (ids) => add(name, coll.deletePlanner(ids)),
+          };
+        },
+      });
+    } finally {
+      open = false;
+    }
+    if (typeof (ret as PromiseLike<unknown> | undefined)?.then === "function") {
+      // The batch fails here, so a rejection of the body's promise would reach nobody.
+      Promise.resolve(ret).catch(() => {});
+      throw new DocStoreError("document", "a batch body must run synchronously");
+    }
+    if (writes.size === 0) await this.db.batch(() => {});
+    else await this.writeAll([...writes]);
   }
 
   async close(): Promise<void> {

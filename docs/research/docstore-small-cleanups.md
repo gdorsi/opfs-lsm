@@ -1,12 +1,13 @@
 # Small docstore cleanups and one write across collections
 
-Status: shipped. Of ten docstore changes from item 7 of issue 609, one shipped: `store.batch` writes
-to several collections in one kv `update`, and took a tracker sync batch from 1.89 to 1.60 ms. The
-other nine made no published series faster, or no benchmark runs them.
+Status: shipped. Of ten docstore changes from item 7 of issue 609, one shipped: `store.batch`
+([docstore README](../../packages/docstore/README.md#writes)) writes to several collections in one kv
+`update`, and took a tracker sync batch from 1.89 to 1.60 ms. Of the other nine, one did not
+separate, four were dropped on an arithmetic bound, and four were judged from the code.
 
 Date: 2026-12-10. Chrome 158 headless, macOS arm64, Apple M2 Pro, base commit `012db9fb`, load
 average 1.2 to 7.8 with seven other agents queued on one bench lock. Series are `tracker/goals` and
-`tanstack/todos` at size `small`, one run per lock hold, base and change alternated.
+`tanstack/todos` at size `small`, one run per lock hold, base and change alternated except in the 6 v 1 row.
 
 ## Shipped: one update for a batch across collections
 
@@ -33,12 +34,12 @@ side, alternated, then `compare`.
 |---|---|---|---|---|
 | `putMany` into a collection with no index skips the `JSON.parse` of its documents, parsing a row only if a write reads it | `tanstack/todos` `insertMany` | 6.67 ms (6.61–6.71) | 6.65 ms (6.51–6.88) | 5 v 5, no series separated |
 | the same, in Node | encode of 1,000 todos | 0.42 ms | 0.40 ms | 2 v 2 loops |
-| bundle of the four below | `tracker/goals` `sync`, cold and warm goals | sync 1.90 ms (1.87–1.97) | 1.87 ms | 6 v 1, inside the base range on every series |
+| bundle of the four below | `tracker/goals` `sync`, cold and warm goals | sync 1.90 ms (1.87–1.97) | 1.87 ms | 6 v 1, which cannot separate at 5%; inside the base range on every series |
 
 The parse was not the cost: `JSON.parse` of one joined chunk takes about 5% of encoding a batch, and
 `JSON.stringify` and the UTF-8 encode take the rest.
 
-The bundle held these, each under the 3% spread of its series by arithmetic:
+One change run never separates, so the drop rests on arithmetic: each change is under the 3% spread of its series.
 
 - The open read the catalog in a `view`, so the first read at the open's seq skipped one catalog get.
   That get hits the block the open just read: tens of µs of a cold read of 2.5 to 7 ms.

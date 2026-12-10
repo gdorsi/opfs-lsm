@@ -1,4 +1,4 @@
-import type { Db } from "@opfs-lsm/kv";
+import { ClosedError, type Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionChange } from "../src/index.js";
 import { codeOf, freshName, openKv } from "./harness.js";
@@ -91,5 +91,46 @@ describe("batch", () => {
     });
     expect(() => late!.putMany([{ id: "u1", name: "a" }])).toThrow(/only while its body runs/);
     expect(await users.get("u1")).toBeUndefined();
+  });
+
+  it("refuses a write through a handle saved from a body that threw", async () => {
+    const { store, users } = await tracker();
+    let late: ReturnType<Parameters<Parameters<typeof store.batch>[0]>[0]["collection"]> | undefined;
+    const thrown = store.batch((b) => {
+      late = b.collection("users");
+      throw new Error("body failed");
+    });
+    await expect(thrown).rejects.toThrow("body failed");
+    expect(() => late!.putMany([{ id: "u1", name: "a" }])).toThrow(/only while its body runs/);
+    expect(await users.get("u1")).toBeUndefined();
+  });
+
+  it("rejects an async body and writes nothing, with no unhandled rejection", async () => {
+    const { store, users } = await tracker();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const code = await codeOf(
+        store.batch(async (b) => {
+          b.collection("users").putMany([{ id: "u1", name: "before" }]);
+          await 0;
+          b.collection("users").putMany([{ id: "u2", name: "after" }]);
+        }),
+      );
+      expect(code).toBe("document");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+      expect(await users.getMany(["u1", "u2"])).toEqual([undefined, undefined]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("rejects an empty batch with ClosedError once kv closed, as every write does", async () => {
+    const { kv, store, users } = await tracker();
+    await kv.close();
+    expect(await codeOf(users.put({ id: "u1", name: "a" }))).toBe("closed");
+    await expect(store.batch(() => {})).rejects.toThrow(ClosedError);
   });
 });

@@ -49,7 +49,7 @@ await store.batch((b) => {
 }); // one transaction across collections: every write lands or none does
 ```
 
-A batch takes one `putMany`, `modifyMany` or `deleteMany` per collection.
+A batch's body runs synchronously, with one `putMany`, `modifyMany` or `deleteMany` per collection.
 
 ## Updates
 
