@@ -177,8 +177,10 @@ function renderTable(t: Table, pub: Published): string {
       const a = lookup(row, over, metric);
       const b = lookup(row, of, metric);
       const v = versus(a, b);
-      if (!v.distinct) unseparated = true;
-      return times(v.times) + (v.distinct ? "" : " ‡");
+      // A ratio of medians that leans against the runs' call, or ties, is not a separated result.
+      const separated = v.distinct && v.times !== 1 && v.better === v.times > 1;
+      if (!separated) unseparated = true;
+      return times(v.times) + (separated ? "" : " ‡");
     });
     return parts.every((p) => p === undefined) ? "" : parts.map((p) => p ?? "–").join(" / ");
   };
@@ -199,7 +201,7 @@ function renderTable(t: Table, pub: Published): string {
   ];
   const notes = [
     provenance(t, pub, used, size),
-    ...(unseparated ? [`‡ These runs do not separate the two contenders (rank-sum test, ${LEVEL * 100}% level).`] : []),
+    ...(unseparated ? [`‡ These runs do not separate the two contenders (rank-sum test, ${LEVEL * 100}% level), or their medians tie or lean against what the runs show.`] : []),
     ...(clustered ? ["† The runs of a marked cell form two clusters, so its median hides two states."] : []),
     ...([...used].some((s) => s.summary.n < CLUSTER_RUNS) ? [`No cell of fewer than ${CLUSTER_RUNS} runs is checked for two clusters, so a median here can hide two states.`] : []),
   ];

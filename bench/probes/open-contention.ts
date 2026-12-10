@@ -71,7 +71,7 @@ const wait = Number(values.wait);
 const root = mkdtempSync(path.join(tmpdir(), "open-contention-"));
 writeFileSync(path.join(root, "index.html"), PAGE);
 const server = await serve({ "/": root, "/data/": root });
-const chrome = await launchChrome({ headless: true, onProgress: () => {} });
+const chrome = await launchChrome({ headless: true, onProgress: () => {}, instrument: false });
 const READY = `new Promise((resolve) => { const timer = setInterval(() => { if (window.ready) { clearInterval(timer); resolve(1); } }, 5); })`;
 
 async function inTab<T>(call: string): Promise<T> {

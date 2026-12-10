@@ -1,6 +1,6 @@
 import { defineWorkload, type PhaseContext } from "../../core/types.ts";
 import { permutation } from "../../page/model.ts";
-import { fillPhase, getIds, getMisses, kvParams, settlePhase, uniform, warmPhase } from "../kv-lib.ts";
+import { boundedAll, fillPhase, getIds, getMisses, kvParams, settlePhase, uniform, warmPhase, type Bounded } from "../kv-lib.ts";
 
 /** Single puts an event handler fires before it awaits any of them. */
 const BURST = 10;
@@ -18,6 +18,30 @@ function singlePuts(ctx: PhaseContext<"kv">) {
 
 /** Values a page of the scan over fresh tombstones reads. */
 const PAGE_DELETED = 100;
+
+/**
+ * Untimed: reads over the per-key deletes through every path that merges them with older puts, not only gets: bounded
+ * windows forward and reverse, past an offset, their counts, and getMany. Range deletes (kv/fillseq) take other paths.
+ */
+async function checkDeleted(ctx: PhaseContext<"kv">): Promise<void> {
+  const { entries } = ctx.params;
+  const width = Math.min(entries, 200);
+  const reads = Array.from({ length: 40 }, (_, k): Bounded => {
+    const lo = Math.floor(ctx.rng() * (entries - width + 1));
+    return { lo, hi: lo + width, limit: 50, offset: k % 4 === 0 ? 0 : Math.floor(ctx.rng() * 50), reverse: k % 2 === 1, op: "check", count: 1 };
+  });
+  await boundedAll(ctx, reads);
+  const store = await ctx.store();
+  for (const { lo, hi } of reads) {
+    let want = 0;
+    for (let id = lo; id < hi; id++) if (ctx.model.version(id) > 0) want++;
+    const got = await store.count(ctx.model.key(lo), ctx.model.key(hi));
+    ctx.check(got === want, `count of [${lo}, ${hi}): ${got}, want ${want}`);
+  }
+  const ids = Array.from({ length: 200 }, uniform(ctx, entries));
+  const got = await store.getMany(ids.map((id) => ctx.model.key(id)));
+  ids.forEach((id, i) => ctx.model.verify(id, got[i]));
+}
 
 /**
  * db_bench order on one database: N/100 single puts each awaited on the empty
@@ -80,7 +104,7 @@ export default defineWorkload({
       name: "readmissing",
       page: "same",
       timed: true,
-      run: (ctx) => getMisses(ctx, ctx.params.ops, uniform(ctx, ctx.params.entries)),
+      run: (ctx) => getMisses(ctx, ctx.params.ops, uniform(ctx, ctx.params.entries - 1)), // a miss after the last id would sort past every key
     },
     {
       name: "coldopen",
@@ -146,6 +170,7 @@ export default defineWorkload({
         });
       },
     },
+    { name: "check-deleted", page: "same", timed: false, run: checkDeleted },
     {
       name: "settle-deleted",
       page: "same",
@@ -153,8 +178,9 @@ export default defineWorkload({
       footprint: true,
       async run(ctx) {
         await (await ctx.store()).settle();
-        // Untimed: a tenth of the keys are gone, and every read must say so.
+        // Untimed: a tenth of the keys are gone, and every read must say so, from the settled layout too.
         await getIds(ctx, ctx.params.ops / 10, uniform(ctx, ctx.params.entries));
+        await checkDeleted(ctx);
       },
     },
   ],

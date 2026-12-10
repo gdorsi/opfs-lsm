@@ -43,7 +43,7 @@ writeFileSync(path.join(root, "index.html"), PAGE);
 writeFileSync(path.join(root, "dep.js"), "export const loaded = true;");
 writeFileSync(path.join(root, "worker.js"), `import "./dep.js";\n${ANSWER}`);
 const server = await serve({ "/": root, "/data/": root });
-const chrome = await launchChrome({ headless: true, onProgress: () => {} });
+const chrome = await launchChrome({ headless: true, onProgress: () => {}, instrument: false });
 const READY = `new Promise((resolve) => { const timer = setInterval(() => { if (window.ready) { clearInterval(timer); resolve(1); } }, 5); })`;
 
 type Start = { constructed: number; global: number; ran: number; answered: number };

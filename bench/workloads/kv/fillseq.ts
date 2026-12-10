@@ -100,7 +100,7 @@ export default defineWorkload({
       timed: true,
       async run(ctx) {
         const { entries, ops } = ctx.params;
-        const reads = Array.from({ length: Math.ceil(ops / 10) }, (): Bounded => ({ lo: 0, hi: 1 + Math.floor(ctx.rng() * (entries - 1)), limit: 100, op: "seek", count: 1, reverse: true }));
+        const reads = Array.from({ length: Math.ceil(ops / 10) }, (): Bounded => ({ lo: 0, hi: 1 + Math.floor(ctx.rng() * entries), limit: 100, op: "seek", count: 1, reverse: true }));
         await boundedAll(ctx, reads);
       },
     },

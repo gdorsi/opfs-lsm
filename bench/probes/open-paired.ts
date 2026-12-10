@@ -148,7 +148,7 @@ distinct.forEach((dir, i) => symlinkSync(dir, path.join(root, `build${i}`)));
 const buildOf = (arm: number) => `build${distinct.indexOf(path.resolve(builds[arm]!))}`;
 
 const server = await serve({ "/": root, "/data/": root });
-const chrome = await launchChrome({ headless: true, onProgress: () => {} });
+const chrome = await launchChrome({ headless: true, onProgress: () => {}, instrument: false });
 const READY = `new Promise((resolve) => { const timer = setInterval(() => { if (window.ready) { clearInterval(timer); resolve(1); } }, 5); })`;
 
 async function inTab<T>(build: string, call: string, trace = false): Promise<T> {

@@ -4,14 +4,16 @@ import { test } from "node:test";
 import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { kvOnDemand } from "../contenders/tanstack-ondemand/kv.ts";
+import indexedDbLive from "../contenders/tanstack-live/indexeddb.ts";
+import { kvLive } from "../contenders/tanstack-live/kv.ts";
 import { kvOnDemandLive, schema as liveSchema } from "../contenders/tanstack-live/kv-ondemand.ts";
 import { docstoreTracker, schema } from "../contenders/tracker/docstore.ts";
-import { OWNERS, SCREENS, type LiveScreen } from "../core/families.ts";
+import { SCREENS, type LiveScreen, type LiveStore } from "../core/families.ts";
 import { TRACKER } from "../datasets/tracker/index.ts";
 import type { TrackerSpec } from "../datasets/tracker/types.ts";
 import { seedOf } from "../page/model.ts";
-import { ownerOf, todoRow } from "../page/tanstack.ts";
 import { differ, picker } from "../workloads/goals-lib.ts";
+import { checkQueries, ROWS } from "./ondemand-queries.ts";
 import { tanstackWarnings } from "./tanstack-warnings.ts";
 
 /**
@@ -119,21 +121,42 @@ test("every screen of the on-demand docstore contender of tanstack-live answers 
   assert.deepEqual(warnings, [], "TanStack DB warnings");
 });
 
-test("every load of the on-demand docstore contender of tanstack-ondemand reads through an index, with no TanStack DB warning", async () => {
+for (const [name, openStore] of [
+  ["docstore", async () => kvLive(await openKv())],
+  ["IndexedDB", () => indexedDbLive.open(`bench-live-${process.pid}`, {} as never)],
+] as const) {
+test(`every screen of the eager ${name} contender of tanstack-live answers as the oracle, with no TanStack DB warning`, async () => {
+  const warnings = await tanstackWarnings(async () => {
+    const store = (await openStore()) as LiveStore;
+    const oracle = TRACKER.oracle();
+    const history = [...TRACKER.history("tiny", 1).load].map((tx) => ({ ...tx, events: tx.events.filter((e) => e.entity !== "comments") }));
+    const imports = history.filter((tx) => tx.kind === "import");
+    for (const tx of imports) {
+      await store.apply(tx);
+      oracle.apply(tx);
+    }
+    const bindings = SCREENS.map((s) => [s, TRACKER.goals[s].curate(oracle, picker(seedOf(1, s)))[0]!] as const);
+    const screens: LiveScreen[] = [];
+    for (const [s, binding] of bindings) screens.push(await store.open(s, binding as never));
+    for (const tx of history.slice(imports.length)) {
+      await store.apply(tx);
+      oracle.apply(tx);
+    }
+    bindings.forEach(([s, binding], k) => assert.equal(differ(screens[k]!.answer() as never, oracle.goals[s](binding as never) as never), undefined, s));
+    for (const screen of screens) await screen.close();
+    await store.close();
+  });
+  assert.deepEqual(warnings, [], "TanStack DB warnings");
+});
+}
+
+test("every load of the on-demand docstore contender of tanstack-ondemand answers exactly its rows through an index, with no TanStack DB warning", async () => {
   const reads = await logReads();
   const warnings = await tanstackWarnings(async () => {
     const store = await kvOnDemand(await openKv());
-    await store.insertMany(Array.from({ length: 2 * OWNERS * 50 }, (_, i) => todoRow(i, 1)));
+    await store.insertMany(ROWS);
     reads.length = 0;
-    for (const q of [
-      { kind: "owner", owner: ownerOf(1) },
-      { kind: "page", owner: ownerOf(2), from: 400, limit: 50 },
-      { kind: "ids", ids: [todoRow(3, 1).id, todoRow(700, 1).id] },
-    ] as const) {
-      const held = await store.hold(q);
-      assert.ok(held.rows.length > 0, q.kind);
-      await held.release();
-    }
+    await checkQueries(store);
     await store.close();
   });
   assert.deepEqual(warnings, [], "TanStack DB warnings");

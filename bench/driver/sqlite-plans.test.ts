@@ -7,12 +7,12 @@ import SQLiteESMFactory from "@journeyapps/wa-sqlite/dist/wa-sqlite.mjs";
 import { sqliteLive } from "../contenders/tanstack-live/sqlite.ts";
 import { sqliteOnDemand } from "../contenders/tanstack-ondemand/sqlite.ts";
 import { sqliteTracker } from "../contenders/tracker/sqlite.ts";
-import { OWNERS, SCREENS, type LiveScreen } from "../core/families.ts";
+import { SCREENS, type LiveScreen } from "../core/families.ts";
 import { TRACKER } from "../datasets/tracker/index.ts";
 import type { TrackerSpec } from "../datasets/tracker/types.ts";
 import { seedOf } from "../page/model.ts";
-import { ownerOf, todoId, todoRow } from "../page/tanstack.ts";
 import { differ, picker } from "../workloads/goals-lib.ts";
+import { checkQueries, ROWS } from "./ondemand-queries.ts";
 import { tanstackWarnings } from "./tanstack-warnings.ts";
 
 const CARD_JOINS = [
@@ -139,26 +139,19 @@ test("every index the tanstack-live SQLite contender declares serves a load, no 
   assert.deepEqual(warnings, [], "TanStack DB warnings");
 });
 
-test("every index the tanstack-ondemand SQLite contender declares serves a load, and TanStack DB warns of nothing", async () => {
+test("every load of the tanstack-ondemand SQLite contender answers exactly its rows, scans no table, every index it declares serves a load, and TanStack DB warns of nothing", async () => {
   const warnings = await tanstackWarnings(async () => {
     const database = await openMemory();
     const store = await sqliteOnDemand(database);
-    const rows = Array.from({ length: 2 * OWNERS * 50 }, (_, i) => todoRow(i, 1));
-    await store.insertMany(rows);
+    await store.insertMany(ROWS);
     database.plans.length = 0;
-    for (const q of [
-      { kind: "owner", owner: ownerOf(1) },
-      { kind: "page", owner: ownerOf(2), from: 400, limit: 50 },
-      { kind: "ids", ids: [todoId(3), todoId(700)] },
-    ] as const) {
-      const held = await store.hold(q);
-      assert.ok(held.rows.length > 0, q.kind);
-      await held.release();
-    }
+    await checkQueries(store);
+    const lines = database.plans.flat();
     const declared = (await database.execute<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'")).filter((i) => i.name.startsWith("idx_c_"));
     assert.equal(declared.length, 3, "owner, createdAt and id");
-    const used = new Set(database.plans.flat().flatMap((l) => [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1])));
-    assert.deepEqual(declared.map((i) => i.name).filter((n) => !used.has(n)), [], `declared indexes no load uses; plans: ${JSON.stringify(database.plans)}`);
+    const used = new Set(lines.flatMap((l) => [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1])));
+    assert.deepEqual(declared.map((i) => i.name).filter((n) => !used.has(n)), [], `declared indexes no load uses; plans: ${JSON.stringify(lines)}`);
+    assert.deepEqual(lines.filter((l) => /^SCAN \S+$/.test(l)), [], "loads that scan every todo");
     await store.close();
   });
   assert.deepEqual(warnings, [], "TanStack DB warnings");
