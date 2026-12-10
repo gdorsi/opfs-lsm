@@ -5,7 +5,7 @@ import { encodeCatalog, type StoredCatalog } from "../src/catalog.js";
 import { collection, defineSchema, openDocStore } from "../src/index.js";
 import { whenIdle } from "../src/internal.js";
 import { CATALOG_KEY, bytesEqual } from "../src/keys.js";
-import { codeOf, freshName, openKv, openKvWithoutBus, recording, storedCatalog, wrap, wrapViews } from "./harness.js";
+import { codeOf, freshName, gate, openKv, openKvWithoutBus, recording, storedCatalog, wrap, wrapViews } from "./harness.js";
 
 type Todo = { id: string; title?: string; done?: boolean };
 
@@ -187,6 +187,42 @@ describe("a store held across a range delete of every key", () => {
     await fresh.putMany([{ id: "b", title: "y", done: true }, { id: "c", title: "z", done: false }]);
     expect(await codeOf(held.count({ index: "byTitle" }))).toBe("schema");
     expect(await fresh.count({ index: "byDone" })).toBe(2);
+  });
+
+  /**
+   * A's backfill of byDone waits to settle while B empties the database and
+   * builds byDone again under the same ids. A's settle must leave B's index
+   * building, so the next open builds it.
+   */
+  async function settleAcrossDelete(first: Todo): Promise<number> {
+    const name = freshName();
+    const kvA = await kvOn(name);
+    await (await openDocStore({ db: kvA, ...v1 })).collection("todos").put(first);
+    const a = gate(kvA, "catalog-or-batch", 1);
+    const openingA = openDocStore({ db: a.db, ...v2 });
+    await a.arrived(2);
+
+    const kvB = await kvOn(name);
+    await clear(kvB);
+    await (await openDocStore({ db: kvB, ...v1 })).collection("todos").put({ id: "b", title: "y", done: true });
+    const b = gate(kvB, "range", 0);
+    const openingB = openDocStore({ db: b.db, ...v2 });
+    await b.arrived(1);
+
+    a.release();
+    await openingA;
+    const count = await (await openDocStore({ db: kvB, ...v2 })).collection("todos").count({ index: "byDone" });
+    b.release();
+    await openingB;
+    return count;
+  }
+
+  it("does not mark the new database's index ready from a backfill begun before the delete", async () => {
+    expect(await settleAcrossDelete({ id: "a", title: "x" })).toBe(1);
+  });
+
+  it("does not mark the new database's index failed from a backfill begun before the delete", async () => {
+    expect(await settleAcrossDelete({ id: "a", title: "x", done: { nested: true } as never })).toBe(1);
   });
 });
 
