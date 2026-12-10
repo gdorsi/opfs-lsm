@@ -660,7 +660,7 @@ of OPFS, independently.
 A `get` whose blocks are cached posts no message. The read worker is one dedicated Worker per page, started when the page's first
 open begins, before it asks for the open lock, and ended once its last handle closed. It reads through a sync access handle opened
 with `mode: "read-only"` where the browser takes that option (Chromium), so several tabs can hold one run, and through `getFile()`
-elsewhere. The host writes each file through `createWritable()`. Where OPFS has none, the host runs in a dedicated Worker and
+elsewhere, one slice per span of the nearby blocks one message asks for. The host writes each file through `createWritable()`. Where OPFS has none, the host runs in a dedicated Worker and
 writes `<name>.crswap` through a sync access handle, flushes it and renames it into place, if a scratch file in `opfs-lsm/`
 written that way at worker start reads back. A host that can do neither writes no file: it answers a flush with the recorded
 generation, so every record stays in the WAL ([costs](browser-support.md#where-the-host-cannot-write)). The browser refuses OPFS
