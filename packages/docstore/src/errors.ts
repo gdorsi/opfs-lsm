@@ -1,4 +1,5 @@
 import { ClosedError } from "@opfs-lsm/kv";
+import type { ClosedReason } from "./changes.js";
 import type { StandardIssue } from "./standard-schema.js";
 
 /**
@@ -54,4 +55,4 @@ export function intAtLeast(v: unknown, min: number, name: string): number {
 }
 
 /** What a read or a watch fails with once kv closed for `reason`. */
-export const closedError = (reason: "close" | "destroyed") => new ClosedError(reason === "destroyed" ? "database was destroyed" : "database is closed");
+export const closedError = (reason: ClosedReason) => new ClosedError(reason === "destroyed" ? "database was destroyed" : "database is closed");

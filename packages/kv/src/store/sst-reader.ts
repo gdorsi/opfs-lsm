@@ -4,6 +4,7 @@ import type { Seq } from "../seq.js";
 import { bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
 import { packPatterns, scanBlock, unpackHits } from "./engine.js";
+import type { OpenFile } from "../opfs/async-fs.js";
 import type { RunMeta } from "./generation.js";
 import type { LargeOf } from "./memtable.js";
 import { metaKey, pageKey, type Admit, type PageCache, type Sized } from "./page-cache.js";
@@ -26,12 +27,8 @@ import {
 /** Blocks a scan asks for past the one it enters, at most: 1 MiB of full blocks, the longest span one read covers. */
 const MAX_READ_AHEAD = 32;
 
-/** An immutable run file of known size. `OpenFile` is one. */
-export type RunFile = {
-  readonly size: number;
-  /** Exactly `length` bytes at `offset`. */
-  read(offset: number, length: number): Promise<Uint8Array>;
-};
+/** An immutable run file of known size. */
+export type RunFile = Omit<OpenFile, "close">;
 
 /**
  * A run read on demand. It knows where every block is from the index its

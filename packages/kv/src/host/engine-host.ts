@@ -8,7 +8,7 @@ import type { Generation } from "../seq.js";
 import { loadGeneration } from "../store/generation.js";
 import { REF_BYTES } from "../store/sst.js";
 import { marksOf } from "../store/fold.js";
-import { coversWholeRun, type Mark } from "../store/marks.js";
+import { coversRun, type Mark } from "../store/marks.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
 import { recycleEngine } from "../store/engine.js";
 import { bytesOf } from "../store/levels.js";
@@ -727,7 +727,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     const waiting = watch.heardMarks.filter((m) => m.at > base.through);
     let bytes = 0;
     for (const { range, marksThrough, bytes: size, refs } of base.runs) {
-      if (range && coversWholeRun(waiting, { range, marksThrough })) bytes += size + (refs.byteLength / REF_BYTES) * FLUSH_LARGE_BYTES;
+      if (range && coversRun(waiting, { range, marksThrough })) bytes += size + (refs.byteLength / REF_BYTES) * FLUSH_LARGE_BYTES;
     }
     return bytes;
   }

@@ -1,6 +1,6 @@
 import type { DbName } from "../check.js";
 import { asGeneration, asSeq, type Generation, type Seq } from "../seq.js";
-import { openDatabase, reqToPromise, txDone } from "./wal.js";
+import { openDatabase, reqToPromise, txDone, type OpenHow } from "./wal.js";
 
 /** One IndexedDB database per origin. It outlives the databases `destroyDb` removed. */
 const DESTROYED_DB = "opfs-lsm-destroyed";
@@ -33,16 +33,20 @@ function createRegistry(db: IDBDatabase): void {
   db.createObjectStore(DESTROYED_STORE);
 }
 
-/** The raw row for `name`, or undefined. Creates nothing, not even `opfs-lsm-destroyed`. */
-async function readRow(name: DbName): Promise<unknown> {
-  const db = await openDatabase(DESTROYED_DB, {});
+/** `fn` on `opfs-lsm-destroyed`, closed after. Undefined when the database is missing and `how` does not create it. */
+async function withRegistry<T>(how: OpenHow, fn: (db: IDBDatabase) => Promise<T>): Promise<T | undefined> {
+  const db = await openDatabase(DESTROYED_DB, how);
   if (!db) return undefined;
   try {
-    const tx = db.transaction(DESTROYED_STORE, "readonly");
-    return await reqToPromise(tx.objectStore(DESTROYED_STORE).get(name));
+    return await fn(db);
   } finally {
     db.close();
   }
+}
+
+/** The raw row for `name`, or undefined. Creates nothing, not even `opfs-lsm-destroyed`. */
+function readRow(name: DbName): Promise<unknown> {
+  return withRegistry({}, (db) => reqToPromise(db.transaction(DESTROYED_STORE, "readonly").objectStore(DESTROYED_STORE).get(name)));
 }
 
 export async function readDestroyed(name: DbName): Promise<DestroyedFloor | undefined> {
@@ -59,17 +63,14 @@ export async function hasDestroyed(name: DbName): Promise<boolean> {
  * is on disk. A row already there keeps the higher of each figure.
  */
 export async function recordDestroyed(name: DbName, floor: DestroyedFloor): Promise<void> {
-  const db = (await openDatabase(DESTROYED_DB, { create: createRegistry }))!;
-  try {
+  await withRegistry({ create: createRegistry }, async (db) => {
     const tx = db.transaction(DESTROYED_STORE, "readwrite", { durability: "strict" });
     const done = txDone(tx);
     const store = tx.objectStore(DESTROYED_STORE);
     const old = floorOf(await reqToPromise(store.get(name)));
     store.put({ head: Math.max(old?.head ?? 0, floor.head), top: Math.max(old?.top ?? 0, floor.top) }, name);
     await done;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 /**
@@ -78,16 +79,12 @@ export async function recordDestroyed(name: DbName, floor: DestroyedFloor): Prom
  * loss that loses this delete leaves a row that is ignored.
  */
 export async function forgetDestroyed(name: DbName, floor: DestroyedFloor): Promise<void> {
-  const db = await openDatabase(DESTROYED_DB, {});
-  if (!db) return;
-  try {
+  await withRegistry({}, async (db) => {
     const tx = db.transaction(DESTROYED_STORE, "readwrite");
     const done = txDone(tx);
     const store = tx.objectStore(DESTROYED_STORE);
     const now = floorOf(await reqToPromise(store.get(name)));
     if (now && now.head === floor.head && now.top === floor.top) store.delete(name);
     await done;
-  } finally {
-    db.close();
-  }
+  });
 }

@@ -73,7 +73,7 @@ export interface Query<T extends JsonDoc> {
 /** What a query takes of its collection. */
 export type Source = {
   readonly indexes: ReadonlyMap<string, IndexInfo>;
-  /** A read of one snapshot. With `afterReads`, it starts after the reads asked with it, once none is in flight on the handle. */
+  /** A read of one snapshot. With `afterReads`, it starts after the reads asked with it and the reads in flight then, not later ones. */
   view<R>(body: (snap: Reads) => Promise<R>, afterReads?: boolean): Promise<R>;
   /** `changes`, through one listener for every watcher of the collection handle. */
   follow(listener: (event: CollectionChange<JsonDoc>) => void): () => void;

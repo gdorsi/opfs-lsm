@@ -380,10 +380,10 @@ importers:
       '@opfs-lsm/docstore':
         specifier: workspace:*
         version: link:../docstore
+    devDependencies:
       '@opfs-lsm/kv':
         specifier: workspace:*
         version: link:../kv
-    devDependencies:
       '@tanstack/db':
         specifier: 1.0.0-rc.1.5
         version: 1.0.0-rc.1.5(typescript@5.9.3)

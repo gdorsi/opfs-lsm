@@ -19,6 +19,9 @@ import {
 import { keyOnly, type EntryOf, type IndexEntry, type JsonDoc, type KeyOnlyIndex } from "./schema.js";
 import type { StoreCore } from "./store.js";
 
+/** Why kv closed: "close" for the kv handle's `close()`, "destroyed" when its database was removed. */
+export type ClosedReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
+
 /** The documents of an event are parsed together on the first access to any `doc`, so a listener that only needs `id` pays no JSON.parse. `deleted` tells a delete from a put without parsing. */
 export type DocChange<T extends JsonDoc, Ix = any> = {
   readonly id: string;
@@ -44,8 +47,8 @@ export type CollectionChange<T extends JsonDoc, Ix = any> =
   | { readonly kind: "append"; readonly seq: number; readonly changes: readonly DocChange<T, Ix>[] }
   /** What the listener holds may be stale: read again. Sent for kv's `gap`, when the collection was cleared or dropped, and for any range delete over its documents. */
   | { readonly kind: "gap" }
-  /** The last event. `reason` is kv's: "close" for the kv handle's `close()`, "destroyed" when its database was removed. */
-  | { readonly kind: "closed"; readonly reason: "close" | "destroyed" };
+  /** The last event. */
+  | { readonly kind: "closed"; readonly reason: ClosedReason };
 
 /** One index's ops in a run, by document id. */
 type EntryOps = Map<string, { readonly removed: Uint8Array[]; readonly added: Uint8Array[] }>;
