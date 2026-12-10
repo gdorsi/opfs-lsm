@@ -31,8 +31,8 @@ function mulberry32(state: number): () => number {
   };
 }
 
-async function open(name: string, writerId: string) {
-  const db = await openHarnessDb({ name, forceMemory: true, writerId });
+async function open(name: string) {
+  const db = await openHarnessDb({ name, forceMemory: true });
   const storage = kvStorage(db);
   if (process.env.IMPLICIT_AM_MUTANT) storage.remove = (key) => storage.removeRange(key.slice(0, 2));
   return { db, repo: new Repo({ storage, network: [] }) };
@@ -42,13 +42,13 @@ const compactions = { saves: 0, compacted: 0 };
 for (let run = 0; run < runs; run++) {
   const rand = mulberry32(seed + run);
   const name = `implicitam${process.pid}r${run}`;
-  const a = await open(name, "tab-a");
+  const a = await open(name);
   // A snapshot over 1 KiB, so a small change saves as an incremental chunk and a large one leads to a compaction.
   const seedItems = Array.from({ length: 200 }, (_, i) => `seed ${i}`);
   const created = a.repo.create<Doc>({ items: seedItems });
   const url: AutomergeUrl = created.url;
   await a.repo.flush();
-  const b = await open(name, "tab-b");
+  const b = await open(name);
   await b.db.sync();
   const tabs: { name: string; tab: typeof a; handle: DocHandle<Doc> }[] = [
     { name: "a", tab: a, handle: created },
@@ -80,7 +80,7 @@ for (let run = 0; run < runs; run++) {
   await Promise.all(tabs.map((t) => t.tab.repo.flush()));
   await Promise.all(tabs.map((t) => t.tab.repo.shutdown()));
 
-  const c = await open(name, "tab-c");
+  const c = await open(name);
   await c.db.sync();
   let items: Set<string>;
   try {

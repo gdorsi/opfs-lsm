@@ -27,7 +27,7 @@ const key = (i: number) => enc.encode(`k${String(i).padStart(6, "0")}`);
 
 describe("batch limits", () => {
   it("commits a batch of 20,000 ops and reads every key before and after a flush", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const count = 20_000;
     await db.batch((tx) => {
       for (let i = 0; i < count; i++) tx.put(key(i), enc.encode(String(i)));
@@ -45,7 +45,7 @@ describe("batch limits", () => {
   });
 
   it("counts 256 bytes per op: 40,000 one-byte deletes are over the limit, 30,000 are not", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const deletes = (count: number) =>
       db.batch((tx) => {
         for (let i = 0; i < count; i++) tx.delete(new Uint8Array([i & 255]));
@@ -59,7 +59,7 @@ describe("batch limits", () => {
   });
 
   it("stores a key of 8 KiB, and rejects one a byte longer in every call that takes a key, or two bytes longer as a range bound", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const longest = new Uint8Array(8 * 1024).fill(0x6b);
     const over = new Uint8Array(8 * 1024 + 1).fill(0x6b);
     const overBound = new Uint8Array(8 * 1024 + 2).fill(0x6b);
@@ -88,7 +88,7 @@ describe("batch limits", () => {
   });
 
   it("stores a batch of exactly 8 MiB, counting 256 bytes per op, and rejects one byte more", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const limit = 8 * 1024 * 1024;
     const MiB = 1024 * 1024;
     // Eight puts of values that each stay in the record: seven of 1 MiB, and one that fills the batch.
@@ -106,7 +106,7 @@ describe("batch limits", () => {
   });
 
   it("rejects a batch over 8 MiB of keys and values and writes none of it", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1" });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true });
     const value = new Uint8Array(1024 * 1024);
     await expect(
       db.batch((tx) => {

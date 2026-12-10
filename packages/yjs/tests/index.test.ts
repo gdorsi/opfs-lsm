@@ -419,8 +419,8 @@ test("clearData while the doc loads leaves nothing stored, though its stored upd
 test("persistences of one doc in two tabs keep every update, even when Math.random draws the same for each", async () => {
   const name = dbName();
   const tabs = [
-    await openHarnessDb({ name, forceMemory: true, writerId: "tab-a" }),
-    await openHarnessDb({ name, forceMemory: true, writerId: "tab-b" }),
+    await openHarnessDb({ name, forceMemory: true }),
+    await openHarnessDb({ name, forceMemory: true }),
   ];
   const random = Math.random;
   Math.random = () => 0.5;

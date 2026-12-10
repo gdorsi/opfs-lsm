@@ -30,7 +30,7 @@ export function freshName(prefix: string): string {
   return `${prefix}-${process.pid}-${++count}`;
 }
 
-export function openLarge(name: string, fs: MemoryFs, options: { ingest?: IngestClient; writerId?: string } = {}): Promise<Db> {
+export function openLarge(name: string, fs: MemoryFs, options: { ingest?: IngestClient } = {}): Promise<Db> {
   return openHarnessDb({ name, fs, maxWalBytes: 1 << 30, rowPostMs: 0, ...options });
 }
 

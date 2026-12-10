@@ -291,7 +291,7 @@ asks a tab to free space. kv never removes a row itself. The steps are in [reser
 
 ### Seeing other tabs' writes
 
-After an append commits, a tab posts `{ kind: "rows", writerId, rows }` on the
+After an append commits, a tab posts `{ kind: "rows", rows }` on the
 BroadcastChannel `opfs-lsm-layers/<name>`: the WAL rows it appended, each `{ seq, record }`. A row is posted when it commits, unless the tab posted in
 the last 4 ms. Then it waits for the first commit past that time, a timer, or `close`, and one
 message carries every row that waited: a post costs per message, not per row. A row that commits after `close` is posted at once. A hidden page

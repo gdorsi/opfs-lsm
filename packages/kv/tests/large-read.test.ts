@@ -9,8 +9,8 @@ afterEach(async () => {
   for (const db of opened.splice(0)) await db.close();
 });
 
-async function open(name = freshName("large-read"), fs = new MemoryFs(), writerId?: string): Promise<Db> {
-  const db = await openLarge(name, fs, writerId ? { writerId } : {});
+async function open(name = freshName("large-read"), fs = new MemoryFs()): Promise<Db> {
+  const db = await openLarge(name, fs);
   opened.push(db);
   return db;
 }
@@ -79,8 +79,8 @@ describe("get of a large value", () => {
   it("is read by a second handle after its sync", async () => {
     const name = freshName("large-read");
     const fs = new MemoryFs();
-    const writer = await open(name, fs, "w1");
-    const reader = await open(name, fs, "w2");
+    const writer = await open(name, fs);
+    const reader = await open(name, fs);
     await writer.put(utf("k"), bytesOf(LARGE, 3));
     await reader.sync();
     expect(same(await reader.get(utf("k")), bytesOf(LARGE, 3))).toBe(true);

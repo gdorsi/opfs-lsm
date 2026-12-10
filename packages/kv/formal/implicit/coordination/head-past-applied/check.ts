@@ -82,8 +82,8 @@ async function run(seed: number): Promise<string | undefined> {
   const name = `head-past-applied-${seed}`;
   await deleteWal(name);
   __resetMemoryFsForTests(name);
-  const open = (i: number) => openHarnessDb({ name, forceMemory: true, writerId: `w${i}-${random()}`, maxWalBytes: pick([200, 2000, 1 << 30]) });
-  const handles: (Db | undefined)[] = [await open(0), await open(1), await open(2)];
+  const open = () => openHarnessDb({ name, forceMemory: true, maxWalBytes: pick([200, 2000, 1 << 30]) });
+  const handles: (Db | undefined)[] = [await open(), await open(), await open()];
   let id = 0;
   const problems: string[] = [];
   const expected = (err: unknown) => {
@@ -110,7 +110,7 @@ async function run(seed: number): Promise<string | undefined> {
     handles[i] = undefined;
     return db
       .close()
-      .then(() => open(i))
+      .then(() => open())
       .then((again) => void (handles[i] = again))
       .catch(expected);
   };

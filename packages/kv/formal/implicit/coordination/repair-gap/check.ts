@@ -34,15 +34,15 @@ await installReadWorker();
 
 const host = new EngineHost((name) => findBrowserFs(name));
 const name = "repair-gap";
-const open = (writerId: string): Promise<Db> => openDbWith({ name, writerId, ingest: createLocalIngestClient(host), rowPostMs: 0 });
+const open = (): Promise<Db> => openDbWith({ name, ingest: createLocalIngestClient(host), rowPostMs: 0 });
 
 await deleteWal(name);
 const g = globalThis as { BroadcastChannel?: unknown };
 const channel = g.BroadcastChannel;
 g.BroadcastChannel = undefined;
-const a = await open("a");
+const a = await open();
 g.BroadcastChannel = channel;
-const b = await open("b");
+const b = await open();
 
 const feed: ChangeEvent[] = [];
 a.changes((e) => feed.push(e));

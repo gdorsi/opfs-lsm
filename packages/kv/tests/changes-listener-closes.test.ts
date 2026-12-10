@@ -23,16 +23,16 @@ afterEach(() => {
   __resetMemoryFsForTests(NAME);
 });
 
-const open = (writerId: string) => openHarnessDb({ name: NAME, forceMemory: true, writerId });
+const open = () => openHarnessDb({ name: NAME, forceMemory: true });
 const seqs = (events: ChangeEvent[]) => events.map((e) => (e.kind === "append" ? e.seq : e.kind));
 
 /** A handle that gets no BroadcastChannel message, so one `sync()` applies every write it has not read. */
-async function openWithoutBus(writerId: string): Promise<Db> {
+async function openWithoutBus(): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   g.BroadcastChannel = undefined;
   try {
-    return await open(writerId);
+    return await open();
   } finally {
     g.BroadcastChannel = real;
   }
@@ -52,7 +52,7 @@ function closerAndOther(db: Db): { closer: ChangeEvent[]; other: ChangeEvent[] }
 
 describe("a changes() listener that closes the handle", () => {
   it("leaves every other listener the event it closed on, then closed", async () => {
-    const db = await open("w");
+    const db = await open();
     const { closer, other } = closerAndOther(db);
 
     const seq = await db.put(b(1), b(1));
@@ -62,8 +62,8 @@ describe("a changes() listener that closes the handle", () => {
   });
 
   it("leaves every listener the records its handle applied with that one, then closed", async () => {
-    const writer = await open("w");
-    const reader = await openWithoutBus("r");
+    const writer = await open();
+    const reader = await openWithoutBus();
     const { closer, other } = closerAndOther(reader);
     const first = await writer.put(b(1), b(1));
     const second = await writer.put(b(2), b(2));

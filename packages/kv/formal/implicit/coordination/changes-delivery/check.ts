@@ -79,13 +79,13 @@ async function run(scripts: readonly [Script, Script], bus: boolean, broken?: (t
   const problems: string[] = [];
   const pending: Promise<unknown>[] = [];
   let closed = false;
-  const other = await openHarnessDb({ name, forceMemory: true, writerId: "other", rowPostMs: 0 });
+  const other = await openHarnessDb({ name, forceMemory: true, rowPostMs: 0 });
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   if (!bus) g.BroadcastChannel = undefined;
   let db: Db;
   try {
-    db = await openHarnessDb({ name, forceMemory: true, writerId: "tested", rowPostMs: 0 });
+    db = await openHarnessDb({ name, forceMemory: true, rowPostMs: 0 });
   } finally {
     g.BroadcastChannel = real;
   }

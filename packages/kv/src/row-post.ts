@@ -1,4 +1,3 @@
-import type { WriterId } from "./check.js";
 import type { BusMessage, BusRow } from "./host/protocol.js";
 
 /**
@@ -22,7 +21,7 @@ export type RowPost = {
   readonly close: () => void;
 };
 
-export function rowPost(bus: BroadcastChannel, writerId: WriterId, rowPostMs: number): RowPost {
+export function rowPost(bus: BroadcastChannel, rowPostMs: number): RowPost {
   /** Landed and not yet posted, in seq order. */
   let rows: BusRow[] = [];
   /** `performance.now()` of the last post. */
@@ -34,7 +33,7 @@ export function rowPost(bus: BroadcastChannel, writerId: WriterId, rowPostMs: nu
     clearTimeout(timer);
     timer = undefined;
     if (rows.length === 0) return;
-    const message: BusMessage = { kind: "rows", writerId, rows };
+    const message: BusMessage = { kind: "rows", rows };
     rows = [];
     postedAt = performance.now();
     if (!closed) return bus.postMessage(message);

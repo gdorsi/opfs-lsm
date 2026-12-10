@@ -235,7 +235,7 @@ describe("openDb storage policy", () => {
   });
 
   it("a harness open that names no fs does not get memory either", async () => {
-    await expect(openHarnessDb({ name: NAME, writerId: "w1" })).rejects.toBeInstanceOf(StorageUnavailableError);
+    await expect(openHarnessDb({ name: NAME })).rejects.toBeInstanceOf(StorageUnavailableError);
   });
 
   it("forceMemory selects memory even when OPFS capabilities exist", async () => {

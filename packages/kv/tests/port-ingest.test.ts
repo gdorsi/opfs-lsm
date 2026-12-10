@@ -185,7 +185,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
     const a = await openHarnessDb({
       name: "port-db",
-      writerId: "w1",
       fs,
       ingest,
     });
@@ -195,7 +194,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
     const b = await openHarnessDb({
       name: "port-db",
-      writerId: "w2",
       fs,
       ingest,
     });
@@ -217,7 +215,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     const ingest = createPortIngestClient(port2);
     const db = await openHarnessDb({
       name: "port-db",
-      writerId: "w1",
       fs,
       ingest,
       maxWalBytes: 100,
@@ -242,9 +239,9 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, new EngineHost(() => fs));
     const client = createPortIngestClient(port2);
-    const small = await openHarnessDb({ name: "port-db", writerId: "small", fs, ingest: client, maxWalBytes: 100 });
+    const small = await openHarnessDb({ name: "port-db", fs, ingest: client, maxWalBytes: 100 });
     await small.close();
-    const large = await openHarnessDb({ name: "port-db", writerId: "large", fs, ingest: client, maxWalBytes: 1e9 });
+    const large = await openHarnessDb({ name: "port-db", fs, ingest: client, maxWalBytes: 1e9 });
     await new Promise((r) => setTimeout(r, 100));
     await large.put(utf("k"), new Uint8Array(150));
     await new Promise((r) => setTimeout(r, 200));
@@ -284,7 +281,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     const host = new EngineHost(() => fs);
     const a = await openHarnessDb({
       name: "port-db",
-      writerId: "w1",
       fs,
       ingest: createLocalIngestClient(host),
     });

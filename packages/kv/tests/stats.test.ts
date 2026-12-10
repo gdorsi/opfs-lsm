@@ -84,7 +84,6 @@ describe("readStats", () => {
     const host = new EngineHost(() => fs);
     const db = await openHarnessDb({
       name: NAME,
-      writerId: "w1",
       fs,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1 << 30,
@@ -151,7 +150,6 @@ describe("readStats", () => {
     const host = new EngineHost(() => fs);
     const db = await openHarnessDb({
       name: NAME,
-      writerId: "w1",
       fs,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1 << 30,
@@ -175,7 +173,6 @@ describe("readStats", () => {
     const ingest = createPortIngestClient(port2);
     const db = await openHarnessDb({
       name: NAME,
-      writerId: "w1",
       fs,
       ingest,
       maxWalBytes: 1 << 30,

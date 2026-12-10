@@ -24,14 +24,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const open = (writerId: string) => openHarnessDb({ name: NAME, forceMemory: true, writerId, rowPostMs: 0 });
+const open = () => openHarnessDb({ name: NAME, forceMemory: true, rowPostMs: 0 });
 const seqs = (events: ChangeEvent[]) => events.map((e) => (e.kind === "append" ? e.seq : e.kind));
 
 describe("a changes() listener that throws", () => {
   it("fails neither the write nor the catch-up, and every other listener hears every event", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const writer = await open("w");
-    const reader = await open("r");
+    const writer = await open();
+    const reader = await open();
     const heard: ChangeEvent[] = [];
     const heardOnReader: ChangeEvent[] = [];
     writer.changes(() => {
@@ -63,7 +63,7 @@ describe("a changes() listener that throws", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {
       throw new Error("console.error fails the test run");
     });
-    const db = await open("w");
+    const db = await open();
     const heard: ChangeEvent[] = [];
     let buggy = true;
     db.changes(() => {

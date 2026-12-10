@@ -36,7 +36,7 @@ afterEach(() => __resetMemoryFsForTests(NAME));
 it("update reads more cold run bytes than the cache budget holds", async () => {
   const fs = new MemoryFs();
   const open = () =>
-    openHarnessDb({ name: NAME, writerId: "a", fs, forceMemory: true, maxWalBytes: 1 << 30, cacheBytes: 1 });
+    openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes: 1 << 30, cacheBytes: 1 });
   const writer = await open();
   for (let from = 0; from < KEYS; from += 500) {
     await writer.batch((tx) => {

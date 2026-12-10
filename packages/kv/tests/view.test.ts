@@ -34,7 +34,6 @@ describe("view snapshot", () => {
     const db = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "w1",
       maxWalBytes: 1 << 30,
     });
     await db.put(enc.encode("a"), enc.encode("1"));
@@ -61,7 +60,6 @@ describe("view snapshot", () => {
     const db = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "w1",
       maxWalBytes: 1 << 30,
     });
     let leaked: { get(key: Uint8Array): Promise<Uint8Array | undefined> } | undefined;
@@ -77,7 +75,6 @@ describe("view snapshot", () => {
     const db = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "w1",
       maxWalBytes: 1 << 30,
     });
     const key = (i: number) => enc.encode(`k${String(i).padStart(5, "0")}`);
@@ -106,7 +103,7 @@ describe("view snapshot", () => {
 
 describe("the bytes a get hands out", () => {
   it("own their buffer, and changing them changes no later read", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     await db.put(enc.encode("run"), enc.encode("in a run"));
     await ingest(db);
     await db.put(enc.encode("mem"), enc.encode("in the memtable"));
@@ -134,7 +131,7 @@ describe("the bytes a get hands out", () => {
 
 describe("getMany", () => {
   it("reads every key in the order asked, from runs and the memtable, and decodes in place", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     await db.batch((tx) => {
       tx.put(enc.encode("run"), enc.encode("in a run"));
       tx.put(enc.encode("gone"), enc.encode("deleted later"));
@@ -164,7 +161,7 @@ describe("getMany", () => {
   });
 
   it("reads every key at one state while a page loads, though a flush moves its rows meanwhile", async () => {
-    const writer = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const writer = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     await writer.put(enc.encode("run"), enc.encode("1"));
     await ingest(writer);
     await writer.close();
@@ -187,7 +184,7 @@ describe("getMany", () => {
         );
       },
     });
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w2", maxWalBytes: 1 << 30, wrapFs: gated });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30, wrapFs: gated });
     await db.put(enc.encode("mem"), enc.encode("1"));
     gate = new Promise<void>((resolve) => (open = resolve));
     const keys = [enc.encode("run"), enc.encode("mem")];
@@ -200,7 +197,7 @@ describe("getMany", () => {
   });
 
   it("reads a view's snapshot, not later writes", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     await db.put(enc.encode("a"), enc.encode("1"));
     const got = await db.view(async (snap) => {
       await db.put(enc.encode("a"), enc.encode("2"));
@@ -222,7 +219,7 @@ describe("reverse range", () => {
   };
 
   async function seeded() {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     await db.batch((tx) => {
       for (let i = 0; i < 3000; i += 2) tx.put(key(i), enc.encode(`sst${i}`));
     });
@@ -367,7 +364,6 @@ describe("range with valueContains", () => {
     const db = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "w1",
       maxWalBytes: 1 << 30,
     });
     await db.put(enc.encode("a"), enc.encode(" red apple"));
@@ -447,7 +443,7 @@ describe("range with valueContains", () => {
   });
 
   it("hands out bytes that own their buffer", async () => {
-    const db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     await db.put(enc.encode("a"), enc.encode(" red apple"));
     await db.put(enc.encode("b"), enc.encode(" red pear"));
     await ingest(db);

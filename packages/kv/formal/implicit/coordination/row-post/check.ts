@@ -21,7 +21,6 @@
  *
  * Bound: every sequence of FORMAL_ROWPOST_DEPTH (default 8) steps.
  */
-import type { WriterId } from "../../../../src/check.js";
 import type { BusMessage, BusRow } from "../../../../src/host/protocol.js";
 import { rowPost } from "../../../../src/row-post.js";
 import type { Seq } from "../../../../src/seq.js";
@@ -96,7 +95,7 @@ function replay(path: readonly Step[]): string | undefined {
   posted = [];
   lateOpen = 0;
   const bus = new FakeChannel("opfs-lsm-layers/x", "bus");
-  const poster = rowPost(bus as unknown as BroadcastChannel, "w" as WriterId, ROW_POST_MS);
+  const poster = rowPost(bus as unknown as BroadcastChannel, ROW_POST_MS);
   const added: { row: BusRow; at: number; hidden: boolean; closed: boolean }[] = [];
   let closed = false;
   for (const step of path) {

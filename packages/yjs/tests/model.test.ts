@@ -30,8 +30,8 @@ async function run(seed: number): Promise<void> {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
   const name = `yjm${randomUUID().replaceAll("-", "").slice(0, 20)}`;
   const tabs = [
-    await openHarnessDb({ name, forceMemory: true, writerId: "tab-a", maxWalBytes: 4096 }),
-    await openHarnessDb({ name, forceMemory: true, writerId: "tab-b", maxWalBytes: 4096 }),
+    await openHarnessDb({ name, forceMemory: true, maxWalBytes: 4096 }),
+    await openHarnessDb({ name, forceMemory: true, maxWalBytes: 4096 }),
   ];
   let failing = false;
   const flaky = (db: Db): Db =>
@@ -110,7 +110,7 @@ async function run(seed: number): Promise<void> {
     failing = false;
     for (const { p } of open) await p.destroy();
 
-    const fresh = await openHarnessDb({ name, forceMemory: true, writerId: "tab-c" });
+    const fresh = await openHarnessDb({ name, forceMemory: true });
     tabs.push(fresh);
     for (const docName of NAMES) {
       const doc = new Y.Doc();

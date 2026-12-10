@@ -1,4 +1,3 @@
-import type { WriterId } from "../check.js";
 import type { ErrorCode } from "../errors.js";
 import type { FileWrites } from "../opfs/async-fs.js";
 import type { IoCounters } from "../opfs/counting-fs.js";
@@ -66,7 +65,6 @@ export type StorageFull = {
 export type BusMessage =
   | {
       readonly kind: "rows";
-      readonly writerId: WriterId;
       /** WAL rows this tab appended, in the order their acks resolved. One buffer clones in one copy; the ops it holds would clone one by one. */
       readonly rows: readonly BusRow[];
     }

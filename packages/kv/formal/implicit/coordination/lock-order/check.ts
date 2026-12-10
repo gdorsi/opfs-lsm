@@ -172,8 +172,8 @@ await installReadWorker();
 
 const host = new EngineHost((name) => findBrowserFs(name));
 let n = 0;
-const open = (name: string, writerId: string, reserveBytes = 0): Promise<Db> =>
-  openDbWith({ name, writerId, ingest: createLocalIngestClient(host), maxWalBytes: 256, reserveBytes, rowPostMs: 0 });
+const open = (name: string, reserveBytes = 0): Promise<Db> =>
+  openDbWith({ name, ingest: createLocalIngestClient(host), maxWalBytes: 256, reserveBytes, rowPostMs: 0 });
 const settle = <T>(p: Promise<T>) => p.then(() => undefined, () => undefined);
 
 async function writes(db: Db, from: number, count: number): Promise<void> {
@@ -188,8 +188,8 @@ async function folder(name: string): Promise<FakeDir> {
 const workloads: Record<string, () => Promise<void>> = {
   "two handles write, flush, compact, view across a flush, onStorageFull, delete every key": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, "a");
-    const b = await open(name, "b");
+    const a = await open(name);
+    const b = await open(name);
     const off = a.onStorageFull(async () => undefined);
     for (let round = 0; round < 6; round++) {
       await writes(a, round * 10, 10);
@@ -212,8 +212,8 @@ const workloads: Record<string, () => Promise<void>> = {
   },
   "an offer after a refused append, to a handle with a handler and one without": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, "a", 4096);
-    const b = await open(name, "b", 4096);
+    const a = await open(name, 4096);
+    const b = await open(name, 4096);
     let answered = 0;
     const off = a.onStorageFull(async () => {
       answered++;
@@ -234,11 +234,11 @@ const workloads: Record<string, () => Promise<void>> = {
   },
   "a reserve size saved by a watch that ended, which the next watch probes": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, "a", 4096);
+    const a = await open(name, 4096);
     await writes(a, 0, 10);
     await ingest(a);
     await a.close();
-    const b = await open(name, "b", 8192);
+    const b = await open(name, 8192);
     await writes(b, 10, 10);
     await ingest(b);
     await turns(20);
@@ -247,8 +247,8 @@ const workloads: Record<string, () => Promise<void>> = {
   },
   "destroyDb with handles open": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, "a");
-    const b = await open(name, "b");
+    const a = await open(name);
+    const b = await open(name);
     await writes(a, 0, 20);
     await ingest(a);
     const pending = settle(writes(b, 50, 10));
@@ -259,25 +259,25 @@ const workloads: Record<string, () => Promise<void>> = {
   },
   "a lost run file: the load retries under the reclaim lock and asks for a repair": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, "a");
+    const a = await open(name);
     await writes(a, 0, 20);
     await ingest(a);
     await writes(a, 20, 20);
     await ingest(a);
     const l0 = (await (await folder(name)).getDirectoryHandle("l0")) as unknown as FakeDir;
     for await (const [file] of l0.entries()) await l0.removeEntry(file);
-    await settle(open(name, "c").then((c) => c.close()));
+    await settle(open(name).then((c) => c.close()));
     await settle(a.close());
     await settle(destroyDb(name));
   },
   "an open over a lost WAL database asks for a repair": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, "a");
+    const a = await open(name);
     await writes(a, 0, 20);
     await ingest(a);
     await a.close();
     await deleteWal(name);
-    const again = await open(name, "a2");
+    const again = await open(name);
     await writes(again, 30, 5);
     await again.close();
     await destroyDb(name);

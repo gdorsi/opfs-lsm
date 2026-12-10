@@ -126,7 +126,6 @@ describe("the host's recycle points", () => {
     const host = new EngineHost(() => fs, overrides);
     const db = await openHarnessDb({
       name: NAME,
-      writerId: "w1",
       fs,
       ingest: createLocalIngestClient(host),
       maxWalBytes: 1 << 30,

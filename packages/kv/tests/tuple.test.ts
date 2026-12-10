@@ -398,7 +398,7 @@ describe("a range scan over the bounds", () => {
   });
 
   it("yields every stored key that continues the prefix, in key order, from the log and from an SST", async () => {
-    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes: 1 << 30 });
     closeDb = () => db.close();
     await db.batch((tx) => {
       for (const { key } of stored) tx.put(key, utf8.encode("v"));

@@ -30,7 +30,7 @@ afterEach(() => {
   __resetMemoryFsForTests(NAME);
 });
 
-const open = (writerId: string, fs: MemoryFs) => openHarnessDb({ name: NAME, writerId, fs, forceMemory: true, maxWalBytes });
+const open = (fs: MemoryFs) => openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
 
 function putOps(key: string, value: string) {
   const batch = new CheckedBatch();
@@ -72,8 +72,8 @@ const recordRead = (db: Db) => db.update([utf("n")], ([cur], tx) => tx.put(utf(`
 describe("update", () => {
   it("concurrent increments from two tabs lose none", async () => {
     const fs = new MemoryFs();
-    const a = await open("a", fs);
-    const b = await open("b", fs);
+    const a = await open(fs);
+    const b = await open(fs);
     const { bump } = counter();
     const results = await Promise.all(upTo(20).map((i) => bump(i % 2 ? a : b)));
     expect(results.sort((x, y) => x - y)).toEqual(upTo(20));
@@ -84,7 +84,7 @@ describe("update", () => {
   });
 
   it("runs the body once when no other write lands, and commits like a put: one group of one record", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.put(utf("n"), utf("1"));
     const groups = watchWalGroups();
     const { count, bump } = counter();
@@ -97,14 +97,14 @@ describe("update", () => {
 
   it("runs the body exactly twice when another handle's write landed first, and only its last run counts", async () => {
     const fs = new MemoryFs();
-    const db = await open("a", fs);
+    const db = await open(fs);
     await db.put(utf("n"), utf("1"));
     await unheard("n", "5");
     const { count, bump } = counter();
     expect(await bump(db)).toBe(6);
     expect(count.runs).toBe(2);
     expect(text(await db.get(utf("n")))).toBe("6");
-    const other = await open("b", fs);
+    const other = await open(fs);
     expect(text(await other.get(utf("n")))).toBe("6");
     await db.close();
     await other.close();
@@ -112,21 +112,21 @@ describe("update", () => {
 
   it("writes nothing from the run another write beat: in its handle, in another, and after a flush", async () => {
     const fs = new MemoryFs();
-    const db = await open("a", fs);
+    const db = await open(fs);
     await db.put(utf("n"), utf("1"));
     await unheard("n", "5");
     await recordRead(db);
     expect(await saw(db)).toEqual(["saw/5"]);
-    const other = await open("b", fs);
+    const other = await open(fs);
     expect(await saw(other)).toEqual(["saw/5"]);
     await ingest(db);
-    const flushed = await open("c", fs);
+    const flushed = await open(fs);
     expect(await saw(flushed)).toEqual(["saw/5"]);
     for (const handle of [db, other, flushed]) await handle.close();
   });
 
   it("writes nothing from that run when its handle hears of the other write before its own row lands", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.put(utf("n"), utf("1"));
     await unheard("n", "5");
     // The sync reads the WAL first. The body runs before its answer arrives, and the row lands after it.
@@ -137,7 +137,7 @@ describe("update", () => {
   });
 
   it("reads a put of the same key issued in the same turn", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     const groups = watchWalGroups();
     const put = db.put(utf("n"), utf("7"));
     const { count, bump } = counter();
@@ -151,7 +151,7 @@ describe("update", () => {
   });
 
   it("gives each update issued in one turn on one key its own result, in call order", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     const groups = watchWalGroups();
     const { count, bump } = counter();
     expect(await Promise.all(upTo(8).map(() => bump(db)))).toEqual(upTo(8));
@@ -162,7 +162,7 @@ describe("update", () => {
   });
 
   it("runs the next update after one whose body threw", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     const { bump } = counter();
     const failed = db.update([utf("n")], () => {
       throw new Error("boom");
@@ -174,7 +174,7 @@ describe("update", () => {
   });
 
   it("throws only what a body throws at the committed head", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.put(utf("n"), utf("1"));
     await unheard("n", "5");
     const read = db.update([utf("n")], ([cur]) => {
@@ -186,7 +186,7 @@ describe("update", () => {
   });
 
   it("writes no more rows that lose while another handle keeps writing, and commits like a put again once it stops", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.put(utf("n"), utf("1"));
     const lost: number[] = [];
     const stop = db.changes((e) => {
@@ -224,7 +224,7 @@ describe("update", () => {
 
   it("rejects with ClosedError and writes nothing when the handle closes before the body runs again", async () => {
     const fs = new MemoryFs();
-    const db = await open("w", fs);
+    const db = await open(fs);
     await unheard("n", "1");
     let runs = 0;
     const update = db.update([utf("n")], ([cur], tx) => {
@@ -233,17 +233,17 @@ describe("update", () => {
       tx.put(utf("copy"), cur ?? utf("none"));
     });
     await expect(update).rejects.toBeInstanceOf(ClosedError);
-    const reopened = await open("r", fs);
+    const reopened = await open(fs);
     expect(await reopened.get(utf("copy"))).toBeUndefined();
     await reopened.close();
   });
 
   it("reads an ingested key in a tab that has not loaded the SST yet", async () => {
     const fs = new MemoryFs();
-    const writer = await openHarnessDb({ name: NAME, writerId: "w", fs, forceMemory: true, maxWalBytes });
+    const writer = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
     await writer.put(utf("k"), utf("1"));
     await ingest(writer);
-    const reader = await openHarnessDb({ name: NAME, writerId: "r", fs, forceMemory: true, maxWalBytes });
+    const reader = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
     const seen = await reader.update([utf("k"), utf("absent")], (values) =>
       values.map(text),
     );
@@ -253,7 +253,7 @@ describe("update", () => {
   });
 
   it("writes nothing when the body throws", async () => {
-    const db = await openHarnessDb({ name: NAME, writerId: "w", fs: new MemoryFs(), forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes });
     await expect(
       db.update([utf("k")], (_values, tx) => {
         tx.put(utf("k"), utf("x"));
@@ -278,7 +278,7 @@ describe("update with tx.read", () => {
 
   /** `at` and the number it names in two runs, so a handle that loaded the one still has the other to load. */
   async function twoRuns(fs: MemoryFs): Promise<void> {
-    const writer = await open("w", fs);
+    const writer = await open(fs);
     await writer.batch((tx) => {
       tx.put(utf("n/1"), utf("7"));
       tx.put(utf("n/2"), utf("100"));
@@ -290,7 +290,7 @@ describe("update with tx.read", () => {
   }
 
   it("reads a key the body learns from its values, and commits like a put when the value is in memory", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.batch((tx) => {
       tx.put(utf("at"), utf("n/1"));
       tx.put(utf("n/1"), utf("7"));
@@ -305,7 +305,7 @@ describe("update with tx.read", () => {
   });
 
   it("gives the values in the order of the keys, undefined for a missing one, and nothing for no key", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.batch((tx) => {
       tx.put(utf("a"), utf("1"));
       tx.put(utf("c"), utf("3"));
@@ -319,7 +319,7 @@ describe("update with tx.read", () => {
     const fs = new MemoryFs();
     await twoRuns(fs);
     // A cache that keeps nothing: the update holds what it loaded until its body has run.
-    const db = await openHarnessDb({ name: NAME, writerId: "a", fs, forceMemory: true, maxWalBytes, cacheBytes: 1 });
+    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes, cacheBytes: 1 });
     const groups = watchWalGroups();
     const count = { runs: 0 };
     expect(await bumpAt(db, count)).toBe("n/1=8");
@@ -332,7 +332,7 @@ describe("update with tx.read", () => {
   it("writes nothing from a run that ended at tx.read, even when the body caught what it threw", async () => {
     const fs = new MemoryFs();
     await twoRuns(fs);
-    const db = await open("a", fs);
+    const db = await open(fs);
     let caught = 0;
     const out = await db.update([utf("at")], ([at], tx) => {
       try {
@@ -352,7 +352,7 @@ describe("update with tx.read", () => {
   });
 
   it("reads at the committed head when another handle's write landed first", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     await db.batch((tx) => {
       tx.put(utf("at"), utf("n/1"));
       tx.put(utf("n/1"), utf("7"));
@@ -369,7 +369,7 @@ describe("update with tx.read", () => {
   it("ends a run at tx.read inside the transaction too, which then appends nothing and runs again", async () => {
     const fs = new MemoryFs();
     await twoRuns(fs);
-    const db = await open("a", fs);
+    const db = await open(fs);
     // A row of this handle loses to another handle's write, so its next update runs in a transaction. Neither reads a run.
     await db.put(utf("m"), utf("0"));
     await unheard("other", "0");
@@ -385,8 +385,8 @@ describe("update with tx.read", () => {
 
   it("concurrent updates from two tabs that read through tx.read lose none", async () => {
     const fs = new MemoryFs();
-    const a = await open("a", fs);
-    const b = await open("b", fs);
+    const a = await open(fs);
+    const b = await open(fs);
     await a.put(utf("at"), utf("n/1"));
     await b.sync();
     const results = await Promise.all(upTo(20).map((i) => bumpAt(i % 2 ? a : b)));
@@ -398,7 +398,7 @@ describe("update with tx.read", () => {
   });
 
   it("throws ConstraintError once the body returned", async () => {
-    const db = await open("a", new MemoryFs());
+    const db = await open(new MemoryFs());
     let kept: UpdateTx | undefined;
     await db.update([], (_values, tx) => {
       kept = tx;
@@ -411,7 +411,7 @@ describe("update with tx.read", () => {
 describe("rangeJoin", () => {
   it("joins each entry to its target across the log and an SST", async () => {
     const fs = new MemoryFs();
-    const writer = await openHarnessDb({ name: NAME, writerId: "w", fs, forceMemory: true, maxWalBytes });
+    const writer = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
     await writer.batch((tx) => {
       tx.put(utf("doc/1"), utf("one"));
       tx.put(utf("idx/1"), utf("doc/1"));
@@ -422,7 +422,7 @@ describe("rangeJoin", () => {
       tx.put(utf("idx/2"), utf("doc/2"));
       tx.put(utf("idx/3"), utf("doc/missing"));
     });
-    const reader = await openHarnessDb({ name: NAME, writerId: "r", fs, forceMemory: true, maxWalBytes });
+    const reader = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
     const hits = await reader.view((snap) => snap.rangeJoin(prefixBound(utf("idx/")), (e) => e.value));
     expect(hits.map((h) => [text(h.entry.key), text(h.joined)])).toEqual([
       ["idx/1", "one"],
@@ -434,7 +434,7 @@ describe("rangeJoin", () => {
   });
 
   it("does not see a write that lands during the view", async () => {
-    const db = await openHarnessDb({ name: NAME, writerId: "w", fs: new MemoryFs(), forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes });
     await db.batch((tx) => {
       tx.put(utf("doc/1"), utf("one"));
       tx.put(utf("idx/1"), utf("doc/1"));
@@ -451,7 +451,7 @@ describe("rangeJoin", () => {
   });
 
   it("asks keyOf once per entry and joins keys that repeat", async () => {
-    const db = await openHarnessDb({ name: NAME, writerId: "w", fs: new MemoryFs(), forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs: new MemoryFs(), forceMemory: true, maxWalBytes });
     await db.batch((tx) => {
       tx.put(utf("doc/1"), utf("one"));
       for (const i of [1, 2, 3]) tx.put(utf(`idx/${i}`), utf(i === 2 ? "doc/none" : "doc/1"));
@@ -471,7 +471,7 @@ describe("rangeJoin", () => {
 
   it("joins the entries of a reverse range, last first", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, writerId: "w", fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
     await db.batch((tx) => {
       for (const i of [1, 2, 3, 4]) {
         tx.put(utf(`doc/${i}`), utf(`doc ${i}`));

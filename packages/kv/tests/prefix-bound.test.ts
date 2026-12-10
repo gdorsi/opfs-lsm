@@ -19,7 +19,7 @@ let db: Db;
 beforeEach(async () => {
   __resetMemoryFsForTests(NAME);
   await wipe();
-  db = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+  db = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
 });
 
 afterEach(async () => {

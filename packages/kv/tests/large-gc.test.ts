@@ -27,8 +27,8 @@ function setup() {
   const fs = new MemoryFs();
   const clock = { now: 0 };
   const host = new EngineHost(() => fs, { now: () => clock.now, valueGraceMs: GRACE });
-  const open = async (writerId?: string): Promise<Db> => {
-    const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host), ...(writerId ? { writerId } : {}) });
+  const open = async (): Promise<Db> => {
+    const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
     opened.push(db);
     return db;
   };
@@ -134,7 +134,7 @@ describe("freeing a large value nothing refers to", () => {
     opened.push(db);
     const { live } = await overwritten(db);
     for (let i = 0; i < 12; i++) {
-      const other = await openLarge(name, fs, { ingest: createLocalIngestClient(host), writerId: `opener-${i}` });
+      const other = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
       await other.close();
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -243,8 +243,8 @@ describe("a reader of an older state", () => {
 
   it("is read by a second handle that lagged behind two flushes", async () => {
     const { name, clock, open } = setup();
-    const writer = await open("w1");
-    const reader = await open("w2");
+    const writer = await open();
+    const reader = await open();
     await writer.put(utf("k"), bytesOf(LARGE, 1));
     await reader.sync();
     await reader.view(async (snap) => {

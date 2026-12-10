@@ -78,7 +78,7 @@ async function seeded(cold = false) {
     ingest: createLocalIngestClient(new EngineHost(() => folder.fs)),
     maxWalBytes: 1e12,
   };
-  const writer = await openHarnessDb({ ...options, writerId: "w" });
+  const writer = await openHarnessDb({ ...options });
   opened.push(writer);
   for (let run = 0; run < 3; run++) {
     await writer.batch((tx) => {
@@ -91,7 +91,7 @@ async function seeded(cold = false) {
   });
   let db = writer;
   if (cold) {
-    db = await openHarnessDb({ ...options, writerId: "r" });
+    db = await openHarnessDb({ ...options });
     opened.push(db);
   }
   const l0 = () => folder.mem.publishedPaths().filter((p) => p.startsWith("l0/"));

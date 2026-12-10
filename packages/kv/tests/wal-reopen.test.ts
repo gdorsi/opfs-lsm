@@ -24,7 +24,6 @@ describe("reopen", () => {
     const writer = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "w1",
       maxWalBytes: 1 << 30,
     });
     const n = 200;
@@ -36,7 +35,6 @@ describe("reopen", () => {
     const reader = await openHarnessDb({
       name: NAME,
       forceMemory: true,
-      writerId: "w2",
       maxWalBytes: 1 << 30,
     });
     for (let i = 0; i < n; i++) {
@@ -51,14 +49,14 @@ describe("reopen", () => {
   });
 
   it("reopens every acked put from a WAL tail longer than one read", async () => {
-    const writer = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w1", maxWalBytes: 1 << 30 });
+    const writer = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     // The tail is read in ranges of 100 seqs. A put awaited before the next is a record of its own.
     const n = 201;
     const key = (i: number) => enc.encode(`k${String(i).padStart(5, "0")}`);
     for (let i = 0; i < n; i++) expect(await writer.put(key(i), enc.encode(`v${i}`))).toBe(i + 1);
     await writer.close();
 
-    const reader = await openHarnessDb({ name: NAME, forceMemory: true, writerId: "w2", maxWalBytes: 1 << 30 });
+    const reader = await openHarnessDb({ name: NAME, forceMemory: true, maxWalBytes: 1 << 30 });
     expect(await reader.count()).toBe(n);
     for (const i of [0, 99, 100, 200]) {
       expect(dec.decode(await reader.get(key(i)))).toBe(`v${i}`);

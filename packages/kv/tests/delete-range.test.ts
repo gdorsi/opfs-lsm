@@ -32,8 +32,8 @@ function wipe(): Promise<void> {
 let fs: MemoryFs;
 const opened: Db[] = [];
 
-async function open(writerId = "w1"): Promise<Db> {
-  const db = await openHarnessDb({ name: NAME, fs, writerId, maxWalBytes: 1 << 30 });
+async function open(): Promise<Db> {
+  const db = await openHarnessDb({ name: NAME, fs, maxWalBytes: 1 << 30 });
   opened.push(db);
   return db;
 }
@@ -167,10 +167,10 @@ describe.each(Object.entries(STAGES))("deleteRange, %s", (_stage, { before, afte
   });
 
   it("reaches a second handle after sync, and survives a reopen", async () => {
-    const a = await open("w1");
+    const a = await open();
     await writeRows(a);
     await before(a);
-    const other = await open("w2");
+    const other = await open();
     await a.batch((tx) => tx.deleteRange(M));
     await after(a);
     await other.sync();
@@ -178,7 +178,7 @@ describe.each(Object.entries(STAGES))("deleteRange, %s", (_stage, { before, afte
     expect(s(await other.get(b("a")))).toBe("v:a");
 
     for (const db of opened.splice(0)) await db.close();
-    const again = await open("w3");
+    const again = await open();
     expect(await keys(again, M)).toEqual([]);
     expect(await keys(again)).toEqual(["a=v:a", "z=v:z"]);
   });
@@ -238,7 +238,7 @@ describe("a flush that a range delete overtakes", () => {
       },
     };
     const host = new EngineHost(() => gated);
-    const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host), writerId: "w1", maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
     opened.push(db);
     await writeRows(db);
     // A mark the flush folds, so installing it retires marks.
@@ -261,20 +261,20 @@ describe("a scan over a range delete", () => {
   it("reads no page of a run the delete covers within the scan, and reads a run it covers in part", async () => {
     const { fs: gated, gate } = compactionGate(fs);
     const host = new EngineHost(() => gated);
-    const tab = async (writerId: string) => {
-      const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host), writerId, maxWalBytes: 1 << 30 });
+    const tab = async () => {
+      const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
       opened.push(db);
       return db;
     };
     /** `range` on a new handle, whose page cache is empty, and the run reads it made. */
     const cold = async (range: Range) => {
-      const db = await tab(`cold-${opened.length}`);
+      const db = await tab();
       const before = await runReads(db);
       const rows = await keys(db, range);
       const after = await runReads(db);
       return { rows, reads: after.reads - before.reads, bytes: after.bytes - before.bytes };
     };
-    const db = await tab("w1");
+    const db = await tab();
     await db.batch((tx) => {
       for (const k of ["a", "z"]) tx.put(b(k), b(`v:${k}`));
       for (let i = 0; i < 300; i++) tx.put(b(`m/${String(i).padStart(3, "0")}`), value(String(i)));
@@ -408,7 +408,7 @@ describe("deleteRange", () => {
     await reads(db);
     await db.close();
     opened.splice(0);
-    await reads(await open("w2"));
+    await reads(await open());
   });
 
   it("with no bounds removes every row written before it", async () => {

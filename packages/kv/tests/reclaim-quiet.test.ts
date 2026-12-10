@@ -42,8 +42,8 @@ afterEach(async () => {
 
 const newHost = (idleFlushMs = 20) => new EngineHost((name) => findBrowserFs(name), { idleFlushMs });
 
-async function tab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
-  const db = await openDbWith({ name: NAME, writerId, ingest: client, maxWalBytes: 1e12, reserveBytes: 0, wrapFs });
+async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
+  const db = await openDbWith({ name: NAME, ingest: client, maxWalBytes: 1e12, reserveBytes: 0, wrapFs });
   open.push(db);
   return db;
 }
@@ -53,7 +53,7 @@ async function tab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => 
  * generation until it syncs or closes, and posts none of its rows. Its host
  * hears: the watch starts with the channel in place.
  */
-async function deafTab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => ReadFs): Promise<Db> {
+async function deafTab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   const client = createLocalIngestClient(host);
@@ -64,7 +64,7 @@ async function deafTab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs)
   };
   g.BroadcastChannel = undefined;
   try {
-    return await tab(host, writerId, wrapFs, { ...client, watch });
+    return await tab(host, wrapFs, { ...client, watch });
   } finally {
     g.BroadcastChannel = real;
   }
@@ -121,7 +121,7 @@ async function reads(db: Db, keys = 4): Promise<void> {
 
 describe("a quiet database gives back the runs a compaction replaced", () => {
   it("once every tab reads the outputs, with no flush after", async () => {
-    const db = await tab(newHost(), "a");
+    const db = await tab(newHost());
     await threeRuns(db);
     await compact(db);
 
@@ -130,9 +130,9 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
   });
 
   it("once a tab on another host than the one that compacted lets go of them", async () => {
-    const db = await tab(newHost(), "a");
+    const db = await tab(newHost());
     const inputs = await threeRuns(db);
-    const other = await deafTab(newHost(), "b");
+    const other = await deafTab(newHost());
     await compact(db);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
@@ -144,9 +144,9 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
   it("once a view that read them ends", async () => {
     const host = newHost();
-    const db = await tab(host, "a");
+    const db = await tab(host);
     const inputs = await threeRuns(db);
-    const other = await tab(host, "b");
+    const other = await tab(host);
     await other.view(async (snap) => {
       await compact(db);
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -160,9 +160,9 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
   it("once a tab lets go of the reclaim lock it held when the last reader closed them", async () => {
     const host = newHost();
-    const db = await tab(host, "a");
+    const db = await tab(host);
     const inputs = await threeRuns(db);
-    const other = await tab(host, "b");
+    const other = await tab(host);
     let release = () => {};
     await other.view(async () => {
       await compact(db);
@@ -178,10 +178,10 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
   it("when a tab installs the outputs inside an update whose load it had to retry", async () => {
     const host = newHost();
-    const db = await tab(host, "a");
+    const db = await tab(host);
     const inputs = await threeRuns(db);
     let lose = false;
-    const other = await deafTab(host, "b", (fs) =>
+    const other = await deafTab(host, (fs) =>
       Object.assign(Object.create(fs) as ReadFs, {
         open: async (path: string) => {
           if (!lose || !path.startsWith("l1/")) return fs.open(path);
@@ -203,9 +203,9 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
   it("when the last tab to read them closes", async () => {
     const host = newHost();
-    const db = await tab(host, "a");
+    const db = await tab(host);
     const inputs = await threeRuns(db);
-    const other = await deafTab(host, "b");
+    const other = await deafTab(host);
     await compact(db);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
@@ -220,7 +220,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
    * ends, and the page lets go of them with no host listening.
    */
   async function closedWithView(host: EngineHost): Promise<void> {
-    const db = await tab(host, "a");
+    const db = await tab(host);
     const inputs = await threeRuns(db);
     let end = () => {};
     const viewing = db.view(async () => {
@@ -241,7 +241,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const host = newHost();
     await closedWithView(host);
 
-    const again = await tab(host, "a2");
+    const again = await tab(host);
     await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
     await reads(again);
   });
@@ -249,13 +249,13 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
   it("at the first open of a new host, when the host that compacted is gone", async () => {
     await closedWithView(newHost());
 
-    const again = await tab(newHost(), "a2");
+    const again = await tab(newHost());
     await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
     await reads(again);
   });
 
   it("after the next write, when the page that read them died and told no host", async () => {
-    const db = await tab(newHost(), "a");
+    const db = await tab(newHost());
     const inputs = await threeRuns(db);
     let die = () => {};
     const dead = new Promise<void>((resolve) => (die = resolve));
@@ -273,24 +273,24 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
   });
 
   it("when a host that starts beside another finds a run file no generation lists", async () => {
-    const db = await tab(newHost(), "a");
+    const db = await tab(newHost());
     await threeRuns(db);
     const live = runs("l");
     await orphan();
     await quietPass();
     expect(runs("l1/")).toHaveLength(1);
 
-    await tab(newHost(), "b");
+    await tab(newHost());
     await vi.waitFor(() => expect(runs("l")).toEqual(live));
     await reads(db, 3);
   });
 
   it("when a tab opens on a host that lost its last tab, beside a host that never stopped", async () => {
-    const db = await tab(newHost(), "a");
+    const db = await tab(newHost());
     await threeRuns(db);
     const live = runs("l");
     const host = newHost();
-    const first = await tab(host, "b");
+    const first = await tab(host);
     await quietPass();
     await first.close();
     await quietPass();
@@ -298,15 +298,15 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     await quietPass();
     expect(runs("l1/")).toHaveLength(1);
 
-    await tab(host, "b2");
+    await tab(host);
     await vi.waitFor(() => expect(runs("l")).toEqual(live));
     await reads(db, 3);
   });
 
   it("once a tab lets go of them after the host that compacted lost its last tab", async () => {
-    const db = await tab(newHost(), "a");
+    const db = await tab(newHost());
     const inputs = await threeRuns(db);
-    const other = await deafTab(newHost(), "b");
+    const other = await deafTab(newHost());
     await quietPass();
     await compact(db);
     await quietPass();
@@ -319,9 +319,9 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
   });
 
   it("when the host that compacted lost its last tab before it could sweep, and no tab read them", async () => {
-    const idle = await deafTab(newHost(), "a");
+    const idle = await deafTab(newHost());
     const host = newHost();
-    const db = await deafTab(host, "b");
+    const db = await deafTab(host);
     // What the host does by itself once the WAL passes its limit: no tab loads what it publishes.
     const flush = () => host.ingest(NAME, true);
     for (let i = 0; i < 3; i++) {
@@ -346,9 +346,9 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
   it("after a range delete of every key by a tab that then closed, once a view of another host's tab ends", async () => {
     // A host that waits long enough to hear the flush and the delete before it looks again.
-    const other = await tab(newHost(300), "a");
+    const other = await tab(newHost(300));
     await new Promise((resolve) => setTimeout(resolve, 400));
-    const db = await tab(newHost(), "b");
+    const db = await tab(newHost());
     await db.put(utf("k0"), utf("v0"));
     await ingest(db);
     await other.sync();
@@ -369,7 +369,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
 describe("a quiet database gives back the runs a range delete hides", () => {
   it("after a lone delete of every key, with no flush asked", async () => {
-    const db = await openDbWith({ name: NAME, writerId: "a", ingest: createLocalIngestClient(newHost()), maxWalBytes: 800, reserveBytes: 0 });
+    const db = await openDbWith({ name: NAME, ingest: createLocalIngestClient(newHost()), maxWalBytes: 800, reserveBytes: 0 });
     open.push(db);
     await threeRuns(db);
     await db.batch((tx) => tx.deleteRange({}));
@@ -382,9 +382,9 @@ describe("a quiet database gives back the runs a range delete hides", () => {
 describe("a quiet database whose hosts have looked once", () => {
   it("gets no further pass while a view still reads the replaced runs and nothing else happens", async () => {
     const hosts = [newHost(), newHost()];
-    const db = await tab(hosts[0]!, "a");
+    const db = await tab(hosts[0]!);
     const inputs = await threeRuns(db);
-    const other = await tab(hosts[1]!, "b");
+    const other = await tab(hosts[1]!);
     const io = () => Promise.all(hosts.map(async (host) => (await host.stats(NAME)).fs));
     await other.view(async () => {
       await compact(db);
@@ -402,7 +402,7 @@ describe("a quiet database whose hosts have looked once", () => {
 
   it("gets no pass after a flush that replaced no run", async () => {
     const host = newHost();
-    const db = await tab(host, "a");
+    const db = await tab(host);
     await quietPass();
     await db.put(utf("k0"), utf("v0"));
     await ingest(db);

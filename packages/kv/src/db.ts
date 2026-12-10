@@ -4,11 +4,9 @@ import {
   CheckedBatch,
   checkDbName,
   checkKey,
-  newWriterId,
   type BatchOp,
   type CheckedKey,
   type DbName,
-  type WriterId,
 } from "./check.js";
 import {
   ClosedError,
@@ -59,8 +57,6 @@ export type OpenOptions = {
 
 /** Open options for tests and benches, on top of the public ones. */
 export type OpenKnobs = {
-  /** Stable writer id (tests / debugging). Default: random UUID. */
-  readonly writerId?: string;
   /**
    * Flush the WAL into an L0 run once the records waiting for ingest hold this
    * many key and value bytes. It counts every op as written, so overwrites and
@@ -408,7 +404,6 @@ async function openStores(
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
     const db = new DbImpl(
       name,
-      (options.writerId ?? newWriterId()) as WriterId,
       wal,
       tabFs,
       cache,
@@ -630,7 +625,6 @@ class DbImpl implements Db {
 
   constructor(
     readonly name: DbName,
-    readonly writerId: WriterId,
     readonly wal: TabWal,
     readonly fs: ReadFs,
     private readonly cache: PageCache,
@@ -646,7 +640,7 @@ class DbImpl implements Db {
     if (typeof BroadcastChannel !== "undefined") {
       this.bus = new BroadcastChannel(layersChannel(name));
       this.bus.addEventListener("message", (ev: MessageEvent<BusMessage>) => this.onMessage(ev.data));
-      this.rows = rowPost(this.bus, writerId, rowPostMs);
+      this.rows = rowPost(this.bus, rowPostMs);
     }
     this.full = storageFullResponder(name, this.bus);
   }
@@ -654,7 +648,6 @@ class DbImpl implements Db {
   private onMessage(data: BusMessage): void {
     if (this.closed) return;
     if (data.kind === "rows") {
-      if (data.writerId === this.writerId) return;
       for (const row of data.rows) {
         // The catch-up reads the rest of the message's rows too.
         if (this.applyRecord({ seq: row.seq, ops: decodeOps(row.record, row.seq) }) === "gap") {

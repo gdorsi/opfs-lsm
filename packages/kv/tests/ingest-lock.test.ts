@@ -36,14 +36,12 @@ describe("ingest across two hosts", () => {
     const maxWalBytes = 1e12;
     const a = await openHarnessDb({
       name: "lock-db",
-      writerId: "a",
       fs,
       ingest: createLocalIngestClient(new EngineHost(() => fs)),
       maxWalBytes,
     });
     const b = await openHarnessDb({
       name: "lock-db",
-      writerId: "b",
       fs,
       ingest: createLocalIngestClient(new EngineHost(() => fs)),
       maxWalBytes,
@@ -55,7 +53,6 @@ describe("ingest across two hosts", () => {
     }
     const fresh = await openHarnessDb({
       name: "lock-db",
-      writerId: "c",
       fs,
       ingest: createLocalIngestClient(new EngineHost(() => fs)),
       maxWalBytes,

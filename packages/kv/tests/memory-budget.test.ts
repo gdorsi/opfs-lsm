@@ -96,7 +96,6 @@ async function seed3Runs(fs: TracingFs, host: EngineHost, cacheBytes: number) {
 function open(fs: TracingFs, host: EngineHost, cacheBytes: number): Promise<Db> {
   return openHarnessDb({
     name: NAME,
-    writerId: "w1",
     fs,
     ingest: createLocalIngestClient(host),
     maxWalBytes: 1e12,

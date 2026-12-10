@@ -25,7 +25,7 @@ import { encodeKey } from "../../src/key.ts";
 type Doc = { items: string[] };
 const name = `amrace${process.pid}`;
 
-const dbA = await openHarnessDb({ name, forceMemory: true, writerId: "tab-a" });
+const dbA = await openHarnessDb({ name, forceMemory: true });
 const storageA = kvStorage(dbA);
 const repoA = new Repo({ storage: storageA, network: [] });
 // A snapshot over 1 KiB, so automerge-repo saves the next small change as an incremental chunk.
@@ -41,7 +41,7 @@ if (!before.includes("incremental")) {
   process.exit(2);
 }
 
-const dbB = await openHarnessDb({ name, forceMemory: true, writerId: "tab-b" });
+const dbB = await openHarnessDb({ name, forceMemory: true });
 await dbB.sync();
 let atGate!: () => void;
 const reached = new Promise<void>((resolve) => (atGate = resolve));
@@ -92,7 +92,7 @@ open();
 const handleB = await findB;
 const seenByB = handleB.doc()?.items.includes("x1") ?? false;
 
-const dbC = await openHarnessDb({ name, forceMemory: true, writerId: "tab-c" });
+const dbC = await openHarnessDb({ name, forceMemory: true });
 await dbC.sync();
 const repoC = new Repo({ storage: kvStorage(dbC), network: [] });
 const seenByC = (await repoC.find<Doc>(url)).doc()?.items.includes("x1") ?? false;

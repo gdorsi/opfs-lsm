@@ -69,16 +69,14 @@ function origin() {
   };
   const host = new EngineHost(folder);
   const client = createLocalIngestClient(host);
-  const options = (name: string, ingest = client, maxWalBytes = 1e12, writerId?: string) => ({
+  const options = (name: string, ingest = client, maxWalBytes = 1e12) => ({
     name,
-    ...(writerId ? { writerId } : {}),
     fs: folder(name),
     ingest,
     maxWalBytes,
   });
-  let handles = 0;
   const openWith = async (name: string, ingest = client, maxWalBytes?: number) => {
-    const db = await openHarnessDb(options(name, ingest, maxWalBytes, `tab-${++handles}`));
+    const db = await openHarnessDb(options(name, ingest, maxWalBytes));
     opened.push(db);
     return db;
   };
