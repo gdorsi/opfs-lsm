@@ -16,13 +16,14 @@ import {
   type DeclaredSchema,
   type Edit,
   type BoundIndex,
+  type IndexRef,
   type IndexState,
   type StoredCatalog,
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { badSchema } from "./errors.js";
-import { CATALOG_KEY, after, bytesEqual, idOf, touches, type CollectionId, type IndexId } from "./keys.js";
+import { CATALOG_KEY, after, bytesEqual, idOf, touches } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
 export interface DocStore<S extends Schema> {
@@ -128,8 +129,9 @@ function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
   return bytes;
 }
 
-/** The collection and an index while it is building. By ids, as `settleIndex` names it. */
-function building(bound: BoundCatalog, collection: CollectionId, index: IndexId): { readonly coll: BoundCollection; readonly ix: BoundIndex } | undefined {
+/** The collection and an index while it is building, named as `settleIndex` names it. */
+function building(bound: BoundCatalog, { lineage, collection, index }: IndexRef): { readonly coll: BoundCollection; readonly ix: BoundIndex } | undefined {
+  if (bound.catalog.lineage !== lineage) return undefined;
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
     const ix = coll.maintained.find((p) => p.id === index);
@@ -329,13 +331,15 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   /** Start a backfill for every building index. Resolves once the declared ones are ready. */
   startBackfills(): Promise<unknown> {
     const declared: Promise<void>[] = [];
+    const { lineage } = this.bound.catalog;
     for (const coll of this.bound.collections.values()) {
       for (const ix of coll.maintained) {
         if (ix.state.kind !== "building") continue;
+        const ref: IndexRef = { lineage, collection: coll.id, index: ix.id };
         // Start on the next task: kv's first scan copies every memtable row in its
         // bounds at once, which would otherwise run inside `openDocStore`'s call.
         const job: Promise<void> = new Promise((r) => setTimeout(r))
-          .then(() => this.backfill(coll.id, ix.id))
+          .then(() => this.backfill(ref))
           .finally(() => this.jobs.delete(job));
         job.catch(() => undefined);
         this.jobs.add(job);
@@ -353,15 +357,17 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
    * neither the write nor this index yet.
    * Each chunk commits only under the catalog it was planned against, so a
    * `clear`, which marks the index ready, makes the next chunk find it settled.
+   * A range delete that removes the catalog ends the job: an index of the next
+   * catalog under the same ids belongs to another lineage.
    * A crash leaves the index building and the next open starts over.
    * Progress is not stored, because storing it in the catalog would make
    * every concurrent writer retry once per chunk.
    */
-  private async backfill(collection: CollectionId, index: IndexId): Promise<void> {
+  private async backfill(ref: IndexRef): Promise<void> {
     let from: Uint8Array | undefined;
     for (;;) {
       const bound = this.bound;
-      const now = building(bound, collection, index);
+      const now = building(bound, ref);
       if (!now) return;
       const { coll, ix } = now;
       const rowPrefix = coll.rows.prefix;
@@ -394,7 +400,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         if (ops >= BACKFILL_OPS) break;
       }
       if (rows.length === 0) {
-        await this.editCatalog((c) => settleIndex(c, collection, index, { kind: "ready" }));
+        await this.editCatalog((c) => settleIndex(c, ref, { kind: "ready" }));
         return;
       }
 
@@ -425,7 +431,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       );
       if (out === RETRY) continue;
       if (out) {
-        await this.editCatalog((c) => settleIndex(c, collection, index, out));
+        await this.editCatalog((c) => settleIndex(c, ref, out));
         return;
       }
       from = rows.at(-1)!.key;

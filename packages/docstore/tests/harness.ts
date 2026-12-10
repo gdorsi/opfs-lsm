@@ -26,11 +26,11 @@ export async function openKvWithoutBus(name: string): Promise<Db> {
   }
 }
 
-/** Every docstore entry. The catalog's revision differs per write, so its value is the catalog's JSON. */
+/** Every docstore entry. The catalog's revision differs per write and its lineage per database, so its value is the catalog's JSON without the lineage. */
 export async function docstoreKeys(kv: Db): Promise<Entry[]> {
   const out: Entry[] = [];
   for await (const e of kv.range({ start: Uint8Array.of(ROOT), endExclusive: Uint8Array.of(ROOT + 1) })) {
-    out.push(bytesEqual(e.key, CATALOG_KEY) ? { key: e.key, value: new TextEncoder().encode(JSON.stringify(parseCatalog(e.value))) } : e);
+    out.push(bytesEqual(e.key, CATALOG_KEY) ? { key: e.key, value: new TextEncoder().encode(JSON.stringify({ ...parseCatalog(e.value), lineage: undefined })) } : e);
   }
   return out;
 }

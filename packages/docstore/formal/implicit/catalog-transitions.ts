@@ -5,7 +5,7 @@
  * - collection ids are distinct and below nextCollectionId, index ids are
  *   distinct within their collection and below its nextIndexId, and an id
  *   that appears is above every id its counter handed out before, so a
- *   (collection id, index id) never names a second definition;
+ *   (collection id, index id) never names a second definition in a lineage;
  * - an index kept by name and definition keeps its id and state; a new one is
  *   building in a stored collection and ready in a new one;
  * - the prefixes an edit deletes are exactly those of the collections it
@@ -97,6 +97,7 @@ function invariants(prev: StoredCatalog | undefined, step: Step, next: StoredCat
     for (const iid of iids) check(iid >= 1 && iid <= 0xff && iid < coll.nextIndexId, "index id in range and below the counter", ctx);
   }
   check(!prev || next.nextCollectionId >= prev.nextCollectionId, "nextCollectionId never decreases", ctx);
+  check(!prev || next.lineage === prev.lineage, "every step keeps the lineage", ctx);
   // Freshness: what is new in `next` got an id its counter had not handed out.
   for (const [name, coll] of Object.entries(next.collections)) {
     const was = prev && Object.values(prev.collections).find((c) => c.id === coll.id);
@@ -191,9 +192,10 @@ function steps(c: StoredCatalog | undefined): { step: Step; next: StoredCatalog;
     if (i.state.kind !== "building") continue;
     for (const to of ["ready", "failed"] as const) {
       const state = to === "ready" ? { kind: to } : { kind: to, reason: "unique" as const, ids: ["x"] };
-      const edit = settleIndex(c, i.cid as CollectionId, i.id as IndexId, state);
+      const ref = { lineage: c.lineage, collection: i.cid as CollectionId, index: i.id as IndexId };
+      const edit = settleIndex(c, ref, state);
       check(edit !== undefined, "a building index settles", { c, i });
-      check(settleIndex(edit!.catalog, i.cid as CollectionId, i.id as IndexId, state) === undefined, "a settle is applied once", { c, i });
+      check(settleIndex(edit!.catalog, ref, state) === undefined, "a settle is applied once", { c, i });
       out.push({ step: { label: `settle ${i.name}.${i.index} ${to}`, edit, kind: "settle", settled: { cid: i.cid, iid: i.id, to } }, next: edit!.catalog });
     }
   }
@@ -216,10 +218,10 @@ function sameVersionChecks(c: StoredCatalog): void {
 const t0 = performance.now();
 let transitions = 0;
 const trail: string[] = [];
-/** Two paths to the same catalog under the same last schema have the same steps after them: explore one. */
+/** Two paths to the same catalog under the same last schema have the same steps after them: explore one. Each first open draws its own lineage, which changes no later step. */
 const seen = new Set<string>();
 function walk(c: StoredCatalog | undefined, depth: number, decl: Decl | undefined): void {
-  const key = `${depth} ${JSON.stringify(c)} ${JSON.stringify(decl?.collections)} ${decl?.drop}`;
+  const key = `${depth} ${JSON.stringify(c && { ...c, lineage: undefined })} ${JSON.stringify(decl?.collections)} ${decl?.drop}`;
   if (seen.has(key)) return;
   seen.add(key);
   if (c) sameVersionChecks(c);

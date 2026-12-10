@@ -39,9 +39,10 @@ function codeOf(f: () => unknown): string {
   return "no error";
 }
 
-const markReady = (c: StoredCatalog, collection: CollectionId, index: IndexId) => settleIndex(c, collection, index, { kind: "ready" })?.catalog;
+const ref = (c: StoredCatalog, collection: CollectionId, index: IndexId) => ({ lineage: c.lineage, collection, index });
+const markReady = (c: StoredCatalog, collection: CollectionId, index: IndexId) => settleIndex(c, ref(c, collection, index), { kind: "ready" })?.catalog;
 const markFailed = (c: StoredCatalog, collection: CollectionId, index: IndexId, reason: "unique" | "value", ids: string[]) =>
-  settleIndex(c, collection, index, { kind: "failed", reason, ids })?.catalog;
+  settleIndex(c, ref(c, collection, index), { kind: "failed", reason, ids })?.catalog;
 
 const idOf = (c: StoredCatalog, coll: string, index: string) => c.collections[coll]!.indexes[index]!.id as IndexId;
 const collOf = (c: StoredCatalog, coll: string) => c.collections[coll]!.id as CollectionId;
@@ -167,7 +168,8 @@ describe("stored bytes", () => {
     const c = open(undefined, 1, v1);
     expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 1 } as unknown as StoredCatalog)))).toBe("schema");
     expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 4 } as unknown as StoredCatalog)))).toBe("schema");
-    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 6 } as unknown as StoredCatalog)))).toBe("schema");
+    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 5 } as unknown as StoredCatalog)))).toBe("schema");
+    expect(codeOf(() => parseCatalog(encodeCatalog({ ...c, format: 7 } as unknown as StoredCatalog)))).toBe("schema");
   });
 });
 
@@ -187,8 +189,8 @@ describe("transitions", () => {
   it("marks a building index failed once, with its reason and ids, and drops its prefix", () => {
     const failed = markFailed(c2, collOf(c2, "todos"), byD, "value", ["7"])!;
     expect(failed.collections["todos"]!.indexes["byD"]!.state).toEqual({ kind: "failed", reason: "value", ids: ["7"] });
-    expect(settleIndex(c2, collOf(c2, "todos"), byD, { kind: "failed", reason: "value", ids: ["7"] })!.drop).toEqual([indexPrefix(collOf(c2, "todos"), byD)]);
-    expect(settleIndex(c2, collOf(c2, "todos"), byD, { kind: "ready" })!.drop).toEqual([]);
+    expect(settleIndex(c2, ref(c2, collOf(c2, "todos"), byD), { kind: "failed", reason: "value", ids: ["7"] })!.drop).toEqual([indexPrefix(collOf(c2, "todos"), byD)]);
+    expect(settleIndex(c2, ref(c2, collOf(c2, "todos"), byD), { kind: "ready" })!.drop).toEqual([]);
     expect(markFailed(failed, collOf(failed, "todos"), byD, "value", ["7"])).toBeUndefined();
     expect(markReady(failed, collOf(failed, "todos"), byD)).toBeUndefined();
   });
@@ -200,6 +202,13 @@ describe("transitions", () => {
     expect(markReady(again, collOf(c2, "todos"), byD)).toBeUndefined();
     expect(markFailed(again, collOf(c2, "todos"), byD, "value", ["7"])).toBeUndefined();
     expect(markReady(again, collOf(again, "todos"), byD)).toBeDefined();
+  });
+
+  it("leaves alone an index under the same ids in the catalog a database starts again with", () => {
+    const next = open(open(undefined, 1, v1), 2, { ...v1, todos: { ...v1["todos"], byD: { by: "d" } } });
+    expect([collOf(next, "todos"), idOf(next, "todos", "byD")]).toEqual([collOf(c2, "todos"), byD]);
+    expect(settleIndex(next, ref(c2, collOf(c2, "todos"), byD), { kind: "ready" })).toBeUndefined();
+    expect(markReady(next, collOf(next, "todos"), byD)).toBeDefined();
   });
 
   it("clears a collection under its id with its indexes ready, failed ones kept, and drops its prefix", () => {

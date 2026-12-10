@@ -1,6 +1,6 @@
 {
   "formats": {
-    "docstore catalog": 5,
+    "docstore catalog": 6,
     "kv sst": 4,
     "kv generation": 7
   },
@@ -9,7 +9,7 @@
     "examples/linearlite-tanstackdb/src/app/open.ts": "ce8172706546"
   },
   "dataVersions": {
-    "examples/linearlite-docstore/src/main.tsx": 14,
-    "examples/linearlite-tanstackdb/src/app/open.ts": 9
+    "examples/linearlite-docstore/src/main.tsx": 15,
+    "examples/linearlite-tanstackdb/src/app/open.ts": 10
   }
 }

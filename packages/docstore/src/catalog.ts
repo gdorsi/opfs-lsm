@@ -3,7 +3,8 @@
  * writer in every tab derives entries from it, not from its own code, so a
  * tab on an older app version maintains indexes it never declared.
  *
- * Everything here is pure except the random revision `encodeCatalog` draws.
+ * Everything here is pure except the random revision `encodeCatalog` draws
+ * and the random lineage `initialCatalog` draws.
  * store.ts reads and writes the key; this module
  * decides what the bytes mean and what the next catalog is.
  */
@@ -14,7 +15,7 @@ import type { IndexInfo, Schema } from "./schema.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
 
 /** Bumped when stored bytes change meaning. */
-const FORMAT = 5;
+const FORMAT = 6;
 const MAX_COLLECTION_ID = 0xffff;
 const MAX_INDEX_ID = 0xff;
 const MAX_FIELDS = 8;
@@ -30,7 +31,13 @@ export type StoredCatalog = {
   readonly format: typeof FORMAT;
   /** The app version that last changed the catalog. Only a higher declared version may change definitions. */
   readonly version: number;
-  /** Every new collection takes the next id. Never reused. */
+  /**
+   * Drawn when a database gets its first catalog, and kept by every catalog
+   * after it. A range delete that removes the catalog ends the lineage: the
+   * next catalog starts ids over under a new one.
+   */
+  readonly lineage: string;
+  /** Every new collection takes the next id. Never reused within the lineage. */
   readonly nextCollectionId: number;
   readonly collections: { readonly [name: string]: StoredCollection };
 };
@@ -190,7 +197,7 @@ export function sameCatalog(a: Uint8Array | undefined, b: Uint8Array | undefined
 
 /** The catalog a database without one starts with. */
 export function initialCatalog(declared: DeclaredSchema): Edit {
-  return upgrade({ format: FORMAT, version: declared.version, nextCollectionId: 1, collections: {} }, declared);
+  return upgrade({ format: FORMAT, version: declared.version, lineage: crypto.randomUUID(), nextCollectionId: 1, collections: {} }, declared);
 }
 
 /**
@@ -248,21 +255,22 @@ function upgrade(stored: StoredCatalog, declared: DeclaredSchema): Edit {
     }
     collections[name] = { id, nextIndexId, indexes };
   }
-  return { catalog: { format: FORMAT, version: declared.version, nextCollectionId, collections }, drop };
+  return { catalog: { format: FORMAT, version: declared.version, lineage: stored.lineage, nextCollectionId, collections }, drop };
 }
 
 /**
- * A building index leaves `building` for `state`. A failed one also drops its
- * entries. Anything else is already settled: undefined. The index is named by
- * ids: a collection id is never reused, while a collection dropped and
- * declared again reuses its name and its index ids.
+ * An index by ids: a collection id is never reused within a lineage, while a
+ * collection dropped and declared again reuses its name and its index ids.
  */
-export function settleIndex(
-  c: StoredCatalog,
-  collection: CollectionId,
-  index: IndexId,
-  state: Exclude<IndexState, { kind: "building" }>,
-): Edit | undefined {
+export type IndexRef = { readonly lineage: string; readonly collection: CollectionId; readonly index: IndexId };
+
+/**
+ * A building index leaves `building` for `state`. A failed one also drops its
+ * entries. Anything else, or a catalog of another lineage, is already
+ * settled: undefined.
+ */
+export function settleIndex(c: StoredCatalog, { lineage, collection, index }: IndexRef, state: Exclude<IndexState, { kind: "building" }>): Edit | undefined {
+  if (c.lineage !== lineage) return undefined;
   const found = Object.entries(c.collections).find(([, coll]) => coll.id === collection);
   const entry = found && Object.entries(found[1].indexes).find(([, i]) => i.id === index);
   if (!entry || entry[1].state.kind !== "building") return undefined;
