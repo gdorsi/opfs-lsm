@@ -20,13 +20,25 @@ const GLOBAL_OR_INLINE = 1 | 64;
 
 const unused: string[] = [];
 
+type Module = Parameters<NonNullable<Transform["afterCompile"]>>[0];
+/** What the walk reads of a program element: each kind of element has some of it. */
+type Walked = {
+  readonly internalName?: string;
+  readonly decoratorFlags: number;
+  readonly instances?: ReadonlyMap<unknown, unknown> | null;
+  readonly members?: ReadonlyMap<string, Walked> | null;
+  readonly instanceMembers?: ReadonlyMap<string, Walked> | null;
+  readonly getterPrototype?: Walked | null;
+  readonly setterPrototype?: Walked | null;
+};
+
 class Unused extends Transform {
-  afterCompile(m) {
+  afterCompile(m: Module) {
     const b = this.binaryen;
     const compiled = new Set<string>();
     for (let i = 0; i < m.getNumFunctions(); i++) compiled.add(b.getFunctionInfo(m.getFunctionByIndex(i)).name);
-    const seen = new Set();
-    const visit = (el) => {
+    const seen = new Set<Walked>();
+    const visit = (el: Walked | null | undefined) => {
       if (!el || seen.has(el)) return;
       seen.add(el);
       const name: string = el.internalName ?? "";
@@ -42,7 +54,8 @@ class Unused extends Transform {
 
 const diagnostics: string[] = [];
 const { error, stderr } = await asc.main(["engine/index.ts", "--baseDir", KV, "--runtime", "engine/runtime", "--use", "abort=", "--noEmit", "--pedantic"], {
-  transforms: [Unused],
+  // asc takes a transform class, and gives it `binaryen` and `program` before it news it; its types ask for an instance.
+  transforms: [Unused] as unknown as Transform[],
   reportDiagnostic: (d) => diagnostics.push(d.range ? `${d.range.source.normalizedPath}: ${d.message}` : d.message),
 });
 const problems = [...diagnostics, ...[...new Set(unused)].sort().map((name) => `never compiled, so unused: ${name}`)];

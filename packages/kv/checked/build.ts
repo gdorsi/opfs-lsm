@@ -15,6 +15,7 @@
  * the compiler changed, so the suites call it before they start.
  */
 import asc from "assemblyscript/asc";
+import type { Transform } from "assemblyscript/transform";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,7 +36,8 @@ export function heapStart(): usize { return ((__heap_base + 4 + 7) & ~7) - 4; }
 async function compile(root: string, entry: string, flags: string[], transforms: (typeof Instrument)[] = []): Promise<Uint8Array> {
   let binary: Uint8Array | undefined;
   const { error, stderr } = await asc.main([entry, "--baseDir", root, ...FLAGS, ...flags, "--outFile", "out.wasm"], {
-    transforms,
+    // asc takes a transform class, and gives it `binaryen` and `program` before it news it; its types ask for an instance.
+    transforms: transforms as unknown as Transform[],
     readFile: (name, baseDir) => (name === "alloc-harness.ts" ? ALLOC_HARNESS : readText(join(baseDir, name))),
     writeFile: (name, contents) => {
       if (name === "out.wasm") binary = contents as Uint8Array;
