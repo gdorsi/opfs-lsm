@@ -1,4 +1,4 @@
-import { ClosedError, CorruptDatabaseError, type ChangeOp, type Db } from "@opfs-lsm/kv";
+import { ClosedError, CorruptDatabaseError, type ChangeEvent, type ChangeOp, type Db } from "@opfs-lsm/kv";
 import { destroyHarnessDb } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type Query } from "../src/index.js";
@@ -267,6 +267,78 @@ describe("watch", () => {
     await tick();
     expect(seen.values).toEqual([[]]);
     expect(views.views()).toBe(reads);
+  });
+});
+
+describe("the documents a watch hands out again", () => {
+  /** Issues over a kv whose announcements `deliver` passes on, holds or rewrites. */
+  async function feedOf(deliver: (event: ChangeEvent, listener: (event: ChangeEvent) => void) => void) {
+    const kv = await openKv(freshName());
+    open.push(kv);
+    const db = wrap(kv, { changes: (listener) => kv.changes((event) => deliver(event, listener)) });
+    const store = await openDocStore({ db, ...schema });
+    const issues = store.collection("issues");
+    await issues.putMany([issue(1), issue(2), issue(3)]);
+    const seen = watch(issues.orderBy("modified"));
+    await until(() => seen.values.length === 1);
+    return { issues, seen };
+  }
+  const title = (docs: Issue[] | undefined, id: string) => docs?.find((doc) => doc.id === id)?.title;
+
+  it("are read again when the snapshot holds a record the feed has yet to show", async () => {
+    let heldBySeq: Map<number, (() => void)[]> | undefined;
+    const { issues, seen } = await feedOf((event, listener) => {
+      if (!heldBySeq || event.kind !== "append") return listener(event);
+      heldBySeq.set(event.seq, [...(heldBySeq.get(event.seq) ?? []), () => listener(event)]);
+    });
+    heldBySeq = new Map();
+    await issues.modify("i3", (doc) => ({ ...doc, title: "Shown" }));
+    await issues.modify("i2", (doc) => ({ ...doc, title: "Not shown yet" }));
+    const held = heldBySeq;
+    heldBySeq = undefined;
+    const [shown, notShownYet] = held.keys();
+    const announce = (seq: number) => held.get(seq)!.forEach((deliver) => deliver());
+    announce(shown!);
+    await until(() => seen.values.length === 2);
+    announce(notShownYet!);
+    await tick();
+    expect(seen.values.map((docs) => [title(docs, "i2"), title(docs, "i3")])).toEqual([
+      ["Issue 2", "Issue 3"],
+      ["Not shown yet", "Shown"],
+    ]);
+  });
+
+  it("are read again after a gap", async () => {
+    let skip = false;
+    const { issues, seen } = await feedOf((event, listener) => listener(skip && event.kind === "append" ? { kind: "gap", through: event.seq } : event));
+    skip = true;
+    await issues.modify("i2", (doc) => ({ ...doc, title: "Behind a gap" }));
+    skip = false;
+    await until(() => seen.values.length === 2);
+    expect(title(seen.values[1], "i2")).toBe("Behind a gap");
+  });
+
+  it("are the same objects while writes land in another collection, one of the same id included", async () => {
+    const two = defineSchema({ version: 1, collections: { issues: collection<Issue>(), people: collection<{ id: string; name: string }>() } });
+    const kv = await openKv(freshName());
+    open.push(kv);
+    const store = await openDocStore({ db: kv, ...two });
+    const issues = store.collection("issues");
+    const people = store.collection("people");
+    await issues.putMany([issue(1), issue(2), issue(3)]);
+    const seen = watch(issues.orderBy("modified"));
+    await until(() => seen.values.length === 1);
+
+    await people.put({ id: "i1", name: "Ann" });
+    await issues.modify("i2", (doc) => ({ ...doc, title: "Changed" }));
+    await people.put({ id: "i3", name: "Bo" });
+    await until(() => seen.values.length === 2);
+    await tick();
+    const [first, second] = seen.values as [Issue[], Issue[]];
+    expect(seen.values).toHaveLength(2);
+    expect(second[0]).toBe(first[0]);
+    expect(second[1]).toEqual(issue(2, { title: "Changed" }));
+    expect(second[2]).toBe(first[2]);
   });
 });
 
