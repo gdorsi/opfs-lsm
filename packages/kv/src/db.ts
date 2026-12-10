@@ -321,7 +321,7 @@ function workerIngest(name: DbName): IngestClient {
   return createPortIngestClient(
     dedicatedHost()
       ? () => new Worker(new URL("./host/shared-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` })
-      : new SharedWorker(new URL("./host/shared-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` }).port,
+      : new SharedWorker(new URL("./host/shared-worker.js", import.meta.url), { type: "module", name: `opfs-lsm:${name}` }),
   );
 }
 

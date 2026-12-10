@@ -177,7 +177,7 @@ A limit of 16 MiB per tab bounds it, with two thresholds:
 
 One flush is in flight per tab. If the flush fails, or returns without moving the generation,
 the write goes on, and the tab asks again after the memtable grows by another 1/8 of the limit.
-A host that never answers holds writes at the limit. The thresholds are checked only on a write.
+A host that never answers, as a worker that died after it loaded, holds writes at the limit. The thresholds are checked only on a write.
 
 ## SST file format
 
@@ -668,7 +668,8 @@ when `getDirectory()` rejects with `SecurityError` or `UnknownError` on 3 tries 
 writes no file, `opfs-lsm/<name>/` reads as empty and refuses every file call, and `destroyDb` removes only the WAL database. Only
 a database whose recorded generation is 0 or none opens, on its WAL alone; any other rejects with `StorageUnavailableError` with
 nothing written. A tab ends its dedicated Worker host at a `pagehide` into the back/forward cache and starts another at
-`pageshow`, which gets the tab's watches and unanswered calls.
+`pageshow`, which gets the tab's watches and unanswered calls. Once a host worker fires `error`, as when its script does not
+load, the handle's unanswered and later calls to it reject with `StorageUnavailableError`.
 
 ## Assumptions about the platform
 

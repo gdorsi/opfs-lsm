@@ -1,11 +1,11 @@
 /**
  * design.md, "Backpressure": "A host that cannot help does not stop writes."
- * A SharedWorker that never answers is such a host: its script did not load
- * (a CSP, a bundler that emitted no worker chunk), or the browser killed it.
- * `openHarnessDb` with no backing runs the path of `openDb` here, on an OPFS
- * held in memory and a SharedWorker whose port nothing reads. A known gap: the
- * write at the limit waits for a flush that never ends, and a fix needs a
- * deadline on that wait.
+ * A SharedWorker whose script did not load (a 404 after a deploy, a CSP) is
+ * such a host, and fires `error`. So is one the browser killed after it
+ * loaded, which fires nothing. `openHarnessDb` with no backing runs the path
+ * of `openDb` here, on an OPFS held in memory and a SharedWorker whose port
+ * nothing reads. A known gap: past a worker that fires nothing, the write at
+ * the limit waits for a flush that never ends.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openHarnessDb } from "../src/testing.js";
@@ -36,6 +36,8 @@ class FakeDir {
 }
 
 const ports: MessagePort[] = [];
+/** The stand-in fires `error`, as a SharedWorker whose script did not load. */
+let failsToLoad = false;
 
 function deleteWal(): Promise<void> {
   return new Promise((resolve) => {
@@ -50,20 +52,28 @@ beforeEach(async () => {
   const root = new FakeDir();
   vi.stubGlobal(
     "SharedWorker",
-    class {
+    class extends EventTarget {
       readonly port: MessagePort;
       constructor() {
+        super();
         const { port1, port2 } = new MessageChannel();
         ports.push(port1, port2);
         this.port = port2;
+        if (failsToLoad) setTimeout(() => this.dispatchEvent(new Event("error")));
       }
     },
   );
-  vi.stubGlobal("Worker", class {});
+  vi.stubGlobal(
+    "Worker",
+    class {
+      postMessage() {}
+    },
+  );
   Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
 });
 
 afterEach(async () => {
+  failsToLoad = false;
   for (const port of ports.splice(0)) port.close();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, "storage");
@@ -73,24 +83,34 @@ afterEach(async () => {
 const within = <T>(ms: number, work: Promise<T>): Promise<T | "pending"> =>
   Promise.race([work, new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), ms))]);
 
+/** Puts 2.5 times `memtableBytes`: how many resolved within 500 ms, or -1 when the open did not. */
+async function writePastLimit(): Promise<number> {
+  const db = await within(1000, openHarnessDb({ name: NAME, memtableBytes: MiB }));
+  if (db === "pending") return -1;
+  // 40 puts of 64 KiB are 2.5 times the limit.
+  const value = new Uint8Array(64 * 1024);
+  let landed = 0;
+  const writes = (async () => {
+    for (let i = 0; i < 40; i++) {
+      await db.put(enc.encode(`k${i}`), value);
+      landed += 1;
+    }
+  })();
+  await within(500, writes);
+  await db.close();
+  return landed;
+}
+
 describe("a tab whose SharedWorker never answers", () => {
-  it.fails("keeps writing past memtableBytes", async () => {
-    const db = await within(1000, openHarnessDb({ name: NAME, memtableBytes: MiB }));
-    // Returning passes the test, which `it.fails` reports: only the stalled puts below may fail it.
-    if (db === "pending") return;
+  it("keeps writing past memtableBytes when the worker fired error", async () => {
+    failsToLoad = true;
+    expect(await writePastLimit(), "puts that resolved within 500 ms").toBe(40);
+  });
 
-    // 40 puts of 64 KiB are 2.5 times the limit.
-    const value = new Uint8Array(64 * 1024);
-    let landed = 0;
-    const writes = (async () => {
-      for (let i = 0; i < 40; i++) {
-        await db.put(enc.encode(`k${i}`), value);
-        landed += 1;
-      }
-    })();
-    await within(500, writes);
-
+  it.fails("keeps writing past memtableBytes when the worker fired nothing", async () => {
+    const landed = await writePastLimit();
+    // Returning passes the test, which `it.fails` reports: only the stalled puts may fail it.
+    if (landed < 0) return;
     expect(landed, "puts that resolved within 500 ms").toBe(40);
-    await db.close();
   });
 });
