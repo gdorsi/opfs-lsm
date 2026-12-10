@@ -50,6 +50,7 @@
     "@tanstack/query-core",
     "@opfs-lsm/kv",
     "vue",
-    "@automerge/automerge-repo-storage-indexeddb"
+    "@automerge/automerge-repo-storage-indexeddb",
+    "@opfs-lsm/tanstack-query"
   ]
 }

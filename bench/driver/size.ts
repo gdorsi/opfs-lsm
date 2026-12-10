@@ -27,25 +27,25 @@ export type SizeResult = {
 };
 
 export function measureSizes(build: BuildOutput): SizeResult[] {
-  const assetsDir = path.join(build.sizeDir, "assets");
-  const names = readdirSync(assetsDir);
-  const cache = new Map<string, Bytes3 & { text?: string }>();
-  const sizeOf = (name: string) => {
-    let s = cache.get(name);
-    if (!s) {
-      const bytes = readFileSync(path.join(assetsDir, name));
-      s = {
-        raw: bytes.byteLength,
-        gzip: gzipSync(bytes, { level: 9 }).byteLength,
-        brotli: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).byteLength,
-        ...(name.endsWith(".js") ? { text: bytes.toString("utf8") } : {}),
-      };
-      cache.set(name, s);
-    }
-    return s;
-  };
-
   return SIZE_ROWS.map((row) => {
+    const assetsDir = path.join(build.sizeDir, row.id, "assets");
+    const names = readdirSync(assetsDir);
+    const cache = new Map<string, Bytes3 & { text?: string }>();
+    const sizeOf = (name: string) => {
+      let s = cache.get(name);
+      if (!s) {
+        const bytes = readFileSync(path.join(assetsDir, name));
+        s = {
+          raw: bytes.byteLength,
+          gzip: gzipSync(bytes, { level: 9 }).byteLength,
+          brotli: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).byteLength,
+          ...(name.endsWith(".js") ? { text: bytes.toString("utf8") } : {}),
+        };
+        cache.set(name, s);
+      }
+      return s;
+    };
+
     const entry = build.rowEntries.get(row.id);
     if (!entry) throw new Error(`size row ${row.id}: no entry chunk emitted`);
     const atImport = new Set<string>();
