@@ -154,13 +154,11 @@ export const NO_ROWS = new MemRange([[]], [new Uint8Array(0)], 0, 0);
  *
  * A pin and a range share chunks with the live table. The live table
  * copies a shared chunk before it writes to it, so either costs one array
- * of chunk references. Once the last `hold` ends, no pin or range is read
- * and the table writes every chunk in place again.
+ * of chunk references.
  */
 export class Memtable extends Chunks {
   /** `owned[i]` is false while a pin or a range may still read chunk `i`. */
   private owned: boolean[] = [true];
-  private holds = 0;
   private applied = SEQ_ZERO;
   private ingested = SEQ_ZERO;
   private live = 0;
@@ -193,18 +191,6 @@ export class Memtable extends Chunks {
 
   protected override share(c: number, d: number): void {
     this.owned.fill(false, c, d + 1);
-  }
-
-  /**
-   * Keeps every pin and range taken so far readable until the returned
-   * release. When the last hold ends the table writes its chunks in place
-   * again, so a caller that holds takes each pin and range under a hold.
-   */
-  hold(): () => void {
-    this.holds++;
-    return () => {
-      if (--this.holds === 0) this.owned.fill(true);
-    };
   }
 
   /** The rows as they are now. Later writes don't change what it reads. */
@@ -305,8 +291,7 @@ export class Memtable extends Chunks {
     const jumped = through > this.applied;
     if (this.held[0] && this.held[0].at <= through) this.held = this.held.filter((m) => m.at > through);
     if (jumped) this.applied = through;
-    // No row is past `applied`, so an install that reaches it keeps none.
-    this.rebuild(through >= this.applied ? [] : this.chunks.flat().filter((row) => row.seq > through));
+    this.rebuild(jumped ? [] : this.chunks.flat().filter((row) => row.seq > through));
     return jumped;
   }
 

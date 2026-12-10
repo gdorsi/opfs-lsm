@@ -118,9 +118,9 @@ export class SstReader {
     });
   }
 
-  /** Drops this run's cached bytes. A run whose index was never decoded has none. */
+  /** Drops this run's cached bytes. */
   close(): void {
-    if (this.decoded) this.cache.dropRun(this.runId, this.decoded.sepEnd.length);
+    this.cache.dropRun(this.runId);
   }
 
   /**

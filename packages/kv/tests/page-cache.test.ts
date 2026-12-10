@@ -77,7 +77,7 @@ describe("page cache", () => {
     const { cache, fetch, isResident } = harness(100_000);
     await fetch(pageKey(3, 0), "main", 1_000);
     const late = cache.lookup(pageKey(3, 1), "main", async () => ({ value: 1, bytes: 1_000 }));
-    cache.dropRun(3, 2);
+    cache.dropRun(3);
     await (late as Miss).ready;
     expect(cacheUsage(cache)).toMatchObject({ resident: 0, inFlight: 0 });
     expect(isResident(pageKey(3, 0))).toBe(false);

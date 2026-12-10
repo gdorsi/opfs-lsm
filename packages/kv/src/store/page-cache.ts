@@ -106,16 +106,12 @@ export class PageCache {
     return new Miss(p);
   }
 
-  /** Drops the entries of a run of `blocks` blocks. Its loads still in flight land and are discarded. */
-  dropRun(runId: number, blocks: number): void {
-    for (let b = 0; b < blocks; b++) this.drop(pageKey(runId, b));
-    this.drop(metaKey(runId));
-  }
-
-  private drop(key: CacheKey): void {
-    this.loading.delete(key);
-    const e = this.entries.get(key);
-    if (e) this.remove(key, e);
+  /** Drops a run's entries. Its loads still in flight land and are discarded. */
+  dropRun(runId: number): void {
+    const from = runId * SLOTS;
+    const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + SLOTS;
+    for (const key of this.loading.keys()) if (inRun(key)) this.loading.delete(key);
+    for (const [key, e] of this.entries) if (inRun(key)) this.remove(key, e);
   }
 
   /**
