@@ -33,6 +33,7 @@ has nothing to overlap, so no paired benchmark ran. Reproduce the Node probe by 
 
 ## Not measured
 
-Two cases could still miss: a newer run that range deletes covered within the scan's bounds,
-which the scan passed over unread, and a block the cache evicted between the cursor's load and the
-check. Neither occurred in the tracker goals.
+Three cases could still miss: a newer run that range deletes covered within the scan's bounds,
+which the scan passed over unread, a block the cache evicted between the cursor's load and the
+check, and a block larger than `cacheBytes`, which the cache never admits (an inline value near
+1 MiB with `cacheBytes` near its 1 MiB floor). None occurred in the tracker goals.
