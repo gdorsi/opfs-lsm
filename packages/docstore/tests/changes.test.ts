@@ -1,10 +1,9 @@
 import { ingest } from "@opfs-lsm/kv/testing";
 import { ClosedError, type ChangeEvent, type Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { collection, defineSchema, openDocStore, type CollectionChange, type DocStoreError } from "../src/index.js";
+import { collection, defineSchema, openDocStore, type CollectionChange, type Where } from "../src/index.js";
 import { whenIdle } from "../src/internal.js";
 import { encodeCatalog } from "../src/catalog.js";
-import type { Change } from "../src/changes.js";
 import { CATALOG_KEY, concat, rowPrefix, utf8, type CollectionId } from "../src/keys.js";
 import { schema, type Doc, type Docs } from "./docs.js";
 import { freshName, openKv, openKvWithoutBus, storedCatalog, storedPrefix, wrap } from "./harness.js";
@@ -398,19 +397,28 @@ describe("changes", () => {
   });
 });
 
-describe("before", () => {
-  const INDEXES = ["one", "two", "tags"] as const;
-  type Entries = Record<(typeof INDEXES)[number], Map<string, unknown[]>>;
+describe("a watch on an index", () => {
+  type W = Where<Doc>;
+  /** Each count and each page past the first document a watch of `wheres` got, by where. */
+  function watchAll(c: Docs, wheres: readonly W[]) {
+    return wheres.map((where) => {
+      const counts: number[] = [];
+      const pages: string[][] = [];
+      const errors: unknown[] = [];
+      c.where(where).watchCount((n) => counts.push(n), (err) => errors.push(err));
+      c.where(where).offset(1).watch((docs) => pages.push(docs.map((d) => d.id)), (err) => errors.push(err));
+      return { where, counts, pages, errors };
+    });
+  }
+  type Watched = ReturnType<typeof watchAll>[number];
 
-  /** Every entry of each index, by document id, as `queryEntries` reads them. */
-  async function entriesNow(c: Docs): Promise<Entries> {
-    const out = {} as Entries;
-    for (const index of INDEXES) {
-      const byId = new Map<string, unknown[]>();
-      for (const e of (await c.queryEntries({ index } as Parameters<Docs["queryEntries"]>[0])).entries) byId.set(e.id, [...(byId.get(e.id) ?? []), e]);
-      out[index] = byId;
+  /** Waits until every watch holds what a fresh read gives. */
+  async function caughtUp(c: Docs, watched: readonly Watched[], label = "") {
+    for (const w of watched) {
+      const count = await c.where(w.where).count();
+      const page = (await c.where(w.where).offset(1).docs()).map((d) => d.id);
+      await settled(() => expect([w.counts.at(-1), w.pages.at(-1), w.errors], `${label} ${JSON.stringify(w.where)}`).toEqual([count, page, []]));
     }
-    return out;
   }
 
   /** A small PRNG, so a failure replays. */
@@ -424,30 +432,25 @@ describe("before", () => {
     };
   }
 
-  it("gives each document's entries before a create, a move, an edit that keeps them, a write that drops fields and a delete", async () => {
+  it("follows a document across a create, a move, an edit that keeps its entries, a write that drops fields and a delete", async () => {
     const { c } = await handle();
-    const seen: string[] = [];
-    c.changes((e) => {
-      if (e.kind !== "append") return;
-      for (const ch of e.changes as readonly Change<Doc>[]) seen.push(`${ch.id} ${JSON.stringify(ch.before("two"))} ${JSON.stringify(ch.before("tags"))}`);
-    });
+    await c.put({ id: "y", a: 2, b: "p", tags: ["k"] });
+    const watched = watchAll(c, [{ a: 1, b: "p" }, { a: 2, b: "p" }, { a: 2 }, { tags: "k" }, { tags: "j" }]);
+    await caughtUp(c, watched);
     await c.put({ id: "x", a: 1, b: "p", tags: ["k", "j", "k"] });
+    await caughtUp(c, watched, "create");
     await c.modify("x", (d) => ({ ...d, a: 2 }));
+    await caughtUp(c, watched, "move");
     await c.modify("x", (d) => ({ ...d, t: "words", u: 7 }));
+    await caughtUp(c, watched, "keep");
     await c.modify("x", (d) => ({ id: d.id, a: d.a }));
+    await caughtUp(c, watched, "drop");
     await c.delete("x");
-    await settled(() => expect(seen).toHaveLength(5));
-    expect(seen).toEqual([
-      "x [] []",
-      'x [{"id":"x","values":[1,"p"]}] [{"id":"x","values":["j","p"]},{"id":"x","values":["k","p"]}]',
-      'x [{"id":"x","values":[2,"p"]}] [{"id":"x","values":["j","p"]},{"id":"x","values":["k","p"]}]',
-      'x [{"id":"x","values":[2,"p"]}] [{"id":"x","values":["j","p"]},{"id":"x","values":["k","p"]}]',
-      // Without `b` the sorted index holds null there, and without `tags` the multi index holds nothing.
-      'x [{"id":"x","values":[2,null]}] []',
-    ]);
+    await caughtUp(c, watched, "delete");
+    expect(watched.map((w) => w.counts)).toEqual([[0, 1, 0], [1, 2, 1], [1, 2, 1], [1, 2, 1], [0, 1, 0]]);
   });
 
-  it("matches the entries read before each write, for random writes from this handle and another one", async () => {
+  it("holds what a read gives, for random writes from this handle and another one", async () => {
     const name = freshName();
     const a = await handle(name);
     const b = await handle(name);
@@ -462,19 +465,14 @@ describe("before", () => {
       return d;
     };
     const ids = ["d0", "d1", "d2", "d3", "d4", "d5"];
-    const heard: { id: string; deleted: boolean; before: Record<string, unknown> }[][] = [];
+    const watched = watchAll(a.c, [{ a: 1 }, { a: null }, { a: "s" }, { a: 1, b: 2 }, { a: 2, b: null }, { a: "t", b: "s" }, { tags: 1 }, { tags: "x" }]);
     let announced = 0;
     a.kv.changes((e) => {
       if (e.kind === "append") announced = e.seq;
     });
-    a.c.changes((e) => {
-      if (e.kind !== "append") return;
-      heard.push((e.changes as readonly Change<Doc>[]).map((ch) => ({ id: ch.id, deleted: ch.deleted, before: Object.fromEntries(INDEXES.map((i) => [i, ch.before(i)])) })));
-    });
+    await caughtUp(a.c, watched);
 
-    let checked = 0;
     for (let step = 0; step < 120; step++) {
-      const was = await entriesNow(a.c);
       const writer = random() < 0.5 ? a : b;
       const chosen = ids.filter(() => random() < 0.4);
       if (chosen.length === 0) chosen.push(pick(ids));
@@ -489,54 +487,10 @@ describe("before", () => {
       await a.kv.sync();
       const head = await a.kv.view(async (snap) => snap.seq);
       await settled(() => expect(announced).toBeGreaterThanOrEqual(head));
-      for (const ch of heard.splice(0).flat()) {
-        checked++;
-        expect(ch.before, `step ${step}, ${ch.id}`).toEqual(Object.fromEntries(INDEXES.map((i) => [i, was[i].get(ch.id) ?? []])));
-      }
+      await caughtUp(a.c, watched, `step ${step}`);
     }
-    expect(checked).toBeGreaterThan(150);
-  });
-
-  it("throws for an index whose entries hold a value, and for one a newer schema redefined", async () => {
-    const { c } = await handle();
-    const errors: string[] = [];
-    c.changes((e) => {
-      if (e.kind !== "append") return;
-      const [ch] = e.changes as readonly Change<Doc>[];
-      for (const index of ["uniq", "search", "covered"]) {
-        try {
-          ch!.before(index);
-        } catch (err) {
-          errors.push(`${index} ${(err as DocStoreError).code}`);
-        }
-      }
-    });
-    await c.put({ id: "x", a: 1 });
-    await settled(() => expect(errors).toEqual(["uniq query", "search query", "covered query"]));
-
-    type Row = { id: string; a?: number; b?: number };
-    const v1 = defineSchema({ version: 1, collections: { rows: collection<Row>().index("byA", "a") } });
-    const v2 = defineSchema({ version: 2, collections: { rows: collection<Row>().index("byA", "b") } });
-    const name = freshName();
-    const kvA = await openKv(name);
-    const kvB = await openKv(name);
-    open.push(kvA, kvB);
-    const rows = (await openDocStore({ db: kvA, ...v1 })).collection("rows");
-    const thrown: unknown[] = [];
-    rows.changes((e) => {
-      if (e.kind !== "append") return;
-      try {
-        (e.changes[0] as Change<Row>).before("byA");
-      } catch (err) {
-        thrown.push(err);
-      }
-    });
-    const next = await openDocStore({ db: kvB, ...v2 });
-    await whenIdle(next);
-    await next.collection("rows").put({ id: "r", a: 1, b: 2 });
-    await kvA.sync();
-    await settled(() => expect(thrown).toHaveLength(1));
-    expect(thrown[0]).toMatchObject({ name: "DocStoreError", code: "schema" });
+    // Every watch saw its count move up and down: a watch is called only when the count differs.
+    expect(watched.filter((w) => w.counts.length <= 2).map((w) => w.where)).toEqual([]);
   });
 });
 

@@ -2,7 +2,7 @@ import { ClosedError, CorruptDatabaseError, type ChangeOp, type Db } from "@opfs
 import { destroyHarnessDb } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type Query } from "../src/index.js";
-import { freshName, holdViews, openKv, until } from "./harness.js";
+import { freshName, holdViews, openKv, until, wrap } from "./harness.js";
 
 type Issue = { id: string; title: string; status: number; modified: number; tags?: string[]; owner?: string };
 
@@ -536,27 +536,29 @@ describe("watchCount", () => {
     expect(views.views()).toBeGreaterThan(reads);
   });
 
-  it("counts once a change that its snapshot already holds and that arrives after the read", async () => {
-    const { issues } = await openIssues();
+  it("counts once a change that its snapshot already holds and that kv announces after the read", async () => {
+    const kv = await openKv(freshName());
+    open.push(kv);
+    // kv announces each record only when told to, as it may after a view already sees it.
+    let late: (() => void)[] | undefined;
+    const db = wrap(kv, { changes: (listener) => kv.changes((event) => (late ? late.push(() => listener(event)) : listener(event))) });
+    const issues = (await openDocStore({ db, ...schema })).collection("issues");
     await issues.put(issue(1));
-    // The feed of this handle is late: it hands over each event only when told to.
-    const late: (() => void)[] = [];
-    let listener!: Parameters<typeof issues.changes>[0];
-    const changes = issues.changes.bind(issues);
-    vi.spyOn(issues, "changes").mockImplementation((to) => {
-      listener = to;
-      return changes((event) => late.push(() => to(event)));
-    });
+    const all = watchCount(issues.where({}));
+    await until(() => all.values.length === 1);
+
+    late = [];
+    await issues.put(issue(2));
+    // This watch reads i2, then gets it from the feed the first watch opened.
     const total = watchCount(issues.where({ status: 1 }));
     await until(() => total.values.length === 1);
-
-    await issues.put(issue(2));
-    await until(() => late.length === 1);
-    listener({ kind: "gap" });
-    await until(() => total.values.length === 2);
     for (const deliver of late.splice(0)) deliver();
+    late = undefined;
+    await issues.put(issue(3));
+    await until(() => total.values.length === 2 && all.values.length === 3);
     await tick();
-    expect(total.values).toEqual([1, 2]);
+    expect(total.values).toEqual([2, 3]);
+    expect(all.values).toEqual([1, 2, 3]);
   });
 
   it("is not called again once its callback stops it, whatever landed during its read", async () => {

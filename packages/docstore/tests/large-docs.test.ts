@@ -2,7 +2,6 @@ import type { Db } from "@opfs-lsm/kv";
 import { ingest } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionChange } from "../src/index.js";
-import type { Change } from "../src/changes.js";
 import { freshName, openKv, openKvWithoutBus } from "./harness.js";
 
 type Note = { id: string; title: string; body: string };
@@ -79,16 +78,18 @@ describe("the change feed over a document over 1 MiB", () => {
     expect(seen).toEqual([1, 2, 3]);
   });
 
-  it("gives the entries the document had before a write that replaced it with a larger one", async () => {
+  it("moves a watched count when a write replaces a document with a larger one under another title", async () => {
     const { notes } = await handle();
     await notes.put(small("1", "old title"));
-    const events: CollectionChange<Note>[] = [];
-    notes.changes((e) => events.push(e));
+    const left: number[] = [];
+    const joined: number[] = [];
+    notes.where({ title: "old title" }).watchCount((n) => left.push(n));
+    notes.where({ title: "new title" }).watchCount((n) => joined.push(n));
+    await settled(() => expect([left, joined]).toEqual([[1], [0]]));
     await notes.put(large("1", "new title"));
-    await settled(() => expect(events).toHaveLength(1));
-    const change = (events[0] as Extract<CollectionChange<Note>, { kind: "append" }>).changes[0] as Change<Note>;
-    expect(change.doc?.title).toBe("new title");
-    expect(change.before("byTitle").map((entry) => entry.values)).toEqual([["old title"]]);
+    await settled(() => expect([left, joined]).toEqual([[1, 0], [0, 1]]));
+    await notes.put(large("1", "old title"));
+    await settled(() => expect([left, joined]).toEqual([[1, 0, 1], [0, 1, 0]]));
   });
 
   it("sends a gap when a later record landed before it could read the document, then goes on", async () => {

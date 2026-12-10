@@ -273,9 +273,8 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
         return store.collectionNow(name)?.ready ?? indexes;
       },
       follow: (listener) => {
-        // `changes` sends the feed's own events.
-        unfollow ??= this.changes((event) => {
-          for (const watcher of watchers) watcher(event as FeedEvent);
+        unfollow ??= followCollection<JsonDoc>(store, name, (event) => {
+          for (const watcher of watchers) watcher(event);
         });
         watchers.add(listener);
         return () => {
