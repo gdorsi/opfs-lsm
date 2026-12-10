@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLocalIngestClient, EngineHost, findBrowserFs, ingest, openBrowserFs, openDbWith, type IngestClient } from "../src/testing.js";
+import { createLocalIngestClient, EngineHost, findBrowserFs, ingest, openBrowserFs, openHarnessDb, type IngestClient } from "../src/testing.js";
 import type { Db } from "../src/index.js";
 import { holdingFiles, runLock } from "../src/locks.js";
 import type { ReadFs } from "../src/opfs/async-fs.js";
@@ -43,7 +43,7 @@ afterEach(async () => {
 const newHost = (idleFlushMs = 20) => new EngineHost((name) => findBrowserFs(name), { idleFlushMs });
 
 async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
-  const db = await openDbWith({ name: NAME, ingest: client, maxWalBytes: 1e12, reserveBytes: 0, wrapFs });
+  const db = await openHarnessDb({ name: NAME, ingest: client, maxWalBytes: 1e12, wrapFs });
   open.push(db);
   return db;
 }
@@ -369,7 +369,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
 describe("a quiet database gives back the runs a range delete hides", () => {
   it("after a lone delete of every key, with no flush asked", async () => {
-    const db = await openDbWith({ name: NAME, ingest: createLocalIngestClient(newHost()), maxWalBytes: 800, reserveBytes: 0 });
+    const db = await openHarnessDb({ name: NAME, ingest: createLocalIngestClient(newHost()), maxWalBytes: 800 });
     open.push(db);
     await threeRuns(db);
     await db.batch((tx) => tx.deleteRange({}));

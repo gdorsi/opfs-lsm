@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClosedError, destroyDb, type Db } from "../src/index.js";
-import { attachEngineHostPort, EngineHost, findBrowserFs, ingest, openDbWith } from "../src/testing.js";
+import { attachEngineHostPort, EngineHost, findBrowserFs, ingest, openHarnessDb } from "../src/testing.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -56,7 +56,7 @@ class FakeDir {
 const ports: MessagePort[] = [];
 
 /**
- * What a page has in a browser, so `openDbWith` with no backing runs the
+ * What a page has in a browser, so `openHarnessDb` with no backing runs the
  * path of `openDb`: OPFS, a SharedWorker that serves the database as
  * `host/shared-worker.ts` does, and the read worker. The handle then owns
  * its port to the worker, as it does in a tab.
@@ -119,7 +119,7 @@ function outcome(call: Promise<unknown>): Promise<unknown> {
 
 describe("a call in flight on an openDb handle when the handle closes", () => {
   it("reads and writes through the SharedWorker port before it closes", async () => {
-    const db = await openDbWith({ name: NAME, reserveBytes: 0 });
+    const db = await openHarnessDb({ name: NAME });
     await db.put(b("k"), b("v"));
     expect(dec.decode((await db.get(b("k")))!)).toBe("v");
     await clear(db);
@@ -128,7 +128,7 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
   });
 
   it("rejects a flush that close() overtakes with ClosedError", async () => {
-    const db = await openDbWith({ name: NAME, reserveBytes: 0 });
+    const db = await openHarnessDb({ name: NAME });
     await db.put(b("k"), b("v"));
     const flushing = outcome(clear(db));
     await db.close();
@@ -136,7 +136,7 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
   });
 
   it("ends a flush that races destroyDb done or with ClosedError", async () => {
-    const db = await openDbWith({ name: NAME, reserveBytes: 0 });
+    const db = await openHarnessDb({ name: NAME });
     await db.put(b("k"), b("v"));
     const closed = new Promise<string>((resolve) => db.changes((e) => e.kind === "closed" && resolve(e.reason)));
     const flushing = outcome(clear(db));
@@ -150,7 +150,7 @@ describe("a call in flight on an openDb handle when the handle closes", () => {
     for (const end of ["close", "destroyDb"] as const) {
       for (let turns = 0; turns < 12; turns++) {
         NAME = `close-in-flight-${++n}`;
-        const db = await openDbWith({ name: NAME, reserveBytes: 0 });
+        const db = await openHarnessDb({ name: NAME });
         await db.put(b("k"), b("v"));
         const flushing = outcome(clear(db));
         for (let i = 0; i < turns; i++) await turn();

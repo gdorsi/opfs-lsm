@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openDbWith } from "../src/harness.js";
+import { openOn } from "../src/db.js";
 import { ConstraintError, type Db, type StorageFull } from "../src/index.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
 import {
@@ -434,7 +434,7 @@ describe("reserveBytes", () => {
     const policies: { reserveBytes: number }[] = [];
     const local = createLocalIngestClient(host);
     const client: IngestClient = { ...local, watch: (n, policy) => (policies.push(policy), local.watch(n, policy)) };
-    opened.push(await openDbWith({ name, fs, ingest: client }));
+    opened.push(await openOn({ name }, () => () => ({ fs, ingest: client })));
     opened.push(await openHarnessDb({ name, fs, ingest: client }));
     expect(policies.map((policy) => policy.reserveBytes)).toEqual([24 * MiB, 0]);
   });

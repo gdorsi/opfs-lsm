@@ -50,7 +50,7 @@ import { dbInternals } from "../../../../src/db.js";
 import { turns } from "../support/env.js";
 import { createLocalIngestClient, EngineHost } from "../../../../src/host/engine-host.js";
 import { findBrowserFs } from "../../../../src/opfs/browser-fs.js";
-import { openDbWith } from "../../../../src/harness.js";
+import { openHarnessDb } from "../../../../src/harness.js";
 import { ingest } from "../../../../src/testing.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -173,7 +173,7 @@ await installReadWorker();
 const host = new EngineHost((name) => findBrowserFs(name));
 let n = 0;
 const open = (name: string, reserveBytes = 0): Promise<Db> =>
-  openDbWith({ name, ingest: createLocalIngestClient(host), maxWalBytes: 256, reserveBytes, rowPostMs: 0 });
+  openHarnessDb({ name, ingest: createLocalIngestClient(host), maxWalBytes: 256, reserveBytes, rowPostMs: 0 });
 const settle = <T>(p: Promise<T>) => p.then(() => undefined, () => undefined);
 
 async function writes(db: Db, from: number, count: number): Promise<void> {

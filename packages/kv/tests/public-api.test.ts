@@ -95,11 +95,11 @@ describe("public API", () => {
     expect(props).not.toContain("writerId");
   });
 
-  it("takes the sizes in openDbWith only", () => {
+  it("takes the sizes in openHarnessDb only", () => {
     const dist = path.dirname(exportFile("@opfs-lsm/kv"));
     const file = path.join(dist, "sizes-check.ts");
     const source = `import { openDb } from "./index.js";
-import { openDbWith } from "./testing.js";
+import { openHarnessDb } from "./testing.js";
 void openDb({ name: "a", cacheBytes: 1 });
 // @ts-expect-error memtableBytes is a test option
 void openDb({ name: "a", memtableBytes: 1 });
@@ -107,7 +107,7 @@ void openDb({ name: "a", memtableBytes: 1 });
 void openDb({ name: "a", compactionMemoryBytes: 1 });
 // @ts-expect-error reserveBytes is a test option
 void openDb({ name: "a", reserveBytes: 0 });
-void openDbWith({ name: "a", memtableBytes: 1, compactionMemoryBytes: 1, reserveBytes: 0 });
+void openHarnessDb({ name: "a", memtableBytes: 1, compactionMemoryBytes: 1, reserveBytes: 0 });
 `;
     const options: ts.CompilerOptions = {
       noEmit: true,
