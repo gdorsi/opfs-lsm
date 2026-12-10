@@ -3,6 +3,8 @@
 # non-zero if one fails. With --cex it runs the counterexamples instead and
 # lists which still reproduce: a cex exits 1 and prints COUNTEREXAMPLE while
 # its bug exists, and exits 0 once it is fixed. Anything else is an error.
+# --cex fails on an error and on a fixed cex: move a fixed one into its
+# slice's run.sh.
 cd "$(dirname "$0")/.." || exit 1
 root=$(pwd)
 tsx="$root/packages/kv/node_modules/.bin/tsx"
@@ -18,7 +20,7 @@ if [ "${1:-}" = "--cex" ]; then
     pkg=$(echo "$f" | cut -d/ -f1-2)
     out=$(cd "$pkg" && "$tsx" --conditions=opfs-lsm-source "${f#"$pkg"/}" 2>&1)
     case "$?:$out" in
-      0:*) echo "fixed       $f" ;;
+      0:*) echo "fixed       $f"; failed="$failed $f" ;;
       1:*COUNTEREXAMPLE*) echo "reproduces  $f" ;;
       *) echo "error       $f"; failed="$failed $f" ;;
     esac

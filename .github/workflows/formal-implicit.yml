@@ -1,0 +1,36 @@
+name: formal implicit
+
+# The implicit-invariant checks (packages/*/formal/implicit), about 15
+# minutes: on pull requests that touch the code they check, and nightly.
+
+on:
+  pull_request:
+    paths:
+      - "packages/*/src/**"
+      - "packages/*/formal/implicit/**"
+      - "scripts/formal-implicit.sh"
+      - ".github/workflows/formal-implicit.yml"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  formal-implicit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # The checks run python3 -I, which ignores the user site.
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install z3-solver==5.5.0.0
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm formal:implicit
+      - if: success() || failure()
+        run: pnpm formal:implicit --cex
