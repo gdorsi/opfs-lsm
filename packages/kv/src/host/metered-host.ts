@@ -1,6 +1,5 @@
 import { checkDbName, type DbName } from "../check.js";
 import { openExistingWal, recordedGeneration } from "../idb/wal.js";
-import type { FileWrites } from "../opfs/async-fs.js";
 import { CountingFs, emptyIoCounters, type IoCounters } from "../opfs/counting-fs.js";
 import { GENERATION_NONE, type Generation } from "../seq.js";
 import { engineMemoryBytes, watchEngine } from "../store/engine.js";
@@ -61,12 +60,7 @@ function countingMeter(counted: Map<DbName, Counts>): Meter {
 export class MeteredHost extends EngineHost {
   private readonly counted: Map<DbName, Counts>;
 
-  /** `fileWrites` is how the worker writes OPFS files, for `stats`. */
-  constructor(
-    fsFactory: FsFactory,
-    options?: HostOptions,
-    private readonly fileWrites?: FileWrites,
-  ) {
+  constructor(fsFactory: FsFactory, options?: HostOptions) {
     const counted = new Map<DbName, Counts>();
     super(fsFactory, options, countingMeter(counted));
     this.counted = counted;
@@ -87,7 +81,8 @@ export class MeteredHost extends EngineHost {
     } finally {
       wal.close();
     }
-    const fs = await this.fsFactory(dbName);
+    // Reads only, so it asks for an fs that writes nothing.
+    const fs = await this.fsFactory(dbName, "none");
     if (!fs) throw destroyed();
     const latest = await loadGeneration(fs, recorded);
     const byLevel = new Map<number, HostStats["layout"][number]>();
@@ -102,7 +97,7 @@ export class MeteredHost extends EngineHost {
     return structuredClone({
       fs: io,
       ...counts,
-      ...(this.fileWrites ? { fileWrites: this.fileWrites } : {}),
+      ...(this.options.writes ? { fileWrites: this.options.writes } : {}),
       generation: latest?.generation ?? GENERATION_NONE,
       layout: [...byLevel.values()].sort((a, b) => a.level - b.level),
       memory: engineMemory(),

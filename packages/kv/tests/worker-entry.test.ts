@@ -50,7 +50,7 @@ function browser(handles: FakeOrigin["handles"]): void {
 
 /** The call of the shipped entry. */
 function serve(): void {
-  serveWorker((writes) => new EngineHost((name) => findBrowserFs(name, writes), { writes: !!writes }));
+  serveWorker((writes) => new EngineHost(findBrowserFs, { writes }));
 }
 
 /** Runs the entry as a SharedWorker's script, then connects a tab to it. */
@@ -87,7 +87,7 @@ function startDedicated(): MessagePort {
 async function open(port: MessagePort): Promise<Db> {
   const lsm = await root.getDirectoryHandle("opfs-lsm", { create: true });
   const dir = await lsm.getDirectoryHandle(name, { create: true });
-  const fs = new BrowserFs(dir as unknown as FileSystemDirectoryHandle, checkDbName(name));
+  const fs = new BrowserFs(dir as unknown as FileSystemDirectoryHandle, checkDbName(name), "writable");
   const db = await openHarnessDb({ name, fs, ingest: createPortIngestClient(port) });
   opened.push(db);
   return db;

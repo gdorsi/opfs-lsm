@@ -40,7 +40,7 @@ afterEach(async () => {
   await deleteWal();
 });
 
-const newHost = (idleFlushMs = 20) => new EngineHost((name) => findBrowserFs(name), { idleFlushMs });
+const newHost = (idleFlushMs = 20) => new EngineHost(findBrowserFs, { idleFlushMs });
 
 async function tab(host: EngineHost, writerId: string, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
   const db = await openDbWith({ name: NAME, writerId, ingest: client, maxWalBytes: 1e12, reserveBytes: 0, wrapFs });

@@ -53,9 +53,9 @@ export interface ReadFs extends FolderFs {
 /**
  * How a host writes a file. "writable": through `createWritable()`. "staged":
  * where OPFS has none, through a sync access handle on `<name>.crswap`, then
- * a rename. Undefined: the host writes no file.
+ * a rename. "none": the host writes no file.
  */
-export type FileWrites = "writable" | "staged" | undefined;
+export type FileWrites = "writable" | "staged" | "none";
 
 export interface AsyncFs extends ReadFs {
   remove(path: string): Promise<void>;

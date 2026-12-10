@@ -63,7 +63,7 @@ const ports: MessagePort[] = [];
  */
 function installBrowser(): void {
   const root = new FakeDir();
-  const host = new EngineHost((name) => findBrowserFs(name));
+  const host = new EngineHost(findBrowserFs);
   vi.stubGlobal(
     "SharedWorker",
     class {
