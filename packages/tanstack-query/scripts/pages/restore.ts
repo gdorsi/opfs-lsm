@@ -20,7 +20,7 @@ const calls: number[] = [];
 let firstRender: Shown[] = [];
 
 const store = queryStore({ name });
-const cache = createQueryPersister({ store });
+const cache = createQueryPersister(store);
 async function main() {
   if (mode === "restore") preload(store);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

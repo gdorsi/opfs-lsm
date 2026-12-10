@@ -7,11 +7,11 @@ pnpm add @opfs-lsm/tanstack-query @tanstack/react-query
 ```
 
 ```ts
-import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { createQueryPersister, queryStore } from "@opfs-lsm/tanstack-query";
 import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
-export const cache = createQueryPersister();
+export const cache = createQueryPersister(queryStore());
 
 // once you know who is signed in
 cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
@@ -28,9 +28,13 @@ const dashboard = (id: string) =>
 
 Each persisted query passes a [Standard Schema](https://standardschema.dev) (zod, valibot, ArkType, ...) that checks the stored value when it is read back. Its output is the query's data, and `z.coerce.date()` turns the stored text back into a `Date`.
 
-| Option | Default | Meaning |
+```ts
+// the defaults: tabs that pass the same name share the database, and an older result is not shown
+queryStore({ name: "qc", maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
+```
+
+| `createQueryPersister(store, options)` | Default | Meaning |
 | --- | --- | --- |
-| `store` | `queryStore()` | `queryStore({ name, maxAgeMs })`: the IndexedDB database (`"qc"`), shared by tabs that pass the same name, and the age past which a stored result is not shown (7 days). |
 | `timeoutMs` | 1000 | A read that takes longer counts as nothing stored, and a write is dropped. |
 | `maxResults` | 1,000 | Once per page load, the oldest results above this are deleted. |
 
@@ -60,12 +64,16 @@ import { queryStore } from "@opfs-lsm/tanstack-query/preload";
 export const store = queryStore(); // preload, restore and the persister read the same database
 
 // cache.ts
-export const cache = createQueryPersister({ store });
+import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { store } from "./store";
+
+export const cache = createQueryPersister(store);
 
 // entry.tsx
 import { preload, restore } from "@opfs-lsm/tanstack-query/preload";
 import type { QueryKey } from "@tanstack/react-query";
 import { store } from "./store";
+import { cache } from "./cache";
 
 preload(store); // first thing in the entry module; preload(store, href) before a client navigation
 
@@ -140,7 +148,7 @@ import { z } from "zod";
 
 globalThis.window = globalThis; // the persister is off without a window
 
-const cache = createQueryPersister({ store: queryStore({ name: "test" }) });
+const cache = createQueryPersister(queryStore({ name: "test" }));
 cache.scope({ version: "test", owner: ["user"] });
 await cache.set(["dashboard", "1"], { title: "Stored" }); // seed a stored result
 await cache.get(["dashboard", "1"], z.object({ title: z.string() })); // => { title: "Stored" }

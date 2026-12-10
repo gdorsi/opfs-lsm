@@ -17,7 +17,7 @@ test("ignores a scope on a server, and clears, preloads and restores without ope
     },
   });
   const store = queryStore({ name: "server" });
-  const cache = createQueryPersister({ store });
+  const cache = createQueryPersister(store);
 
   cache.scope({ version: "build-1", owner: ["user-1"] });
   const list = await new QueryClient().fetchQuery<string[]>({ queryKey: ["list"], queryFn: () => ["api"], persister: cache.persister(strings) });

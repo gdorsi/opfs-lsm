@@ -7,7 +7,7 @@
  *   #race, #quota  the two-tab checks and the localStorage limit (own origin).
  */
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
-import { preload, restore } from "../../../../packages/tanstack-query/dist/preload.js";
+import { preload, queryStore, restore } from "../../../../packages/tanstack-query/dist/preload.js";
 import { open } from "../../../../packages/tanstack-query/dist/store.js";
 import { anything, keyOf, textOf } from "./data.ts";
 import { CONFIGS, WORKLOADS, WRITE_VARIANTS, writeConfig, type Config } from "./tier-config.ts";
@@ -51,6 +51,7 @@ const hash = location.hash.slice(1);
 const [mode, rest] = hash.includes("/") ? (hash.split("/") as [string, string]) : hash === "race" || hash === "quota" ? [hash, ""] : ["measure", hash];
 const t: Record<string, number> = { entry: performance.now() };
 const d: Record<string, number> = {};
+const store = queryStore({ name: NAME });
 const done = (extra: object) => window.__resolve({ which: hash, loadMark: sessionStorage.getItem("qc.mark"), t, d, bad: [], ...extra });
 
 const configOf = (id: string): Config => {
@@ -88,7 +89,7 @@ async function measure(config: Config) {
   const marks = { t, d };
   let started: ReturnType<typeof startRead> | undefined;
   let app: Promise<{ ready(): number }>;
-  if (variant === "idb-pkg") preload(undefined, { name: NAME });
+  if (variant === "idb-pkg") preload(store);
   if (variant === "ls-bundle-late") {
     // The import first: its fetch runs while the bundle is read and parsed.
     app = import("virtual:app");
@@ -102,7 +103,7 @@ async function measure(config: Config) {
   t.app = now();
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
-  if (variant === "idb-pkg") await restore(client, { timeoutMs: 50, name: NAME, schemaFor: () => anything });
+  if (variant === "idb-pkg") await restore(client, store, { timeoutMs: 50, schemaFor: () => anything });
   else d.timedOut = Number(await restoreHits(client, started!, 50, t));
   t.restored = now();
 

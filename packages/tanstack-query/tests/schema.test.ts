@@ -187,7 +187,7 @@ describe("restore", () => {
 const typeOnly = (_check: () => unknown) => {};
 
 describe("the types", () => {
-  const cache = createQueryPersister({ store: queryStore({ name: "types" }) });
+  const cache = createQueryPersister(queryStore({ name: "types" }));
   const queryClient = new QueryClient();
   const dashboard = z.object({ title: z.string() });
 

@@ -58,7 +58,7 @@ const fresh = () => `t${randomUUID().slice(0, 8)}`;
 /** A persister on a new database, as a browser's would be. */
 export function setup(options: QueryStoreOptions & QueryPersisterOptions = {}) {
   const store = queryStore({ ...options, name: options.name ?? fresh() });
-  const cache = createQueryPersister({ ...options, store });
+  const cache = createQueryPersister(store, options);
   onCleanup(() => cache.clear());
   return { name: store.name, store, cache, keys: () => storedSlots(store.name) };
 }

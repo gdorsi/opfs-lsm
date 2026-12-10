@@ -78,9 +78,8 @@ function kvDisk(): Disk {
       const probe = new KvPersistence(await ready, docName, doc, Infinity);
       await probe.whenSynced;
       await probe.destroy();
-      // A doc that loaded a stored update holds its content, or holds it as pending.
-      const { clients, pendingStructs, pendingDs } = doc.store;
-      return clients.size > 0 || pendingStructs !== null || pendingDs !== null;
+      // An empty doc encodes to 2 bytes. The encoding includes pending structs and deletes.
+      return Y.encodeStateAsUpdate(doc).byteLength > 2;
     },
     failWrites: (on) => void (failing = on),
     close: async () => (await ready).close(),

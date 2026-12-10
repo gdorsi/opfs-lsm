@@ -8,7 +8,7 @@
 const store = queryStore(); // from "@opfs-lsm/tanstack-query/preload"
 preload(store); // was preload(href, { name })
 await restore(queryClient, store, { schemaFor }); // was restore(queryClient, { schemaFor, name, maxAgeMs })
-const cache = createQueryPersister({ store }); // was createQueryPersister({ name, maxAgeMs })
+const cache = createQueryPersister(store); // was createQueryPersister({ name, maxAgeMs })
 ```
 
-`createQueryPersister()` with no store still uses the database `"qc"` and 7 days.
+`queryStore()` with no options uses the database `"qc"` and 7 days.

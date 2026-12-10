@@ -17,7 +17,6 @@ import {
   open,
   pagesKey,
   preloaded,
-  queryStore,
   read,
   readEpoch,
   readLocal,
@@ -39,8 +38,6 @@ export type QueryPersisterScope = {
 export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
 
 export type QueryPersisterOptions = {
-  /** Where results are stored and how long one is shown: the one `preload` and `restore` get. Default `queryStore()`. */
-  store?: QueryStore;
   /** A read or write that takes longer counts as nothing stored, or is dropped. Default 1000. */
   timeoutMs?: number;
   /** The most results kept, the oldest deleted first. Default 1,000. */
@@ -125,11 +122,11 @@ async function scopeId({ version, owner }: QueryPersisterScope): Promise<string 
 const asRun = <T, K extends QueryKey, P>(queryFn: QueryFunction<T, K, P>) => queryFn as Run<T, K>;
 
 /**
- * Keeps the last result of a query in an IndexedDB database, so the next
- * visit shows it while the query fetches the current one.
+ * Keeps the last result of a query in `store`, the one `preload` and `restore` get,
+ * so the next visit shows it while the query fetches the current one.
  */
-export function createQueryPersister(options: QueryPersisterOptions = {}): QueryPersister {
-  const { store = queryStore(), timeoutMs = 1000, maxResults = 1000 } = options;
+export function createQueryPersister(store: QueryStore, options: QueryPersisterOptions = {}): QueryPersister {
+  const { timeoutMs = 1000, maxResults = 1000 } = options;
   const { name, maxAgeMs } = store;
 
   // A store that fails or never answers reads as nothing stored and drops the write.

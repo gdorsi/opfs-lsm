@@ -7,7 +7,7 @@ const params = new URLSearchParams(location.search);
 if (params.has("nobc")) Reflect.deleteProperty(window, "BroadcastChannel");
 const name = params.get("db") ?? "signout";
 const scope = { version: "build-1", owner: ["user-1"] };
-const cache = createQueryPersister({ store: queryStore({ name }) });
+const cache = createQueryPersister(queryStore({ name }));
 cache.scope(scope);
 
 const result = z.object({ i: z.number(), payload: z.string() });
