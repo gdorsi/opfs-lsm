@@ -1,4 +1,4 @@
-import type { CollectionChange } from "./changes.js";
+import type { FeedEvent } from "./changes.js";
 import { badQuery, intAtLeast } from "./errors.js";
 import { watchCount, watchDocs } from "./live.js";
 import { planQuery, summarize, type Plan, type ReadPlan } from "./plan.js";
@@ -76,7 +76,7 @@ export type Source = {
   /** A read of one snapshot. With `afterReads`, it starts after the reads asked with it and the reads in flight then, not later ones. */
   view<R>(body: (snap: Reads) => Promise<R>, afterReads?: boolean): Promise<R>;
   /** `changes`, through one listener for every watcher of the collection handle. */
-  follow(listener: (event: CollectionChange<JsonDoc>) => void): () => void;
+  follow(listener: (event: FeedEvent) => void): () => void;
 };
 
 const NO_ORDER = orderKey([]);

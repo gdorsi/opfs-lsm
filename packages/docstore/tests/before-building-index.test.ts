@@ -1,5 +1,6 @@
 import type { Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Change } from "../src/changes.js";
 import { collection, defineSchema, openDocStore } from "../src/index.js";
 import { codeOf, freshName, gate, openKv } from "./harness.js";
 
@@ -44,7 +45,7 @@ describe("before on a building index", () => {
       if (e.kind !== "append") return;
       for (const ch of e.changes) {
         try {
-          seen.push([ch.id, ch.before("byA")]);
+          seen.push([ch.id, (ch as Change<Doc>).before("byA")]);
         } catch (err) {
           seen.push([ch.id, (err as { code?: string }).code]);
         }

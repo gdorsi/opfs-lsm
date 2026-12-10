@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionChange, type DocStoreError } from "../src/index.js";
 import { whenIdle } from "../src/internal.js";
 import { encodeCatalog } from "../src/catalog.js";
+import type { Change } from "../src/changes.js";
 import { CATALOG_KEY, concat, rowPrefix, utf8, type CollectionId } from "../src/keys.js";
 import { schema, type Doc, type Docs } from "./docs.js";
 import { freshName, openKv, openKvWithoutBus, storedCatalog, storedPrefix, wrap } from "./harness.js";
@@ -428,7 +429,7 @@ describe("before", () => {
     const seen: string[] = [];
     c.changes((e) => {
       if (e.kind !== "append") return;
-      for (const ch of e.changes) seen.push(`${ch.id} ${JSON.stringify(ch.before("two"))} ${JSON.stringify(ch.before("tags"))}`);
+      for (const ch of e.changes as readonly Change<Doc>[]) seen.push(`${ch.id} ${JSON.stringify(ch.before("two"))} ${JSON.stringify(ch.before("tags"))}`);
     });
     await c.put({ id: "x", a: 1, b: "p", tags: ["k", "j", "k"] });
     await c.modify("x", (d) => ({ ...d, a: 2 }));
@@ -468,7 +469,7 @@ describe("before", () => {
     });
     a.c.changes((e) => {
       if (e.kind !== "append") return;
-      heard.push(e.changes.map((ch) => ({ id: ch.id, deleted: ch.deleted, before: Object.fromEntries(INDEXES.map((i) => [i, ch.before(i)])) })));
+      heard.push((e.changes as readonly Change<Doc>[]).map((ch) => ({ id: ch.id, deleted: ch.deleted, before: Object.fromEntries(INDEXES.map((i) => [i, ch.before(i)])) })));
     });
 
     let checked = 0;
@@ -501,10 +502,9 @@ describe("before", () => {
     const errors: string[] = [];
     c.changes((e) => {
       if (e.kind !== "append") return;
-      const [ch] = e.changes;
+      const [ch] = e.changes as readonly Change<Doc>[];
       for (const index of ["uniq", "search", "covered"]) {
         try {
-          // @ts-expect-error: only a sorted index that is not unique and includes no field
           ch!.before(index);
         } catch (err) {
           errors.push(`${index} ${(err as DocStoreError).code}`);
@@ -526,7 +526,7 @@ describe("before", () => {
     rows.changes((e) => {
       if (e.kind !== "append") return;
       try {
-        e.changes[0]!.before("byA");
+        (e.changes[0] as Change<Row>).before("byA");
       } catch (err) {
         thrown.push(err);
       }

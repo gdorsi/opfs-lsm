@@ -16,39 +16,31 @@ import {
   utf8Bytes,
   type CollectionId,
 } from "./keys.js";
-import { keyOnly, type EntryOf, type IndexEntry, type JsonDoc, type KeyOnlyIndex } from "./schema.js";
+import { keyOnly, type IndexEntry, type JsonDoc } from "./schema.js";
 import type { StoreCore } from "./store.js";
 
 /** Why kv closed: "close" for the kv handle's `close()`, "destroyed" when its database was removed. */
 export type ClosedReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
 
 /** The documents of an event are parsed together on the first access to any `doc`, so a listener that only needs `id` pays no JSON.parse. `deleted` tells a delete from a put without parsing. */
-export type DocChange<T extends JsonDoc, Ix = any> = {
+export type DocChange<T extends JsonDoc> = {
   readonly id: string;
   readonly deleted: boolean;
   /** The stored form after the change. Undefined for a delete. */
   readonly doc: T | undefined;
-  /**
-   * The entries the document had in `index` before the change, in index
-   * order, as `queryEntries` gives them: none when it did not exist or was
-   * not in the index. They come from the index entries the write removed and
-   * added, and from `doc` for an index the write left alone, so nothing is
-   * read. `index` is a sorted or multi index that is not unique and includes
-   * no field: a write can replace the value of any other entry in place, and
-   * the key of a unique entry does not name its document. Throws
-   * DocStoreError "query" for any other index, and "schema" or
-   * "index-failed" when the catalog of the change holds the index otherwise
-   * than this handle declares it, as a query does, but not while it builds.
-   */
-  before<I extends KeyOnlyIndex<Ix>>(index: I): EntryOf<T, Ix, I>[];
 };
 
-export type CollectionChange<T extends JsonDoc, Ix = any> =
-  | { readonly kind: "append"; readonly seq: number; readonly changes: readonly DocChange<T, Ix>[] }
+export type CollectionChange<T extends JsonDoc> =
+  | { readonly kind: "append"; readonly seq: number; readonly changes: readonly DocChange<T>[] }
   /** What the listener holds may be stale: read again. Sent for kv's `gap`, when the collection was cleared or dropped, and for any range delete over its documents. */
   | { readonly kind: "gap" }
   /** The last event. */
   | { readonly kind: "closed"; readonly reason: ClosedReason };
+
+/** What the feed sends: a `CollectionChange` whose changes can tell the entries before them, which live queries read. */
+export type FeedEvent<T extends JsonDoc = JsonDoc> =
+  | Exclude<CollectionChange<T>, { readonly kind: "append" }>
+  | { readonly kind: "append"; readonly seq: number; readonly changes: readonly Change<T>[] };
 
 /** One index's ops in a run, by document id. */
 type EntryOps = Map<string, { readonly removed: Uint8Array[]; readonly added: Uint8Array[] }>;
@@ -109,7 +101,7 @@ class Run {
   }
 }
 
-class Change<T extends JsonDoc> implements DocChange<T, any> {
+export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
   readonly deleted: boolean;
   declare readonly doc: T | undefined;
   readonly #slot: number | undefined;
@@ -130,7 +122,19 @@ class Change<T extends JsonDoc> implements DocChange<T, any> {
     });
   }
 
-  before(index: string): any[] {
+  /**
+   * The entries the document had in `index` before the change, in index
+   * order, as `queryEntries` gives them: none when it did not exist or was
+   * not in the index. They come from the index entries the write removed and
+   * added, and from `doc` for an index the write left alone, so nothing is
+   * read. `index` is a sorted or multi index that is not unique and includes
+   * no field: a write can replace the value of any other entry in place, and
+   * the key of a unique entry does not name its document. Throws
+   * DocStoreError "query" for any other index, and "schema" or
+   * "index-failed" when the catalog of the change holds the index otherwise
+   * than this handle declares it, as a query does, but not while it builds.
+   */
+  before(index: string): IndexEntry[] {
     return this.#run.before(index, this.id, this.#slot);
   }
 }
@@ -161,11 +165,7 @@ function collectionIdIn(bytes: Uint8Array | undefined, name: string): Collection
  * of the event only while no later record has landed: otherwise the feed
  * cannot tell what the documents were then, and sends a gap.
  */
-export function followCollection<T extends JsonDoc, Ix>(
-  store: StoreCore,
-  name: string,
-  listener: (change: CollectionChange<T, Ix>) => void,
-): () => void {
+export function followCollection<T extends JsonDoc>(store: StoreCore, name: string, listener: (change: FeedEvent<T>) => void): () => void {
   const kv = store.db;
   let live = true;
   let held: ChangeEvent[] | undefined;
@@ -189,7 +189,7 @@ export function followCollection<T extends JsonDoc, Ix>(
   /** A write of this collection waits for `reading` while the record at `seq` is behind it. */
   const behind = (of: string, seq: number) => (of === name && shown < seq ? reading : undefined);
 
-  const emit = (change: CollectionChange<T, Ix>) => {
+  const emit = (change: FeedEvent<T>) => {
     if (!live) return;
     // The listener reads again, so it holds every record kv announced so far.
     if (change.kind === "gap") shown = store.head;
@@ -213,7 +213,7 @@ export function followCollection<T extends JsonDoc, Ix>(
 
   const append = (seq: number, ops: readonly ChangeOp[]) => {
     shown = seq;
-    let changes: DocChange<T, Ix>[] = [];
+    let changes: Change<T>[] = [];
     let run = newRun();
     /** Send the changes so far, then a gap. */
     const gap = () => {

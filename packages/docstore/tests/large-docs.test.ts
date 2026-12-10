@@ -2,6 +2,7 @@ import type { Db } from "@opfs-lsm/kv";
 import { ingest } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionChange } from "../src/index.js";
+import type { Change } from "../src/changes.js";
 import { freshName, openKv, openKvWithoutBus } from "./harness.js";
 
 type Note = { id: string; title: string; body: string };
@@ -85,7 +86,7 @@ describe("the change feed over a document over 1 MiB", () => {
     notes.changes((e) => events.push(e));
     await notes.put(large("1", "new title"));
     await settled(() => expect(events).toHaveLength(1));
-    const change = (events[0] as Extract<CollectionChange<Note>, { kind: "append" }>).changes[0]!;
+    const change = (events[0] as Extract<CollectionChange<Note>, { kind: "append" }>).changes[0] as Change<Note>;
     expect(change.doc?.title).toBe("new title");
     expect(change.before("byTitle").map((entry) => entry.values)).toEqual([["old title"]]);
   });
