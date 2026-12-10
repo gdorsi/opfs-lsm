@@ -255,7 +255,7 @@ export function decodeOps(raw: unknown, seq: Seq): ResolvedOp[] {
 type AskedToClose = () => Promise<unknown> | undefined;
 
 /** How an open treats a database that does not exist. */
-type OpenHow = {
+export type OpenHow = {
   /** Makes the stores of a database the open creates. Without it, such an open aborts its upgrade and resolves undefined. */
   readonly create?: (db: IDBDatabase) => void;
   readonly onAskedToClose?: AskedToClose | undefined;

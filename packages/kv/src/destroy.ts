@@ -1,6 +1,6 @@
 import type { DbName } from "./check.js";
 import { readDestroyed, recordDestroyed } from "./idb/destroyed.js";
-import { idbName, idbWal, openDatabase, type IdbWal } from "./idb/wal.js";
+import { idbName, idbWal, openDatabase, reqToPromise, type IdbWal } from "./idb/wal.js";
 import { compactLock, ingestLock, openLock, withLock } from "./locks.js";
 import type { RemovableFolder } from "./opfs/async-fs.js";
 import { floorOfFiles, recordEmpty } from "./recover.js";
@@ -78,9 +78,5 @@ async function openAlone(name: DbName): Promise<IdbWal | undefined> {
 /** Close `wal` and delete `opfs-lsm-wal/<name>`. Resolves once it is gone. */
 async function deleteWal(wal: IdbWal): Promise<void> {
   wal.close();
-  await new Promise<void>((resolve, reject) => {
-    const req = indexedDB.deleteDatabase(idbName(wal.dbName));
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
+  await reqToPromise(indexedDB.deleteDatabase(idbName(wal.dbName)));
 }

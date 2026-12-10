@@ -154,7 +154,7 @@ export function openWorkerReadFs(name: DbName, parent: Promise<FileSystemDirecto
   hold(0);
   const root = parent.then((lsm) => lsm.getDirectoryHandle(name, { create: true }));
   root.catch(() => undefined);
-  return Object.assign(new BrowserReadFs(root, name), {
+  return Object.assign(new BrowserReadFs(root), {
     async open(path: string): Promise<OpenFile | undefined> {
       const file = nextId++;
       opened = true;

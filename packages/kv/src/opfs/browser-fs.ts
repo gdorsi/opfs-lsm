@@ -15,10 +15,7 @@ function splitPath(path: string): string[] {
  */
 export class BrowserReadFs implements FolderFs {
   /** `root` can be a lookup still running: every call waits for it. */
-  constructor(
-    protected readonly root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>,
-    protected readonly dbName: DbName,
-  ) {}
+  constructor(protected readonly root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>) {}
 
   /**
    * Directory handles by path. Only `destroyDb` removes a directory, after
@@ -122,10 +119,10 @@ type SyncAccess = {
 export class BrowserFs extends BrowserReadFs implements AsyncFs {
   constructor(
     root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>,
-    dbName: DbName,
+    private readonly dbName: DbName,
     private readonly writes?: FileWrites,
   ) {
-    super(root, dbName);
+    super(root);
   }
 
   /**
@@ -356,9 +353,9 @@ class RemovableBrowserFs extends BrowserReadFs implements RemovableFolder {
   constructor(
     private readonly parent: FileSystemDirectoryHandle,
     root: FileSystemDirectoryHandle,
-    dbName: DbName,
+    private readonly dbName: DbName,
   ) {
-    super(root, dbName);
+    super(root);
   }
 
   async removeFolder(): Promise<void> {

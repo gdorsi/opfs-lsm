@@ -261,14 +261,8 @@ export interface Db {
   close(): Promise<void>;
 }
 
-/** A page with SharedWorker also has Worker, which `openDb` starts where SharedWorker is missing. */
-function canUseBrowserOpfs(): boolean {
-  return (
-    typeof Worker !== "undefined" &&
-    typeof navigator !== "undefined" &&
-    !!navigator.storage &&
-    typeof navigator.storage.getDirectory === "function"
-  );
+function hasOpfs(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function";
 }
 
 /**
@@ -302,7 +296,8 @@ export async function openDb(options: OpenOptions): Promise<Db> {
 export function onOpfs(ingestOf: (name: DbName) => IngestClient): () => (name: DbName) => OpenParts {
   return () => {
     // Before the open lock: a page that is not a secure context has no Web Locks either.
-    if (!canUseBrowserOpfs()) throw new StorageUnavailableError("openDb needs a Worker and navigator.storage.getDirectory");
+    // A page with SharedWorker also has Worker, which `openDb` starts where SharedWorker is missing.
+    if (typeof Worker === "undefined" || !hasOpfs()) throw new StorageUnavailableError("openDb needs a Worker and navigator.storage.getDirectory");
     // `opfs-lsm/` names no database, so its lookup runs while the lock is requested.
     const parent = openParent();
     parent.catch(() => undefined);
@@ -352,8 +347,7 @@ export async function destroyDb(name: string): Promise<void> {
 export async function destroyDbWith(options: { readonly name: string; readonly fs?: RemovableFolder | undefined }): Promise<void> {
   const name = checkDbName(options.name);
   const fs = options.fs;
-  const opfs = typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function";
-  if (typeof indexedDB === "undefined" || (!fs && !opfs)) {
+  if (typeof indexedDB === "undefined" || (!fs && !hasOpfs())) {
     throw new StorageUnavailableError("destroyDb needs IndexedDB and navigator.storage.getDirectory");
   }
   await removeDatabase(name, fs ? async () => fs : () => findRemovableBrowserFs(name));

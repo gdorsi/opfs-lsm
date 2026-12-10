@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
-import { coversRun, coversWholeRun, decodeMarks, encodeMarks, retireMarks, throughAt, type Mark } from "../src/store/marks.js";
+import { coversRun, decodeMarks, encodeMarks, retireMarks, throughAt, type Mark } from "../src/store/marks.js";
 
 type RunMarkInfo = Parameters<typeof retireMarks>[1][number];
 
@@ -101,10 +101,10 @@ describe("marks", () => {
     const inside = { range: { smallest: k("m/1"), largest: k("m/9") }, marksThrough: 7 };
     expect(coversRun(m, inside, undefined)).toBe(true);
     expect(coversRun([], inside, undefined)).toBe(false);
-    expect(coversWholeRun(m, inside)).toBe(true);
-    expect(coversWholeRun(m, run)).toBe(false);
-    expect(coversWholeRun(m, { ...inside, range: { smallest: k("m/1"), largest: k("m0") } })).toBe(false);
-    expect(coversWholeRun(m, { ...inside, marksThrough: 8 })).toBe(false);
+    expect(coversRun(m, inside)).toBe(true);
+    expect(coversRun(m, run)).toBe(false);
+    expect(coversRun(m, { ...inside, range: { smallest: k("m/1"), largest: k("m0") } })).toBe(false);
+    expect(coversRun(m, { ...inside, marksThrough: 8 })).toBe(false);
   });
 
   it("retires a mark once no run that can hold it is listed", () => {
