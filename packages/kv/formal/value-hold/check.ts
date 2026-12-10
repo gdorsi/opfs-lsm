@@ -100,7 +100,7 @@ function sourceSync(): string[] {
   );
   need(
     "db.ts",
-    /const layers = this\.installed;\s*this\.retain\(layers\);\s*const snap = new ViewSnapshotImpl\(\s*this\.mem\.appliedThrough,\s*this\.mem\.pin\(\),/,
+    /const layers = this\.installed;\s*const release = this\.retain\(layers\);\s*const snap = new ViewSnapshotImpl\(\s*this\.mem\.appliedThrough,\s*this\.mem\.pin\(\),/,
     "a view retains the installed layers, with their pin, and the rows of its turn",
   );
   need("host/values.ts", /for \(const key of keys\) if \(key\[0\] <= ingestedThrough && !listed\.has\(valueId\(key\)\)\) unreferenced\.set\(valueId\(key\), key\);/, "a value is referenced past ingestedThrough or by the recorded manifest");

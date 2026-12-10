@@ -804,8 +804,14 @@ class DbImpl implements Db {
     return run;
   }
 
-  private retain(layers: Layers): void {
+  /** Holds `layers` and the memtable rows a read took with them, until the returned release. */
+  private retain(layers: Layers): () => void {
     layers.refs += 1;
+    const unpin = this.mem.hold();
+    return () => {
+      unpin();
+      this.release(layers);
+    };
   }
 
   private release(layers: Layers): void {
@@ -1058,14 +1064,14 @@ class DbImpl implements Db {
 
   /** Runs `read` holding `layers`. A read that fails on a handle closed meanwhile throws ClosedError. */
   private async holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
-    this.retain(layers);
+    const release = this.retain(layers);
     try {
       return await read();
     } catch (err) {
       this.ensureOpen();
       throw err;
     } finally {
-      this.release(layers);
+      release();
     }
   }
 
@@ -1257,8 +1263,7 @@ class DbImpl implements Db {
         this.ensureOpen();
         const layers = this.installed;
         const step = withValues(scanStep(this.mem, layers.levels, this.marks(), range));
-        this.retain(layers);
-        return { step, release: () => this.release(layers) };
+        return { step, release: this.retain(layers) };
       },
       check: () => this.ensureOpen(),
       failed: () => this.ensureOpen(),
@@ -1268,23 +1273,20 @@ class DbImpl implements Db {
   async view<T>(body: (snap: ViewSnapshot) => Promise<T> | T): Promise<T> {
     this.ensureOpen();
     const layers = this.installed;
-    this.retain(layers);
+    const release = this.retain(layers);
     const snap = new ViewSnapshotImpl(
       this.mem.appliedThrough,
       this.mem.pin(),
       layers.levels,
       this.marks(),
-      () => {
-        this.retain(layers);
-        return () => this.release(layers);
-      },
+      () => this.retain(layers),
       () => this.ensureOpen(),
     );
     try {
       return await body(snap);
     } finally {
       snap.close();
-      this.release(layers);
+      release();
     }
   }
 

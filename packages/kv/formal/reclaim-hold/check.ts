@@ -105,7 +105,7 @@ function sourceSync(): string[] {
   need("db.ts", /if \(layers\) \{\s*this\.release\(this\.installed\);\s*this\.installed = layers;/, "the old layers are released only once the new ones are installed");
   need(
     "db.ts",
-    /const layers = this\.installed;\s*this\.retain\(layers\);\s*const snap = new ViewSnapshotImpl\([\s\S]*?\} finally \{\s*snap\.close\(\);\s*this\.release\(layers\);/,
+    /const layers = this\.installed;\s*const release = this\.retain\(layers\);\s*const snap = new ViewSnapshotImpl\([\s\S]*?\} finally \{\s*snap\.close\(\);\s*release\(\);/,
     "a view retains its layers until its callback ends",
   );
   need(

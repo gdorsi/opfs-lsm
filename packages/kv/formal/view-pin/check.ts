@@ -8,11 +8,14 @@
  * split and from a table of three chunks, through every sequence of those
  * writes up to MAX_STEPS long, takes a pin, a live range or a bounded live
  * range before each write, or one pin before the first, and checks every pin's `get`, `range` and marks, and every range's
- * rows and `get`, against what the table read when it was taken. After each
+ * rows and `get`, against what the table read when it was taken. Readers
+ * taken under `hold` are checked before their release, which gives the
+ * chunks back to the live table once no hold is left. After each
  * sequence the live table must read its records folded under their own range
  * deletes (LiveExact).
  *
- * Sync: db.ts hands the view `mem.pin()` and the read point it took then.
+ * Sync: db.ts hands the view `mem.pin()` and the read point it took then,
+ * and holds the memtable in `retain`.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -136,9 +139,13 @@ const BOUNDS: Record<"low" | "high", Bounds> = {
   high: { start: keyOf(2 * 600 + 1), endExclusive: keyOf(2 * FULL_CHUNK + 2 * MAX_STEPS + 2) },
 };
 
-/** How a reader holds the table: a pin, or one range of the live table, which a scan reads in place. */
-type By = "pin" | "once" | "range" | keyof typeof BOUNDS;
-const BY: By[] = ["pin", "once", "range", "low", "high"];
+/**
+ * How a reader holds the table: a pin, or one range of the live table, which a scan reads in place.
+ * `turn` and `held` take a pin and a live range in turns, each under its own `hold`, let go after
+ * one write (`turn`, so no hold is left between writes) or after two (`held`, so holds overlap).
+ */
+type By = "pin" | "once" | "range" | "turn" | "held" | keyof typeof BOUNDS;
+const BY: By[] = ["pin", "once", "range", "turn", "held", "low", "high"];
 
 /** A pin or a live range, and what the table read when it was taken. */
 type Taken = {
@@ -147,7 +154,7 @@ type Taken = {
   readonly want: readonly MemRow[];
 };
 
-function take(mem: Memtable, by: By): Taken {
+function take(mem: Memtable, by: Exclude<By, "turn" | "held">): Taken {
   // Read from the chunks themselves: a range would share them and hide a range that does not.
   const want = (inside(mem).chunks as MemRow[][]).flat();
   if (by === "range") return { range: { range: mem.range() }, want };
@@ -205,10 +212,25 @@ function explore(Table: Table, by: By, layout: Layout): { found: string; sequenc
     const mem = new Table(noLarge);
     const live: Live = { rows: new Map(), marks: [] };
     build(mem, live);
-    const pins: Taken[] = [];
+    const pins: { taken: Taken; at: number }[] = [];
+    const held: { taken: Taken; at: number; release: () => void; last: number }[] = [];
+    const where = `${layout} chunk${layout === "one" ? "" : "s"}, [${writes.join(", ")}]`;
+    const drifted = ({ taken, at }: { taken: Taken; at: number }) => {
+      let found: string | undefined;
+      try {
+        found = drift(taken);
+      } catch (err) {
+        found = `a read threw ${String(err)}`;
+      }
+      return found && { found: `${found}: taken before write ${at + 1} of ${where}`, sequences: i + 1 };
+    };
     for (const [n, w] of writes.entries()) {
+      if (by === "turn" || by === "held") {
+        const release = mem.hold();
+        held.push({ taken: take(mem, n % 2 === 0 ? "pin" : "range"), at: n, release, last: by === "turn" ? n : n + 1 });
+      }
       // `once` holds one pin across every write, so no later pin or range marks a chunk shared again.
-      if (by !== "once" || n === 0) pins.push(take(mem, by));
+      else if (by !== "once" || n === 0) pins.push({ taken: take(mem, by), at: n });
       const seq = asSeq(mem.appliedThrough + 1);
       const ops = recordOf(w, seq, n);
       if (ops) {
@@ -219,16 +241,16 @@ function explore(Table: Table, by: By, layout: Layout): { found: string; sequenc
         live.rows.clear();
         live.marks = [];
       }
-    }
-    const where = `${layout} chunk${layout === "one" ? "" : "s"}, [${writes.join(", ")}]`;
-    for (const [at, pin] of pins.entries()) {
-      let found: string | undefined;
-      try {
-        found = drift(pin);
-      } catch (err) {
-        found = `a read threw ${String(err)}`;
+      // A held reader is checked while it is still held, then let go.
+      for (const h of held.filter((h) => h.last === n)) {
+        const found = drifted(h);
+        if (found) return found;
+        h.release();
       }
-      if (found) return { found: `${found}: taken before write ${at + 1} of ${where}`, sequences: i + 1 };
+    }
+    for (const pin of [...pins, ...held.filter((h) => h.last >= writes.length)]) {
+      const found = drifted(pin);
+      if (found) return found;
     }
     let found: string | undefined;
     try {
@@ -241,16 +263,16 @@ function explore(Table: Table, by: By, layout: Layout): { found: string; sequenc
   return { sequences: sequences.length };
 }
 
-/** db.ts hands the view the pin and the read point of marks it took in the same expression. */
-function viewPinsInSource(): boolean {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const db = fs.readFileSync(path.resolve(here, "../../src/db.ts"), "utf8");
-  return /new ViewSnapshotImpl\([^)]*this\.mem\.pin\(\),\s*layers\.levels,\s*this\.marks\(\)/s.test(db);
-}
-
-if (!viewPinsInSource()) {
-  console.error("FAIL ViewPin — db.ts no longer hands the view `this.mem.pin()` and the read point it took then");
-  process.exit(1);
+const db = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/db.ts"), "utf8");
+const sync: [RegExp, string][] = [
+  [/new ViewSnapshotImpl\([^)]*this\.mem\.pin\(\),\s*layers\.levels,\s*this\.marks\(\)/s, "hands the view `this.mem.pin()` and the read point it took then"],
+  [/private retain\(layers: Layers\): \(\) => void \{\s*layers\.refs \+= 1;\s*const unpin = this\.mem\.hold\(\);/, "holds the memtable in `retain`, which every view, scan and count takes"],
+];
+for (const [re, what] of sync) {
+  if (!re.test(db)) {
+    console.error(`FAIL ViewPin — db.ts no longer ${what}`);
+    process.exit(1);
+  }
 }
 
 /** The fields a broken pin reaches into, as a wrong pin would. */
@@ -326,6 +348,20 @@ const broken: [string, By, Layout, Table][] = [
     class extends Memtable {
       protected override share(c: number, d: number): void {
         if (c === 0 && d === (inside(this).chunks as unknown[]).length - 1) super.share(c, d);
+      }
+    },
+  ],
+  [
+    "a release that gives the chunks back while another hold is live",
+    "held",
+    "one",
+    class extends Memtable {
+      override hold(): () => void {
+        const release = super.hold();
+        return () => {
+          release();
+          inside(this).owned.fill(true);
+        };
       }
     },
   ],
