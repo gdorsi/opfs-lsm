@@ -291,7 +291,8 @@ export class Memtable extends Chunks {
     const jumped = through > this.applied;
     if (this.held[0] && this.held[0].at <= through) this.held = this.held.filter((m) => m.at > through);
     if (jumped) this.applied = through;
-    this.rebuild(jumped ? [] : this.chunks.flat().filter((row) => row.seq > through));
+    // No row is past `applied`, so an install that reaches it keeps none.
+    this.rebuild(through >= this.applied ? [] : this.chunks.flat().filter((row) => row.seq > through));
     return jumped;
   }
 
