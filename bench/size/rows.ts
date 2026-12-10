@@ -24,7 +24,7 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
-    budget: 39_051,
+    budget: 39_317,
     // At import, this row measures 20,054 gzip bytes. Raise it only as a decision: the last raise, 80 bytes, packs the
     // batches of a commit group into few WAL records, which took a Yjs cold open after a burst from 33 to 11 ms.
     importBudget: 20_134,
@@ -34,14 +34,14 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
     note: "collection, defineSchema and openDocStore, which opens kv",
-    budget: 54_122,
+    budget: 54_442,
   },
   {
     id: "tanstack-db",
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore"; export { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db"; export { createCollection } from "@tanstack/db";`,
     note: "docstore + docstoreCollectionOptions + TanStack DB's createCollection",
-    budget: 87_077, // 86,667 measured, plus the 175 bytes of headroom kv and docstore have, plus the 235 of `store.batch`
+    budget: 87_353, // 86,667 measured, plus the 175 bytes of headroom kv and docstore have, plus the 235 of `store.batch` and the 276 of the read worker's span reads
   },
   {
     id: "tanstack-query",
