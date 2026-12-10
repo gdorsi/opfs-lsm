@@ -206,7 +206,14 @@ Only phases that model a user interaction opt in, and they yield a macrotask bet
 
 ## Bundle size
 
-`pnpm bench:size` measures what Vite emits for each row in `size/rows.ts`: the import an app writes. Each row builds on its own, apart from the bench page and the other rows, so its chunks hold only what that import loads. "At import" is the entry chunk and its static imports. "After open" adds every file those load later: the SharedWorker chunk, its imports and the `.wasm`. Each file is compressed on its own (gzip -9, brotli 11). `--check` fails when a row is over a budget, and CI runs it. A row can have two: brotli bytes after open, and gzip bytes at import, which is what the row adds to an app's main bundle. The build also fails if any module is inlined as a `data:` URL, which is how Vite broke kv's SharedWorker before its URL was written inline in the constructor.
+```sh
+pnpm bench:size                      # kB per row, and its files
+pnpm bench:size --check              # fails over a budget; CI runs it
+pnpm bench:size --bytes              # exact raw, gzip and brotli bytes per row
+pnpm bench:size --base origin/main   # exact bytes, each with its change against that commit: 20,063 (+9)
+```
+
+Each row in `size/rows.ts` is the import an app writes, built on its own, apart from the bench page and the other rows. "At import" is the entry chunk and its static imports. "After open" adds every file those load later: the SharedWorker chunk, its imports and the `.wasm`. Each file is compressed on its own (gzip -9, brotli 11). A row can have two budgets: brotli bytes after open, and gzip bytes at import, what the row adds to an app's main bundle. `--base` builds the commit in a temporary worktree with its own rows, and marks a row it lacks `(new)`. The build fails if any module is inlined as a `data:` URL, which is how Vite broke kv's SharedWorker before its URL was written inline in the constructor.
 
 ## Adding a workload or contender
 

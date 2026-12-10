@@ -9,7 +9,9 @@
  *                           --check first applies the bundle-size budgets to the size rows' build,
  *                           then checks that every access pattern has exactly one owner,
  *                           and also runs the byte-budget rows above size tiny
- *   size [--check]          bundle-size table; --check fails over a row's budget
+ *   size [--check] [--bytes] [--base REF]
+ *                           bundle-size table; --check fails over a row's budget;
+ *                           --bytes prints exact bytes, --base also the change against commit REF
  *   compare <a.jsonl> <b.jsonl> [--all]
  *                           every metric both files hold, B against A by a rank-sum test of the runs;
  *                           --all also lists the rows with no measurable difference
@@ -40,7 +42,7 @@ import { compare, report } from "./driver/report.ts";
 import { readRecords } from "./driver/records.ts";
 import { readCatalog, runPlan } from "./driver/run.ts";
 import { serve } from "./driver/serve.ts";
-import { formatSizes, measureSizes, overBudget } from "./driver/size.ts";
+import { formatBytes, formatSizes, measureAt, measureSizes, overBudget, type SizeResult } from "./driver/size.ts";
 
 const RESULTS_DIR = path.join(BENCH_DIR, "results");
 
@@ -60,6 +62,8 @@ async function main(): Promise<number> {
       contenders: { type: "string", default: "" },
       headed: { type: "boolean", default: false },
       check: { type: "boolean", default: false },
+      bytes: { type: "boolean", default: false },
+      base: { type: "string", default: "" },
       all: { type: "boolean", default: false },
       timeout: { type: "string", default: "1800000" },
       "max-peak-bytes": { type: "string", default: "" },
@@ -91,8 +95,11 @@ async function main(): Promise<number> {
         },
       });
     }
-    case "size":
-      return sizes(await build(), values.check) ? 0 : 1;
+    case "size": {
+      const base = values.base ? measureAt(values.base) : undefined;
+      const format = values.bytes || base ? (rows: readonly SizeResult[]) => formatBytes(rows, base) : formatSizes;
+      return sizes(await build(), values.check, format) ? 0 : 1;
+    }
     case "compare": {
       const [a, b] = positionals;
       if (!a || !b) throw new Error("compare needs two result files");
@@ -196,9 +203,9 @@ function bytesFlag<K extends string>(key: K, flag: string, value: string | undef
 }
 
 /** Print the bundle-size table of a build. With `check`, false when a row is over its budget. */
-function sizes(built: BuildOutput, check: boolean): boolean {
+function sizes(built: BuildOutput, check: boolean, format = formatSizes): boolean {
   const rows = measureSizes(built);
-  console.log(formatSizes(rows));
+  console.log(format(rows));
   const over = overBudget(rows);
   if (!check || over.length === 0) return true;
   console.error(`over budget: ${over.join(", ")}`);
