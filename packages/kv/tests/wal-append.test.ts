@@ -4,6 +4,7 @@ import type { ChangeEvent } from "../src/index.js";
 import { openHarnessDb, __resetMemoryFsForTests } from "../src/testing.js";
 import { checkDbName } from "../src/check.js";
 import { adopt, openTabWal } from "../src/idb/wal.js";
+import { asSeq, GENERATION_NONE } from "../src/seq.js";
 
 const NAME = "wal-append-test";
 const IDB = `opfs-lsm-wal/${NAME}`;
@@ -24,7 +25,7 @@ function wipe(): Promise<void> {
 async function raiseHead(head: number): Promise<void> {
   const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
   const meta = await wal.meta();
-  expect(await adopt(wal, { expect: meta, generation: meta.generation ?? 0, through: meta.ingestedThrough, floor: head, top: meta.top })).toBe(true);
+  expect(await adopt(wal, { expect: meta, generation: meta.generation ?? GENERATION_NONE, through: meta.ingestedThrough, floor: asSeq(head), top: meta.top })).toBe(true);
   wal.close();
 }
 

@@ -110,7 +110,7 @@ class Mirror {
         this.rows.set(key, value);
       }
       else if (op.type === "del") this.rows.delete(text(op.key));
-      else {
+      else if (op.type === "deleteRange") {
         // The test asks for no `through`, so the op removes every row written before it.
         if (op.through !== e.seq - 1) this.problems.push(`deleteRange at ${e.seq} through ${op.through}`);
         const start = text(op.start);

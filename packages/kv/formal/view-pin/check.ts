@@ -70,7 +70,7 @@ function fold(live: Live, seq: Seq, ops: readonly ResolvedOp[]): void {
   for (const op of ops) {
     if (op.type === "put") live.rows.set(indexOf(op.key), { key: op.key, seq, kind: "put", value: op.value });
     else if (op.type === "del") live.rows.set(indexOf(op.key), { key: op.key, seq, kind: "del" });
-    else if (op.through > 0) {
+    else if (op.type === "deleteRange" && op.through > 0) {
       const lo = indexOf(op.start);
       const hi = op.endExclusive ? indexOf(op.endExclusive) : Number.POSITIVE_INFINITY;
       for (const [i, row] of live.rows) if (i >= lo && i < hi && row.seq <= op.through) live.rows.delete(i);

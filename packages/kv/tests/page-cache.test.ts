@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { allMissed, Miss, untilHit } from "../src/store/cursor.js";
+import { allMissed, Miss, untilHit, type CacheKey } from "../src/store/cursor.js";
 import { metaKey, pageKey, PageCache, type Admit } from "../src/store/page-cache.js";
 import { cacheUsage } from "./runs.js";
 
 function harness(budget: number) {
   const cache = new PageCache(budget);
   let loads = 0;
-  const fetch = (key: number, admit: Admit, bytes: number) =>
+  const fetch = (key: CacheKey, admit: Admit, bytes: number) =>
     untilHit(() =>
       cache.lookup(key, admit, async () => {
         loads++;
         return { value: key, bytes };
       }),
     );
-  const isResident = (key: number) => !(cache.lookup(key, "probation", async () => ({ value: key, bytes: 0 })) instanceof Miss);
+  const isResident = (key: CacheKey) => !(cache.lookup(key, "probation", async () => ({ value: key, bytes: 0 })) instanceof Miss);
   return { cache, fetch, isResident, loads: () => loads };
 }
 

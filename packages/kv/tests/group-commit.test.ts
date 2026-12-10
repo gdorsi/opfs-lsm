@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ingest, MemoryFs, openHarnessDb, __resetMemoryFsForTests } from "../src/testing.js";
-import { checkDbName, checkKey, checkValue, type CheckedOp } from "../src/check.js";
-import { asSeq } from "../src/seq.js";
+import { checkDbName, checkKey, checkValue, type CheckedOp, type ResolvedOp } from "../src/check.js";
+import { asSeq, GENERATION_NONE } from "../src/seq.js";
 import { adopt, openTabWal } from "../src/idb/wal.js";
 import { watchWalGroups } from "./wal-groups.js";
 
@@ -11,6 +11,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 const utf = (s: string) => enc.encode(s);
 const text = (b: Uint8Array | undefined) => (b ? dec.decode(b) : undefined);
+const keyOf = (op: ResolvedOp) => (op.type === "deleteRange" ? undefined : op.key);
 const maxWalBytes = 1 << 30;
 
 function put(i: number): CheckedOp[] {
@@ -30,7 +31,7 @@ function wipe(): Promise<void> {
 async function raiseHead(by: number): Promise<number> {
   const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
   const meta = await wal.meta();
-  expect(await adopt(wal, { expect: meta, generation: meta.generation ?? 0, through: meta.ingestedThrough, floor: meta.head + by, top: meta.generation ?? 0 })).toBe(true);
+  expect(await adopt(wal, { expect: meta, generation: meta.generation ?? GENERATION_NONE, through: meta.ingestedThrough, floor: asSeq(meta.head + by), top: meta.generation ?? GENERATION_NONE })).toBe(true);
   wal.close();
   return meta.head + by;
 }
@@ -52,8 +53,8 @@ describe("WAL group commit", () => {
     expect(rows.map((r) => r.seq)).toEqual([1, 1, 1, 1, 1]);
     expect(new Set(rows).size).toBe(1);
     expect(groups).toEqual([1]);
-    const tail = await wal.tail(0);
-    expect(tail.records.map((r) => [r.seq, r.ops.map((op) => text(op.key))])).toEqual([[1, ["k1", "k2", "k3", "k4", "k5"]]]);
+    const tail = await wal.tail(asSeq(0));
+    expect(tail.records.map((r) => [r.seq, r.ops.map((op) => text(keyOf(op)))])).toEqual([[1, ["k1", "k2", "k3", "k4", "k5"]]]);
     wal.close();
   });
 
@@ -88,8 +89,8 @@ describe("WAL group commit", () => {
     expect(distinct.map((r) => r.seq)).toEqual(Array.from({ length: distinct.length }, (_, i) => i + 1));
     expect(distinct.length).toBeGreaterThan(1);
     for (const row of distinct) expect(row.record.byteLength).toBeLessThan(64 * 1024);
-    const tail = await wal.tail(0);
-    expect(tail.records.flatMap((r) => r.ops.map((op) => text(op.key)))).toEqual(Array.from({ length: 200 }, (_, i) => `k${i}`));
+    const tail = await wal.tail(asSeq(0));
+    expect(tail.records.flatMap((r) => r.ops.map((op) => text(keyOf(op))))).toEqual(Array.from({ length: 200 }, (_, i) => `k${i}`));
     wal.close();
   });
 
@@ -102,8 +103,8 @@ describe("WAL group commit", () => {
       [3, 1],
       [4, 0],
     ]);
-    const tail = await wal.tail(0);
-    expect(tail.records.map((r) => [r.seq, r.ops.map((op) => text(op.key))])).toEqual([
+    const tail = await wal.tail(asSeq(0));
+    expect(tail.records.map((r) => [r.seq, r.ops.map((op) => text(keyOf(op)))])).toEqual([
       [1, ["k1"]],
       [2, ["k2"]],
       [3, ["k3"]],
@@ -177,8 +178,8 @@ describe("WAL group commit", () => {
     const outcomes = await Promise.allSettled([1, 2, 3].map((i) => wal.append(put(i))));
     expect(outcomes.map((o) => o.status)).toEqual(["rejected", "rejected", "rejected"]);
     expect((await wal.append(put(4))).seq).toBe(1);
-    const tail = await wal.tail(0);
-    expect(tail.records.map((r) => [r.seq, text(r.ops[0]!.key)])).toEqual([[1, "k4"]]);
+    const tail = await wal.tail(asSeq(0));
+    expect(tail.records.map((r) => [r.seq, text(keyOf(r.ops[0]!))])).toEqual([[1, "k4"]]);
     wal.close();
   });
 
@@ -188,7 +189,7 @@ describe("WAL group commit", () => {
     expect((await wal.append(put(1))).seq).toBe(head + 1);
     const seqs = (await Promise.all([2, 3].map((i) => wal.append(put(i))))).map((r) => r.seq);
     expect(seqs).toEqual([head + 2, head + 2]);
-    const tail = await wal.tail(0);
+    const tail = await wal.tail(asSeq(0));
     expect(tail.head).toBe(head + 2);
     expect(tail.records.map((r) => r.seq)).toEqual([head + 1, head + 2]);
     wal.close();

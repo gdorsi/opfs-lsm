@@ -41,6 +41,7 @@ const SEQS = [1, 2, 3, 2 ** 32, MAX];
 function show(op: CheckedOp | ResolvedOp): string {
   if (op.type === "put") return `put ${hex(op.key)} = ${hex(op.value)}`;
   if (op.type === "del") return `del ${hex(op.key)}`;
+  if (op.type === "putLarge") return `putLarge ${hex(op.key)} at ${op.at}`;
   return `range [${hex(op.start)}, ${op.endExclusive ? hex(op.endExclusive) : "end"}) through ${op.through}`;
 }
 

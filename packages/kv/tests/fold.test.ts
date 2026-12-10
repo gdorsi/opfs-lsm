@@ -55,7 +55,7 @@ function toRecords(batches: Draft[][]): WalRecord[] {
 
 /** What a reader of the fold sees, by hand: replay every op, then apply every mark. */
 function reference(records: readonly WalRecord[]) {
-  const latest = new Map<string, { key: Uint8Array; kind: "put" | "del"; value?: number[]; seq: number }>();
+  const latest = new Map<string, { key: Uint8Array; kind: Exclude<ResolvedOp["type"], "deleteRange">; value?: number[]; seq: number }>();
   const marks: { start: number[]; end?: number[]; through: number; at: number }[] = [];
   for (const rec of records) {
     for (const op of rec.ops) {
@@ -161,7 +161,7 @@ describe("the run a WAL chunk folds to", () => {
     const { entries } = await observed(records);
     expect(entries.length).toBe(keys.length);
     for (const e of entries) {
-      expect(e.seq).toBe(keys.length + 1 + keys.findIndex((k) => compareBytes(k, e.key) === 0));
+      expect(e.seq).toBe(keys.length + 1 + keys.findIndex((k) => compareBytes(k, Uint8Array.from(e.key)) === 0));
     }
   });
 });

@@ -588,7 +588,7 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
       }
     }
   }
-  throw new Error(`model: ${a.type}`);
+  throw new Error(`model: ${JSON.stringify(a satisfies never)}`);
 }
 
 /** The properties every state must hold, or the first that breaks. */

@@ -224,7 +224,7 @@ function mt3(seed: number, runs: number): void {
           for (const op of ops) {
             if (op.type === "put") model.set(hex(op.key), { key: op.key, seq: asSeq(seq), kind: "put", value: op.value });
             else if (op.type === "del") model.set(hex(op.key), { key: op.key, seq: asSeq(seq), kind: "del" });
-            else if (op.through > 0) {
+            else if (op.type === "deleteRange" && op.through > 0) {
               for (const [h, r] of model) if (inside(r.key, { start: op.start, endExclusive: op.endExclusive }) && r.seq <= op.through) model.delete(h);
             }
           }

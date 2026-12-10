@@ -26,8 +26,9 @@ const l0 = (i: number): RunMeta => ({
 });
 const runs = [5, 4, 3, 2, 1].map(l0);
 const plan = planCompaction({ runs, marks: NO_MARKS }, 1);
-console.log(`maxSources 1, ${runs.length} L0 runs: the plan reads ${plan?.sources.length ?? 0} sources`);
-if (plan && plan.sources.length > 1) {
-  console.error(`COUNTEREXAMPLE LV4: planCompaction with maxSources 1 plans ${plan.sources.length} sources`);
+const sources = plan?.kind === "merge" ? plan.sources.length : 0;
+console.log(`maxSources 1, ${runs.length} L0 runs: the plan reads ${sources} sources`);
+if (sources > 1) {
+  console.error(`COUNTEREXAMPLE LV4: planCompaction with maxSources 1 plans ${sources} sources`);
   process.exit(1);
 }

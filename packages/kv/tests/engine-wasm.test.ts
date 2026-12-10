@@ -11,6 +11,7 @@ import { crc32 } from "../src/store/crc32.js";
 import type { EncodedRun, SstEntry } from "../src/store/sst.js";
 import { decodeSst, encodeRunRef as encodeRunTs, indexBlob, sstBlockIndex, sstKeyRange } from "./oracle/sst-ref.js";
 import { mergeRuns, readerOfBytes, runGet } from "./runs.js";
+import { asSeq } from "../src/seq.js";
 
 const enc = new TextEncoder();
 const utf = (s: string) => enc.encode(s);
@@ -20,10 +21,11 @@ describe("engine WASM", () => {
     await preloadEngine();
     const half = (from: number) =>
       encodeRun(
-        Array.from({ length: 30_000 }, (_, i) => ({
-          kind: "put" as const,
+        Array.from({ length: 30_000 }, (_, i): SstEntry => ({
+          kind: "put",
           key: utf(`k${String(from + i).padStart(8, "0")}`),
           value: utf("v"),
+          seq: asSeq(0),
         })),
       ).then((run) => run.body);
     const { runs } = await mergeRuns([[await half(0)], [await half(30_000)]]);
@@ -37,10 +39,11 @@ describe("engine WASM", () => {
   it("cuts merge output into runs of about the target size, in key order", async () => {
     await preloadEngine();
     const body = (await encodeRun(
-      Array.from({ length: 1000 }, (_, i) => ({
-        kind: "put" as const,
+      Array.from({ length: 1000 }, (_, i): SstEntry => ({
+        kind: "put",
         key: utf(`k${String(i).padStart(4, "0")}`),
         value: new Uint8Array(100),
+        seq: asSeq(0),
       })),
     )).body;
     const { runs } = await mergeRuns([[body]], { targetBytes: 16 * 1024 });
@@ -60,8 +63,8 @@ function expectReportMatchesFile(run: EncodedRun): void {
 }
 
 describe("the end of a run", () => {
-  const put = (key: string, value = "v", seq = 1): SstEntry => ({ kind: "put", key: utf(key), value: utf(value), seq });
-  const del = (key: string, seq = 1): SstEntry => ({ kind: "del", key: utf(key), seq });
+  const put = (key: string, value = "v", seq = 1): SstEntry => ({ kind: "put", key: utf(key), value: utf(value), seq: asSeq(seq) });
+  const del = (key: string, seq = 1): SstEntry => ({ kind: "del", key: utf(key), seq: asSeq(seq) });
   const todo = (n: number): SstEntry[] => Array.from({ length: n }, (_, i) => put(`todo/${String(i).padStart(6, "0")}`, `{"title":"buy milk ${i % 7}"}`, i));
   const shapes: [string, SstEntry[]][] = [
     ["no entries", []],
@@ -106,8 +109,8 @@ describe("a run whose keys are out of order", () => {
   /** The run `[a, b]` with its two keys swapped in the data block and the CRC fixed, so it decodes as `[b, a]`. */
   function misordered(): Uint8Array {
     const sst = encodeRunTs([
-      { kind: "put", key: utf("a"), value: utf("1"), seq: 1 },
-      { kind: "put", key: utf("b"), value: utf("2"), seq: 2 },
+      { kind: "put", key: utf("a"), value: utf("1"), seq: asSeq(1) },
+      { kind: "put", key: utf("b"), value: utf("2"), seq: asSeq(2) },
     ]).body.slice();
     const [a, b] = [sst.indexOf(0x61), sst.indexOf(0x62)];
     sst[a] = 0x62;
@@ -131,14 +134,15 @@ describe("engine bridge", () => {
   it("keeps an encoded run valid after later calls", async () => {
     await preloadEngine();
     const run = (await encodeRun([
-      { kind: "put", key: utf("alpha"), value: utf("one"), seq: 7 },
-      { kind: "del", key: utf("beta"), seq: 2 ** 33 + 5 },
+      { kind: "put", key: utf("alpha"), value: utf("one"), seq: asSeq(7) },
+      { kind: "del", key: utf("beta"), seq: asSeq(2 ** 33 + 5) },
     ])).body;
     await encodeRun(
-      Array.from({ length: 5000 }, (_, i) => ({
-        kind: "put" as const,
+      Array.from({ length: 5000 }, (_, i): SstEntry => ({
+        kind: "put",
         key: utf(`z${String(i).padStart(6, "0")}`),
         value: new Uint8Array(200).fill(0xee),
+        seq: asSeq(0),
       })),
     );
     const first = decodeSst(run);

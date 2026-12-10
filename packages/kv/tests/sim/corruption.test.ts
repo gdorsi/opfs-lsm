@@ -3,7 +3,7 @@ import { CommitError, CorruptDatabaseError } from "../../src/errors.js";
 import { type Db } from "../../src/index.js";
 import { encodeRun, preloadEngine } from "../../src/store/engine.js";
 import { decodeGeneration, encodeGeneration } from "../../src/store/generation.js";
-import { SST_FOOTER_BYTES } from "../../src/store/sst.js";
+import { SST_FOOTER_BYTES, type SstEntry } from "../../src/store/sst.js";
 import {
   openHarnessDb,
   ingest,
@@ -14,6 +14,7 @@ import {
 import { mergeRuns } from "../runs.js";
 import { checkDatabase, deleteWal, walMeta, walRows, walStore } from "./check-database.js";
 import { NO_MARKS } from "../../src/store/marks.js";
+import { asGeneration, asSeq } from "../../src/seq.js";
 
 /**
  * End-to-end corruption (docs/research/corruption-hardening-test-suite.md,
@@ -102,16 +103,16 @@ async function deep(): Promise<Fixture> {
   const name = `corrupt-${++dbs}`;
   const fs = new MemoryFs();
   const state = new Map<string, string>();
-  const entries = Array.from({ length: 300 }, (_, i) => {
+  const entries = Array.from({ length: 300 }, (_, i): SstEntry => {
     const k = `d${String(i).padStart(3, "0")}`;
     const v = `{"n":${i},"tag":"${i % 3 === 0 ? "hot" : "cold"}"}`;
     state.set(k, v);
-    return { kind: "put" as const, key: utf(k), value: utf(v), seq: i + 1 };
+    return { kind: "put", key: utf(k), value: utf(v), seq: asSeq(i + 1) };
   });
   const { body, end } = await encodeRun(entries);
   const path = "l2/c1.0.sst";
   await put(fs, path, body);
-  await put(fs, "m/0000000000000001.mft", encodeGeneration({ generation: 1, runs: [{ path, ...end, marksThrough: 300 }], through: 300, marks: NO_MARKS }));
+  await put(fs, "m/0000000000000001.mft", encodeGeneration({ generation: asGeneration(1), runs: [{ path, level: 2, ...end, marksThrough: asSeq(300) }], through: asSeq(300), marks: NO_MARKS }));
   return { name, fs, state };
 }
 
@@ -400,7 +401,7 @@ describe("recovery never turns corruption into data loss", () => {
     const merged = (await mergeRuns(bodies.map((b) => [b]), { dropTombstones: true })).runs[0]!;
     const path = `l1/c${gen + 1}.0.sst`;
     await put(f.fs, path, merged.body);
-    await put(f.fs, `m/${String(gen + 1).padStart(16, "0")}.mft`, encodeGeneration({ ...old, generation: gen + 1, runs: [{ path, ...merged.end, marksThrough: old.through }] }));
+    await put(f.fs, `m/${String(gen + 1).padStart(16, "0")}.mft`, encodeGeneration({ ...old, generation: asGeneration(gen + 1), runs: [{ path, level: 1, ...merged.end, marksThrough: old.through }] }));
     await f.fs.remove(lost);
   }
 
@@ -453,7 +454,7 @@ describe("recovery never turns corruption into data loss", () => {
     const f = await standard();
     const gen = (await walMeta(f.name)).generation!;
     const old = decodeGeneration((await f.fs.read(await recorded(f), 0, Number.POSITIVE_INFINITY))!);
-    await put(f.fs, `m/${String(gen + 1).padStart(16, "0")}.mft`, encodeGeneration({ ...old, generation: gen + 1, through: old.through - 1, runs: [] }));
+    await put(f.fs, `m/${String(gen + 1).padStart(16, "0")}.mft`, encodeGeneration({ ...old, generation: asGeneration(gen + 1), through: asSeq(old.through - 1), runs: [] }));
     await f.fs.remove(await l0(f));
     const before = await snapshot(f);
     expect(await hostFlushAndCompact(f)).toBe("corrupt");

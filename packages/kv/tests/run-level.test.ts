@@ -12,6 +12,7 @@ import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { bytesFile, entries, loadsDone, ownedEntry, readerOfBytes, runGet, readerOf } from "./runs.js";
 import { coversRun, NO_MARKS, type Mark, type Marks } from "../src/store/marks.js";
 import { preloadEngine } from "../src/store/engine.js";
+import { asSeq } from "../src/seq.js";
 
 // `valueContains` scans a run's blocks in the wasm engine.
 beforeAll(preloadEngine);
@@ -21,10 +22,10 @@ const dec = new TextDecoder();
 const key = (i: number) => enc.encode(`k${String(i).padStart(4, "0")}`);
 
 function run(keys: number[], tag: string): SstReader {
-  const entries: SstEntry[] = keys.map((i) =>
+  const entries: SstEntry[] = keys.map((i): SstEntry =>
     i % 5 === 0
-      ? { kind: "del", key: key(i), seq: 1 }
-      : { kind: "put", key: key(i), value: enc.encode(`${tag}${i}`), seq: 1 },
+      ? { kind: "del", key: key(i), seq: asSeq(1) }
+      : { kind: "put", key: key(i), value: enc.encode(`${tag}${i}`), seq: asSeq(1) },
   );
   return readerOfBytes(encodeSstRef(entries, 64));
 }
@@ -49,7 +50,7 @@ function layout() {
 /** The bodies of `layout`, newest first, with the same paths. */
 function layoutBodies() {
   const body = (keys: number[], tag: string) =>
-    encodeSstRef(keys.map((i): SstEntry => (i % 5 === 0 ? { kind: "del", key: key(i), seq: 1 } : { kind: "put", key: key(i), value: enc.encode(`${tag}${i}`), seq: 1 })), 64);
+    encodeSstRef(keys.map((i): SstEntry => (i % 5 === 0 ? { kind: "del", key: key(i), seq: asSeq(1) } : { kind: "put", key: key(i), value: enc.encode(`${tag}${i}`), seq: asSeq(1) })), 64);
   const l2 = [[0, 30], [40, 70], [75, 120]].map(([a, b]) => body(range(a!, b!, 1), "l2:"));
   const l1 = [[10, 50], [60, 90]].map(([a, b]) => body(range(a!, b!, 3), "l1:"));
   const l0 = [body(range(5, 100, 7), "l0a:"), body(range(0, 110, 11), "l0b:")];
@@ -144,7 +145,7 @@ describe("runLevels", () => {
 
   it("with its Bloom filters resident, a get of a key the newest level holds reads no block of an older level", async () => {
     const versions = ["new", "mid", "old"].map((tag) =>
-      encodeSstRef(range(0, 40, 1).map((i) => ({ kind: "put" as const, key: key(i), value: enc.encode(tag), seq: 1 })), 64),
+      encodeSstRef(range(0, 40, 1).map((i): SstEntry => ({ kind: "put", key: key(i), value: enc.encode(tag), seq: asSeq(1) })), 64),
     );
     const cache = new PageCache(DEFAULT_CACHE_BYTES);
     const reads = versions.map((): Reads => ({ blocks: 0, tails: 0 }));
@@ -161,8 +162,8 @@ describe("runLevels", () => {
   });
 
   it("an older run that fails to load fails only the reads that reach it", async () => {
-    const newer = encodeSstRef([{ kind: "put", key: key(1), value: enc.encode("new"), seq: 2 }], 64);
-    const older = encodeSstRef([1, 2].map((i) => ({ kind: "put" as const, key: key(i), value: enc.encode("old"), seq: 1 })), 64);
+    const newer = encodeSstRef([{ kind: "put", key: key(1), value: enc.encode("new"), seq: asSeq(2) }], 64);
+    const older = encodeSstRef([1, 2].map((i): SstEntry => ({ kind: "put", key: key(i), value: enc.encode("old"), seq: asSeq(1) })), 64);
     const broken = new Error("unreadable run");
     const open = () => runLevels([0, 1], [
       readerOfBytes(newer),
@@ -207,8 +208,8 @@ describe("a scan under range deletes", () => {
       const entries: SstEntry[] = [];
       for (let i = from; i < to; i++) {
         const kind = cells[i];
-        if (kind === "del") entries.push({ kind, key: key(i), seq: ++seq });
-        else if (kind === "put") entries.push({ kind, key: key(i), value: enc.encode(`${tag}${i % 3}`), seq: ++seq });
+        if (kind === "del") entries.push({ kind, key: key(i), seq: asSeq(++seq) });
+        else if (kind === "put") entries.push({ kind, key: key(i), value: enc.encode(`${tag}${i % 3}`), seq: asSeq(++seq) });
       }
       if (entries.length === 0) return undefined;
       const body = encodeSstRef(entries, 64);
@@ -231,13 +232,13 @@ describe("a scan under range deletes", () => {
     await fc.assert(
       fc.asyncProperty(layoutArb, fc.array(markArb, { maxLength: 3 }), boundsArb, fc.constantFrom("0", "1", "l0"), async (layout, raw, b, pattern) => {
         const { runs, maxSeq } = build(layout);
-        const marks: Mark[] = raw.map((m) => ({ ...m, through: 1 + (m.through % (maxSeq + 1)), at: maxSeq + 2 }));
+        const marks: Mark[] = raw.map((m): Mark => ({ ...m, through: asSeq(1 + (m.through % (maxSeq + 1))), at: asSeq(maxSeq + 2) }));
         const bounds: ScanBounds = {
           ...(b.start === undefined ? {} : { start: key(b.start) }),
           ...(b.end === undefined ? {} : { endExclusive: key(b.end) }),
         };
         const cache = new PageCache(DEFAULT_CACHE_BYTES);
-        const readers = runs.map((r) => new SstReader(bytesFile(r.body), cache, { ...sstRunEnd(r.body), marksThrough: r.marksThrough }));
+        const readers = runs.map((r) => new SstReader(bytesFile(r.body), cache, { ...sstRunEnd(r.body), marksThrough: asSeq(r.marksThrough) }));
         const levels = runLevels(runs.map((r) => levelOf(r.path)), readers);
         passedOver += readers.filter((r) => r.range && coversRun(marks, { range: r.range, marksThrough: r.marksThrough }, bounds)).length;
         const patterns = [enc.encode(pattern)];
@@ -260,7 +261,7 @@ describe("the layers a view reads", () => {
   it("hands its marks to every level, so a scan passes over a run a range delete covers", async () => {
     const { paths, readers } = layout();
     const levels = runLevels(paths.map(levelOf), readers);
-    const marks: Marks = [{ start: key(0), endExclusive: key(60), through: 1, at: 2 }];
+    const marks: Marks = [{ start: key(0), endExclusive: key(60), through: asSeq(1), at: asSeq(2) }];
     const bounds = { start: key(10), endExclusive: key(50) };
     for (const range of [bounds, { ...bounds, valueContains: [enc.encode("l1")] }]) {
       const seen: Marks[] = [];

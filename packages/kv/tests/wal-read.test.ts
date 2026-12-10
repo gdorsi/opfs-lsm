@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkDbName, checkKey, checkValue, type CheckedOp } from "../src/check.js";
 import { openTabWal, type TabWal, encodeOps } from "../src/idb/wal.js";
 import { listUningested } from "./uningested.js";
-import { asSeq } from "../src/seq.js";
+import { asGeneration, asSeq } from "../src/seq.js";
 import { advance } from "./advance.js";
 
 const NAME = "wal-read-test";
 const IDB = `opfs-lsm-wal/${NAME}`;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
+const keyOf = (op: CheckedOp) => (op.type === "deleteRange" ? undefined : op.key);
 
 function wipe(): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -64,7 +65,7 @@ async function seeded(count: number): Promise<TabWal> {
 }
 
 function summary(records: readonly { seq: number; ops: readonly CheckedOp[] }[]): string[] {
-  return records.map((r) => `${r.seq}:${r.ops.map((op) => dec.decode(op.key)).join(",")}`);
+  return records.map((r) => `${r.seq}:${r.ops.map((op) => dec.decode(keyOf(op))).join(",")}`);
 }
 
 beforeEach(wipe);
@@ -73,15 +74,15 @@ describe("WAL read", () => {
   it("returns every record after since and after ingestedThrough", async () => {
     const wal = await seeded(12);
     await advance(wal, { through: 4, generation: 1 });
-    const tail = await wal.tail(2);
+    const tail = await wal.tail(asSeq(2));
     expect(tail.head).toBe(12);
     expect(tail.ingestedThrough).toBe(4);
     expect(summary(tail.records)).toEqual(
       Array.from({ length: 8 }, (_, i) => `${i + 5}:k${i + 5}`),
     );
     expect(summary(await listUningested(wal, { maxBytes: 1 << 30 }))).toEqual(summary(tail.records));
-    expect(summary((await wal.tail(10)).records)).toEqual(["11:k11", "12:k12"]);
-    expect(await wal.tail(12)).toMatchObject({ head: 12, records: [] });
+    expect(summary((await wal.tail(asSeq(10))).records)).toEqual(["11:k11", "12:k12"]);
+    expect(await wal.tail(asSeq(12))).toMatchObject({ head: 12, records: [] });
     wal.close();
   });
 
@@ -89,18 +90,18 @@ describe("WAL read", () => {
     const wal = await seeded(250);
     await advance(wal, { through: 3, generation: 2 });
     const heard: unknown[] = [];
-    const tail = await wal.tail(0, 1, (generation, ingestedThrough, manifest) => heard.push(generation, ingestedThrough, manifest !== undefined));
+    const tail = await wal.tail(asSeq(0), asGeneration(1), (generation, ingestedThrough, manifest) => heard.push(generation, ingestedThrough, manifest !== undefined));
     expect(heard).toEqual([2, 3, true]);
     expect(summary(tail.records)).toEqual(Array.from({ length: 247 }, (_, i) => `${i + 4}:k${i + 4}`));
     await deleteSeq(200);
-    await expect(wal.tail(0)).rejects.toThrow("wal gap in seqs 104..203");
+    await expect(wal.tail(asSeq(0))).rejects.toThrow("wal gap in seqs 104..203");
     wal.close();
   });
 
   it("throws on a missing seq instead of shifting the ones after it", async () => {
     const wal = await seeded(5);
     await deleteSeq(3);
-    await expect(wal.tail(0)).rejects.toThrow("wal gap in seqs 1..5");
+    await expect(wal.tail(asSeq(0))).rejects.toThrow("wal gap in seqs 1..5");
     wal.close();
   });
 
@@ -113,9 +114,9 @@ describe("WAL read", () => {
       { type: "del", key: checkKey(enc.encode("gone")) },
       { type: "put", key: checkKey(enc.encode("z")), value: checkValue(enc.encode("last")) },
     ]);
-    const [record] = (await wal.tail(0)).records;
+    const [record] = (await wal.tail(asSeq(0))).records;
     const ops = record!.ops;
-    expect(ops.map((op) => `${op.type}:${dec.decode(op.key)}`)).toEqual([
+    expect(ops.map((op) => `${op.type}:${dec.decode(keyOf(op))}`)).toEqual([
       "put:a",
       "put:empty",
       "del:gone",
@@ -144,7 +145,7 @@ describe("a row with a header", () => {
   it("has its ops at the seq the header names, for a tab and for a flush", async () => {
     const wal = await seeded(1);
     expect((await wal.append(put(2), [], asSeq(2))).seq).toBe(2);
-    expect(summary((await wal.tail(0)).records)).toEqual(["1:k1", "2:k2"]);
+    expect(summary((await wal.tail(asSeq(0))).records)).toEqual(["1:k1", "2:k2"]);
     expect(summary(await listUningested(wal, all))).toEqual(["1:k1", "2:k2"]);
     wal.close();
   });
@@ -154,18 +155,18 @@ describe("a row with a header", () => {
     expect((await wal.append(put(2), [], asSeq(1))).seq).toBe(2);
     expect((await wal.append(put(3), [], asSeq(4))).seq).toBe(3);
     expect((await wal.append(put(4))).seq).toBe(4);
-    expect(summary((await wal.tail(0)).records)).toEqual(["1:k1", "2:", "3:", "4:k4"]);
+    expect(summary((await wal.tail(asSeq(0))).records)).toEqual(["1:k1", "2:", "3:", "4:k4"]);
     expect(summary(await listUningested(wal, all))).toEqual(["1:k1", "2:", "3:", "4:k4"]);
-    expect(summary((await wal.tail(2)).records)).toEqual(["3:", "4:k4"]);
+    expect(summary((await wal.tail(asSeq(2))).records)).toEqual(["3:", "4:k4"]);
     wal.close();
   });
 
   it("is a corrupt row when the header is not first", async () => {
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
     await rawRow(1, row(k1, header(1n)));
-    await expect(wal.tail(0)).rejects.toThrow(/corrupt wal/);
+    await expect(wal.tail(asSeq(0))).rejects.toThrow(/corrupt wal/);
     await rawRow(1, row(header(1n), header(1n), k1));
-    await expect(wal.tail(0)).rejects.toThrow(/corrupt wal/);
+    await expect(wal.tail(asSeq(0))).rejects.toThrow(/corrupt wal/);
     wal.close();
   });
 
@@ -174,7 +175,7 @@ describe("a row with a header", () => {
     const unknown = new Uint8Array([9, 0, 0, 0, 0]);
     for (const validAt of [1n, 7n]) {
       await rawRow(1, row(header(validAt), unknown));
-      await expect(wal.tail(0)).rejects.toThrow("corrupt wal op 9");
+      await expect(wal.tail(asSeq(0))).rejects.toThrow("corrupt wal op 9");
       await expect(listUningested(wal, all)).rejects.toThrow("corrupt wal op 9");
     }
     wal.close();

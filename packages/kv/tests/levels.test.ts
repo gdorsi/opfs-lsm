@@ -5,17 +5,18 @@ import { loadLatestGeneration } from "./latest-generation.js";
 import { planCompaction, replaceRuns, type CompactionPlan, type MergePlan } from "../src/store/levels.js";
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import { decodeSst } from "./oracle/sst-ref.js";
+import { asSeq } from "../src/seq.js";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 const run = (path: string, bytes: number, smallest?: string, largest?: string): RunMeta => {
-  const head = { path, level: Number(path[1]), bytes, marksThrough: 0, index: new Uint8Array(0) };
+  const head: RunMeta = { path, level: Number(path[1]), bytes, marksThrough: asSeq(0), index: new Uint8Array(0), refs: new Uint8Array(0) };
   return smallest === undefined ? head : { ...head, range: { smallest: enc.encode(smallest), largest: enc.encode(largest ?? smallest) } };
 };
 const manifest = (runs: readonly RunMeta[], marks: Marks = NO_MARKS) => ({ runs, marks });
 const paths = (plan: CompactionPlan | undefined) => plan?.inputs.map((r) => r.path);
-const at = (r: RunMeta, marksThrough: number): RunMeta => ({ ...r, marksThrough });
+const at = (r: RunMeta, marksThrough: number): RunMeta => ({ ...r, marksThrough: asSeq(marksThrough) });
 /** The plan of a manifest whose next step is a merge. */
 function merge(runs: readonly RunMeta[], maxSources: number, marks: Marks = NO_MARKS): MergePlan | undefined {
   const plan = planCompaction(manifest(runs, marks), maxSources);
@@ -98,7 +99,7 @@ describe("planCompaction", () => {
 
   describe("once the levels are in shape, rewrites a run that holds back a mark", () => {
     // A range delete over [m, n) in the record at seq 7.
-    const marks = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: 6, at: 7 }];
+    const marks: Marks = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: asSeq(6), at: asSeq(7) }];
     const plan = (runs: RunMeta[]) => merge(runs, maxSources, marks);
 
     it("rewrites a level's run alone, in its level", () => {
@@ -135,9 +136,9 @@ describe("planCompaction", () => {
 
   describe("drops the runs a range delete covers, before any merge", () => {
     // A range delete of every row, in the record at seq 9.
-    const all = [{ start: new Uint8Array(0), through: 8, at: 9 }];
+    const all: Marks = [{ start: new Uint8Array(0), through: asSeq(8), at: asSeq(9) }];
     // A range delete over [m, n) in the record at seq 7.
-    const some = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: 6, at: 7 }];
+    const some: Marks = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: asSeq(6), at: asSeq(7) }];
     const plan = (runs: RunMeta[], marks: Marks) => planCompaction(manifest(runs, marks), maxSources);
 
     it("drops the covered L0 runs where four L0 runs would merge, and leaves the run flushed after the delete", () => {
@@ -155,7 +156,7 @@ describe("planCompaction", () => {
 
     it("keeps a run whose marksThrough is past the mark's through: it may hold a version the delete does not cover", () => {
       // The delete asked for `through` 3, so a version at seq 4 or 5 of this run outlives it.
-      const early = [{ ...some[0]!, through: 3 }];
+      const early: Marks = [{ ...some[0]!, through: asSeq(3) }];
       const rewritten = plan([at(run("l1/a.sst", 100, "m", "mz"), 5)], early);
       expect(rewritten?.kind).toBe("merge");
       expect(paths(rewritten)).toEqual(["l1/a.sst"]);

@@ -9,7 +9,7 @@ import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, type InProcessReadWorker, readWorkers, workerGlobal } from "./read-worker-in-process.js";
 
 /** A run file of the fake OPFS. `handles` counts the sync access handles open on it. */
-type FakeFile = { bytes: Uint8Array; handles: number; failAt?: number };
+type FakeFile = { bytes: Uint8Array<ArrayBuffer>; handles: number; failAt?: number };
 
 /** An OPFS folder held in memory, with the read-only sync access handles of Chromium. */
 class FakeDir {
@@ -71,7 +71,7 @@ async function folder(db = DB): Promise<FakeDir> {
 }
 
 /** Writes run file `path` of `db`, and returns it. */
-async function put(path: string, bytes: Uint8Array, db = DB): Promise<FakeFile> {
+async function put(path: string, bytes: Uint8Array<ArrayBuffer>, db = DB): Promise<FakeFile> {
   const parts = path.split("/");
   let dir = await folder(db);
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });

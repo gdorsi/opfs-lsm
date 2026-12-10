@@ -249,7 +249,7 @@ async function run(seed: number): Promise<void> {
     const op: OracleOp = { type: "put", key: utf(DATA[i]!), value: utf(`room ${i}`) };
     const seq = await db.put(op.key, utf(`room ${i}`)).catch((err: unknown) => `${err}`);
     expect(seq, `seed ${seed}: handle ${i} writes again once the origin has room`).toBeTypeOf("number");
-    data.push({ ops: [op], step: STEPS, ending: "acked", seq: seq as number });
+    data.push({ db, ops: [op], step: STEPS, ending: "acked", seq: seq as number });
   }
 
   tally.closedData += data.filter((w) => w.ending === "closed").length;

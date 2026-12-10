@@ -337,6 +337,7 @@ describe("changes()", () => {
       db.changes((e) => {
         if (e.kind !== "append") return;
         for (const op of e.ops) {
+          if (op.type === "deleteRange") continue;
           const want = op.type === "put" ? op.value : undefined;
           reads.push({ seq: e.seq, want, got: db.get(op.key) });
         }

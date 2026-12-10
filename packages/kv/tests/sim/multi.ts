@@ -3,6 +3,7 @@ import fc from "fast-check";
 import { expect, vi } from "vitest";
 import type { Db, Entry } from "../../src/index.js";
 import { compareBytes } from "../../src/bytes.js";
+import type { CheckedOp } from "../../src/check.js";
 import * as walModule from "../../src/idb/wal.js";
 import {
   openHarnessDb,
@@ -17,6 +18,7 @@ import { expectEntries, SIM_HOST_LIMITS } from "./commands.js";
 import { checkHistory, History, type NewOp, type OpOf, type ViewRead } from "./history.js";
 import { applyOps, show, type OracleEntry, type OracleOp, type OracleRange } from "./oracle.js";
 import { compactHost } from "../compact-host.js";
+import { asSeq } from "../../src/seq.js";
 
 /**
  * Several `Db` handles (stand-ins for tabs) over one `EngineHost`, one
@@ -56,6 +58,14 @@ let world: World | undefined;
 
 type Restore = () => void;
 
+/** The ops of a WAL row as the oracle reads them. The sim writes no value large enough to be stored apart. */
+function oracleOps(ops: readonly CheckedOp[]): OracleOp[] {
+  return ops.map((op) => {
+    if (op.type === "putLarge") throw new Error("the sim wrote a large value");
+    return op;
+  });
+}
+
 export function installSeams(): Restore {
   const open = walModule.openTabWal;
   const spy = vi.spyOn(walModule, "openTabWal").mockImplementation(async (...args) => {
@@ -64,13 +74,13 @@ export function installSeams(): Restore {
     wal.append = async (...args) => {
       const op = currentOp.getStore();
       const row = await append(...args);
-      world?.history.commit(op, walModule.decodeOps(row.record, row.seq), row.seq);
+      world?.history.commit(op, oracleOps(walModule.decodeOps(row.record, row.seq)), row.seq);
       return row;
     };
     wal.appendAfter = (async (since: number, decide: Parameters<typeof appendAfter>[1]) => {
       const op = currentOp.getStore();
-      const out = await appendAfter(since, decide);
-      if (out?.row) world?.history.commit(op, out.row.ops, out.row.seq);
+      const out = await appendAfter(asSeq(since), decide);
+      if (out?.row) world?.history.commit(op, oracleOps(out.row.ops), out.row.seq);
       return out;
     }) as typeof appendAfter;
     return wal;
@@ -337,7 +347,7 @@ class World {
     slot: number,
     kind: K,
     fields: Omit<Extract<NewOp, { kind: K }>, "kind" | "session">,
-    body: (db: Db, op: OpOf<K>) => Promise<void>,
+    body: (db: Db, op: OpOf<K>) => Promise<unknown>,
     wait: boolean,
   ): Promise<void> {
     const s = this.slots[slot]!;

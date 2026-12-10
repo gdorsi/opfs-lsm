@@ -41,7 +41,7 @@ async function openOn(host: EngineHost, options: Open = {}): Promise<Db> {
       name,
       fs,
       ingest: createLocalIngestClient(host),
-      memtableBytes: options.memtableBytes,
+      ...(options.memtableBytes !== undefined && { memtableBytes: options.memtableBytes }),
       reserveBytes: options.reserveBytes ?? 0,
     });
     opened.push(db);

@@ -7,7 +7,7 @@ import type { Entry } from "../src/index.js";
 import { entryOf, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type Maybe } from "../src/store/cursor.js";
 import { openMerge, type MergeCore, type MergeInput, type MergeSpec } from "../src/store/engine.js";
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
-import type { LargeOf } from "../src/store/memtable.js";
+import type { LargeOf, MemRow } from "../src/store/memtable.js";
 import type { ScanStep } from "../src/store/read.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { TAG_LARGE, type EncodedRun, type RecordWalker, type RunEnd, type SstEntry } from "../src/store/sst.js";
@@ -69,13 +69,13 @@ export function runGet(reader: Pick<SstReader, "get">, key: Uint8Array): Promise
 }
 
 /** `e` with its value as an array of its own, wherever its cursor left it. */
-function withValue(e: LayerEntry): LayerEntry {
+function withValue(e: LayerEntry): MemRow {
   return e.kind === "put" ? { key: e.key, kind: e.kind, value: valueOf(e), seq: e.seq } : { key: e.key, kind: e.kind, seq: e.seq };
 }
 
 /** Every entry left in `cursor`, waiting out its misses. */
-export async function drain(cursor: LayerCursor): Promise<LayerEntry[]> {
-  const out: LayerEntry[] = [];
+export async function drain(cursor: LayerCursor): Promise<MemRow[]> {
+  const out: MemRow[] = [];
   for (;;) {
     const e = await untilHit(() => cursor.peek());
     if (!e) return out;

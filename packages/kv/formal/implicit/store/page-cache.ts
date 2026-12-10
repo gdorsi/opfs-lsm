@@ -22,7 +22,7 @@
  *   npx tsx formal/implicit/store/page-cache.ts
  */
 import fc from "fast-check";
-import { ReadSet, Miss } from "../../../src/store/cursor.js";
+import { ReadSet, Miss, type CacheKey } from "../../../src/store/cursor.js";
 import { metaKey, pageKey, PageCache, type Admit } from "../../../src/store/page-cache.js";
 
 type Entry = { value: unknown; bytes: number; queue: Admit; hit: boolean };
@@ -65,13 +65,13 @@ async function run(budget: number, steps: readonly Step[]): Promise<void> {
   const runIds = [cache.nextRunId(), cache.nextRunId(), cache.nextRunId()];
   /** A loaded value names its key and its load, so a value under another key, or from a load the drop forgot, shows. */
   let loads = 0;
-  const pending: { key: number; resolve: () => void; reject: () => void }[] = [];
-  const inFlight = new Map<number, number>();
+  const pending: { key: CacheKey; resolve: () => void; reject: () => void }[] = [];
+  const inFlight = new Map<CacheKey, number>();
   /** The drops so far, and how many there had been when each load started. */
   let epoch = 0;
   const startedAt = new Map<number, number>();
   const dropEpoch = new Map<number, number>();
-  const runOf = (key: number) => Math.floor(key / 0x1000000);
+  const runOf = (key: CacheKey) => Math.floor(Number(key) / 0x1000000);
   for (const s of steps) {
     if (s.t === "lookup") {
       const runId = runIds[s.run]!;

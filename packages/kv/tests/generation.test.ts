@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { __resetMemoryFsForTests, MemoryFs } from "../src/testing.js";
 import { publishGeneration, publishL0 } from "../src/host/publish.js";
-import { decodeGeneration, decodeManifestHead, encodeGeneration, manifestHead, runsOfCopy } from "../src/store/generation.js";
-import { decodeIndex } from "../src/store/sst.js";
+import { decodeGeneration, decodeManifestHead, encodeGeneration, manifestHead, runsOfCopy, type GenerationMeta, type RunMeta } from "../src/store/generation.js";
+import { decodeIndex, type SstEntry } from "../src/store/sst.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { encodeRunRef, encodeSstRef, indexBlob, entryRefs, sstBlockIndex, sstKeyRange, sstRunEnd } from "./oracle/sst-ref.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import { bytesFile, NO_BLOCKS, NO_REFS, runGet, readerOf } from "./runs.js";
 import { indexWorkload } from "./sst-workloads.js";
+import { asGeneration, asSeq } from "../src/seq.js";
 
 const NAME = "generation-coherence";
 const enc = new TextEncoder();
@@ -63,26 +64,26 @@ describe("manifest", () => {
       sepEnd: Uint32Array.of(0, 1, 1, 300, 300),
       blockStart: Uint32Array.of(0, 5, 5 + 2 ** 7, 5 + 2 ** 15, 5 + 2 ** 22, 2 ** 32 - 41),
     };
-    const meta = {
-      generation: 3,
+    const meta: GenerationMeta = {
+      generation: asGeneration(3),
       runs: [
-        { path: "l0/1-2.sst", level: 0, ...sstRunEnd(blocks), marksThrough: 9 },
-        { path: "l0/3-3.sst", level: 0, bytes: 2 ** 32 - 1, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS },
+        { path: "l0/1-2.sst", level: 0, ...sstRunEnd(blocks), marksThrough: asSeq(9) },
+        { path: "l0/3-3.sst", level: 0, bytes: 2 ** 32 - 1, marksThrough: asSeq(0), index: NO_BLOCKS, refs: NO_REFS },
         {
           path: "l2/c9.1.sst",
           level: 2,
           bytes: 2 ** 32 - 1,
           range: { smallest: new Uint8Array(0), largest: new Uint8Array(300).fill(7) },
-          marksThrough: 5,
+          marksThrough: asSeq(5),
           index: indexBlob(edges),
           refs: entryRefs([
-            { kind: "put", key: utf("k"), value: Uint8Array.of(1, 0, 0, 0), seq: 2 ** 40, large: true },
-            { kind: "put", key: utf("l"), value: Uint8Array.of(62, 0, 0, 0), seq: 5, large: true },
+            { kind: "put", key: utf("k"), value: Uint8Array.of(1, 0, 0, 0), seq: asSeq(2 ** 40), large: true },
+            { kind: "put", key: utf("l"), value: Uint8Array.of(62, 0, 0, 0), seq: asSeq(5), large: true },
           ]),
         },
       ],
-      through: 9,
-      marks: [{ start: utf("c"), endExclusive: utf("d"), through: 6, at: 7 }],
+      through: asSeq(9),
+      marks: [{ start: utf("c"), endExclusive: utf("d"), through: asSeq(6), at: asSeq(7) }],
     };
     expect(sstBlockIndex(blocks).sepEnd.length).toBeGreaterThan(100);
     const back = decodeGeneration(encodeGeneration(meta));
@@ -100,7 +101,7 @@ describe("manifest", () => {
 
 
   it.each([1, 2, 3, 4, 5, 6])("refuses a version %i manifest rather than read it as version 7", (version) => {
-    const meta = { generation: 2, runs: [{ path: "l0/1-1.sst", bytes: 90, marksThrough: 7, index: NO_BLOCKS, refs: NO_REFS }], through: 7, marks: NO_MARKS };
+    const meta: GenerationMeta = { generation: asGeneration(2), runs: [{ path: "l0/1-1.sst", level: 0, bytes: 90, marksThrough: asSeq(7), index: NO_BLOCKS, refs: NO_REFS }], through: asSeq(7), marks: NO_MARKS };
     const buf = rewritten(encodeGeneration(meta), (view) => view.setUint32(4, version, true));
     expect(() => decodeGeneration(buf)).toThrow(CorruptDatabaseError);
     expect(() => decodeGeneration(buf)).toThrow("bad generation version");
@@ -142,9 +143,9 @@ describe("manifest", () => {
     it("is not read by the manifest: a malformed one fails the first read of its run, and no other", async () => {
       const bad = new Uint8Array(valid.length);
       new DataView(bad.buffer).setUint32(0, 0xffffffff, true);
-      const body = encodeSstRef([{ kind: "put", key: utf("k"), value: utf("v"), seq: 1 }]);
-      const good = { path: "l0/1-1.sst", ...sstRunEnd(body), marksThrough: 1 };
-      const meta = { generation: 2, runs: [{ ...good, path: "l0/2-2.sst", index: bad }, good], through: 1, marks: NO_MARKS };
+      const body = encodeSstRef([{ kind: "put", key: utf("k"), value: utf("v"), seq: asSeq(1) }]);
+      const good: RunMeta = { path: "l0/1-1.sst", level: 0, ...sstRunEnd(body), marksThrough: asSeq(1) };
+      const meta: GenerationMeta = { generation: asGeneration(2), runs: [{ ...good, path: "l0/2-2.sst", index: bad }, good], through: asSeq(1), marks: NO_MARKS };
       const runs = decodeGeneration(encodeGeneration(meta)).runs.map((r) => readerOf(bytesFile(body), r));
       expect(() => runs[0]!.get(utf("k"), bloomHash(utf("k")))).toThrow(CorruptDatabaseError);
       expect(() => runs[0]!.cursor()).toThrow(CorruptDatabaseError);
@@ -156,13 +157,13 @@ describe("manifest", () => {
 
 describe("a manifest's head", () => {
   const body = encodeSstRef(indexWorkload(300), 256);
-  const meta = {
-    generation: 4,
+  const meta: GenerationMeta = {
+    generation: asGeneration(4),
     runs: [
-      { path: "l0/3-4.sst", ...sstRunEnd(body), marksThrough: 4 },
-      { path: "l1/c2.0.sst", ...sstRunEnd(body), marksThrough: 2 },
+      { path: "l0/3-4.sst", level: 0, ...sstRunEnd(body), marksThrough: asSeq(4) },
+      { path: "l1/c2.0.sst", level: 1, ...sstRunEnd(body), marksThrough: asSeq(2) },
     ],
-    through: 4,
+    through: asSeq(4),
     marks: NO_MARKS,
   };
   const file = encodeGeneration(meta);
@@ -170,7 +171,7 @@ describe("a manifest's head", () => {
 
   it("names the runs and holds no block index, in a buffer of its own", () => {
     expect(decodeManifestHead(head)).toMatchObject({ generation: 4, runs: ["l0/3-4.sst", "l1/c2.0.sst"] });
-    expect(runsOfCopy(head, 4)).toEqual(["l0/3-4.sst", "l1/c2.0.sst"]);
+    expect(runsOfCopy(head, asGeneration(4))).toEqual(["l0/3-4.sst", "l1/c2.0.sst"]);
     expect(head.byteLength).toBe(file.byteLength - 2 * sstRunEnd(body).index.byteLength);
     expect(head.buffer.byteLength).toBe(head.byteLength);
     expect(file.subarray(0, head.byteLength)).toEqual(head);
@@ -183,12 +184,12 @@ describe("a manifest's head", () => {
   });
 
   it("names no runs for another generation, or when it does not decode", () => {
-    expect(runsOfCopy(head, 5)).toBeUndefined();
-    expect(runsOfCopy(undefined, 4)).toBeUndefined();
-    expect(runsOfCopy(head.subarray(0, -1), 4)).toBeUndefined();
+    expect(runsOfCopy(head, asGeneration(5))).toBeUndefined();
+    expect(runsOfCopy(undefined, asGeneration(4))).toBeUndefined();
+    expect(runsOfCopy(head.subarray(0, -1), asGeneration(4))).toBeUndefined();
     const changed = head.slice();
     changed[30]! ^= 1;
-    expect(runsOfCopy(changed, 4)).toBeUndefined();
+    expect(runsOfCopy(changed, asGeneration(4))).toBeUndefined();
   });
 
   it("is not a manifest file: the indexes it leaves out, a file cut short and bytes after the last index are refused", () => {
@@ -201,13 +202,13 @@ describe("a manifest's head", () => {
 describe("publishL0", () => {
   it("returns the size, key range and block index of the file it wrote", async () => {
     const fs = new MemoryFs();
-    const entries = Array.from({ length: 500 }, (_, i) => ({
-      kind: "put" as const,
+    const entries = Array.from({ length: 500 }, (_, i): SstEntry => ({
+      kind: "put",
       key: utf(`k${String(i).padStart(4, "0")}`),
       value: utf(`value ${i}`),
-      seq: i + 1,
+      seq: asSeq(i + 1),
     }));
-    const run = await publishL0(fs, "1-500", entries, 500);
+    const run = await publishL0(fs, "1-500", entries, asSeq(500));
     const file = (await fs.read(run.path, 0, Number.POSITIVE_INFINITY))!;
     expect(run.path).toBe("l0/1-500.sst");
     expect(run.bytes).toBe(file.byteLength);
@@ -218,18 +219,18 @@ describe("publishL0", () => {
 
   it("gives an empty run no key range, and its size", async () => {
     const fs = new MemoryFs();
-    const run = await publishL0(fs, "0-0", [], 0);
+    const run = await publishL0(fs, "0-0", [], asSeq(0));
     expect(run.range).toBeUndefined();
     expect(run.bytes).toBe((await fs.read(run.path, 0, Number.POSITIVE_INFINITY))!.byteLength);
   });
 });
 
 describe("loadLatestGeneration", () => {
-  const a = { path: "l0/a.sst", level: 0, bytes: 1, marksThrough: 0, index: NO_BLOCKS, refs: NO_REFS };
+  const a: RunMeta = { path: "l0/a.sst", level: 0, bytes: 1, marksThrough: asSeq(0), index: NO_BLOCKS, refs: NO_REFS };
 
   it("skips an empty newest manifest and returns the older one", async () => {
     const fs = new MemoryFs();
-    await publishGeneration(fs, { generation: 1, runs: [a], through: 0, marks: NO_MARKS });
+    await publishGeneration(fs, { generation: asGeneration(1), runs: [a], through: asSeq(0), marks: NO_MARKS });
     const empty = await fs.create(mft(2));
     await empty.finish();
 
@@ -239,7 +240,7 @@ describe("loadLatestGeneration", () => {
 
   it("skips an undecodable newest manifest and returns the older one", async () => {
     const fs = new MemoryFs();
-    await publishGeneration(fs, { generation: 1, runs: [a], through: 0, marks: NO_MARKS });
+    await publishGeneration(fs, { generation: asGeneration(1), runs: [a], through: asSeq(0), marks: NO_MARKS });
     const torn = await fs.create(mft(2));
     await torn.write(new Uint8Array([1, 2, 3, 4]));
     await torn.finish();
@@ -257,17 +258,18 @@ describe("loadLatestGeneration", () => {
 
   it("returns the newest manifest when it is larger than 1 MiB", async () => {
     const fs = new MemoryFs();
-    await publishGeneration(fs, { generation: 1, runs: [a], through: 0, marks: NO_MARKS });
+    await publishGeneration(fs, { generation: asGeneration(1), runs: [a], through: asSeq(0), marks: NO_MARKS });
     const key = (c: number) => new Uint8Array(8 * 1024).fill(c);
-    const runs = Array.from({ length: 100 }, (_, i) => ({
+    const runs = Array.from({ length: 100 }, (_, i): RunMeta => ({
       path: `l1/r${i}.sst`,
+      level: 1,
       bytes: 4_194_304,
       range: { smallest: key(i * 2), largest: key(i * 2 + 1) },
-      marksThrough: 0,
+      marksThrough: asSeq(0),
       index: NO_BLOCKS,
       refs: NO_REFS,
     }));
-    await publishGeneration(fs, { generation: 2, runs, through: 0, marks: NO_MARKS });
+    await publishGeneration(fs, { generation: asGeneration(2), runs, through: asSeq(0), marks: NO_MARKS });
     const meta = await loadLatestGeneration(fs);
     expect(meta?.generation).toBe(2);
     expect(meta?.runs).toHaveLength(100);

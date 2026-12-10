@@ -126,7 +126,7 @@ function logical(records: readonly WalRecord[], keys: number): (number | undefin
     for (const op of r.ops) {
       if (op.type === "put") rows.set(keyIndex(op.key), { seq: r.seq, kind: "put" });
       else if (op.type === "del") rows.set(keyIndex(op.key), { seq: r.seq, kind: "del" });
-      else {
+      else if (op.type === "deleteRange") {
         for (const [k, v] of rows) {
           const key = keyOf(k);
           if (compareBytes(key, op.start) >= 0 && (!op.endExclusive || compareBytes(key, op.endExclusive) < 0) && v.seq <= op.through) rows.delete(k);

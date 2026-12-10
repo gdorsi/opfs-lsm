@@ -10,7 +10,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 const b = (s: string) => enc.encode(s);
 
-type Node = FakeDir | Uint8Array;
+type Node = FakeDir | Uint8Array<ArrayBuffer>;
 
 /** An OPFS folder held in memory. */
 class FakeDir {
@@ -31,9 +31,9 @@ class FakeDir {
         return new BrowserFile([bytes], name);
       },
       createWritable: async () => {
-        const chunks: Uint8Array[] = [];
+        const chunks: Uint8Array<ArrayBuffer>[] = [];
         return {
-          write: async (c: Uint8Array) => void chunks.push(c),
+          write: async (c: Uint8Array<ArrayBuffer>) => void chunks.push(c),
           close: async () => void this.children.set(name, new Uint8Array(await new Blob(chunks).arrayBuffer())),
           abort: async () => undefined,
         };

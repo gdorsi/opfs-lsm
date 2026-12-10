@@ -27,6 +27,7 @@ import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { decodeIndex, SST_FOOTER_BYTES, type RunEnd, type SstEntry } from "../src/store/sst.js";
 import { blockLength, decodeSst } from "../tests/oracle/sst-ref.js";
 import { bytesFile, loadsDone, ownedEntry, readerOf } from "../tests/runs.js";
+import { asSeq } from "../src/seq.js";
 
 export class RuleBroken extends Error {
   constructor(message: string) {
@@ -334,7 +335,7 @@ const SEQ_PAST_EVERY_THROUGH = 2 ** 53;
  */
 function rowOps(raw: unknown, seq: number): ReturnType<typeof decodeOps> | undefined {
   try {
-    return decodeOps(raw, seq);
+    return decodeOps(raw, asSeq(seq));
   } catch (err) {
     if (err instanceof RangeError || err instanceof TypeError) return undefined;
     if (err instanceof CommitError && /corrupt wal op/.test(err.message)) return undefined;
@@ -406,7 +407,7 @@ function checkOps(raw: unknown, intact: boolean): void {
     throw new RuleBroken("decodeOps returned ops that do not encode back to the row");
   }
   let large = 0;
-  for (const op of decodeOps(raw, 5)) {
+  for (const op of decodeOps(raw, asSeq(5))) {
     if (op.type === "putLarge" && op.at !== large++) throw new RuleBroken("a large put is not counted by its place among the row's large puts");
     if (op.type === "deleteRange" && op.through > 4) throw new RuleBroken("a range delete reaches its own record");
   }

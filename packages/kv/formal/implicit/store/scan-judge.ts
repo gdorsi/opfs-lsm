@@ -160,7 +160,7 @@ async function drain(c: LayerCursor): Promise<{ key: number; seq: number }[]> {
   }
 }
 
-async function sj4(): Promise<{ layouts: number; scans: number }> {
+async function sj4(): Promise<{ layouts: number; scans: number; passed: number }> {
   const KEYS = [1, 2, 3, 4];
   const probes = [0, 1, 2, 3, 4, 5].map(k);
   const ends: (Uint8Array | undefined)[] = [undefined, ...probes];

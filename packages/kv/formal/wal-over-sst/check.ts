@@ -15,15 +15,17 @@ import { pointGet, runLevels, type RunLevel } from "../../src/store/read.js";
 import { untilHit } from "../../src/store/cursor.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../src/store/page-cache.js";
 import { SstReader } from "../../src/store/sst-reader.js";
+import type { SstEntry } from "../../src/store/sst.js";
 import type { MemRow } from "../../src/store/memtable.js";
 import { NO_MARKS, type Marks } from "../../src/store/marks.js";
+import { asSeq, nextSeq, prevSeq, type Seq } from "../../src/seq.js";
 
 type Kind = "miss" | "tomb" | "valueA" | "valueB";
 /** No range delete, one that covers the SST version, one that stops just below it. */
 type Mark = "none" | "covers" | "spares";
 
-const SST_SEQ = 2;
-const MEM_SEQ = 4;
+const SST_SEQ = asSeq(2);
+const MEM_SEQ = asSeq(4);
 
 const KEY = new Uint8Array([1]);
 const A = new Uint8Array([10]);
@@ -42,7 +44,7 @@ function memRow(kind: Kind): MemRow | undefined {
 
 function readers(kind: Kind): RunLevel[] {
   if (kind === "miss") return [];
-  const entry =
+  const entry: SstEntry =
     kind === "tomb"
       ? { kind: "del" as const, key: KEY, seq: SST_SEQ }
       : {
@@ -57,8 +59,8 @@ function readers(kind: Kind): RunLevel[] {
 
 function marks(mark: Mark): Marks {
   if (mark === "none") return NO_MARKS;
-  const through = mark === "covers" ? SST_SEQ : SST_SEQ - 1;
-  return [{ start: new Uint8Array(0), endExclusive: new Uint8Array([2]), through, at: SST_SEQ + 1 }];
+  const through = mark === "covers" ? SST_SEQ : prevSeq(SST_SEQ);
+  return [{ start: new Uint8Array(0), endExclusive: new Uint8Array([2]), through, at: nextSeq(SST_SEQ) }];
 }
 
 function expected(mem: Kind, sst: Kind, mark: Mark): Uint8Array | undefined {
@@ -111,8 +113,8 @@ const WARMTHS: Warmth[] = ["cold", "filter", "block", "both"];
 const BEFORE = new Uint8Array(0);
 
 /** A run holding `kind` at KEY; a miss holds the keys around it, so the get asks its Bloom filter or reads its block. */
-async function run(seq: number, kind: Kind, warmth: Warmth): Promise<SstReader> {
-  const entries =
+async function run(seq: Seq, kind: Kind, warmth: Warmth): Promise<SstReader> {
+  const entries: SstEntry[] =
     kind === "miss"
       ? [0, 2].map((k) => ({ kind: "put" as const, key: new Uint8Array([k]), value: A, seq }))
       : [kind === "tomb" ? { kind: "del" as const, key: KEY, seq } : { kind: "put" as const, key: KEY, value: kind === "valueA" ? A : B, seq }];
@@ -145,7 +147,7 @@ for (const newer of KINDS) {
     for (const warmNewer of WARMTHS) {
       for (const warmOlder of WARMTHS) {
         pairs++;
-        const readers = [await run(SST_SEQ + 1, newer, warmNewer), await run(SST_SEQ, older, warmOlder)];
+        const readers = [await run(nextSeq(SST_SEQ), newer, warmNewer), await run(SST_SEQ, older, warmOlder)];
         const levels = runLevels([0, 1], readers);
         const got = await untilHit(() => pointGet(undefined, levels, KEY, NO_MARKS));
         const want = expected("miss", newer === "miss" ? older : newer, "none");

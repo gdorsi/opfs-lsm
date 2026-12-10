@@ -1,4 +1,5 @@
 import type { SstEntry } from "../src/store/sst.js";
+import { asSeq } from "../src/seq.js";
 
 const enc = new TextEncoder();
 export const utf = (s: string) => enc.encode(s);
@@ -23,24 +24,24 @@ export function indexWorkload(rows: number): SstEntry[] {
     ts[0] = 0x20;
     new DataView(ts.buffer).setFloat64(1, 1_700_000_000_000 + i * 1000);
     const index = (name: string, ...value: Uint8Array[]) =>
-      out.push({ kind: "put", key: cat(utf("i/"), seg("todos"), seg(name), ...value, id), value: new Uint8Array(0), seq: seq++ });
-    out.push({ kind: "put", key: cat(utf("t/"), seg("todos"), id), value: utf(`{"title":"buy milk ${i}"}`), seq: seq++ });
+      out.push({ kind: "put", key: cat(utf("i/"), seg("todos"), seg(name), ...value, id), value: new Uint8Array(0), seq: asSeq(seq++) });
+    out.push({ kind: "put", key: cat(utf("t/"), seg("todos"), id), value: utf(`{"title":"buy milk ${i}"}`), seq: asSeq(seq++) });
     index("byDone", Uint8Array.of(0x10, i % 4 === 0 ? 1 : 0));
     index("byCreatedAt", ts);
     index("byOrgCreated", seg(`org-${i % 40}`), ts);
     for (const tag of ["home", "work", "urgent"].slice(0, 1 + (i % 3))) index("byTag", seg(tag));
-    if (i % 11 === 0) out.push({ kind: "del", key: cat(utf("i/"), seg("todos"), seg("byGone"), id), seq: seq++ });
+    if (i % 11 === 0) out.push({ kind: "del", key: cat(utf("i/"), seg("todos"), seg("byGone"), id), seq: asSeq(seq++) });
   }
   return out;
 }
 
-const put = (key: Uint8Array, value: Uint8Array, seq = 1): SstEntry => ({ kind: "put", key, value, seq });
+const put = (key: Uint8Array, value: Uint8Array, seq = 1): SstEntry => ({ kind: "put", key, value, seq: asSeq(seq) });
 
 export const EDGE_CASES: Record<string, SstEntry[]> = {
   "empty run": [],
   "single key": [put(utf("only"), utf("v"))],
   "empty key": [put(new Uint8Array(0), utf("first")), put(utf("a"), new Uint8Array(0), 2)],
-  "no common prefix": [put(utf("apple"), utf("1")), put(utf("mango"), utf("2")), { kind: "del", key: utf("zebra"), seq: 3 }],
+  "no common prefix": [put(utf("apple"), utf("1")), put(utf("mango"), utf("2")), { kind: "del", key: utf("zebra"), seq: asSeq(3) }],
   "one key prefixes the next": [put(utf("ab"), utf("1")), put(utf("abc"), utf("2")), put(utf("abcd"), utf("3"))],
   "lengths past one varint byte": [
     put(new Uint8Array(300).fill(0xff), new Uint8Array(200).fill(7), 2 ** 40),

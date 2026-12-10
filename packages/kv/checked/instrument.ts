@@ -23,6 +23,36 @@
 import { Transform } from "assemblyscript/transform";
 import { BOUNDARY } from "./shadow.ts";
 
+type Module = Parameters<NonNullable<Transform["afterCompile"]>>[0];
+type Ref = number;
+/** Reads and replaces each child expression named in `K`. */
+type Children<K extends string> = { [P in K as `get${P}`]: (e: Ref) => Ref } & { [P in K as `set${P}`]: (e: Ref, child: Ref) => void };
+type Operands = { getNumOperands(e: Ref): number; getOperandAt(e: Ref, i: number): Ref; setOperandAt(e: Ref, i: number, child: Ref): void };
+type Access = { getOffset(e: Ref): number; getBytes(e: Ref): number };
+/** The expression accessors binaryen.js has, which its typings leave out. */
+type Accessors = {
+  Block: { getNumChildren(e: Ref): number; getChildAt(e: Ref, i: number): Ref; setChildAt(e: Ref, i: number, child: Ref): void };
+  If: Children<"Condition" | "IfTrue" | "IfFalse">;
+  Loop: Children<"Body">;
+  Break: Children<"Condition" | "Value">;
+  Switch: Children<"Condition" | "Value">;
+  Call: Operands & { getTarget(e: Ref): string; setTarget(e: Ref, target: string): void };
+  CallIndirect: Operands & Children<"Target">;
+  LocalSet: Children<"Value">;
+  GlobalSet: Children<"Value">;
+  Unary: Children<"Value">;
+  Binary: Children<"Left" | "Right">;
+  Select: Children<"IfTrue" | "IfFalse" | "Condition">;
+  Drop: Children<"Value">;
+  Return: Children<"Value">;
+  MemoryGrow: Children<"Delta">;
+  Load: Access & Children<"Ptr">;
+  Store: Access & Children<"Ptr" | "Value">;
+  MemoryCopy: Children<"Dest" | "Source" | "Size">;
+  MemoryFill: Children<"Dest" | "Value" | "Size">;
+  Function: { setBody(f: number, body: Ref): void };
+};
+
 const ALLOC = "engine/alloc/";
 const WRAPPED = ["tryAlloc", "tryRealloc", "free"];
 /** Bytes past each block that only a bug touches. */
@@ -30,11 +60,11 @@ const REDZONE = 16;
 
 export class Instrument extends Transform {
   // fallow-ignore-next-line unused-class-member
-  afterCompile(m) {
-    const b = this.binaryen;
+  afterCompile(m: Module) {
+    const b = this.binaryen as Transform["binaryen"] & Accessors;
     const { i32, f64, none } = b;
-    const sig = (...ts) => b.createType(ts);
-    const hook = (name, params, result) => m.addFunctionImport(`san/${name}`, "san", name, sig(...params), result);
+    const sig = (...ts: number[]) => b.createType(ts);
+    const hook = (name: string, params: number[], result: number) => m.addFunctionImport(`san/${name}`, "san", name, sig(...params), result);
     hook("load", [i32, i32, i32], i32);
     hook("store", [i32, i32, i32], i32);
     hook("copy", [i32, i32, i32], none);
@@ -50,11 +80,11 @@ export class Instrument extends Transform {
 
     let edges = 0;
     const cov = () => m.call("san/cov", [m.i32.const(edges++)], none);
-    const counted = (e) => m.block(null, [cov(), e], b.getExpressionType(e));
+    const counted = (e: Ref) => m.block(null, [cov(), e], b.getExpressionType(e));
 
-    const visit = (e, raw) => {
+    const visit = (e: Ref, raw: boolean): Ref => {
       if (!e) return e;
-      const v = (x) => visit(x, raw);
+      const v = (x: Ref) => visit(x, raw);
       switch (b.getExpressionId(e)) {
         case b.NopId:
         case b.LocalGetId:
@@ -135,19 +165,19 @@ export class Instrument extends Transform {
           return e;
         }
         case b.MemoryCopyId: {
-          const args = [v(b.MemoryCopy.getDest(e)), v(b.MemoryCopy.getSource(e)), v(b.MemoryCopy.getSize(e))];
-          if (!raw) return m.call("~san/copy", args, none);
-          b.MemoryCopy.setDest(e, args[0]);
-          b.MemoryCopy.setSource(e, args[1]);
-          b.MemoryCopy.setSize(e, args[2]);
+          const [dest, source, size] = [v(b.MemoryCopy.getDest(e)), v(b.MemoryCopy.getSource(e)), v(b.MemoryCopy.getSize(e))];
+          if (!raw) return m.call("~san/copy", [dest, source, size], none);
+          b.MemoryCopy.setDest(e, dest);
+          b.MemoryCopy.setSource(e, source);
+          b.MemoryCopy.setSize(e, size);
           return e;
         }
         case b.MemoryFillId: {
-          const args = [v(b.MemoryFill.getDest(e)), v(b.MemoryFill.getValue(e)), v(b.MemoryFill.getSize(e))];
-          if (!raw) return m.call("~san/fill", args, none);
-          b.MemoryFill.setDest(e, args[0]);
-          b.MemoryFill.setValue(e, args[1]);
-          b.MemoryFill.setSize(e, args[2]);
+          const [dest, value, size] = [v(b.MemoryFill.getDest(e)), v(b.MemoryFill.getValue(e)), v(b.MemoryFill.getSize(e))];
+          if (!raw) return m.call("~san/fill", [dest, value, size], none);
+          b.MemoryFill.setDest(e, dest);
+          b.MemoryFill.setValue(e, value);
+          b.MemoryFill.setSize(e, size);
           return e;
         }
         default:
@@ -162,17 +192,17 @@ export class Instrument extends Transform {
       b.Function.setBody(f, counted(visit(info.body, info.name.startsWith(ALLOC))));
     }
 
-    const arg = (k, t = i32) => m.local.get(k, t);
+    const arg = (k: number, t = i32) => m.local.get(k, t);
     m.addFunction("~san/copy", sig(i32, i32, i32), none, [], m.block(null, [m.call("san/copy", [arg(0), arg(1), arg(2)], none), m.memory.copy(arg(0), arg(1), arg(2))]));
     m.addFunction("~san/fill", sig(i32, i32, i32), none, [], m.block(null, [m.call("san/fill", [arg(0), arg(2)], none), m.memory.fill(arg(0), arg(1), arg(2))]));
 
     // A request so large that the redzone wraps it around stays as it is, so the allocator refuses it as the shipped build does.
-    const padded = (k) => {
+    const padded = (k: number) => {
       const plus = () => m.i32.add(arg(k), m.i32.const(REDZONE));
       return m.select(m.i32.gt_u(plus(), arg(k)), plus(), arg(k));
     };
     /** The size of the block at `ptr`, header included, from the allocator's header; 0 for no block. */
-    const blockBytes = (k) => m.if(arg(k), m.i32.load(0, 4, m.i32.sub(arg(k), m.i32.const(4))), m.i32.const(0));
+    const blockBytes = (k: number) => m.if(arg(k), m.i32.load(0, 4, m.i32.sub(arg(k), m.i32.const(4))), m.i32.const(0));
     m.addFunction(`${ALLOC}tryAlloc~san`, sig(i32), i32, [], m.call("~san/placed", [m.call(`${ALLOC}tryAlloc`, [padded(0)], i32), arg(0)], i32));
     m.addFunction("~san/placed", sig(i32, i32), i32, [], m.call("san/alloc", [arg(0), arg(1), blockBytes(0)], i32));
     m.addFunction(`${ALLOC}tryRealloc~san`, sig(i32, i32), i32, [], m.call("~san/moved", [arg(0), arg(1), m.call(`${ALLOC}tryRealloc`, [arg(0), padded(1)], i32)], i32));

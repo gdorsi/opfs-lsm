@@ -18,6 +18,7 @@ import { advance } from "./advance.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { MiB, valueKeys } from "./large.js";
 import { checkDatabase, deleteWal, walStore } from "./sim/check-database.js";
+import { asSeq } from "../src/seq.js";
 
 const enc = new TextEncoder();
 const utf = (s: string) => enc.encode(s);
@@ -320,7 +321,7 @@ describe("ingest policy", () => {
     });
     const again = await openTabWal(checkDbName(name), undefined, async () => {});
     expect((await again.meta()).head).toBe(2);
-    expect((await again.tail(0)).records.map((r) => r.seq)).toEqual([1, 2]);
+    expect((await again.tail(asSeq(0))).records.map((r) => r.seq)).toEqual([1, 2]);
     expect(await uningestedBytes(again, 1 << 30)).toBe(flushBytes([first]) + flushBytes([second]));
     again.close();
 
@@ -396,7 +397,7 @@ describe("ingest policy", () => {
     const { a, b } = await twoTabs(limit);
     const keys = Array.from({ length: 50 }, (_, i) => utf(`key/${String(i).padStart(4, "0")}`));
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
-    const waiting = async () => (await wal.tail(0)).records.reduce((n, r) => n + flushBytes(r.ops), 0);
+    const waiting = async () => (await wal.tail(asSeq(0))).records.reduce((n, r) => n + flushBytes(r.ops), 0);
     for (let round = 0; round < 40; round++) {
       await a.batch((tx) => {
         for (const k of keys) {

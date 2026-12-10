@@ -17,6 +17,7 @@ import { loadWasm, type FlatEngine } from "../fuzz/wasm.js";
 import { mergeInput, publish } from "./runs.js";
 import { MemoryFs } from "../src/testing.js";
 import { NO_MARKS, throughAt, type Mark, type Marks } from "../src/store/marks.js";
+import { asGeneration, asSeq } from "../src/seq.js";
 
 /**
  * The TypeScript merge session against the wasm one, both pumped by the
@@ -73,8 +74,8 @@ function source(r: Rng, seq: { next: number }): Source {
     const size = r.chance(0.01) ? 70_000 : r.chance(0.05) ? 3_000 : r.below(40);
     entries.push(
       r.chance(0.2)
-        ? { kind: "del", key, seq: seq.next++ }
-        : { kind: "put", key, value: new Uint8Array(size).fill(k & 0xff), seq: seq.next++ },
+        ? { kind: "del", key, seq: asSeq(seq.next++) }
+        : { kind: "put", key, value: new Uint8Array(size).fill(k & 0xff), seq: asSeq(seq.next++) },
     );
   }
   const cuts = [...new Set(Array.from({ length: r.below(4) }, () => r.below(n + 1)))].sort((a, b) => a - b);
@@ -99,7 +100,7 @@ function randomMarks(r: Rng, seqs: number): Marks {
     const from = r.below(60);
     const through = 1 + r.below(seqs);
     const end = r.chance(0.2) ? undefined : utf(`key/${String(from + 1 + r.below(40)).padStart(5, "0")}${r.chance(0.3) ? "!" : ""}`);
-    marks.push({ start: utf(`key/${String(from).padStart(5, "0")}`), endExclusive: end, through, at: through + 1 });
+    marks.push({ start: utf(`key/${String(from).padStart(5, "0")}`), ...(end === undefined ? {} : { endExclusive: end }), through: asSeq(through), at: asSeq(through + 1) });
   }
   return marks;
 }
@@ -143,7 +144,7 @@ const plain = (entries: readonly SstEntry[]) =>
 
 const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(b);
 
-type Merged = { runs: { meta: RunMeta; body: Uint8Array }[] };
+type Merged = { runs: { meta: Omit<RunMeta, "level" | "marksThrough">; body: Uint8Array }[] };
 
 /** Pump a session opened by `open` over the runs at `paths`, writing to `out/<label>.<i>.sst`. */
 async function merge(
@@ -241,7 +242,7 @@ describe("the TypeScript and wasm merge sessions, through the compaction driver"
 });
 
 describe("what a CRC cannot catch, both sessions refuse", () => {
-  const puts = (...keys: string[]): SstEntry[] => keys.map((k, i) => ({ kind: "put", key: utf(k), value: utf("v"), seq: i + 1 }));
+  const puts = (...keys: string[]): SstEntry[] => keys.map((k, i) => ({ kind: "put", key: utf(k), value: utf("v"), seq: asSeq(i + 1) }));
   const footer = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset + b.byteLength - SST_FOOTER_BYTES, SST_FOOTER_BYTES);
 
   /** What each session ends with over one source of `runs`, each with the index its bytes give or the one of `indexes`: the error it threw, or "done". */
@@ -356,8 +357,8 @@ describe("what a CRC cannot catch, both sessions refuse", () => {
 
 describe("a session's protocol, in both sessions", () => {
   it("takes a feed only for a listed demand of its length, and refuses a pump before every demand is fed", async () => {
-    const a = encodeRunRef([{ kind: "put", key: utf("a"), value: utf("1"), seq: 1 }]).body;
-    const b = encodeRunRef([{ kind: "put", key: utf("b"), value: utf("2"), seq: 2 }]).body;
+    const a = encodeRunRef([{ kind: "put", key: utf("a"), value: utf("1"), seq: asSeq(1) }]).body;
+    const b = encodeRunRef([{ kind: "put", key: utf("b"), value: utf("2"), seq: asSeq(2) }]).body;
     const spec: MergeSpec = {
       sources: [[mergeInput(a)], [mergeInput(b)]],
       dropTombstones: false,
@@ -395,7 +396,7 @@ describe("a session's protocol, in both sessions", () => {
   });
 
   it("keeps a closed wasm handle away from the session opened after it", () => {
-    const a = encodeRunRef([{ kind: "put", key: utf("a"), value: utf("1"), seq: 1 }]).body;
+    const a = encodeRunRef([{ kind: "put", key: utf("a"), value: utf("1"), seq: asSeq(1) }]).body;
     const spec: MergeSpec = {
       sources: [[mergeInput(a)]],
       dropTombstones: false,
@@ -523,7 +524,7 @@ describe("the compaction driver's file waits", () => {
           kind: "put",
           key: utf(`key/${String(i * 3 + n).padStart(5, "0")}`),
           value: new Uint8Array(100).fill(i & 0xff),
-          seq: n * 20_000 + i + 1,
+          seq: asSeq(n * 20_000 + i + 1),
         })),
       ).body,
     );
@@ -601,7 +602,7 @@ describe("a compaction step at full size", () => {
     kind: "put",
     key: utf(`todo/${String(i).padStart(7, "0")}`),
     value: utf(`{"title":"buy milk ${i % 13}","run":${run}}`),
-    seq,
+    seq: asSeq(seq),
   });
 
   /** Five overlapping L0 runs over one L1 run, about 7 MB in all: two output runs, many reads and writes. */
@@ -613,7 +614,7 @@ describe("a compaction step at full size", () => {
       sources.unshift(
         Array.from({ length: ROWS }, (_, i): SstEntry => {
           const k = i * 5 + run * 7;
-          return i % 17 === 0 ? { kind: "del", key: utf(`todo/${String(k).padStart(7, "0")}`), seq: seq++ } : put(k, run, seq++);
+          return i % 17 === 0 ? { kind: "del", key: utf(`todo/${String(k).padStart(7, "0")}`), seq: asSeq(seq++) } : put(k, run, seq++);
         }),
       );
     }
@@ -621,12 +622,12 @@ describe("a compaction step at full size", () => {
     for (const [i, entries] of sources.entries()) {
       const { body, end } = encodeRunRef(entries);
       await publish(fs, `l0/${10 - i}.sst`, body);
-      metas.push({ path: `l0/${10 - i}.sst`, ...end, marksThrough: 0 });
+      metas.push({ path: `l0/${10 - i}.sst`, level: 0, ...end, marksThrough: asSeq(0) });
     }
     const { body, end } = encodeRunRef(l1);
     await publish(fs, "l1/c1.0.sst", body);
-    metas.push({ path: "l1/c1.0.sst", ...end, marksThrough: 0 });
-    await publishGeneration(fs, { generation: 1, runs: metas, through: 0, marks: NO_MARKS });
+    metas.push({ path: "l1/c1.0.sst", level: 1, ...end, marksThrough: asSeq(0) });
+    await publishGeneration(fs, { generation: asGeneration(1), runs: metas, through: asSeq(0), marks: NO_MARKS });
     return [...sources, l1];
   }
 
@@ -652,7 +653,7 @@ describe("a compaction step at full size", () => {
       };
       const sources = await database(watched);
       const budget = hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES);
-      const step = (await nextStep(watched, budget, (await loadLatestGeneration(watched))!, 0, () => true))!;
+      const step = (await nextStep(watched, budget, (await loadLatestGeneration(watched))!, asGeneration(0), () => true))!;
 
       const sizes = await Promise.all(step.inputs.map(async (p) => (await base.read(p, 0, Infinity))!.byteLength));
       const inputBytes = sizes.reduce((a, b) => a + b, 0);
@@ -689,7 +690,7 @@ describe("a compaction step at full size", () => {
           },
         };
         await database(watched);
-        const step = (await nextStep(watched, { ...budget, maxSources }, (await loadLatestGeneration(watched))!, 0, () => awaited))!;
+        const step = (await nextStep(watched, { ...budget, maxSources }, (await loadLatestGeneration(watched))!, asGeneration(0), () => awaited))!;
         expect(step.inputs).toHaveLength(6);
         return read;
       }

@@ -3,6 +3,7 @@ import { encodeRun, preloadEngine } from "../src/store/engine.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet } from "./oracle/sst-ref.js";
 import { Miss, type LayerEntry, type ScanBounds } from "../src/store/cursor.js";
+import type { MemRow } from "../src/store/memtable.js";
 import { compareBytes } from "../src/bytes.js";
 import { cat, EDGE_CASES, indexWorkload, utf } from "./sst-workloads.js";
 import { drain, readerOfBytes, runGet } from "./runs.js";
@@ -45,7 +46,7 @@ async function expectReaderAgreesWithDecode(body: Uint8Array): Promise<void> {
       { start: last, endExclusive: first },
     );
   }
-  const shown = (es: LayerEntry[]) => es.map((e) => `${[...e.key]}:${e.kind}:${e.value ? [...e.value] : ""}`);
+  const shown = (es: readonly MemRow[]) => es.map((e) => `${[...e.key]}:${e.kind}:${e.value ? [...e.value] : ""}`);
   for (const bounds of ranges) {
     const forward = shown(await drain(reader.cursor(bounds)));
     expect(forward).toEqual(asLayer(bounds));

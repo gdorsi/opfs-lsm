@@ -47,14 +47,14 @@ async function walWith(appends: number): Promise<TabWal> {
 /** A manifest with one (fake) non-empty run per name. */
 async function manifest(fs: MemoryFs, generation: number, through: number, runs: string[]): Promise<GenerationMeta> {
   for (const path of runs) await publish(fs, path, new Uint8Array([1]));
-  const meta = { generation, runs: runs.map((path) => ({ path, bytes: 1, marksThrough: through, index: NO_BLOCKS, refs: NO_REFS })), through, marks: NO_MARKS };
+  const meta: GenerationMeta = { generation: asGeneration(generation), runs: runs.map((path) => ({ path, level: Number(path[1]), bytes: 1, marksThrough: asSeq(through), index: NO_BLOCKS, refs: NO_REFS })), through: asSeq(through), marks: NO_MARKS };
   await publishGeneration(fs, meta);
   return meta;
 }
 
 /** Flip one byte of the newest manifest, as a disk fault would and a power loss cannot. */
 async function flipByte(fs: MemoryFs, dir: string): Promise<void> {
-  const path = dir + (await fs.list("m")).sort().at(-1)!;
+  const path = dir + (await fs.list("m")).toSorted().at(-1)!;
   const buf = (await fs.read(path, 0, Number.POSITIVE_INFINITY))!;
   buf[buf.byteLength >> 1]! ^= 0xff;
   const w = await fs.create(path);
@@ -101,14 +101,14 @@ describe("advanceIngested", () => {
     expect(await metaRaw(name, "head")).toBeUndefined();
     expect((await walRows(name)).map((r) => r.seq)).toEqual([3, 4]);
     expect(await wal.meta()).toMatchObject({ head: 4, ingestedThrough: 4 });
-    expect((await wal.tail(0)).head).toBe(4);
-    const next = await wal.appendAfter(0, () => ({ ops: put(5), result: 0 }));
+    expect((await wal.tail(asSeq(0))).head).toBe(4);
+    const next = await wal.appendAfter(asSeq(0), () => ({ ops: put(5), result: 0 }));
     expect(next?.row?.seq).toBe(5);
     await advance(wal, { through: 5, generation: 3 });
     expect((await walRows(name)).map((r) => r.seq)).toEqual([5]);
     expect(await wal.meta()).toMatchObject({ head: 5, ingestedThrough: 5 });
-    expect((await wal.tail(0)).head).toBe(5);
-    expect((await wal.appendAfter(0, () => ({ ops: put(6), result: 0 })))?.row?.seq).toBe(6);
+    expect((await wal.tail(asSeq(0))).head).toBe(5);
+    expect((await wal.appendAfter(asSeq(0), () => ({ ops: put(6), result: 0 })))?.row?.seq).toBe(6);
     wal.close();
   });
 
@@ -116,7 +116,7 @@ describe("advanceIngested", () => {
     const wal = await walWith(3);
     await advance(wal, { through: 2, generation: 1 });
     // Seqs 1 and 2 stay: a power loss can keep this commit and lose manifest 1.
-    expect(await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 })).toBe(true);
+    expect(await adopt(wal, { expect: await wal.meta(), generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) })).toBe(true);
     expect(await seqs(wal)).toEqual([1, 2, 3]);
     expect((await measureUningested(wal, 1 << 30)).bytes).toBe(3 * flushBytes(put(1)));
     wal.close();
@@ -127,7 +127,7 @@ describe("advanceIngested", () => {
     await advance(wal, { through: 2, generation: 1 });
     await advance(wal, { through: 3, generation: 2 });
     // Seqs 1..2 are gone, so a manifest through 0 cannot be followed.
-    expect(await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 })).toBe(true);
+    expect(await adopt(wal, { expect: await wal.meta(), generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) })).toBe(true);
     expect(await wal.meta()).toMatchObject({ head: 4, ingestedThrough: 4, generation: 0 });
     expect(await seqs(wal)).toEqual([]);
     wal.close();
@@ -168,7 +168,7 @@ describe("reconcile", () => {
     // IndexedDB kept seq 1 of 4; OPFS kept manifest 2 through 4.
     const wal = await walWith(1);
     const fs = new MemoryFs();
-    await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 });
+    await adopt(wal, { expect: await wal.meta(), generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) });
     await manifest(fs, 2, 4, ["l0/1-2.sst", "l0/3-4.sst"]);
     expect((await reconcile(wal, fs, GENERATION_NONE)).generation).toBe(2);
     expect(await wal.meta()).toMatchObject({ head: 4, ingestedThrough: 4, generation: 2 });
@@ -179,7 +179,7 @@ describe("reconcile", () => {
   it("ignores a newer manifest the WAL still covers: a crash left it, and the WAL holds its seqs", async () => {
     const wal = await walWith(3);
     const fs = new MemoryFs();
-    await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 });
+    await adopt(wal, { expect: await wal.meta(), generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) });
     await manifest(fs, 1, 3, ["l0/1-3.sst"]);
     expect(await reconcile(wal, fs, GENERATION_NONE)).toEqual({ generation: 0, top: 1 });
     expect(await seqs(wal)).toEqual([1, 2, 3]);
@@ -289,7 +289,7 @@ describe("reconcile", () => {
         await advance(wal, { through: 4, generation: 2 });
         const before = await wal.meta();
         expect(before.head).toBe(4);
-        expect(await adopt(wal, { expect: before, generation: 0, through, floor: through, top: 0 })).toBe(true);
+        expect(await adopt(wal, { expect: before, generation: asGeneration(0), through: asSeq(through), floor: asSeq(through), top: asGeneration(0) })).toBe(true);
         const after = await wal.meta();
         expect(after.head).toBeGreaterThanOrEqual(before.head);
         expect(after.head).toBeGreaterThanOrEqual(after.ingestedThrough);
@@ -299,7 +299,7 @@ describe("reconcile", () => {
           // `ingestedThrough`, not a leftover key, is what keeps the head from falling.
           expect(after.ingestedThrough).toBe(after.head);
         }
-        const seq = (await wal.appendAfter(0, () => ({ ops: put(9), result: 0 })))?.row?.seq;
+        const seq = (await wal.appendAfter(asSeq(0), () => ({ ops: put(9), result: 0 })))?.row?.seq;
         expect(seq).toBe(after.head + 1);
         expect(seq).toBeGreaterThan(after.ingestedThrough);
       } finally {
@@ -318,7 +318,7 @@ describe("reconcile", () => {
     await manifest(fs, 1, 2, ["l0/old.sst"]);
     await advance(wal, { through: 2, generation: 1 });
     await recordEmpty(wal, fs, undefined);
-    const after = await wal.appendAfter(0, () => ({ ops: put(9), result: undefined }));
+    const after = await wal.appendAfter(asSeq(0), () => ({ ops: put(9), result: undefined }));
     await advance(wal, { through: after!.row!.seq, generation: 2 });
 
     expect((await reconcile(wal, fs, undefined)).generation).toBe(0);
@@ -330,7 +330,7 @@ describe("reconcile", () => {
     const wal = await walWith(1);
     const stale = await wal.meta();
     await wal.append(put(2));
-    expect(await adopt(wal, { expect: stale, generation: 0, through: 0, floor: 0, top: 0 })).toBe(false);
+    expect(await adopt(wal, { expect: stale, generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) })).toBe(false);
     expect(await wal.meta()).toEqual({ head: 2, ingestedThrough: 0, generation: undefined, top: 0, destroyedTop: 0 });
     wal.close();
   });
@@ -396,7 +396,7 @@ describe("reconcileOpen", () => {
   it("asks the host when OPFS kept a manifest past the head", async () => {
     const wal = await walWith(1);
     const fs = new MemoryFs();
-    await adopt(wal, { expect: await wal.meta(), generation: 0, through: 0, floor: 0, top: 0 });
+    await adopt(wal, { expect: await wal.meta(), generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) });
     await manifest(fs, 2, 4, ["l0/1-2.sst", "l0/3-4.sst"]);
     const { asked, repair } = host(wal, fs);
     expect(await reconcileOpen(wal, fs, repair)).toBe(false);

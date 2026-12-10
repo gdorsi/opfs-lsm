@@ -33,19 +33,28 @@ export type FakeOrigin = {
 
 type FakeFile = {
   readonly kind: "file";
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   /** A sync access handle is open on it: the browser refuses a second one, a rename onto it and its removal. */
   locked: boolean;
 };
 
 /** An in-memory `FileSystemDirectoryHandle`, with the parts of OPFS that `BrowserFs` calls. */
-export type FakeDir = ReturnType<typeof fakeDir>;
+export type FakeDir = {
+  readonly kind: "dir";
+  readonly origin: FakeOrigin;
+  readonly children: Map<string, FakeFile | FakeDir>;
+  files(prefix?: string): Record<string, number>;
+  getDirectoryHandle(name: string, opts?: { create?: boolean }): Promise<FakeDir>;
+  getFileHandle(name: string, opts?: { create?: boolean }): Promise<{ getFile(): Promise<File>; move(to: FakeDir, newName: string): Promise<void> }>;
+  removeEntry(name: string, opts?: { recursive?: boolean }): Promise<void>;
+  entries(): AsyncIterableIterator<[string, unknown]>;
+};
 
 function domError(name: string, what: string): DOMException {
   return new DOMException(what, name);
 }
 
-function fakeDir(origin: FakeOrigin) {
+function fakeDir(origin: FakeOrigin): FakeDir {
   const children = new Map<string, FakeFile | FakeDir>();
   const fileAt = (name: string): FakeFile => {
     const node = children.get(name);
@@ -131,9 +140,9 @@ function fakeDir(origin: FakeOrigin) {
         return {
           ...handle,
           createWritable: async () => {
-            const chunks: Uint8Array[] = [];
+            const chunks: Uint8Array<ArrayBuffer>[] = [];
             return {
-              write: async (c: Uint8Array) => void chunks.push(c),
+              write: async (c: Uint8Array<ArrayBuffer>) => void chunks.push(c),
               close: async () => void (fileAt(name).bytes = new Uint8Array(await new Blob(chunks).arrayBuffer())),
               abort: async () => undefined,
             };

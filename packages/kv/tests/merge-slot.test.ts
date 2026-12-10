@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inMergeSlot } from "../src/host/merge-slot.js";
+import type { Db } from "../src/index.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
 import { preloadEngine, openMerge, type MergeSpec } from "../src/store/engine.js";
 import { NO_MARKS } from "../src/store/marks.js";
@@ -7,7 +8,6 @@ import { NO_BLOCKS } from "./runs.js";
 import {
   __resetMemoryFsForTests,
   openHarnessDb,
-  type Db,
   EngineHost,
   MemoryFs,
   createLocalIngestClient,
@@ -124,7 +124,7 @@ function stopOutput(hold: { create?: (path: string) => Promise<void> }) {
   const gate = new Promise<void>((resolve) => (release = resolve));
   hold.create = async (path) => {
     if (!path.startsWith("l1/")) return;
-    hold.create = undefined;
+    delete hold.create;
     state.stopped = true;
     await gate;
   };

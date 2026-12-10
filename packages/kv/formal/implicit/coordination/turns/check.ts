@@ -126,8 +126,8 @@ async function replayCoalesced(make: typeof coalesced, path: readonly CoalescedA
     if (inFlight().length > 0) problems.push(`OnePass: a pass started with ${inFlight().length} in flight`);
     const pass: Pass = { start: ++clock, error: { pass: passes.length }, callsDuring: 0 };
     passes.push(pass);
-    return new Promise<void>((resolve, reject) => {
-      pass.gate = { resolve: () => resolve(), reject: () => reject(pass.error), settled: false };
+    return new Promise<"done">((resolve, reject) => {
+      pass.gate = { resolve: () => resolve("done"), reject: () => reject(pass.error), settled: false };
     });
   });
   const act = (a: CoalescedAction) => {
@@ -224,7 +224,7 @@ const brokenCoalesced: Record<string, typeof coalesced> = {
         }
       })());
   },
-  "no pass at a time": (pass) => () => pass(),
+  "no pass at a time": (pass) => () => pass().then(() => undefined),
 };
 
 const serialShow = (a: SerialAction) => (a.kind === "call" ? `call(${a.fn})` : `${a.kind}(${a.call})`);

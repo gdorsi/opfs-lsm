@@ -41,7 +41,7 @@ function explore(order: readonly IngestStep[]): {
       const path: string[] = [];
       let j: number | null = i;
       while (j !== null && j >= 0) {
-        const n = nodes[j]!;
+        const n: Node = nodes[j]!;
         if (n.action) path.push(actionLabel(n.action));
         j = n.prev >= 0 ? n.prev : null;
       }

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClosedError, ConstraintError, prefixBound, type Db, type Range, type UpdateTx, type ViewSnapshot } from "../src/index.js";
+import { ClosedError, ConstraintError, prefixBound, type Db, type Range, type UpdateTx } from "../src/index.js";
 import { openHarnessDb, __resetMemoryFsForTests, ingest, MemoryFs } from "../src/testing.js";
 import { CheckedBatch, checkDbName } from "../src/check.js";
 import { openTabWal } from "../src/idb/wal.js";
 import { watchWalGroups } from "./wal-groups.js";
+import { asSeq } from "../src/seq.js";
 
 const NAME = "update";
 const enc = new TextEncoder();
@@ -41,7 +42,7 @@ function putOps(key: string, value: string) {
 /** A write of another connection that posts nothing, so an open handle hears of it only from the WAL. */
 async function unheard(key: string, value: string): Promise<void> {
   const silent = await openTabWal(checkDbName(NAME), undefined, async () => {});
-  await silent.appendAfter(0, () => ({ ops: putOps(key, value), result: undefined }));
+  await silent.appendAfter(asSeq(0), () => ({ ops: putOps(key, value), result: undefined }));
   silent.close();
 }
 
@@ -485,9 +486,9 @@ describe("rangeJoin", () => {
       tx.delete(utf("idx/2"));
       tx.put(utf("doc/3"), utf("doc 3, newer"));
     });
-    const shown = (hits: Awaited<ReturnType<ViewSnapshot["rangeJoin"]>>) =>
-      hits.map((h) => `${text(h.entry.key)}>${text(h.joined)}`);
     const join = (range: Range) => db.view((snap) => snap.rangeJoin(range, (e) => e.value));
+    const shown = (hits: Awaited<ReturnType<typeof join>>) =>
+      hits.map((h) => `${text(h.entry.key)}>${text(h.joined)}`);
     const forward = shown(await join(prefixBound(utf("idx/"))));
     expect(forward).toHaveLength(4);
     for (const limit of [undefined, 1, 3]) {

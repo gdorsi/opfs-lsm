@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
-import { coversRun, decodeMarks, encodeMarks, retireMarks, throughAt, type Mark } from "../src/store/marks.js";
+import { coversRun, decodeMarks, encodeMarks, retireMarks, throughAt, type Mark, type Marks } from "../src/store/marks.js";
+import { asSeq } from "../src/seq.js";
 
 type RunMarkInfo = Parameters<typeof retireMarks>[1][number];
 
@@ -13,9 +14,9 @@ const markArb: fc.Arbitrary<Mark> = fc
     through: fc.integer({ min: 1, max: 20 }),
     gap: fc.integer({ min: 1, max: 20 }),
   })
-  .map(({ a, b, through, gap }) => {
+  .map(({ a, b, through, gap }): Mark => {
     const [start, end] = b && compareBytes(b, a) < 0 ? [b, a] : [a, b];
-    return { start, ...(end ? { endExclusive: end } : {}), through, at: through + gap };
+    return { start, ...(end ? { endExclusive: end } : {}), through: asSeq(through), at: asSeq(through + gap) };
   })
   .filter((m) => !m.endExclusive || compareBytes(m.start, m.endExclusive) < 0);
 const marksArb = fc.array(markArb, { maxLength: 8 });
@@ -39,9 +40,9 @@ describe("marks", () => {
 
   const runArb: fc.Arbitrary<RunMarkInfo> = fc
     .record({ a: keyArb, b: keyArb, marksThrough: fc.integer({ min: 0, max: 45 }), empty: fc.boolean() })
-    .map(({ a, b, marksThrough, empty }) => {
+    .map(({ a, b, marksThrough, empty }): RunMarkInfo => {
       const [smallest, largest] = compareBytes(a, b) <= 0 ? [a, b] : [b, a];
-      return empty ? { marksThrough } : { range: { smallest, largest }, marksThrough };
+      return empty ? { marksThrough: asSeq(marksThrough) } : { range: { smallest, largest }, marksThrough: asSeq(marksThrough) };
     });
 
   /** A run holds no version a mark it applied covers. */
@@ -90,28 +91,28 @@ describe("marks", () => {
   });
 
   it("covers a run whose span within the bounds lies in one mark, up to that mark's through", () => {
-    const run = { range: { smallest: k("a"), largest: k("z") }, marksThrough: 7 };
-    const m = [{ start: k("m/"), endExclusive: k("m0"), through: 7, at: 9 }];
+    const run: Required<RunMarkInfo> = { range: { smallest: k("a"), largest: k("z") }, marksThrough: asSeq(7) };
+    const m: Marks = [{ start: k("m/"), endExclusive: k("m0"), through: asSeq(7), at: asSeq(9) }];
     expect(coversRun(m, run, { start: k("m/"), endExclusive: k("m0") })).toBe(true);
     expect(coversRun(m, run, { start: k("m/1"), endExclusive: k("m/2") })).toBe(true);
     expect(coversRun(m, run, undefined)).toBe(false);
     expect(coversRun(m, run, { start: k("m/"), endExclusive: k("n") })).toBe(false);
     expect(coversRun(m, run, { start: k("l"), endExclusive: k("m0") })).toBe(false);
-    expect(coversRun(m, { ...run, marksThrough: 8 }, { start: k("m/"), endExclusive: k("m0") })).toBe(false);
-    const inside = { range: { smallest: k("m/1"), largest: k("m/9") }, marksThrough: 7 };
+    expect(coversRun(m, { ...run, marksThrough: asSeq(8) }, { start: k("m/"), endExclusive: k("m0") })).toBe(false);
+    const inside: Required<RunMarkInfo> = { range: { smallest: k("m/1"), largest: k("m/9") }, marksThrough: asSeq(7) };
     expect(coversRun(m, inside, undefined)).toBe(true);
     expect(coversRun([], inside, undefined)).toBe(false);
     expect(coversRun(m, inside)).toBe(true);
     expect(coversRun(m, run)).toBe(false);
     expect(coversRun(m, { ...inside, range: { smallest: k("m/1"), largest: k("m0") } })).toBe(false);
-    expect(coversRun(m, { ...inside, marksThrough: 8 })).toBe(false);
+    expect(coversRun(m, { ...inside, marksThrough: asSeq(8) })).toBe(false);
   });
 
   it("retires a mark once no run that can hold it is listed", () => {
-    const marks = [{ start: k("b"), endExclusive: k("d"), through: 5, at: 6 }];
-    const before = { range: { smallest: k("a"), largest: k("c") }, marksThrough: 3 };
-    const after = { range: { smallest: k("a"), largest: k("c") }, marksThrough: 9 };
-    const elsewhere = { range: { smallest: k("x"), largest: k("y") }, marksThrough: 0 };
+    const marks: Marks = [{ start: k("b"), endExclusive: k("d"), through: asSeq(5), at: asSeq(6) }];
+    const before: RunMarkInfo = { range: { smallest: k("a"), largest: k("c") }, marksThrough: asSeq(3) };
+    const after: RunMarkInfo = { range: { smallest: k("a"), largest: k("c") }, marksThrough: asSeq(9) };
+    const elsewhere: RunMarkInfo = { range: { smallest: k("x"), largest: k("y") }, marksThrough: asSeq(0) };
     expect(retireMarks(marks, [before, elsewhere])).toBe(marks);
     expect(retireMarks(marks, [after, elsewhere])).toEqual([]);
   });
