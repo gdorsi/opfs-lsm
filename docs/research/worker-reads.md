@@ -72,8 +72,8 @@ Each cell is the median before → after.
   alone, 4 runs a side, alternating: the replay ran at 17.3k → 19.3k changes a second and its mean sync batch
   took 4.51 → 3.96 ms, both apart. The slowest batch of each run took 886 to 961 ms on base and 1,341 to
   1,667 ms with the worker, and the slowest 0.1% of all batches 672 → 934 ms. Those batches wait for a
-  compaction step. Not explained yet: a guess, not checked, is that a tab's install of the step's new runs
-  now waits for the worker to open each one.
+  compaction step. [host-install-stalls.md](host-install-stalls.md) timed them: the merge in flight took
+  nearly all of it, and the tab's load of the new runs about 2 ms.
 - **The kv/fillseq memory peak** of the tab measures about 220 or about 420 MB per run, on both sides.
   Two clusters on base and branch alike, so it is not the worker's.
 
