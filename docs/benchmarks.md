@@ -66,7 +66,7 @@ The editing-trace workloads write the trace's first 25,700 keystrokes, then type
 
 Medians of 5 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.7 to 3.2, commit 1296714d. Full results: [2026-12-06T22-13-52-apple-m2-pro](results/2026-12-06T22-13-52-apple-m2-pro.md).
 
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+‡ These runs do not separate the two contenders (rank-sum test, 5% level), or their medians tie or lean against what the runs show.
 <!-- /bench:table -->
 
 Yjs stores each update as it happens. automerge-repo saves a document at most every 100 ms (`saveDebounceRate`), so most Automerge keystrokes write nothing, and Automerge's own load of the document takes most of its cold open on both stores. On kv a cold open includes opening the database in the new tab: 10.6 ms before and after the settle for Yjs, 7.8 ms and 6.7 ms for Automerge.
@@ -116,7 +116,7 @@ Each cell is cold / warm in ms: cold is the first call after opening the store i
 
 Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.8 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-03-23-apple-m5-max](results/2026-12-01T08-03-23-apple-m5-max.md).
 
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+‡ These runs do not separate the two contenders (rank-sum test, 5% level), or their medians tie or lean against what the runs show.
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -132,7 +132,7 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 
 Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.8 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-03-23-apple-m5-max](results/2026-12-01T08-03-23-apple-m5-max.md).
 
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+‡ These runs do not separate the two contenders (rank-sum test, 5% level), or their medians tie or lean against what the runs show.
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -166,7 +166,7 @@ A larger workspace from the same simulation, against Dexie: 200,000 issues, 600 
 
 Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 1.4 to 2.7, commit 0e356f3f. Full results: [2026-12-01T08-51-16-apple-m5-max](results/2026-12-01T08-51-16-apple-m5-max.md).
 
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+‡ These runs do not separate the two contenders (rank-sum test, 5% level), or their medians tie or lean against what the runs show.
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -214,7 +214,7 @@ The same 200,000-issue workspace against SQLite on OPFS, run on an Apple M2 Pro.
 
 Medians of 4 runs per contender, in headless Chrome 158 on Apple M2 Pro, load average 1.1 to 2.1, commit 1481773f. Full results: [2026-12-03T10-26-59-apple-m2-pro](results/2026-12-03T10-26-59-apple-m2-pro.md).
 
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+‡ These runs do not separate the two contenders (rank-sum test, 5% level), or their medians tie or lean against what the runs show.
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->
@@ -250,7 +250,7 @@ The same workspace, written through TanStack DB collections of users, projects, 
 
 Medians of 4 runs per contender, in headless Chrome 158 on Apple M5 Max, load average 2.7 to 4.0, commit 0e356f3f. Full results: [2026-12-01T08-47-23-apple-m5-max](results/2026-12-01T08-47-23-apple-m5-max.md).
 
-‡ These runs do not separate the two contenders (rank-sum test, 5% level).
+‡ These runs do not separate the two contenders (rank-sum test, 5% level), or their medians tie or lean against what the runs show.
 
 No cell of fewer than 5 runs is checked for two clusters, so a median here can hide two states.
 <!-- /bench:table -->

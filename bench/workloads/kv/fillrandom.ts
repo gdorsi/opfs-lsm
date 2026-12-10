@@ -20,14 +20,6 @@ function singlePuts(ctx: PhaseContext<"kv">) {
 const PAGE_DELETED = 100;
 
 /**
- * db_bench order on one database: N/100 single puts each awaited on the empty
- * store (fillsync), as many again fired 10 at a time (putburst), random fill,
- * reads while compaction still runs, then reads and misses over warm pages once it has settled, a cold open in a fresh tab
- * after the SharedWorker has exited, the same reads over that tab's cold
- * pages, then deletes of a random tenth, reads and a cursor-paged scan over those fresh tombstones,
- * and the space compaction gives back.
- */
-/**
  * Untimed: reads over the per-key deletes through every path that merges them with older puts, not only gets: bounded
  * windows forward and reverse, past an offset, their counts, and getMany. Range deletes (kv/fillseq) take other paths.
  */
@@ -51,6 +43,14 @@ async function checkDeleted(ctx: PhaseContext<"kv">): Promise<void> {
   ids.forEach((id, i) => ctx.model.verify(id, got[i]));
 }
 
+/**
+ * db_bench order on one database: N/100 single puts each awaited on the empty
+ * store (fillsync), as many again fired 10 at a time (putburst), random fill,
+ * reads while compaction still runs, then reads and misses over warm pages once it has settled, a cold open in a fresh tab
+ * after the SharedWorker has exited, the same reads over that tab's cold
+ * pages, then deletes of a random tenth, reads and a cursor-paged scan over those fresh tombstones,
+ * and the space compaction gives back.
+ */
 export default defineWorkload({
   family: "kv",
   title: "single awaited puts, bursts of single puts, random fill, random reads during compaction, then warm, misses, cold open, cold reads, random deletes, reads and pages over the tombstones",

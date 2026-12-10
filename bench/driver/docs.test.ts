@@ -93,8 +93,15 @@ suite("renderDocs", () => {
   test("a ratio of runs the test does not separate is printed with a ‡ and the page says what it means", () => {
     const out = render([95, 100, 100, 150], [100, 120, 120, 170]);
     assert.match(out, /\| Random reads \| 100k ops\/s \| 120k ops\/s \| 1\.2× ‡ \|/);
-    assert.match(out, /\n‡ These runs do not separate the two contenders \(rank-sum test, 5% level\)\.\n/);
+    assert.match(out, /\n‡ These runs do not separate the two contenders \(rank-sum test, 5% level\), or their medians tie or lean against what the runs show\.\n/);
     assert.doesNotMatch(render([95, 100, 100, 105], [190, 200, 200, 210]), /‡/);
+  });
+
+  test("runs that separate while the medians tie carry a ‡, whichever side wins", () => {
+    const low = [5, 5, 5, 5, 10, 10, 10, 10, 10];
+    const high = [10, 10, 10, 10, 10, 20, 20, 20, 20];
+    assert.match(render(low, high), /\| 1\.0× ‡ \|/);
+    assert.match(render(high, low), /\| 1\.0× ‡ \|/);
   });
 
   test("runs whose ranges overlap but whose ranks separate carry no ‡", () => {
