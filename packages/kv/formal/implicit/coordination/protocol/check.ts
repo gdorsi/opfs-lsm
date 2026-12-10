@@ -25,10 +25,11 @@
  * each of six behaviors, with `close` at each point (OneReply, Settle,
  * Closed).
  */
+import { MessageChannel as NodeMessageChannel } from "node:worker_threads";
 import { ClosedError, CommitError, CorruptDatabaseError } from "../../../../src/errors.js";
 import { attachEngineHostPort, type EngineHost } from "../../../../src/host/engine-host.js";
 import { createPortIngestClient } from "../../../../src/host/port-client.js";
-import type { IngestClient } from "../../../../src/host/protocol.js";
+import type { IngestClient, WatchPolicy } from "../../../../src/host/protocol.js";
 
 const turn = () => new Promise((r) => setImmediate(r));
 const settleAll = async () => {
@@ -101,6 +102,7 @@ function connect(wire: Wire, served: EngineHost | Promise<EngineHost>): IngestCl
 }
 
 type Method = "ingest" | "watch" | "unwatch";
+const POLICY: WatchPolicy = { maxWalBytes: 0, compactionMemoryBytes: 0, reserveBytes: 0 };
 
 async function fifo(calls: readonly Method[], turns: readonly boolean[], servedAt: number): Promise<string | undefined> {
   const wire: Wire = { replies: new Map(), invoked: [], asked: [] };
@@ -113,7 +115,8 @@ async function fifo(calls: readonly Method[], turns: readonly boolean[], servedA
     const name = `c${i}`;
     posted.push(`${method} ${name}`);
     if (method === "ingest") void client.ingest(name);
-    else client[method](name);
+    else if (method === "watch") client.watch(name, POLICY);
+    else client.unwatch(name);
     if (turns[i]) await turn();
   }
   if (servedAt === calls.length) build(host);
@@ -247,7 +250,7 @@ if (!(await answered(["ok", "ok"], undefined, true))?.startsWith("OneReply")) {
 answerTwice = false;
 
 const wire: Wire = { replies: new Map(), invoked: [], asked: [] };
-const { port1, port2 } = new MessageChannel();
+const { port1, port2 } = new NodeMessageChannel();
 attachEngineHostPort(port1 as unknown as MessagePort, scriptedHost(wire, () => "ok", new Map()));
 const replies: unknown[] = [];
 port2.on("message", (m) => replies.push(m));

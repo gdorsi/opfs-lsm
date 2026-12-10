@@ -395,7 +395,7 @@ function shapeOf(s: State, order: readonly Tab[]): string {
     const update =
       u.at === "warm" || u.at === "transaction"
         ? [u.at, ...warm(u.warm)]
-        : u.at === "read" || (u.at === "loading" && u.basedOn !== undefined)
+        : (u.at === "read" || u.at === "loading") && u.basedOn !== undefined
           ? [u.at, id(u.basedOn)]
           : u.at === "queued"
             ? [u.at, validAt(u.row.validAt), id(u.row.basedOn)]

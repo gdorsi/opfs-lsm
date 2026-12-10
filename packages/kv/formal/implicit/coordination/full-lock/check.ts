@@ -40,8 +40,10 @@ const HANDLES = 2;
 type Kind = "ok" | "gate" | "self-off" | "resub";
 type Action =
   | { readonly kind: "on"; readonly h: number; readonly handler: Kind }
-  | { readonly kind: "off" | "close"; readonly h: number }
-  | { readonly kind: "offer" | "open-gate" };
+  | { readonly kind: "off"; readonly h: number }
+  | { readonly kind: "close"; readonly h: number }
+  | { readonly kind: "offer" }
+  | { readonly kind: "open-gate" };
 
 const show = (a: Action) => ("h" in a ? `${a.kind}${"handler" in a ? `:${a.handler}` : ""}@${a.h}` : a.kind);
 

@@ -131,7 +131,7 @@ const requestSite = (stack: string): string => {
   return "?";
 };
 const wrapped = {
-  request(name: string, a: LockOptions | LockGrantedCallback, b?: LockGrantedCallback) {
+  request(name: string, a: LockOptions | LockGrantedCallback<unknown>, b?: LockGrantedCallback<unknown>) {
     const [options, callback] = typeof a === "function" ? [{} as LockOptions, a] : [a, b!];
     const stack = new Error().stack ?? "";
     ran.add(requestSite(stack));
