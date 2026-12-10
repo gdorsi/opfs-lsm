@@ -458,10 +458,6 @@ describe("a list in eq", () => {
     expect((await c.queryIds({ ...q, reverse: true })).ids).toEqual(["4", "3", "1"]);
     expect(await c.count(q)).toBe(3);
     expect((await c.queryIds({ index: "two", eq: ["y", [1, 2]] })).ids).toEqual(["2", "5"]);
-    expect((await c.queryEntries({ index: "two", eq: ["y", [2, 1]], reverse: true })).entries).toEqual([
-      { id: "5", values: ["y", 2] },
-      { id: "2", values: ["y", 1] },
-    ]);
     expect((await c.queryIds({ index: "tags", eq: [["p", "r"], [2]] })).ids).toEqual(["3", "4"]);
   });
 

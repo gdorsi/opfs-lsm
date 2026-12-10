@@ -45,37 +45,52 @@ const nothing = () => undefined;
 type Merge = ScanPlan & { readonly reverse: boolean; readonly offset: number; readonly want: number | undefined };
 
 /**
- * The entries of every range in the order of the bytes after each range's
- * `skip`, past `offset` and at most `want`, each with `value` of its bytes.
- * Entries equal there are one document under two values: only the first
- * range's is kept, the lowest going forward and the highest going back. The
- * ranges are read at once, each up to `offset + want` entries, and `value`
- * runs only on the entries kept, in their order.
+ * Hands `each` the entries of every range in the order of the bytes after
+ * each range's `skip`, past `offset` and at most `want`, and returns how
+ * many. Entries equal there are one document under two values: only the
+ * first range's is handed over, the lowest going forward and the highest
+ * going back. The iterators hold the snapshot's readers until the last one
+ * is returned.
  */
-async function merge<V>(snap: ViewSnapshot, { ranges, repeats, reverse, offset, want }: Merge, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
+async function merge(snap: ViewSnapshot, { ranges, repeats, reverse, offset, want }: Merge, each: (entry: Entry) => void): Promise<number> {
   const cap = want === undefined ? {} : { limit: offset + want };
-  const lists = await Promise.all(ranges.map(({ range }) => snap.rangeValues({ ...range, ...cap }, copy)));
-  const at = lists.map(() => 0);
-  const headOf = (i: number) => lists[i]![at[i]!];
-  const cmp = (i: number, b: Uint8Array, j: number) => compareBytes(headOf(i)!.key, b, ranges[i]!.skip, ranges[j]!.skip);
-  const out: { key: Uint8Array; value: V }[] = [];
-  for (let seen = 0; out.length !== want; ) {
-    let pick = -1;
-    for (let i = 0; i < lists.length; i++) {
-      if (headOf(i) && (pick < 0 || (reverse ? cmp(i, headOf(pick)!.key, pick) >= 0 : cmp(i, headOf(pick)!.key, pick) < 0))) pick = i;
+  const iters = ranges.map(({ range }) => snap.range({ ...range, ...cap })[Symbol.asyncIterator]());
+  const heads: (Entry | undefined)[] = [];
+  const step = async (i: number) => {
+    const r = await iters[i]!.next();
+    heads[i] = r.done ? undefined : r.value;
+  };
+  const cmp = (a: Entry, i: number, b: Entry, j: number) => compareBytes(a.key, b.key, ranges[i]!.skip, ranges[j]!.skip);
+  let taken = 0;
+  try {
+    await Promise.all(iters.map((_, i) => step(i)));
+    for (let seen = 0; ; ) {
+      let pick = -1;
+      heads.forEach((h, i) => {
+        if (h && (pick < 0 || (reverse ? cmp(h, i, heads[pick]!, pick) >= 0 : cmp(h, i, heads[pick]!, pick) < 0))) pick = i;
+      });
+      if (pick < 0) break;
+      const head = heads[pick]!;
+      if (seen++ >= offset) {
+        each(head);
+        if (++taken === want) break;
+      }
+      // Only a repeat makes other heads move with the pick.
+      if (repeats) await Promise.all(heads.map((h, i) => h && cmp(h, i, head, pick) === 0 && step(i)));
+      else await step(pick);
     }
-    if (pick < 0) break;
-    const head = headOf(pick)!;
-    if (seen++ >= offset) out.push({ key: head.key, value: value(head.value) });
-    // Only a repeat makes other heads move with the pick.
-    if (repeats) for (let i = 0; i < lists.length; i++) if (i !== pick && headOf(i) && cmp(i, head.key, pick) === 0) at[i]!++;
-    at[pick]!++;
+  } finally {
+    await Promise.all(iters.map((it) => it.return!()));
   }
-  return out;
+  return taken;
 }
 
-/** A value a merge keeps past the scan that read it. */
-const copy = (bytes: Uint8Array) => bytes.slice();
+/** The entries of a merge, each with `value` of its bytes. */
+async function mergeEntries<V>(snap: ViewSnapshot, plan: Merge, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
+  const out: { key: Uint8Array; value: V }[] = [];
+  await merge(snap, plan, (entry) => out.push({ key: entry.key, value: value(entry.value) }));
+  return out;
+}
 
 /** What a read plans: its target, the page size, and either the one range to scan or the ranges to merge. */
 type Scan = Merge & { readonly target: ScanTarget; readonly limit: number | undefined; readonly range: Range | undefined };
@@ -126,7 +141,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     }
     const rowOf = (h: Entry) => entryRowKey(target, h.key, h.value);
     if (!range) {
-      const page = await merge(this.snap, plan, (bytes) => bytes);
+      const page = await mergeEntries(this.snap, plan, (bytes) => bytes);
       const next = trimPage(page, (h) => h.key, limit);
       const slots = await this.snap.getMany(page.map(rowOf), batch.add);
       const doc = batch.done();
@@ -177,7 +192,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     const plan = this.plan(q, 0);
     const { range, limit, offset } = plan;
     if (range) return this.snap.count(range);
-    if (plan.repeats) return (await merge(this.snap, plan, nothing)).length;
+    if (plan.repeats) return merge(this.snap, plan, () => {});
     // Each range counts at most what the page can hold, and the ranges share no document.
     const cap = limit === undefined ? {} : { limit: offset + limit };
     const counts = await Promise.all(plan.ranges.map((r) => this.snap.count({ ...r.range, ...cap })));
@@ -187,7 +202,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
 
   /** The entries of the query, each with `value` of its bytes. */
   private scan<V>(plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
-    return plan.range ? this.snap.rangeValues(plan.range, value) : merge(this.snap, plan, value);
+    return plan.range ? this.snap.rangeValues(plan.range, value) : mergeEntries(this.snap, plan, value);
   }
 
   /** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
