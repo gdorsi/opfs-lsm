@@ -1,8 +1,8 @@
 """
 PK1: cache keys name one page. `pageKey(runId, page) = runId * 2^24 + page`
 and `metaKey(runId) = runId * 2^24 + (2^24 - 1)` (src/store/page-cache.ts),
-computed in doubles; `dropRun` treats `[runId * 2^24, runId * 2^24 + 2^24)`
-as the run's keys.
+computed in doubles; `dropRun` drops a run's blocks and its filter by
+these keys.
 
 PK1-EXACT    for runId < 2^29 and page < 2^24, the double result is the exact
              integer runId * 2^24 + page, so two (runId, page) pairs give two

@@ -40,6 +40,9 @@ type Step =
 
 class Violation extends Error {}
 
+/** Blocks of each run. Page `BLOCKS` stands for its Bloom filter. */
+const BLOCKS = 4;
+
 function accounting(cache: PageCache): void {
   const c = cache as unknown as Inner;
   let sum = 0;
@@ -75,7 +78,7 @@ async function run(budget: number, steps: readonly Step[]): Promise<void> {
   for (const s of steps) {
     if (s.t === "lookup") {
       const runId = runIds[s.run]!;
-      const key = s.page === 4 ? metaKey(runId) : pageKey(runId, s.page);
+      const key = s.page === BLOCKS ? metaKey(runId) : pageKey(runId, s.page);
       const load = () => {
         if ((inFlight.get(key) ?? 0) > 0) throw new Violation(`PC3: a second load of key ${key} while one is in flight`);
         inFlight.set(key, 1);
@@ -102,7 +105,7 @@ async function run(budget: number, steps: readonly Step[]): Promise<void> {
       await settle();
     } else {
       const runId = runIds[s.run]!;
-      cache.dropRun(runId);
+      cache.dropRun(runId, BLOCKS);
       epoch++;
       dropEpoch.set(runId, epoch);
       // The drop forgets the loads in flight: a later lookup starts a new one.
@@ -130,7 +133,7 @@ const stepArb = (budget: number): fc.Arbitrary<Step> =>
       arbitrary: fc.record({
         t: fc.constant("lookup" as const),
         run: fc.nat(2),
-        page: fc.nat(4),
+        page: fc.nat(BLOCKS),
         admit: fc.constantFrom<Admit>("probation", "main", "meta"),
         size: fc.oneof(fc.integer({ min: 0, max: Math.max(1, budget) }), fc.constant(Math.ceil(budget * 1.2) + 1)),
         held: fc.boolean(),
