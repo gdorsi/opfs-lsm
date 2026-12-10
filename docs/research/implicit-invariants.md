@@ -4,7 +4,7 @@ Status: shipped. Two passes gave a check to every fact the packages relied on wi
 
 Date: first pass 2026-11-29 at `add454c8`, on a Mac, Node 22, z3 4.16 through python3, fast-check 4.10. Second pass and fixes 2026-11-30 from `a782bc26`, on a Mac (M2 Pro), Node 26, z3 5.4.1, then rebased on `5d8a772c` (large values, manifest v7, docstore `where` and one-call open) and on `311abc77` (one reserve shared by every host, dedicated Worker hosts, no TanStack Query adapter, so its checks went with it), where every check ran again.
 
-Issues: #505, #506, #507, #508, #509 and #510 were fixed by the second pass, and #504 on main by `77950b17`. Main's `7f923645` fixed the `coalesced()` re-entry of #510. #511, running the checks in CI, is still open.
+Issues: #505, #506, #507, #508, #509 and #510 were fixed by the second pass, and #504 on main by `77950b17`. Main's `7f923645` fixed the `coalesced()` re-entry of #510.
 
 ## What counts as implicit
 
@@ -65,4 +65,4 @@ The three that stay cost bundle bytes to guard, and kv's import row sits at its 
 - The engine checks run a build of the engine source with internal functions exported, not the shipped `engine.wasm`.
 - The two-tab checks run on fake-indexeddb and Node's Web Locks. Nothing ran in a browser except the `tracker/`, `yjs/` and `automerge/` bench drives.
 - The automerge fix rests on automerge-repo reading the incrementals right after the snapshots, as `loadDocData` does in 2.6.0-alpha.5. Two Repos sharing one adapter that load one document at the same moment can take each other's handoff. Upstream can remove the handoff by reading `[documentId]` once and splitting the chunks.
-- CI runs none of these checks (#511).
+- CI runs them nightly and on pull requests that touch a package's `src/` or its checks, not on every change.
