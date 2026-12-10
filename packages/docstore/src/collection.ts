@@ -7,6 +7,7 @@ import { bytesEqual, concat, idOf, indexIdOf, keyString, parseId, utf8Bytes, wit
 import { QueryImpl, type Query, type Source, type Where } from "./query.js";
 import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
 import { SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
+import type { Dir } from "./where.js";
 import type { StoreCore, WritePlan } from "./store.js";
 
 /**
@@ -78,7 +79,7 @@ export interface Collection<T extends JsonDoc, Ix, In = T> {
    */
   where(where: Where<T>): Query<T>;
   /** A query of every document, ordered by `field`, then by id. */
-  orderBy(field: Field<T>, dir?: "asc" | "desc"): Query<T>;
+  orderBy(field: Field<T>, dir?: Dir): Query<T>;
 
   /**
    * One page of documents in index order (`reverse`: descending). `next` is
@@ -385,7 +386,7 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     return this.all().where(where);
   }
 
-  orderBy(field: Field<T>, dir?: "asc" | "desc"): Query<T> {
+  orderBy(field: Field<T>, dir?: Dir): Query<T> {
     return this.all().orderBy(field, dir);
   }
 
