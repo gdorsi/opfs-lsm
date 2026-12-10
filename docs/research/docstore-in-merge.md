@@ -6,7 +6,7 @@ Chrome. Decoding the leading `eq` values once per page did not separate in Node 
 
 Date: 2026-12-10. Chrome 158 headless and Node 26.13.1, macOS arm64, Apple M2 Pro, base commit
 `012db9fb`. Seven other agents benched on the same machine, each run under one lock. The load
-average was 1.5 to 3.8 at each run's start.
+average was 1.2 to 3.8 at each run's start.
 
 ## Question
 
@@ -25,7 +25,7 @@ the memory fs:
 | `labelPage` | 17% | 43% `getMany`, 23% the card joins |
 | `myIssues` | 26% | 31% the card joins, 24% `getMany`, 8% `decodeEntries` |
 
-Most of the merge's time is the scan itself: seeking each level, comparing keys. The await on
+Most of the merge's time was the scan itself: seeking each level, comparing keys. The await on
 each entry and the iterator cost little.
 
 ## What was tried
@@ -47,14 +47,19 @@ median with its range, in ms:
 | `myIssues` | 3.92 (3.74–4.04), 3.86 (3.74–4.17) | 0.671 (0.664–0.734), 0.735 (0.686–0.759) | 0.308 (0.301–0.321), 0.302 (0.287–0.330) |
 
 It marked 7 of 191 series, where chance alone marks about 6: store opens and phase wall times of
-goals that read no list, all faster after, on paths the change does not touch.
+goals that read no list, all faster after, on paths the change did not touch.
 
 ## Why it did not help
 
 - A cold read already overlapped the misses that matter. The old merge started every range's
-  first `next()` at once, and a range's 51 small entries sit in one block per level. A scan reads
+  first `next()` at once, and a range's 51 small entries sat in one block per level. A scan read
   ahead from its second block, so a miss mid-scan, the one a range waited on alone, was rare.
-- Each range now reads up to `offset + want` entries, against `offset + want` for all of them
-  together, and copies each value it reads. A card index includes five fields, so `myIssues`
-  copies its widest values for entries the page drops.
-- The leading `eq` values are one short string per entry, a few µs of a 50-entry page.
+- The change made each range read up to `offset + want` entries, against `offset + want` for all
+  of them together, and copy each value it read. A card index included five fields, so `myIssues`
+  copied its widest values for entries the page dropped.
+- The leading `eq` values were one short string per entry, a few µs of a 50-entry page.
+
+## Not measured
+
+Size `large`, an `offset` past the first page, ranges that spanned more than one block per level, a
+phone, and browsers other than Chrome.
