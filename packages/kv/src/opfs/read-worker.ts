@@ -1,4 +1,5 @@
 import { releasedChannel, runLock } from "../locks.js";
+import { spans } from "./coalesce-reads.js";
 import type { FromReader, ToReader } from "./read-protocol.js";
 
 /**
@@ -127,27 +128,51 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
   }
 }
 
-/** `length` bytes at `offset`: from the handle in this task, else through the file. */
-async function readOne(f: Open | undefined, offset: number, length: number): Promise<Uint8Array> {
+type Read = { readonly answer: number; readonly offset: number; readonly length: number };
+
+async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]): Promise<void> {
   if (!f) throw new DOMException("file is not open", "InvalidStateError");
   if (f.sync) {
-    const buf = new Uint8Array(length);
-    return buf.subarray(0, f.sync.read(buf, { at: offset }));
+    for (const r of reads) {
+      try {
+        const buf = new Uint8Array(r.length);
+        answers[r.answer] = buf.subarray(0, f.sync.read(buf, { at: r.offset }));
+      } catch (err) {
+        answers[r.answer] = err;
+      }
+    }
+    return;
   }
   const file = await (f.file ??= f.handle.getFile());
-  return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+  await Promise.all(
+    spans(reads.sort((a, b) => a.offset - b.offset)).map(({ ranges, from, to }) =>
+      file
+        .slice(from, to)
+        .arrayBuffer()
+        .then(
+          (span) => ranges.forEach((r) => (answers[r.answer] = new Uint8Array(span.slice(r.offset - from, r.offset - from + r.length)))),
+          (err: unknown) => ranges.forEach((r) => (answers[r.answer] = err)),
+        ),
+    ),
+  );
 }
 
 async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<void> {
-  const bytes: Promise<unknown>[] = [];
+  const byFile = new Map<number, Read[]>();
   for (let i = 0; i < at.length; i += 3) {
-    bytes.push(
-      Promise.resolve(files.get(at[i]!))
-        .then((f) => readOne(f, at[i + 1]!, at[i + 2]!))
-        .catch((err: unknown) => err),
-    );
+    const r = { answer: i / 3, offset: at[i + 1]!, length: at[i + 2]! };
+    const reads = byFile.get(at[i]!);
+    if (reads) reads.push(r);
+    else byFile.set(at[i]!, [r]);
   }
-  const answers = await Promise.all(bytes);
+  const answers: unknown[] = [];
+  await Promise.all(
+    [...byFile].map(([file, reads]) =>
+      Promise.resolve(files.get(file))
+        .then((f) => readFile(f, reads, answers))
+        .catch((err: unknown) => reads.forEach((r) => (answers[r.answer] ??= err))),
+    ),
+  );
   post({ kind: "read", id, bytes: answers }, answers.flatMap((b) => (b instanceof Uint8Array ? [b.buffer as ArrayBuffer] : [])));
 }
 
