@@ -16,7 +16,7 @@
  * - `commit`: an append by group commit, then the row lands.
  * - `landed`: `applyRecord`, and on a gap a `sync` it waits for.
  * - a BroadcastChannel message: a row applies (a gap syncs instead), an
- *   `ingest` syncs. Messages of one sender come in order, or never.
+ *   `generation` syncs. Messages of one sender come in order, or never.
  * `catchUp`, `has`, `old`, `advance` and `Memtable.apply` / `advanceTo` are
  * transcribed; regex guards in check.ts hold them to the source.
  *
@@ -71,7 +71,7 @@ const keyOf = (seq: number): 0 | 1 => (seq % 2) as 0 | 1;
 type Layers = { readonly gen: number; readonly through: number; readonly content: Keys };
 type Tail = { readonly head: number; readonly gen: number; readonly ingested: number; readonly records: readonly number[] };
 type Event = { readonly kind: "append"; readonly seq: number } | { readonly kind: "gap"; readonly through: number };
-type Msg = { readonly kind: "rows"; readonly seq: number } | { readonly kind: "ingest" };
+type Msg = { readonly kind: "rows"; readonly seq: number } | { readonly kind: "generation" };
 
 type SyncTask =
   | { at: "idle" }
@@ -434,7 +434,7 @@ function flush(s: State, through: number, v: Variant): string {
     return `host: flush writes manifest ${gen} through ${through}, and records ingestedThrough ${through} alone`;
   }
   s.gen = gen;
-  s.bus.push({ kind: "ingest" });
+  s.bus.push({ kind: "generation" });
   return `host: flush records generation ${gen} through ${through}`;
 }
 
@@ -461,14 +461,14 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
     case "recordGen":
       s.gen = s.pendingGen!;
       s.pendingGen = null;
-      s.bus.push({ kind: "ingest" });
+      s.bus.push({ kind: "generation" });
       return `host: records generation ${s.gen}`;
     case "compact": {
       s.installsLeft--;
       const gen = ++s.top;
       s.manifests[gen] = s.manifests[s.gen]!;
       s.gen = gen;
-      s.bus.push({ kind: "ingest" });
+      s.bus.push({ kind: "generation" });
       return `host: compaction records generation ${gen} through ${s.manifests[gen]}`;
     }
     case "repair": {
@@ -477,14 +477,14 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
       s.log.push("r");
       s.ingested = head(s);
       s.gen = 0;
-      s.bus.push({ kind: "ingest" });
+      s.bus.push({ kind: "generation" });
       return `host: a repair records generation 0 in place of ${from}, with ingestedThrough ${head(s)}`;
     }
     case "deliver": {
       const m = s.bus.shift()!;
-      if (m.kind === "ingest") {
+      if (m.kind === "generation") {
         requestSync(t);
-        return "tab: hears ingest, syncs";
+        return "tab: hears generation, syncs";
       }
       const r = applyRecord(s, m.seq);
       if (r === "gap") requestSync(t);

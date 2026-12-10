@@ -55,8 +55,8 @@ export type StorageFull = {
 };
 
 /**
- * What goes on `layersChannel`: a tab posts the records it appends, the host posts `ingest` for a new generation
- * and `full` for an offer, after the browser refused a write. The tab holding `fullLock` posts `full-pull` when it
+ * What goes on `layersChannel`: a tab posts the records it appends, the host posts `generation` when a flush or a
+ * compaction step installs one, and `full` for an offer, after the browser refused a write. The tab holding `fullLock` posts `full-pull` when it
  * takes the lock, for the open offer, with an `id` of its own, so the hosts that hear it offer once. `full-done`
  * answers an offer: the holder posts it when its handlers settle, and a handle with no handler when no handle
  * holds the lock.
@@ -68,7 +68,7 @@ export type BusMessage =
       /** WAL rows this tab appended, in the order their acks resolved. One buffer clones in one copy; the ops it holds would clone one by one. */
       readonly rows: readonly BusRow[];
     }
-  | { readonly kind: "ingest" }
+  | { readonly kind: "generation" }
   | { readonly kind: "full"; readonly full: StorageFull }
   | { readonly kind: "full-pull"; readonly id: string }
   | { readonly kind: "full-done" };
