@@ -21,7 +21,7 @@ const engine = preloadEngine();
  * it read differently: a kv or docstore format, or this app's schema. A visitor then starts on a fresh database, and
  * the app frees the old one.
  */
-const DATA_VERSION = 14;
+const DATA_VERSION = 15;
 
 const params = new URLSearchParams(location.search);
 const NAME = params.get("db") ?? `linearlite-docstore-v${DATA_VERSION}`;
