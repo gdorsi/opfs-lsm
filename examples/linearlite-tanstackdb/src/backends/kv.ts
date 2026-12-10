@@ -102,7 +102,7 @@ export async function openKvBackend(db: Db, { hidden = () => false }: KvOptions 
       }
     },
     async clear(stream: Stream) {
-      // A clear spends a collection id, so a stream already empty is left as it is.
+      // A clear rewrites the catalog and sends every watcher a gap, so a stream already empty is left as it is.
       const rows = docs.collection(stream);
       if ((await rows.queryIds({ limit: 1 })).ids.length > 0) await rows.clear();
     },
