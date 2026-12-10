@@ -8,15 +8,16 @@
  */
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
 import { createQueryPersister } from "../../../../packages/tanstack-query/dist/index.js";
-import { preload, restore } from "../../../../packages/tanstack-query/dist/preload.js";
+import { preload, queryStore, restore } from "../../../../packages/tanstack-query/dist/preload.js";
 import { COUNT, OWNER, VERSION, anything, keyOf, makeText, wrongSlots } from "./data.ts";
 import { createQueryPersister as createKvPersister } from "./kv-persister.ts";
 import { frame, sleep } from "./store.ts";
 
 const NAME = "qc-pkg";
+const store = queryStore({ name: NAME });
 const which = location.hash.slice(1);
 const t: Record<string, number> = { entry: performance.now() };
-if (which === "idb-restore") preload(undefined, { name: NAME });
+if (which === "idb-restore") preload(store);
 
 const scope = { version: VERSION, owner: OWNER };
 const done = (extra: object) => window.__resolve({ which, loadMark: sessionStorage.getItem("qc.mark"), t, bad: [], ...extra });
@@ -36,7 +37,7 @@ async function seed() {
     const request = indexedDB.deleteDatabase(NAME);
     request.onsuccess = request.onerror = request.onblocked = () => resolve();
   });
-  const cache = createQueryPersister({ name: NAME });
+  const cache = createQueryPersister(store);
   cache.scope(scope);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   for (let i = 0; i < COUNT; i++) {
@@ -61,11 +62,11 @@ async function measure() {
   t.app = performance.now();
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
-  const cache = which === "kv" ? createKvPersister({ name: "qc-kv" }) : createQueryPersister({ name: NAME });
+  const cache = which === "kv" ? createKvPersister({ name: "qc-kv" }) : createQueryPersister(store);
   cache.scope(scope);
   const persister = which === "kv" ? (cache as ReturnType<typeof createKvPersister>).persister : (cache as ReturnType<typeof createQueryPersister>).persister(anything);
   if (which === "idb-restore") {
-    await restore(client, { timeoutMs: 50, name: NAME, schemaFor: () => anything });
+    await restore(client, store, { timeoutMs: 50, schemaFor: () => anything });
     t.restored = performance.now();
   }
 

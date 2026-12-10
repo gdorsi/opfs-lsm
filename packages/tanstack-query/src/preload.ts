@@ -1,15 +1,17 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { hashKey, hydrate, type DehydratedState, type QueryClient, type QueryKey } from "@tanstack/query-core";
-import { DEFAULT_MAX_AGE_MS, DEFAULT_NAME, decode, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages } from "./store.js";
+import { decode, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages, type QueryStore } from "./store.js";
+
+export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
 
 /**
  * Starts reading the results the page at `href` used last time. Call it first in the entry module, and before a
  * client navigation. It needs no browser round trip to find them: the page list is in localStorage.
  */
-export function preload(href?: string, options: { name?: string } = {}): void {
+export function preload(store: QueryStore, href?: string): void {
   // Server module state is shared by every request.
   if (typeof window === "undefined") return;
-  const name = options.name ?? DEFAULT_NAME;
+  const { name } = store;
   const scope = readLocal(dirKey(name));
   if (!scope) return;
   const url = new URL(href ?? location.href, location.href);
@@ -33,18 +35,15 @@ export type RestoreOptions = {
   schemaFor: (queryKey: QueryKey) => StandardSchemaV1 | undefined;
   /** How long to wait for the stored results. Default 50. */
   timeoutMs?: number;
-  /** Results older than this are not restored. Use the persister's value. Default 7 days. */
-  maxAgeMs?: number;
-  /** The database name `preload` read. Default `"qc"`. */
-  name?: string;
 };
 
 /**
  * Puts the preloaded results in `queryClient`, each marked invalidated, so the first render shows them and the
  * query still refetches. Results that arrive after `timeoutMs` reach their query through the persister.
  */
-export async function restore(queryClient: QueryClient, options: RestoreOptions): Promise<void> {
-  const { schemaFor, timeoutMs = 50, maxAgeMs = DEFAULT_MAX_AGE_MS, name = DEFAULT_NAME } = options;
+export async function restore(queryClient: QueryClient, store: QueryStore, options: RestoreOptions): Promise<void> {
+  const { name, maxAgeMs } = store;
+  const { schemaFor, timeoutMs = 50 } = options;
   const early = preloaded.get(name);
   if (!early) return;
   const queries: DehydratedState["queries"] = [];

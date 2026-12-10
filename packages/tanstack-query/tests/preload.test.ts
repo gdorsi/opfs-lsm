@@ -25,15 +25,15 @@ import {
 
 describe("preload and restore", () => {
   test("put the stored result in the client before any observer, invalidated, then the query refetches", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     const storedAt = Date.now();
     const fresh = deferred<string[]>();
     cache.scope(scope);
     let calls = 0;
 
-    preload(undefined, { name });
+    preload(store);
     const queryClient = client();
-    await restore(queryClient, { schemaFor: () => strings, name });
+    await restore(queryClient, store, { schemaFor: () => strings });
 
     const state = queryClient.getQueryState(listKey);
     assert.deepEqual(queryClient.getQueryData(listKey), ["checkout", "web"]);
@@ -57,7 +57,7 @@ describe("preload and restore", () => {
   });
 
   test("write only storedAt when the refetch of a restored result returns the same text", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     cache.scope(scope);
     const start = Date.now();
     mock.timers.enable({ apis: ["Date"], now: start + 5000 });
@@ -68,9 +68,9 @@ describe("preload and restore", () => {
       return put.apply(this, args);
     });
 
-    preload(undefined, { name });
+    preload(store);
     const queryClient = client();
-    await restore(queryClient, { schemaFor: () => strings, name });
+    await restore(queryClient, store, { schemaFor: () => strings });
     const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => later(() => ["checkout", "web"]), persister: cache.persister(strings) });
     await waitFor(() => assert.equal(latest().fetchStatus, "idle"));
 
@@ -79,7 +79,7 @@ describe("preload and restore", () => {
   });
 
   test("find the page by pathname and search", async () => {
-    const { name } = await lastVisit();
+    const { store } = await lastVisit();
     for (const [href, found] of [
       ["/dash?x=1", true],
       ["http://app.test/dash?x=1#top", true],
@@ -88,46 +88,46 @@ describe("preload and restore", () => {
       ["/other", false],
     ] as const) {
       const queryClient = new QueryClient();
-      preload(href, { name });
-      await restore(queryClient, { schemaFor: () => strings, name });
+      preload(store, href);
+      await restore(queryClient, store, { schemaFor: () => strings });
       assert.equal(queryClient.getQueryData(listKey) !== undefined, found, href);
     }
   });
 
   test("restore nothing for a page with no list, and a list whose result was deleted", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     const queryClient = client();
 
-    preload("/never-visited", { name });
-    await restore(queryClient, { schemaFor: () => strings, name });
+    preload(store, "/never-visited");
+    await restore(queryClient, store, { schemaFor: () => strings });
     assert.equal(queryClient.getQueryData(listKey), undefined);
 
     cache.scope(scope);
     await cache.clear();
     visiting("/dash?x=1");
     // clear removed the page lists too.
-    preload(undefined, { name });
-    await restore(queryClient, { schemaFor: () => strings, name });
+    preload(store);
+    await restore(queryClient, store, { schemaFor: () => strings });
     assert.equal(queryClient.getQueryData(listKey), undefined);
   });
 
   test("restore nothing when the page list names a result that is no longer stored", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     cache.scope(scope);
     mock.timers.enable({ apis: ["Date"], now: Date.now() + 8 * DAY_MS });
     const queryClient = client();
 
-    preload(undefined, { name });
-    await restore(queryClient, { schemaFor: () => strings, name });
+    preload(store);
+    await restore(queryClient, store, { schemaFor: () => strings });
 
     assert.equal(queryClient.getQueryData(listKey), undefined);
   });
 
   test("do not show a result to an app whose scope is another owner's", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     const fresh = deferred<string[]>();
 
-    preload(undefined, { name });
+    preload(store);
     cache.scope({ ...scope, owner: ["user-2", "org-b"] });
     const { shown, latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
     await settle();
@@ -138,9 +138,9 @@ describe("preload and restore", () => {
   });
 
   test("do not show a preloaded result after clear wiped the store", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     const fresh = deferred<string[]>();
-    preload(undefined, { name });
+    preload(store);
     cache.scope(scope);
     await settle();
 
@@ -155,9 +155,9 @@ describe("preload and restore", () => {
   });
 
   test("do not show a preloaded result after another tab's clear wiped the store", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, name, store } = await lastVisit();
     const fresh = deferred<string[]>();
-    preload(undefined, { name });
+    preload(store);
     cache.scope(scope);
     await settle();
 
@@ -176,7 +176,7 @@ describe("preload and restore", () => {
   });
 
   test("hand a result that came after the timeout to its query through the persister, once", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     cache.scope(scope);
     const real = indexedDB.open.bind(indexedDB);
     // The store takes 100 ms to open.
@@ -192,8 +192,8 @@ describe("preload and restore", () => {
     const queryClient = client();
     const fresh = deferred<string[]>();
 
-    preload(undefined, { name });
-    await restore(queryClient, { schemaFor: () => strings, name, timeoutMs: 10 });
+    preload(store);
+    await restore(queryClient, store, { schemaFor: () => strings, timeoutMs: 10 });
     assert.equal(queryClient.getQueryData(listKey), undefined);
     const { latest } = observe(queryClient, { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
 
@@ -203,12 +203,12 @@ describe("preload and restore", () => {
   });
 
   test("leave a result older than maxAgeMs out of the client", async () => {
-    const { name } = await lastVisit();
+    const { store } = await lastVisit(undefined, { maxAgeMs: DAY_MS });
     mock.timers.enable({ apis: ["Date"], now: Date.now() + DAY_MS + 1000 });
     const queryClient = client();
 
-    preload(undefined, { name });
-    await restore(queryClient, { schemaFor: () => strings, name, maxAgeMs: DAY_MS });
+    preload(store);
+    await restore(queryClient, store, { schemaFor: () => strings });
 
     assert.equal(queryClient.getQueryData(listKey), undefined);
   });

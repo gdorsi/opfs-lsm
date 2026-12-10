@@ -7,11 +7,11 @@ pnpm add @opfs-lsm/tanstack-query @tanstack/react-query
 ```
 
 ```ts
-import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { createQueryPersister, queryStore } from "@opfs-lsm/tanstack-query";
 import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
-export const cache = createQueryPersister();
+export const cache = createQueryPersister(queryStore());
 
 // once you know who is signed in
 cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
@@ -28,10 +28,13 @@ const dashboard = (id: string) =>
 
 Each persisted query passes a [Standard Schema](https://standardschema.dev) (zod, valibot, ArkType, ...) that checks the stored value when it is read back. Its output is the query's data, and `z.coerce.date()` turns the stored text back into a `Date`.
 
-| Option | Default | Meaning |
+```ts
+// the defaults: tabs that pass the same name share the database, and an older result is not shown
+queryStore({ name: "qc", maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
+```
+
+| `createQueryPersister(store, options)` | Default | Meaning |
 | --- | --- | --- |
-| `name` | `"qc"` | The IndexedDB database. Tabs that pass the same name share results. |
-| `maxAgeMs` | 7 days | A stored result older than this is not shown. |
 | `timeoutMs` | 1000 | A read that takes longer counts as nothing stored, and a write is dropped. |
 | `maxResults` | 1,000 | Once per page load, the oldest results above this are deleted. |
 
@@ -55,30 +58,43 @@ Each persisted query passes a [Standard Schema](https://standardschema.dev) (zod
 A query with a `persister` starts `pending` and reads the store inside its fetch, so the first render shows a loading state. `preload` and `restore` read the results before the app renders:
 
 ```ts
+// store.ts: it imports only the small preload entry, so the entry module loads no persister code
+import { queryStore } from "@opfs-lsm/tanstack-query/preload";
+
+export const store = queryStore(); // preload, restore and the persister read the same database
+
+// cache.ts
+import { createQueryPersister } from "@opfs-lsm/tanstack-query";
+import { store } from "./store";
+
+export const cache = createQueryPersister(store);
+
 // entry.tsx
 import { preload, restore } from "@opfs-lsm/tanstack-query/preload";
 import type { QueryKey } from "@tanstack/react-query";
+import { store } from "./store";
+import { cache } from "./cache";
 
-preload(); // first thing in the entry module; preload(href) before a client navigation
+preload(store); // first thing in the entry module; preload(store, href) before a client navigation
 
 // the schema of each query key, the one its persister gets
 const schemaFor = (queryKey: QueryKey) => (queryKey[0] === "dashboard" ? Dashboard : undefined);
 
 cache.scope({ version: BUILD_ID, owner: [user.id, org.id] });
-await restore(queryClient, { schemaFor, timeoutMs: 50 });
+await restore(queryClient, store, { schemaFor, timeoutMs: 50 });
 createRoot(root).render(<App />);
 ```
 
 | Call | Does |
 | --- | --- |
-| `preload(href?, { name? })` | Finds the queries the page at `href` (default: this one) used last time, and starts reading all of them at once. |
-| `restore(queryClient, { schemaFor, timeoutMs?, maxAgeMs?, name? })` | Waits at most `timeoutMs` (default 50), then puts what it read, as its schema decoded it, in `queryClient`, marked invalidated. |
+| `preload(store, href?)` | Finds the queries the page at `href` (default: this one) used last time, and starts reading all of them at once. |
+| `restore(queryClient, store, { schemaFor, timeoutMs? })` | Waits at most `timeoutMs` (default 50), then puts what it read, as its schema decoded it, in `queryClient`, marked invalidated. |
 
 - The first render shows the stored result and the query still refetches, whatever its `staleTime`. With `refetchOnMount: false` it does not refetch.
 - A result that arrives after `timeoutMs` reaches its query through the persister.
 - A result with no schema (`schemaFor` returns `undefined`) is not restored and stays for the persister. One that fails its schema is not restored and is deleted.
 - Only `persister` queries are restored, not `persisterAs` ones.
-- Use the persister's `name` and `maxAgeMs`. `restore` shows the last owner's results, so call it only when the owner is known at startup.
+- `restore` shows the last owner's results, so call it only when the owner is known at startup.
 - Both do nothing without a `window`, and nothing breaks without them.
 
 ## Scope
@@ -132,7 +148,7 @@ import { z } from "zod";
 
 globalThis.window = globalThis; // the persister is off without a window
 
-const cache = createQueryPersister({ name: "test" });
+const cache = createQueryPersister(queryStore({ name: "test" }));
 cache.scope({ version: "test", owner: ["user"] });
 await cache.set(["dashboard", "1"], { title: "Stored" }); // seed a stored result
 await cache.get(["dashboard", "1"], z.object({ title: z.string() })); // => { title: "Stored" }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/query-core";
-import { createQueryPersister } from "../src/index.js";
+import { createQueryPersister, queryStore } from "../src/index.js";
 import { preload, restore } from "../src/preload.js";
 import { z } from "zod";
 
@@ -16,13 +16,14 @@ test("ignores a scope on a server, and clears, preloads and restores without ope
       throw new Error("no store on a server");
     },
   });
-  const cache = createQueryPersister({ name: "server" });
+  const store = queryStore({ name: "server" });
+  const cache = createQueryPersister(store);
 
   cache.scope({ version: "build-1", owner: ["user-1"] });
   const list = await new QueryClient().fetchQuery<string[]>({ queryKey: ["list"], queryFn: () => ["api"], persister: cache.persister(strings) });
   await cache.clear();
-  preload("/list");
-  await restore(new QueryClient(), { schemaFor: () => strings });
+  preload(store, "/list");
+  await restore(new QueryClient(), store, { schemaFor: () => strings });
 
   assert.deepEqual(list, ["api"]);
   assert.equal(await cache.get(["list"], strings), undefined);

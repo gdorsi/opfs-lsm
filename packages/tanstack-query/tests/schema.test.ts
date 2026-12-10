@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
 import { z } from "zod";
-import { createQueryPersister } from "../src/index.js";
+import { createQueryPersister, queryStore } from "../src/index.js";
 import { preload, restore } from "../src/preload.js";
 import {
   client,
@@ -46,12 +46,12 @@ describe("a stored result that cannot be decoded", () => {
       });
 
       test("is not given to a query from the preloaded results, and is deleted", async () => {
-        const { cache, keys, name } = await lastVisit();
+        const { cache, keys, name, store } = await lastVisit();
         cache.scope(scope);
         await overwriteStored(name, text);
         const fresh = deferred<string[]>();
 
-        preload(undefined, { name });
+        preload(store);
         const { latest } = observe(client(), { queryKey: listKey, queryFn: () => fresh.promise, persister: cache.persister(strings) });
 
         await waitFor(async () => assert.deepEqual(await keys(), []));
@@ -72,13 +72,13 @@ describe("a stored result that cannot be decoded", () => {
       });
 
       test("is not restored, and is deleted", async () => {
-        const { cache, keys, name } = await lastVisit();
+        const { cache, keys, name, store } = await lastVisit();
         cache.scope(scope);
         await overwriteStored(name, text);
         const queryClient = client();
 
-        preload(undefined, { name });
-        await restore(queryClient, { name, schemaFor: () => strings });
+        preload(store);
+        await restore(queryClient, store, { schemaFor: () => strings });
 
         assert.equal(queryClient.getQueryData(listKey), undefined);
         await waitFor(async () => assert.deepEqual(await keys(), []));
@@ -154,13 +154,13 @@ describe("a schema", () => {
 
 describe("restore", () => {
   test("skips a key without a schema, which the persister then reads", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     cache.scope(scope);
     const queryClient = client();
     const asked: unknown[] = [];
 
-    preload(undefined, { name });
-    await restore(queryClient, { name, schemaFor: (key) => (asked.push(key), undefined) });
+    preload(store);
+    await restore(queryClient, store, { schemaFor: (key) => (asked.push(key), undefined) });
 
     assert.deepEqual(asked, [listKey]);
     assert.equal(queryClient.getQueryData(listKey), undefined);
@@ -172,12 +172,12 @@ describe("restore", () => {
   });
 
   test("hydrates what the schema made of the stored result", async () => {
-    const { cache, name } = await lastVisit();
+    const { cache, store } = await lastVisit();
     cache.scope(scope);
     const queryClient = client();
 
-    preload(undefined, { name });
-    await restore(queryClient, { name, schemaFor: () => z.array(z.string().transform((item) => item.toUpperCase())) });
+    preload(store);
+    await restore(queryClient, store, { schemaFor: () => z.array(z.string().transform((item) => item.toUpperCase())) });
 
     assert.deepEqual(queryClient.getQueryData(listKey), ["CHECKOUT", "WEB"]);
   });
@@ -187,7 +187,7 @@ describe("restore", () => {
 const typeOnly = (_check: () => unknown) => {};
 
 describe("the types", () => {
-  const cache = createQueryPersister({ name: "types" });
+  const cache = createQueryPersister(queryStore({ name: "types" }));
   const queryClient = new QueryClient();
   const dashboard = z.object({ title: z.string() });
 

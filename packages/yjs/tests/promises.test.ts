@@ -6,6 +6,7 @@ import { ConstraintError, type Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
 import { KvPersistence } from "../src/index.ts";
+import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
   return `yjs${randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -29,7 +30,7 @@ test("content the doc held before the persistence was attached is stored as one 
   await p.whenSynced;
   await p.destroy();
   const again = await reopen(db, "a");
-  assert.equal(again.p.loadedUpdates, 1);
+  assert.equal(await storedUpdates(db, "a"), 1);
   assert.equal(again.doc.getText("t").toString(), "xxxxx");
 });
 
@@ -40,18 +41,16 @@ test("by default a doc merges once it has 500 entries and goes quiet for a secon
   for (let i = 0; i < 499; i++) open.doc.getText("t").insert(i, "x");
   await open.p.flush();
   await sleep(1100);
-  const under = await reopen(db, "doc", 1_000_000);
-  assert.equal(under.p.loadedUpdates, 499, "no merge below 500");
+  assert.equal(await storedUpdates(db, "doc"), 499, "no merge below 500");
   open.doc.getText("t").insert(499, "x");
   await open.p.flush();
   await sleep(500);
-  const early = await reopen(db, "doc", 1_000_000);
-  assert.equal(early.p.loadedUpdates, 500, "no merge before a quiet second");
+  assert.equal(await storedUpdates(db, "doc"), 500, "no merge before a quiet second");
   await sleep(700);
   await open.p.flush();
   await open.p.destroy();
   const merged = await reopen(db, "doc", 1_000_000);
-  assert.equal(merged.p.loadedUpdates, 1);
+  assert.equal(await storedUpdates(db, "doc"), 1);
   assert.equal(merged.doc.getText("t").toString(), "x".repeat(500));
 });
 

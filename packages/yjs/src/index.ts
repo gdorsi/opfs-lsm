@@ -21,8 +21,6 @@ import * as Y from "yjs";
 export class KvPersistence {
   readonly whenSynced: Promise<this>;
   synced = false;
-  /** Updates the load found, before any merge. */
-  loadedUpdates = 0;
   /** How long the doc must go without an update, once it has `trimSize` stored updates, before they are merged while it is open. */
   trimDelayMs = 1000;
 
@@ -109,7 +107,6 @@ export class KvPersistence {
   private async load(): Promise<this> {
     if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const { updates, through } = await this.readStored();
-    this.loadedUpdates = updates.length;
     const storedDuringLoad = this.stored;
     this.stored += updates.length;
     if (!this.destroying) {

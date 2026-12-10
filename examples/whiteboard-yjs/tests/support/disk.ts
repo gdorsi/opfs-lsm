@@ -74,10 +74,12 @@ function kvDisk(): Disk {
   return {
     storage: { attach: async (docName, doc) => kvStorage(await flaky).attach(docName, doc) },
     async holds(docName) {
-      const probe = new KvPersistence(await ready, docName, new Y.Doc(), Infinity);
+      const doc = new Y.Doc();
+      const probe = new KvPersistence(await ready, docName, doc, Infinity);
       await probe.whenSynced;
       await probe.destroy();
-      return probe.loadedUpdates > 0;
+      // An empty doc encodes to 2 bytes. The encoding includes pending structs and deletes.
+      return Y.encodeStateAsUpdate(doc).byteLength > 2;
     },
     failWrites: (on) => void (failing = on),
     close: async () => (await ready).close(),

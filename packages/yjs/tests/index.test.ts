@@ -6,6 +6,7 @@ import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
 import { KvPersistence } from "../src/index.ts";
+import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
   return `yjs${randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -32,7 +33,7 @@ test("updates round-trip and documents stay apart", async () => {
 
   const again = await reopen(db, "a");
   assert.equal(again.doc.getText("t").toString(), "hello world");
-  assert.equal(again.p.loadedUpdates, 2);
+  assert.equal(await storedUpdates(db, "a"), 2);
   const other = await reopen(db, "a/b");
   assert.equal(other.doc.getText("t").toString(), "other");
   await db.close();
@@ -95,16 +96,16 @@ test("a doc loaded at the trim size merges its updates into one once it goes qui
   const first = await reopen(db, "doc", 10);
   for (let i = 0; i < 12; i++) first.doc.getText("t").insert(i, "x");
   await first.p.destroy();
+  assert.equal(await storedUpdates(db, "doc"), 12);
 
   const doc = new Y.Doc();
   const second = new KvPersistence(db, "doc", doc, 10);
   second.trimDelayMs = 20;
   await second.whenSynced;
-  assert.equal(second.loadedUpdates, 12);
   await sleep(40);
   await second.flush();
   const third = await reopen(db, "doc", 10);
-  assert.equal(third.p.loadedUpdates, 1);
+  assert.equal(await storedUpdates(db, "doc"), 1);
   assert.equal(third.doc.getText("t").toString(), "x".repeat(12));
   await db.close();
 });
@@ -121,7 +122,7 @@ test("an open doc merges its updates once it has trimSize of them and goes quiet
   await open.p.destroy();
 
   const again = await reopen(db, "doc", 10);
-  assert.equal(again.p.loadedUpdates, 2, "the merged state and the update after it");
+  assert.equal(await storedUpdates(db, "doc"), 2, "the merged state and the update after it");
   assert.equal(again.doc.getText("t").toString(), "x".repeat(12) + "y");
   await db.close();
 });
@@ -144,7 +145,7 @@ test("a merge that starts while this doc's own updates are in flight replaces ev
   await open.p.destroy();
 
   const again = await reopen(db, "doc", 1_000_000);
-  assert.equal(again.p.loadedUpdates, 1, "only the merged state");
+  assert.equal(await storedUpdates(db, "doc"), 1, "only the merged state");
   assert.equal(again.doc.getText("t").toString(), "x".repeat(1000));
 });
 
@@ -163,7 +164,7 @@ test("a merge while open keeps the updates another tab stored after this one loa
   await theirs.p.destroy();
 
   const again = await reopen(db, "doc", 10);
-  assert.equal(again.p.loadedUpdates, 1, "the merge replaced both tabs' updates");
+  assert.equal(await storedUpdates(db, "doc"), 1, "the merge replaced both tabs' updates");
   assert.equal(again.doc.getMap("m").get("theirs"), 1);
   assert.equal(again.doc.getMap("m").size, 11);
   await db.close();
@@ -196,7 +197,7 @@ test("a merge keeps an update another tab stores between the merge's read and it
   await theirs.p.destroy();
 
   const again = await reopen(db, "doc", 1000);
-  assert.equal(again.p.loadedUpdates, 2, "the merged state and the update stored during the merge");
+  assert.equal(await storedUpdates(db, "doc"), 2, "the merged state and the update stored during the merge");
   assert.equal(again.doc.getText("t").toString(), "x".repeat(12));
   assert.equal(again.doc.getMap("m").get("late"), 1);
   await db.close();
@@ -210,8 +211,7 @@ test("destroy cancels a merge that is waiting for the doc to go quiet", async ()
   await open.p.destroy();
   await sleep(40);
 
-  const again = await reopen(db, "doc", 1000);
-  assert.equal(again.p.loadedUpdates, 12);
+  assert.equal(await storedUpdates(db, "doc"), 12);
   await db.close();
 });
 
@@ -232,10 +232,10 @@ test("clearData empties one document and leaves the others on the same db", asyn
 
   const clearedAgain = await reopen(db, "a");
   assert.equal(clearedAgain.doc.getText("t").toString(), "");
-  assert.equal(clearedAgain.p.loadedUpdates, 0);
+  assert.equal(await storedUpdates(db, "a"), 0);
   const keptAgain = await reopen(db, "a/b");
   assert.equal(keptAgain.doc.getText("t").toString(), "kept");
-  assert.equal(keptAgain.p.loadedUpdates, 1);
+  assert.equal(await storedUpdates(db, "a/b"), 1);
   await db.close();
 });
 
@@ -392,7 +392,7 @@ test("clearData after a failed write removes the update its final flush stores a
   await sleep(20);
 
   const again = await reopen(db, "a");
-  assert.equal(again.p.loadedUpdates, 0);
+  assert.equal(await storedUpdates(db, "a"), 0);
   assert.equal(again.doc.getText("t").toString(), "");
 });
 
@@ -412,7 +412,7 @@ test("clearData while the doc loads leaves nothing stored, though its stored upd
   assert.equal(doc.getText("t").toString(), "", "a destroyed persistence applies nothing");
 
   const again = await reopen(db, "doc", 1000);
-  assert.equal(again.p.loadedUpdates, 0);
+  assert.equal(await storedUpdates(db, "doc"), 0);
   assert.equal(again.doc.getText("t").toString(), "");
 });
 
