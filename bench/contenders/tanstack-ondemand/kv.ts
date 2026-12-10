@@ -17,8 +17,9 @@ export async function kvOnDemand(kv: Db): Promise<OnDemandStore> {
   const todos = createCollection(
     docstoreCollectionOptions({ collection: (await openDocStore({ db: kv, ...schema })).collection("todos"), syncMode: "on-demand" }),
   );
-  // TanStack reads a page in order through its own index of the rows it holds; without one it scans and sorts them.
-  todos.createIndex((t) => t.createdAt, { indexType: BTreeIndex });
+  // The createIndex calls of the SQLite contender: TanStack picks a query's rows from those it holds, and reads a page
+  // in order, through its own indexes; without one it scans and sorts every row it holds.
+  for (const field of ["owner", "createdAt", "id"] as const) todos.createIndex((t) => t[field], { indexType: BTreeIndex });
   await todos.preload();
   const common = kvCommon(kv);
   return {
@@ -35,7 +36,7 @@ export default defineContender({
   family: "tanstack-ondemand",
   durability: "idb-default",
   fastPath:
-    "docstoreCollectionOptions with syncMode on-demand on openDocStore on openDb; one docstore index byOwner on [owner, createdAt]; a live query loads its rows through that index, or by id; a TanStack BTree index on createdAt for the ordered page; writes as in tanstack/kv",
+    "docstoreCollectionOptions with syncMode on-demand on openDocStore on openDb; one docstore index byOwner on [owner, createdAt]; a live query loads its rows through that index, or by id; TanStack BTree indexes on owner, createdAt and id, as on SQLite; writes as in tanstack/kv",
   engine: true,
   open: async (name) => kvOnDemand(await openKv(name)),
 });
