@@ -3,7 +3,7 @@
 //   #restore  preload, restore, then mount: an observer per query records every result it renders
 //   #plain    the same without preload and restore, to show what the first render is without them
 import { createQueryPersister } from "@opfs-lsm/tanstack-query";
-import { preload, restore } from "@opfs-lsm/tanstack-query/preload";
+import { preload, queryStore, restore } from "@opfs-lsm/tanstack-query/preload";
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/query-core";
 import { z } from "zod";
 
@@ -19,11 +19,12 @@ const shown: Shown[] = [];
 const calls: number[] = [];
 let firstRender: Shown[] = [];
 
-const cache = createQueryPersister({ name });
+const store = queryStore({ name });
+const cache = createQueryPersister({ store });
 async function main() {
-  if (mode === "restore") preload(undefined, { name });
+  if (mode === "restore") preload(store);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (mode === "restore") await restore(queryClient, { name, timeoutMs: 1000, schemaFor: () => issue });
+  if (mode === "restore") await restore(queryClient, store, { timeoutMs: 1000, schemaFor: () => issue });
 
   cache.scope(scope);
   const title = mode === "seed" ? "seeded" : "current";

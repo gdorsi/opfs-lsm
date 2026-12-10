@@ -10,8 +10,6 @@ import {
   type QueryKey,
 } from "@tanstack/query-core";
 import {
-  DEFAULT_MAX_AGE_MS,
-  DEFAULT_NAME,
   decode,
   dirKey,
   known,
@@ -19,12 +17,14 @@ import {
   open,
   pagesKey,
   preloaded,
+  queryStore,
   read,
   readEpoch,
   readLocal,
   readPages,
   writeLocal,
   type Conn,
+  type QueryStore,
 } from "./store.js";
 import { apply, discard as discardStored, sweep, wipe, type Change } from "./writes.js";
 
@@ -36,11 +36,11 @@ export type QueryPersisterScope = {
   owner: readonly string[];
 };
 
+export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
+
 export type QueryPersisterOptions = {
-  /** The IndexedDB database. Every tab that uses it shares the stored results. Default `"qc"`. */
-  name?: string;
-  /** How long a stored result is shown. Default 7 days. */
-  maxAgeMs?: number;
+  /** Where results are stored and how long one is shown: the one `preload` and `restore` get. Default `queryStore()`. */
+  store?: QueryStore;
   /** A read or write that takes longer counts as nothing stored, or is dropped. Default 1000. */
   timeoutMs?: number;
   /** The most results kept, the oldest deleted first. Default 1,000. */
@@ -129,7 +129,8 @@ const asRun = <T, K extends QueryKey, P>(queryFn: QueryFunction<T, K, P>) => que
  * visit shows it while the query fetches the current one.
  */
 export function createQueryPersister(options: QueryPersisterOptions = {}): QueryPersister {
-  const { name = DEFAULT_NAME, maxAgeMs = DEFAULT_MAX_AGE_MS, timeoutMs = 1000, maxResults = 1000 } = options;
+  const { store = queryStore(), timeoutMs = 1000, maxResults = 1000 } = options;
+  const { name, maxAgeMs } = store;
 
   // A store that fails or never answers reads as nothing stored and drops the write.
   async function safely<T>(operation: (conn: Conn) => Promise<T>, fallback: T): Promise<T> {

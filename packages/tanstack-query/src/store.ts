@@ -5,10 +5,19 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { QueryKey } from "@tanstack/query-core";
 
-export const DEFAULT_NAME = "qc";
 export const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long a stored result stays usable, unless the persister says otherwise. */
-export const DEFAULT_MAX_AGE_MS = 7 * DAY_MS;
+
+/** Where results are stored and how long one is shown. `preload`, `restore` and the persister take the same one. */
+export type QueryStore = { readonly name: string; readonly maxAgeMs: number };
+
+export type QueryStoreOptions = {
+  /** The IndexedDB database. Every tab that uses it shares the stored results. Default `"qc"`. */
+  name?: string;
+  /** How long a stored result is shown. Default 7 days. */
+  maxAgeMs?: number;
+};
+
+export const queryStore = ({ name = "qc", maxAgeMs = 7 * DAY_MS }: QueryStoreOptions = {}): QueryStore => ({ name, maxAgeMs });
 
 export type Hit = { text: string; storedAt: number };
 export type Conn = {

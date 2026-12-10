@@ -5,7 +5,7 @@ import { setMaxListeners } from "node:events";
 import { afterEach, mock } from "node:test";
 import { QueryClient, QueryObserver, type QueryKey, type QueryObserverOptions } from "@tanstack/query-core";
 import { z } from "zod";
-import { createQueryPersister, type QueryPersisterOptions } from "../src/index.js";
+import { createQueryPersister, queryStore, type QueryPersisterOptions, type QueryStoreOptions } from "../src/index.js";
 import { open, request } from "../src/store.js";
 
 // The persister is off on a server, where there is no window. These are the parts of a browser it reads.
@@ -56,11 +56,11 @@ afterEach(async () => {
 const fresh = () => `t${randomUUID().slice(0, 8)}`;
 
 /** A persister on a new database, as a browser's would be. */
-export function setup(options: QueryPersisterOptions = {}) {
-  const name = options.name ?? fresh();
-  const cache = createQueryPersister({ ...options, name });
+export function setup(options: QueryStoreOptions & QueryPersisterOptions = {}) {
+  const store = queryStore({ ...options, name: options.name ?? fresh() });
+  const cache = createQueryPersister({ ...options, store });
   onCleanup(() => cache.clear());
-  return { name, cache, keys: () => storedSlots(name) };
+  return { name: store.name, store, cache, keys: () => storedSlots(store.name) };
 }
 
 export const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -162,7 +162,7 @@ export function observe(queryClient: QueryClient, options: QueryObserverOptions<
 }
 
 /** A page that read `list` under `listKey` on `/dash?x=1`, with its page list written, and the next load of it. */
-export async function lastVisit(list = ["checkout", "web"], options = {}) {
+export async function lastVisit(list = ["checkout", "web"], options: Parameters<typeof setup>[0] = {}) {
   const earlier = setup();
   earlier.cache.scope(scope);
   await visit(earlier.cache, list);
