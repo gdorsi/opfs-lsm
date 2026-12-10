@@ -19,7 +19,7 @@ const opened: Db[] = [];
 beforeEach(() => {
   name = `host-without-writes-${++n}`;
   fs = new MemoryFs();
-  readOnly = new EngineHost(() => fs, { writes: false });
+  readOnly = new EngineHost(() => fs, { writes: "none" });
   writing = new EngineHost(() => fs);
 });
 

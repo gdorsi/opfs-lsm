@@ -49,7 +49,7 @@ await installReadWorker();
 const parent = origin.getDirectoryHandle("opfs-lsm", { create: true });
 
 async function folder(): Promise<BrowserFs> {
-  return new BrowserFs(await (await parent).getDirectoryHandle(name, { create: true }), name);
+  return new BrowserFs(await (await parent).getDirectoryHandle(name, { create: true }), name, "writable");
 }
 
 /** Whether `removeUnlessOpen` removes `path` within a few turns: a tab's close reaches the read worker a message later. */
@@ -128,7 +128,7 @@ let manifestChecks = 0;
 const N = 6;
 for (let mask = 0; mask < 1 << (2 * N); mask++) {
   for (let keep = 0; keep <= N; keep++) {
-    const fs = new BrowserFs(fakeOpfs() as unknown as FileSystemDirectoryHandle, name);
+    const fs = new BrowserFs(fakeOpfs() as unknown as FileSystemDirectoryHandle, name, "writable");
     const files: { name: string; n: number; swap: boolean }[] = [];
     for (let n = 0; n < N; n++) {
       if (mask & (1 << n)) files.push({ name: manifestPath(asGeneration(n)), n, swap: false });

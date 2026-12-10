@@ -120,7 +120,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
   constructor(
     root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>,
     private readonly dbName: DbName,
-    private readonly writes?: FileWrites,
+    private readonly writes: FileWrites,
   ) {
     super(root);
   }
@@ -255,7 +255,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
  */
 export async function fileWrites(): Promise<FileWrites> {
   const parent = openParent();
-  if (await parent.then(() => false, (err: unknown) => err instanceof StorageUnavailableError)) return undefined;
+  if (await parent.then(() => false, (err: unknown) => err instanceof StorageUnavailableError)) return "none";
   const writable: unknown = globalThis.FileSystemFileHandle?.prototype.createWritable;
   if (writable) return "writable";
   const fs = new BrowserFs(parent, "" as DbName, "staged");
@@ -270,7 +270,7 @@ export async function fileWrites(): Promise<FileWrites> {
   } finally {
     await fs.remove(name).catch(() => undefined);
   }
-  return undefined;
+  return "none";
 }
 
 /** The refusal that counted, with the `navigator.storage` it came from. */
@@ -308,7 +308,7 @@ export async function openParent(): Promise<FileSystemDirectoryHandle> {
 /** The full adapter, creating the folder as `openDb` does. Tests and proofs only: the host finds the folder with `findBrowserFs`. */
 export async function openBrowserFs(name: string): Promise<BrowserFs> {
   const dbName: DbName = checkDbName(name);
-  return new BrowserFs(await (await openParent()).getDirectoryHandle(dbName, { create: true }), dbName);
+  return new BrowserFs(await (await openParent()).getDirectoryHandle(dbName, { create: true }), dbName, "writable");
 }
 
 /** `opfs-lsm/` and `opfs-lsm/<name>/`, or undefined when either does not exist. Creates nothing. */
@@ -328,7 +328,7 @@ async function findFolder(dbName: DbName): Promise<[FileSystemDirectoryHandle, F
  * refused root. The SharedWorker resolves the folder with it at the start of
  * every operation.
  */
-export async function findBrowserFs(dbName: DbName, writes?: FileWrites): Promise<BrowserFs | undefined> {
+export async function findBrowserFs(dbName: DbName, writes: FileWrites): Promise<BrowserFs | undefined> {
   try {
     const found = await findFolder(dbName);
     return found && new BrowserFs(found[1], dbName, writes);

@@ -16,8 +16,8 @@ export type HostStats = {
   /** Σ Chunk.foldedBytes. */
   foldedBytes: number;
   generation: Generation;
-  /** How the worker writes its OPFS files. Unset for a host on another fs, and for one that writes none. */
-  fileWrites?: NonNullable<FileWrites>;
+  /** How the worker writes its OPFS files. Unset for a host on another fs. */
+  fileWrites?: FileWrites;
   /** From the latest manifest, levels with at least one run. */
   layout: { level: number; runs: number; bytes: number }[];
   /**

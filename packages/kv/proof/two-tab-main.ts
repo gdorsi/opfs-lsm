@@ -1281,7 +1281,7 @@ async function run(): Promise<void> {
       return fs;
     };
     // As the SharedWorker does: the host looks up the folder per operation and never creates it.
-    const host = new testing.EngineHost((name) => testing.findBrowserFs(name));
+    const host = new testing.EngineHost(testing.findBrowserFs);
     const shared = { folder, ingest: testing.createLocalIngestClient(host) };
     const open = (name: string) => openHandle(mod, testing, name, shared);
     const self = await open(DB_NAME);

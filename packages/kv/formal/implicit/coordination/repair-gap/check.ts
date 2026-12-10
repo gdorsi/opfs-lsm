@@ -32,7 +32,7 @@ const root: FakeDir = fakeOpfs();
 Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
 await installReadWorker();
 
-const host = new EngineHost((name) => findBrowserFs(name));
+const host = new EngineHost(findBrowserFs);
 const name = "repair-gap";
 const open = (): Promise<Db> => openDbWith({ name, ingest: createLocalIngestClient(host), rowPostMs: 0 });
 

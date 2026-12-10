@@ -35,9 +35,10 @@ import { coalesced, serial } from "../turns.js";
  * The database folder as it is now, or undefined when it does not exist.
  * Called at the start of every operation: `destroyDb` can remove the folder
  * and `openDb` make a new one at the same path, so the host keeps no folder
- * across operations. Must create nothing.
+ * across operations. Must create nothing. `writes` is the host's
+ * `HostOptions.writes`.
  */
-export type FsFactory = (name: DbName) => AsyncFs | undefined | Promise<AsyncFs | undefined>;
+export type FsFactory = (name: DbName, writes: FileWrites) => AsyncFs | undefined | Promise<AsyncFs | undefined>;
 
 /**
  * Counts what a host does, for `readStats`. Only `@opfs-lsm/kv/testing`
@@ -54,7 +55,7 @@ export type Meter = {
 
 const UNMETERED: Meter = { fs: (_name, inner) => inner, flushed() {}, compacted() {} };
 
-/** How a host is built: figures of the budget and waits a test replaces, and whether it writes. */
+/** How a host is built: figures of the budget and waits a test replaces, and how it writes. */
 export type HostOptions = Partial<HostBudget> & {
   readonly idleFlushMs?: number;
   readonly idleFlushDueMs?: number;
@@ -63,11 +64,11 @@ export type HostOptions = Partial<HostBudget> & {
   /** The clock the wait of a large value is counted on, in ms. Default `performance.now`. */
   readonly now?: () => number;
   /**
-   * False where the host cannot write run files (design.md, "Where code
-   * runs"): it folds nothing, compacts nothing and keeps no reserve, so every
-   * record stays in the WAL. Default true.
+   * How the host writes run files, passed on to the fs. "none" where it
+   * cannot (design.md, "Where code runs"): it folds nothing, compacts nothing
+   * and keeps no reserve, so every record stays in the WAL. Default "writable".
    */
-  readonly writes?: boolean;
+  readonly writes?: FileWrites;
 };
 
 /** The two stores of one database, opened for one operation. */
@@ -142,7 +143,7 @@ export class EngineHost implements HostCalls {
 
   constructor(
     protected readonly fsFactory: FsFactory,
-    private readonly options: HostOptions = {},
+    protected readonly options: HostOptions = {},
     private readonly meter: Meter = UNMETERED,
   ) {}
 
@@ -224,13 +225,14 @@ export class EngineHost implements HostCalls {
  */
 function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, meter: Meter) {
   const {
-    writes = true,
+    writes: files = "writable",
     valueGraceMs = VALUE_GRACE_MS,
     now = () => performance.now(),
     idleFlushMs = IDLE_FLUSH_MS,
     idleFlushDueMs = IDLE_FLUSH_DUE_MS,
     ...budgetOverrides
   } = options;
+  const writes = files !== "none";
   const publishTurn = serial();
   const foldTurn = serial();
   /** A flush waits on a full L0 for the next compaction install. */
@@ -272,7 +274,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
 
   /** The folder as it is now. Every fs the host uses goes through the meter, so ingest and compaction need no hooks for IO. */
   async function folder(): Promise<AsyncFs | undefined> {
-    const inner = await fsFactory(name);
+    const inner = await fsFactory(name, files);
     return inner && meter.fs(name, inner);
   }
 
@@ -916,24 +918,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     await sweepAt(fs, wal, () => standing(wal, fs, trusted));
   }
 
-  /**
-   * Tests only (tests/compact-host.ts). Wait for a fold in flight, reconcile
-   * and remove old manifests as a fold that found nothing to fold does, then
-   * compact until the levels are in shape. Folds no WAL.
-   */
-  async function compactOnly(): Promise<void> {
-    await foldTurn(() =>
-      exclusive(() =>
-        withStores(async ({ wal, fs }) => {
-          const { generation } = await reconcile(wal, fs, trusted);
-          trusted = generation;
-          await unlessHeld(name, () => reclaimManifests(fs, generation));
-        }),
-      ),
-    );
-    await compact();
-  }
-
   return {
     ingest,
     watch: addWatcher,
@@ -941,7 +925,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     refused,
     repair,
     // Reached by tests: compact-host.ts and the idle step of io-error-crash.test.ts.
-    compactOnly,
     compact,
   };
 }

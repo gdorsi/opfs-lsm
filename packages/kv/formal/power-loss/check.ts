@@ -462,7 +462,7 @@ function sourceSync(): string[] {
   need("host/values.ts", /const listed = new Set\(refsOf\(\(await loadRecorded\(fs, generation\)\)\.runs\)\.map\(valueId\)\);/, "the values the recorded manifest lists are never freed");
   need("idb/wal.ts", /records\.delete\(IDBKeyRange\.upperBound\(Math\.min\(ingested, through\)\)\);[\s\S]*?records\.delete\(IDBKeyRange\.upperBound\(head\)\);/, "an adopt deletes records by seq, and leaves the large values to the sweeps");
   need("opfs/browser-fs.ts", /class RemovableBrowserFs extends BrowserReadFs[\s\S]*?async removeFolder\(\): Promise<void> \{\s*await ignoreNotFound\(\(await this\.root\)\.removeEntry\("m", \{ recursive: true \}\)\);\s*await ignoreNotFound\(this\.parent\.removeEntry\(this\.dbName, \{ recursive: true \}\)\);/, "the folder removal takes m/ first, then the folder");
-  need("host/shared-worker.ts", /new EngineHost\(\(name\) => findBrowserFs\(name[,)]/, "the SharedWorker host finds the folder and never creates it");
+  need("host/shared-worker.ts", /new EngineHost\(findBrowserFs\b/, "the SharedWorker host finds the folder and never creates it");
   need("host/engine-host.ts", /const wal = await openExistingWal\(name\);/, "the host opens the WAL database only if it exists");
   for (const [file, re, what] of [
     ["host/engine-host.ts", /TabWal\.open|openBrowserFs|\{ create:/, "the host creates no store"],

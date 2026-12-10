@@ -869,8 +869,8 @@ export async function runWorld(
     ).length;
     expect(counterOf(oracle.valueAt(COUNTER)), "counter after every committed increment").toBe(increments);
 
-    // The files: quiesce the host, then the integrity check against the oracle.
-    await compactHost(w.host, name);
+    // The files: quiesce the host, a background fold included, then the integrity check against the oracle.
+    await w.host.ingest(name, true);
     const report = await checkDatabase(w.fs, name);
     expect(report.problems, "checkDatabase problems").toEqual([]);
     expect(report.orphans, "orphan runs").toEqual([]);

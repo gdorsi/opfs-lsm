@@ -9,4 +9,4 @@ import { MeteredHost } from "./metered-host.js";
  * `createWritable()`, as a browser without it.
  */
 if (location.hash.includes("staged")) delete (FileSystemFileHandle.prototype as { createWritable?: unknown }).createWritable;
-serveWorker((writes) => new MeteredHost((name) => findBrowserFs(name, writes), { writes: !!writes }, writes));
+serveWorker((writes) => new MeteredHost(findBrowserFs, { writes }));

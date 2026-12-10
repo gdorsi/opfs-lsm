@@ -170,7 +170,7 @@ let root: FakeDir = fakeOpfs();
 Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
 await installReadWorker();
 
-const host = new EngineHost((name) => findBrowserFs(name));
+const host = new EngineHost(findBrowserFs);
 let n = 0;
 const open = (name: string, reserveBytes = 0): Promise<Db> =>
   openDbWith({ name, ingest: createLocalIngestClient(host), maxWalBytes: 256, reserveBytes, rowPostMs: 0 });
