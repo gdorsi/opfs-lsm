@@ -44,8 +44,9 @@ tracker/docstore --size large`.
 |---|---|---|---|
 | `tracker/goals` small, `replay` | 33.7k ops/s (32.7k–33.9k) | 33.9k ops/s (33.8k–34.5k), not separated | 5 and 4 |
 | `tracker/goals` small, `recent` | 14.8k ops/s (14.4k–16.1k) | 15.1k ops/s (14.9k–15.3k), not separated | 5 and 4 |
+| `kv/ycsb-a` small, `ycsb-a` | 14.8k ops/s (14.8k–14.9k) | 14.8k ops/s (14.8k–14.9k), not separated | 4 and 4 |
 
-`compare` marked 8 of 125 tracker series, about what chance marks (6.3). A fifth branch run
+`compare` marked 8 of 125 tracker series, about what chance marks (6.3), and none of 48 ycsb series. A fifth branch run
 overlapped another session's unlocked Chrome work and was dropped.
 
 ## Eviction
