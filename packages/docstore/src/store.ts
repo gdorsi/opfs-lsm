@@ -22,15 +22,22 @@ import {
 } from "./catalog.js";
 import { CollectionImpl, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
-import { badSchema } from "./errors.js";
+import { DocStoreError, badSchema } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches } from "./keys.js";
-import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
+import type { CollectionName, DocOf, IndexesOf, InputOf, JsonDoc, Schema } from "./schema.js";
 
 export interface DocStore<S extends Schema> {
   /** The kv database the store keeps its documents in, to share with other packages. Keys starting with 0x64 belong to this package. */
   readonly db: Db;
   /** A typed handle. Operations on a collection the stored catalog lacks throw "schema". */
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>>;
+  /**
+   * The writes `body` names, to several collections, in one kv transaction:
+   * all land or none do. `body` runs synchronously. A collection takes one
+   * write per batch, and a second, or a body that returns a Promise, throws
+   * DocStoreError "document". Errors are those of each write.
+   */
+  batch(body: (batch: WriteBatch<S>) => void): Promise<void>;
   /** Closes `db` when `openDocStore` opened it from a `name`. A `db` the app passed stays open: the app closes it. */
   close(): Promise<void>;
 }
@@ -81,6 +88,17 @@ export async function openDocStore<S extends DocStoreOptions>(options: S): Promi
   }
 }
 
+/** Names the writes of a `batch`, each as its collection's method of the same name does it. */
+export interface WriteBatch<S extends Schema> {
+  collection<C extends CollectionName<S>>(name: C): BatchWrites<InputOf<S, C>, DocOf<S, C>>;
+}
+
+export interface BatchWrites<In, T> {
+  putMany(docs: readonly In[]): void;
+  modifyMany(ids: readonly string[], fn: (docs: readonly (T | undefined)[]) => readonly (In | null | undefined)[]): void;
+  deleteMany(ids: readonly string[]): void;
+}
+
 export type WritePlan<R> = {
   /** Point keys the body reads, after CATALOG_KEY, which the store puts first. */
   readonly keys: readonly Uint8Array[];
@@ -104,9 +122,11 @@ export interface StoreCore {
   /** The collection in catalog `bytes`, which a record or a snapshot holds. */
   collectionIn(bytes: Uint8Array | undefined, name: string): BoundCollection;
   /** One kv `update`, planned against this handle's catalog and planned again whenever the stored catalog differs. */
-  write<R>(name: string, planner: (coll: BoundCollection) => WritePlan<R>): Promise<R>;
+  write<R>(name: string, planner: Planner<R>): Promise<R>;
   clear(name: string): Promise<void>;
 }
+
+export type Planner<R> = (coll: BoundCollection) => WritePlan<R>;
 
 const BACKFILL_ROWS = 500;
 const BACKFILL_OPS = 8_000;
@@ -221,6 +241,38 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     return new CollectionImpl(this, name, this.declared.collections.get(name) ?? new Map(), encode);
   }
 
+  async batch(body: (batch: WriteBatch<S>) => void): Promise<void> {
+    const writes = new Map<string, Planner<unknown>>();
+    let open = true;
+    const add = (name: string, planner: Planner<unknown>) => {
+      if (!open) throw new DocStoreError("document", "a batch takes writes only while its body runs");
+      if (writes.has(name)) throw new DocStoreError("document", `a batch writes "${name}" twice`);
+      writes.set(name, planner);
+    };
+    let ret: unknown;
+    try {
+      ret = body({
+        collection: (name) => {
+          const coll = this.collection(name) as unknown as CollectionImpl<JsonDoc, unknown, unknown>;
+          return {
+            putMany: (docs) => add(name, coll.putPlanner(docs)),
+            modifyMany: (ids, fn) => add(name, coll.modifyPlanner(ids, fn as never)),
+            deleteMany: (ids) => add(name, coll.deletePlanner(ids)),
+          };
+        },
+      });
+    } finally {
+      open = false;
+    }
+    if (typeof (ret as PromiseLike<unknown> | undefined)?.then === "function") {
+      // The batch fails here, so a rejection of the body's promise would reach nobody.
+      Promise.resolve(ret).catch(() => {});
+      throw new DocStoreError("document", "a batch body must run synchronously");
+    }
+    if (writes.size === 0) await this.db.batch(() => {});
+    else await this.writeAll([...writes]);
+  }
+
   async close(): Promise<void> {
     if (this.ownsDb) await this.db.close();
   }
@@ -247,12 +299,16 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     return collectionOf(bound, name);
   }
 
-  async write<R>(name: string, planner: (coll: BoundCollection) => WritePlan<R>): Promise<R> {
+  async write<R>(name: string, planner: Planner<R>): Promise<R> {
+    return (await this.writeAll([[name, planner]]))[0] as R;
+  }
+
+  private async writeAll(writes: readonly (readonly [name: string, planner: Planner<unknown>])[]): Promise<unknown[]> {
     for (let synced = false; ; ) {
       const bound = this.bound;
-      let plan: WritePlan<R>;
+      let plans: WritePlan<unknown>[];
       try {
-        plan = planner(collectionOf(bound, name));
+        plans = writes.map(([name, planner]) => planner(collectionOf(bound, name)));
       } catch (err) {
         // The planner reads this handle's state, which can lag another tab's write: its error holds once it has read every write acked before the call.
         if (synced) throw err;
@@ -262,7 +318,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         synced = true;
         continue;
       }
-      const out = await this.db.update([CATALOG_KEY, ...plan.keys], ([catalog, ...values], tx) => {
+      const out = await this.db.update([CATALOG_KEY, ...plans.flatMap((p) => p.keys)], ([catalog, ...values], tx) => {
         if (!catalog) {
           storeEdit(tx, initialCatalog(this.declared));
           return RETRY;
@@ -271,10 +327,11 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
           this.adopt(catalog);
           return RETRY;
         }
-        return plan.apply(values, tx);
+        let at = 0;
+        return plans.map((p) => p.apply(values.slice(at, (at += p.keys.length)), tx));
       });
       if (out === RETRY) continue;
-      await this.shown(name);
+      for (const [name] of writes) await this.shown(name);
       return out;
     }
   }

@@ -8,7 +8,7 @@ import { QueryImpl, type Query, type Source, type Where } from "./query.js";
 import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
 import { SnapshotReader, type CollectionSnapshot } from "./snapshot.js";
 import type { Dir } from "./where.js";
-import type { StoreCore, WritePlan } from "./store.js";
+import type { Planner, StoreCore, WritePlan } from "./store.js";
 
 /**
  * `T` is the stored document. `In` is what a write takes, which differs from
@@ -313,14 +313,19 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
   }
 
   async putMany(docs: readonly In[]): Promise<void> {
+    await this.store.write(this.name, this.putPlanner(docs));
+  }
+
+  putPlanner(docs: readonly In[]): Planner<Written> {
     const encoded = this.encode(docs);
     const ids = encoded.map((e) => e.id);
     if (new Set(ids).size !== ids.length) throw new DocStoreError("document", "putMany got one id twice");
-    await this.store.write(this.name, (coll) => planRows(coll, ids, encoded, coll.maintained.length === 0));
+    return (coll) => planRows(coll, ids, encoded, coll.maintained.length === 0);
   }
 
   async modify(id: string, fn: (doc: T) => In): Promise<T | undefined> {
-    const [slot] = await this.transact([id], ([doc]) => [doc === undefined ? undefined : fn(doc)]);
+    const { next } = await this.store.write(this.name, this.modifyPlanner([id], ([doc]) => [doc === undefined ? undefined : fn(doc)]));
+    const [slot] = next;
     return slot ? (slot.doc as unknown as T) : undefined;
   }
 
@@ -328,17 +333,16 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
     ids: readonly string[],
     fn: (docs: readonly (T | undefined)[]) => readonly (In | null | undefined)[],
   ): Promise<void> {
-    await this.transact(ids, fn);
+    await this.store.write(this.name, this.modifyPlanner(ids, fn));
   }
 
-  /** `fn` runs inside the transaction, on the rows it read. Returns what each slot became. */
-  private async transact(
+  modifyPlanner(
     ids: readonly string[],
     fn: (docs: readonly (T | undefined)[]) => readonly (In | null | undefined)[],
-  ): Promise<readonly Slot[]> {
+  ): Planner<Written> {
     const docIds = ids.map(parseId);
     if (new Set(docIds).size !== docIds.length) throw new DocStoreError("document", "modifyMany got one id twice");
-    const written = await this.store.write(this.name, (coll) =>
+    return (coll) =>
       planRows(coll, docIds, (rows, idbs) => {
         const docs = decodeDocs(rows);
         // Before `fn`, which may change the objects it is given.
@@ -358,9 +362,7 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
           return doc;
         });
         return { next, before };
-      }),
-    );
-    return written.next;
+      });
   }
 
   async delete(id: string): Promise<boolean> {
@@ -368,9 +370,13 @@ export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, 
   }
 
   async deleteMany(ids: readonly string[]): Promise<number> {
+    return (await this.store.write(this.name, this.deletePlanner(ids))).existed;
+  }
+
+  deletePlanner(ids: readonly string[]): Planner<Written> {
     const distinct = [...new Set(ids.map(parseId))];
     const gone = distinct.map(() => null);
-    return (await this.store.write(this.name, (coll) => planRows(coll, distinct, gone))).existed;
+    return (coll) => planRows(coll, distinct, gone);
   }
 
   clear(): Promise<void> {
