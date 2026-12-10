@@ -133,10 +133,14 @@ export class Sut {
     this.gate = undefined;
   }
 
-  /** Wait for compaction in flight, and run one more pass. Folds no WAL. */
+  /**
+   * Wait for compaction in flight, and run one more pass. Folds no WAL,
+   * except with background ingest on, where it waits for the fold in flight
+   * through an ingest, so no pass starts after it returns.
+   */
   settle(): Promise<unknown> {
     this.release();
-    return compactHost(this.host, this.name);
+    return this.background ? this.host.ingest(this.name, true) : compactHost(this.host, this.name);
   }
 
   async dispose(): Promise<void> {
