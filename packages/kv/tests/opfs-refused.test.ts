@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { destroyDb, openDb, StorageUnavailableError, type Db } from "../src/index.js";
-import { ingest, openDbWith } from "../src/testing.js";
+import { ingest, openHarnessDb } from "../src/testing.js";
 import { fakeOpfs } from "./fake-opfs.js";
 import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -68,7 +68,7 @@ async function browser(getDirectory: () => Promise<unknown>): Promise<void> {
 
 /** `openDb`. Where OPFS works, with no reserve, so the host writes no file after the test looks. */
 async function open(opfs = false): Promise<Db> {
-  const db = await (opfs ? openDbWith({ name, reserveBytes: 0 }) : openDb({ name }));
+  const db = await (opfs ? openHarnessDb({ name }) : openDb({ name }));
   opened.push(db);
   return db;
 }

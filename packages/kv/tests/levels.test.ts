@@ -203,7 +203,6 @@ describe("bottom compaction", () => {
     const db = await openHarnessDb({
       name: NAME,
       fs,
-      forceMemory: true,
       maxWalBytes: 2 ** 40,
     });
     await db.put(enc.encode("a"), enc.encode("1"));
@@ -226,7 +225,7 @@ describe("bottom compaction", () => {
 
   it("keeps a tombstone that a deeper run still shadows, so the deleted key stays deleted", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true });
+    const db = await openHarnessDb({ name: NAME, fs });
     // Past the 40 MiB budget of L1, so its first run, which holds "a", moves down to L2.
     await db.put(enc.encode("a"), enc.encode("1"));
     const value = new Uint8Array(1 << 20);

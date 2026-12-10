@@ -42,7 +42,7 @@ A new row or table is an entry in `docs-tables.ts` and, for a table, a pair of m
 
 | family | ours | baseline |
 |---|---|---|
-| `kv` | kv (`openDbWith` of `@opfs-lsm/kv/testing`: `openDb` on the SharedWorker that keeps host counters) | a hand-written IndexedDB key-value store: one object store, one transaction per batch with an explicit `commit()`, `getAll` pages for scans, with `direction: "prev"` for reverse ones, `delete` of a key range for a range delete |
+| `kv` | kv (`openHarnessDb` of `@opfs-lsm/kv/testing`: `openDb` on the SharedWorker that keeps host counters) | a hand-written IndexedDB key-value store: one object store, one transaction per batch with an explicit `commit()`, `getAll` pages for scans, with `direction: "prev"` for reverse ones, `delete` of a key range for a range delete |
 | `tanstack` | `docstoreCollectionOptions` from `@opfs-lsm/tanstack-db` (`packages/tanstack-db`), eager, over a docstore collection with no indexes | `indexeddb`: TanStack DB's `indexedDBCollectionOptions`, eager, its only mode; `sqlite`: TanStack's SQLite persistence, eager |
 | `tanstack-ondemand` | `docstoreCollectionOptions` with `syncMode: "on-demand"` over a docstore index on `[owner, createdAt]`, with `createIndex` on `owner`, `createdAt` and `id` | TanStack DB's `@tanstack/browser-db-sqlite-persistence` (wa-sqlite on OPFS), on-demand, with `createIndex` on `owner`, `createdAt` and `id` and the adapter patch described below |
 | `automerge` | `@opfs-lsm/automerge` (`packages/automerge`) | automerge-repo's `IndexedDBStorageAdapter` |

@@ -2,7 +2,6 @@
 import { readEngineWith } from "./store/engine.js";
 
 export {
-  openDbWith,
   openHarnessDb,
   destroyHarnessDb,
   __resetMemoryFsForTests,

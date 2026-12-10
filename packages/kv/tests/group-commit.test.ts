@@ -114,13 +114,13 @@ describe("WAL group commit", () => {
 
   it("gives a batch with a large value a row of its own, and every value its key", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const big = (fill: number) => new Uint8Array(1024 * 1024 + 1).fill(fill);
     const seqs = await Promise.all([db.put(utf("a"), big(1)), db.put(utf("b"), big(2)), db.put(utf("c"), utf("small"))]);
     expect(seqs).toEqual([1, 2, 3]);
     const read = async (handle: typeof db) => Promise.all(["a", "b"].map(async (k) => (await handle.get(utf(k)))?.[0]));
     expect(await read(db)).toEqual([1, 2]);
-    const other = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const other = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     expect(await read(other)).toEqual([1, 2]);
     await other.close();
     await db.close();
@@ -128,11 +128,11 @@ describe("WAL group commit", () => {
 
   it("keeps the last of two puts of a key in one row, in the memtable, the tail and a run", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const seqs = await Promise.all(["1", "2", "3"].map((v) => db.put(utf("k"), utf(v))));
     expect(new Set(seqs).size).toBe(1);
     expect(text(await db.get(utf("k")))).toBe("3");
-    const other = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const other = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     expect(text(await other.get(utf("k")))).toBe("3");
     await ingest(db);
     await other.sync();
@@ -143,7 +143,7 @@ describe("WAL group commit", () => {
 
   it("starts a row at a range delete, so it covers the writes issued before it", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const seqs = await Promise.all([
       db.put(utf("a"), utf("1")),
       db.batch((tx) => tx.deleteRange({})),
@@ -152,7 +152,7 @@ describe("WAL group commit", () => {
     expect(seqs).toEqual([1, 2, 2]);
     const read = async (handle: typeof db) => [text(await handle.get(utf("a"))), text(await handle.get(utf("b")))];
     expect(await read(db)).toEqual([undefined, "2"]);
-    const other = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const other = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     expect(await read(other)).toEqual([undefined, "2"]);
     await ingest(db);
     await other.sync();
@@ -196,7 +196,7 @@ describe("WAL group commit", () => {
 
   it("lands every write after a raised head past it, in call order", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     await db.put(utf("k0"), utf("v0"));
     await ingest(db);
     const head = await raiseHead(10);
@@ -208,7 +208,7 @@ describe("WAL group commit", () => {
 
   it("lands a packed row once, before any of its writes resolves", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    const db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const seen: [number, number][] = [];
     db.changes((event) => {
       if (event.kind === "append") seen.push([event.seq, event.ops.length]);
@@ -225,14 +225,14 @@ describe("WAL group commit", () => {
 
   it("a put issued before close still commits", async () => {
     const fs = new MemoryFs();
-    let db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    let db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     const first = db.put(utf("a"), utf("1"));
     await new Promise((r) => setTimeout(r, 0));
     const second = db.put(utf("b"), utf("2"));
     const closed = db.close();
     expect(await Promise.all([first, second])).toEqual([1, 2]);
     await closed;
-    db = await openHarnessDb({ name: NAME, fs, forceMemory: true, maxWalBytes });
+    db = await openHarnessDb({ name: NAME, fs, maxWalBytes });
     expect(text(await db.get(utf("b")))).toBe("2");
     await db.close();
   });

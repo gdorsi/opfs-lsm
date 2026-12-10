@@ -262,7 +262,7 @@ export type MemoryPeaks = {
   readonly largestRendererBytes: number | null;
 };
 
-/** The `openDbWith` options a run overrides on every kv it opens. Unset leaves the default. */
+/** The `openHarnessDb` options a run overrides on every kv it opens. Unset leaves the default. */
 export type KvOptions = {
   /** `--compaction-memory-bytes`. */
   readonly compactionMemoryBytes?: number;

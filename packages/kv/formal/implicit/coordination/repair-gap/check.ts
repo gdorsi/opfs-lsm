@@ -25,7 +25,7 @@ import { fakeOpfs, type FakeDir } from "../../../../tests/fake-opfs.js";
 import type { ChangeEvent, Db } from "../../../../src/index.js";
 import { createLocalIngestClient, EngineHost } from "../../../../src/host/engine-host.js";
 import { findBrowserFs } from "../../../../src/opfs/browser-fs.js";
-import { openDbWith } from "../../../../src/harness.js";
+import { openHarnessDb } from "../../../../src/harness.js";
 import { ingest } from "../../../../src/testing.js";
 
 const root: FakeDir = fakeOpfs();
@@ -34,7 +34,7 @@ await installReadWorker();
 
 const host = new EngineHost(findBrowserFs);
 const name = "repair-gap";
-const open = (): Promise<Db> => openDbWith({ name, ingest: createLocalIngestClient(host), rowPostMs: 0 });
+const open = (): Promise<Db> => openHarnessDb({ name, ingest: createLocalIngestClient(host), rowPostMs: 0 });
 
 await deleteWal(name);
 const g = globalThis as { BroadcastChannel?: unknown };

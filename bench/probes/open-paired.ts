@@ -1,6 +1,6 @@
 /**
  * Cold open of two builds of `@opfs-lsm/kv`, paired, and the browser calls of one open. It opens through
- * `openDbWith` of `@opfs-lsm/kv/testing`, the path of `openDb` on the metered worker, to keep no reserve file.
+ * `openHarnessDb` of `@opfs-lsm/kv/testing`, the path of `openDb` on the metered worker, with no reserve file and uncounted reads.
  *
  *   node bench/probes/open-paired.ts --a <packages/kv of one checkout> [--b <of another>] [--rounds 30] [--wait 3000]
  *
@@ -97,7 +97,7 @@ if (query.has("trace")) {
     return worker;
   };
 }
-const { openDbWith, settle } = await import("/" + build + "/dist/testing.js");
+const { openHarnessDb, settle } = await import("/" + build + "/dist/testing.js");
 const name = "open-paired-" + build;
 const ENTRIES = 100000;
 function keyOf(i) {
@@ -107,7 +107,7 @@ function keyOf(i) {
   return key;
 }
 window.fill = async () => {
-  const db = await openDbWith({ name, reserveBytes: 0 });
+  const db = await openHarnessDb({ name, wrapFs: (fs) => fs });
   for (let at = 0; at < ENTRIES; at += 1000) {
     await db.batch((tx) => {
       for (let i = at; i < at + 1000; i++) {
@@ -123,7 +123,7 @@ window.fill = async () => {
 window.open1 = async (id) => {
   calls.length = 0;
   from = performance.now();
-  const db = await openDbWith({ name, reserveBytes: 0 });
+  const db = await openHarnessDb({ name, wrapFs: (fs) => fs });
   const opened = performance.now();
   const value = await db.get(keyOf(id));
   const read = performance.now();
