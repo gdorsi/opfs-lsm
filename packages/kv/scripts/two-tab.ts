@@ -10,6 +10,7 @@
  *   TWO_TAB_HOSTS=dedicated TWO_TAB_FREEZE=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_HOSTS=dedicated pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  *   TWO_TAB_STAGED=1 pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
+ *   TWO_TAB_NOWORKER=1|404|csp pnpm --filter @opfs-lsm/kv exec tsx scripts/two-tab.ts
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -62,6 +63,8 @@ type RunOptions = {
   dedicated: boolean;
   /** No `createWritable()` in the pages or their workers: each handle's host is a dedicated Worker that stages its files. */
   staged: boolean;
+  /** Run the noworker scenario, with the host worker's load failed by a 404 or by the page's Content-Security-Policy. */
+  noworker: "404" | "csp" | undefined;
 };
 
 /** The query every page of the run carries for its host mode, and the mode line a page logs for it. */
@@ -619,6 +622,11 @@ async function runOnce(options: RunOptions): Promise<number> {
         res.end(`missing ${fileUrl}`);
         return;
       }
+      if (options.noworker === "404" && /\/host\/(shared|metered)-worker\.js$/.test(urlPath)) {
+        res.writeHead(404);
+        res.end(`missing ${fileUrl}`);
+        return;
+      }
       let body: string | Buffer = data;
       if (path.extname(filePath) === ".ts") {
         body = transpileTs(data.toString("utf8"), filePath);
@@ -627,6 +635,10 @@ async function runOnce(options: RunOptions): Promise<number> {
         "content-type": contentType(filePath),
         // The profile is new on each run, so nothing stale is cached. "no-store" keeps a page out of the back/forward cache.
         "cache-control": options.destroy || options.freeze ? "no-cache" : "no-store",
+        // Workers from dist/opfs/ only: the read worker loads, the host worker does not.
+        ...(options.noworker === "csp" && path.extname(filePath) === ".html"
+          ? { "content-security-policy": `worker-src http://127.0.0.1:${port}/dist/opfs/` }
+          : {}),
       });
       res.end(body);
     });
@@ -648,6 +660,10 @@ async function runOnce(options: RunOptions): Promise<number> {
   if (options.quota) query.set("scenario", "quota");
   if (options.destroy) query.set("scenario", "destroy");
   if (options.freeze) query.set("scenario", "freeze");
+  if (options.noworker) {
+    query.set("scenario", "noworker");
+    query.set("worker", options.noworker);
+  }
   if (options.local) query.set("local", "1");
   else query.set("role", "a");
   const tabA = `http://127.0.0.1:${port}/proof/two-tab.html?${query}`;
@@ -676,10 +692,15 @@ async function runOnce(options: RunOptions): Promise<number> {
     if (process.env.TWO_TAB_VERBOSE) process.stdout.write(chunk);
   });
   const timeoutMs = options.destroy || options.freeze ? 150_000 : 45_000;
+  /** The scenario opens no tab B: it opens its own tabs, or none. */
+  const solo = options.destroy || options.freeze || options.noworker !== undefined;
+  /** The scenario of every check below: two tabs and two databases. */
+  const full = !solo && !options.quota;
+  const okLine = options.destroy ? "destroy ok" : options.freeze ? "freeze ok" : options.quota ? "quota ok" : options.noworker ? "noworker ok" : "two-tab ok";
   let exitCode = 0;
   try {
     wsUrl = await waitForDebugger(debugPort);
-    if (!options.local && !options.destroy && !options.freeze) await openTarget(wsUrl, tabB);
+    if (!options.local && !solo) await openTarget(wsUrl, tabB);
     const raw = await Promise.race([
       resultsPromise,
       sleep(timeoutMs).then(() => {
@@ -689,7 +710,7 @@ async function runOnce(options: RunOptions): Promise<number> {
       }),
     ]);
     const tabs = await countProofTabs(debugPort);
-    const expected = options.local ? 1 : 2;
+    const expected = options.local || options.noworker ? 1 : 2;
     if (tabs < expected) {
       throw new Error(`expected ${expected} two-tab pages, saw ${tabs}`);
     }
@@ -701,19 +722,19 @@ async function runOnce(options: RunOptions): Promise<number> {
     if (parsed.error) {
       console.error(parsed.error);
       exitCode = 1;
-    } else if (!parsed.log?.includes(options.destroy ? "destroy ok" : options.freeze ? "freeze ok" : options.quota ? "quota ok" : "two-tab ok")) {
+    } else if (!parsed.log?.includes(okLine)) {
       console.error("missing the ok line");
       exitCode = 1;
-    } else if (!options.quota && !options.destroy && !options.freeze && !parsed.log.includes("two-databases ok")) {
+    } else if (full && !parsed.log.includes("two-databases ok")) {
       console.error("missing the two-databases ok line");
       exitCode = 1;
-    } else if (!options.quota && !options.destroy && !options.freeze && !parsed.log.includes("large value ok")) {
+    } else if (full && !parsed.log.includes("large value ok")) {
       console.error("missing the large value ok line");
       exitCode = 1;
-    } else if (!options.local && !options.quota && !options.destroy && !options.freeze && !parsed.log.includes("shipped-worker ok")) {
+    } else if (full && !options.local && !parsed.log.includes("shipped-worker ok")) {
       console.error("missing the shipped-worker ok line");
       exitCode = 1;
-    } else if (!options.local && !options.quota && !options.destroy && !options.freeze && !parsed.log.includes("read worker ok")) {
+    } else if (full && !options.local && !parsed.log.includes("read worker ok")) {
       console.error("missing the read worker ok line");
       exitCode = 1;
     } else if (!parsed.log.split("\n").some((line) => line === mode.label || line === `${mode.label} nobc`)) {
@@ -760,10 +781,15 @@ async function main(): Promise<number> {
     console.error("TWO_TAB_FREEZE=1 needs TWO_TAB_HOSTS=dedicated or TWO_TAB_STAGED=1: it freezes a host that writes, and a SharedWorker outlives the tab");
     return 1;
   }
+  // The noworker scenario fails the host worker's load each way in turn, or the one named.
+  const failLoad = process.env.TWO_TAB_NOWORKER;
+  const loads = failLoad === "1" ? (["404", "csp"] as const) : failLoad === "404" || failLoad === "csp" ? [failLoad] : [undefined];
   for (let i = 0; i < repeat; i += 1) {
     if (repeat > 1) console.log(`run ${i + 1}/${repeat}`);
-    const code = await runOnce(options);
-    if (code !== 0) return code;
+    for (const noworker of loads) {
+      const code = await runOnce({ ...options, noworker });
+      if (code !== 0) return code;
+    }
   }
   return 0;
 }

@@ -54,9 +54,10 @@ async function browser(getDirectory: () => Promise<unknown>): Promise<void> {
   const { onconnect } = globalThis as unknown as { onconnect: (ev: { ports: MessagePort[] }) => void };
   vi.stubGlobal(
     "SharedWorker",
-    class {
+    class extends EventTarget {
       readonly port: MessagePort;
       constructor() {
+        super();
         const { port1, port2 } = new MessageChannel();
         ports.push(port1, port2);
         onconnect({ ports: [port2] });

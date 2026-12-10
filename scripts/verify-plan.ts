@@ -280,6 +280,7 @@ const ROWS: Row[] = [
   },
 
   { why: "BrowserFs, the SharedWorker port, or any Web Lock", files: [src("opfs/browser-fs.ts"), src("host/port-client.ts"), src("host/shared-worker.ts"), src("locks.ts")], run: [KILL_10] },
+  { why: "How a tab's client of the host worker fails when that worker does not load", files: [src("host/port-client.ts"), src("db.ts"), src("harness.ts")], symbols: w("createPortIngestClient"), run: [drive("noworker")] },
   { why: "BrowserFs, the SharedWorker port, or any Web Lock", files: [src("**")], symbols: [/navigator\.locks/, ...w("withLock")], run: [KILL_10] },
 
   { ...STAGED, files: [src("opfs/browser-fs.ts")], symbols: w("stage", "fileWrites") },

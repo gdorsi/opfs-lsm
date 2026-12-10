@@ -51,7 +51,7 @@ function installCaps(getDirectory: () => Promise<never>): void {
   // An open starts the worker while it looks the folder up, so the stand-in has a port.
   putGlobal(
     "SharedWorker",
-    class SharedWorker {
+    class SharedWorker extends EventTarget {
       port = Object.assign(new EventTarget(), { start() {}, postMessage() {}, close() {} });
     },
   );
@@ -89,9 +89,10 @@ function countWorkers(): { shared: number; dedicated: number; terminated: number
   const count = { shared: 0, dedicated: 0, terminated: 0 };
   putGlobal(
     "SharedWorker",
-    class {
+    class extends EventTarget {
       port = Object.assign(new EventTarget(), { start() {}, postMessage() {}, close() {} });
       constructor() {
+        super();
         count.shared++;
       }
     },

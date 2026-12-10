@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ClosedError, StorageUnavailableError } from "../src/index.js";
 import { createPortIngestClient } from "../src/testing.js";
 import { dedicatedHost } from "../src/host/port-client.js";
 
-/** A dedicated Worker stand-in: it records what the client posts and answers on demand. */
+/** A dedicated Worker stand-in: it records what the client posts, answers on demand and fails as a worker whose script did not load. */
 function fakeWorker() {
   const target = new EventTarget();
   const posted: { id?: number; method: string; args: unknown[] }[] = [];
@@ -19,6 +20,9 @@ function fakeWorker() {
     },
     answer(id: number, value: unknown) {
       target.dispatchEvent(new MessageEvent("message", { data: { id, value } }));
+    },
+    fail() {
+      target.dispatchEvent(new Event("error"));
     },
   };
 }
@@ -90,6 +94,29 @@ describe("a dedicated Worker host and the back/forward cache", () => {
     transition("pagehide", true);
     transition("pageshow", true);
     expect(port.terminated).toBe(false);
+  });
+});
+
+describe("a host worker that fails", () => {
+  it("rejects the SharedWorker's unanswered and later calls with StorageUnavailableError, and ClosedError after close", async () => {
+    const worker = fakeWorker();
+    const client = createPortIngestClient({ port: fakeWorker(), addEventListener: worker.addEventListener });
+    const flushed = client.ingest("a");
+    worker.fail();
+    await expect(flushed).rejects.toBeInstanceOf(StorageUnavailableError);
+    await expect(client.repair("a")).rejects.toBeInstanceOf(StorageUnavailableError);
+    client.close();
+    worker.fail();
+    await expect(client.makeRoom("a")).rejects.toBeInstanceOf(ClosedError);
+  });
+
+  it("rejects a dedicated Worker's unanswered calls with StorageUnavailableError", async () => {
+    const worker = fakeWorker();
+    const client = createPortIngestClient(() => worker);
+    const repaired = client.repair("a");
+    worker.fail();
+    await expect(repaired).rejects.toBeInstanceOf(StorageUnavailableError);
+    client.close();
   });
 });
 

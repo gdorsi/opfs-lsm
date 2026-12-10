@@ -66,9 +66,10 @@ function installBrowser(): void {
   const host = new EngineHost(findBrowserFs);
   vi.stubGlobal(
     "SharedWorker",
-    class {
+    class extends EventTarget {
       readonly port: MessagePort;
       constructor() {
+        super();
         const { port1, port2 } = new MessageChannel();
         attachEngineHostPort(port1, host);
         ports.push(port1, port2);
