@@ -2,8 +2,8 @@
  * Two Vite production builds with the same options: the bench page the
  * runner serves (minified production code, no dev-server optimizer reloading
  * mid-run), and one entry per bundle-size row, whose emitted files size.ts
- * measures. The rows build apart from the page: a chunk they shared with it
- * also held the test helpers the page imports, which no app downloads.
+ * measures. Each row builds apart from the page and the other rows: a chunk
+ * they shared also held code the row does not import, which no app downloads.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
@@ -19,7 +19,7 @@ const OUT_DIR = path.join(BENCH_DIR, ".out");
 /** Static imports of each emitted chunk, from the bundler's own metadata. */
 export type BuildOutput = {
   readonly outDir: string;
-  /** Where the size rows' files are. */
+  /** Where the size rows' files are, in one directory per row id. */
   readonly sizeDir: string;
   /** Size row id → its entry chunk's file name. */
   readonly rowEntries: ReadonlyMap<string, string>;
@@ -83,10 +83,12 @@ export async function buildBench(opts: { quiet?: boolean; minify?: boolean } = {
   });
   await bundle(OUT_DIR, { index: path.join(BENCH_DIR, "page/index.html") });
   const sizeDir = path.join(OUT_DIR, "size");
-  await bundle(sizeDir, Object.fromEntries(SIZE_ROWS.map((r) => [`size-${r.id}`, `size-row:${r.id}`])));
+  // Rows built together share chunks, and a row would count code only another row imports.
+  const rowDirs = SIZE_ROWS.map((r) => path.join(sizeDir, r.id));
+  for (const [i, r] of SIZE_ROWS.entries()) await bundle(rowDirs[i]!, { [`size-${r.id}`]: `size-row:${r.id}` });
 
   // Today's bug class: a worker or module inlined as a data: URL cannot resolve its imports.
-  for (const dir of [OUT_DIR, sizeDir]) {
+  for (const dir of [OUT_DIR, ...rowDirs]) {
     for (const file of readdirSync(path.join(dir, "assets"))) {
       if (!file.endsWith(".js")) continue;
       if (readFileSync(path.join(dir, "assets", file), "utf8").includes("data:text/javascript")) {

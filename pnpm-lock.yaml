@@ -46,6 +46,9 @@ importers:
       '@opfs-lsm/tanstack-db':
         specifier: workspace:*
         version: link:../packages/tanstack-db
+      '@opfs-lsm/tanstack-query':
+        specifier: workspace:*
+        version: link:../packages/tanstack-query
       '@opfs-lsm/yjs':
         specifier: workspace:*
         version: link:../packages/yjs
@@ -55,6 +58,9 @@ importers:
       '@tanstack/db':
         specifier: 1.0.0-rc.1.5
         version: 1.0.0-rc.1.5(typescript@5.9.3)
+      '@tanstack/query-core':
+        specifier: 5.108.4
+        version: 5.108.4
       dexie:
         specifier: ^4.0.11
         version: 4.4.7

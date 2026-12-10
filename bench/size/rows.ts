@@ -24,17 +24,36 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
-    budget: 39_128,
-    // At import, this row measures 20,294 gzip bytes. Raise it only as a decision: the last raise, 80 bytes, packs the
+    budget: 39_051,
+    // At import, this row measures 20,054 gzip bytes. Raise it only as a decision: the last raise, 80 bytes, packs the
     // batches of a commit group into few WAL records, which took a Yjs cold open after a burst from 33 to 11 ms.
-    importBudget: 20_294,
+    importBudget: 20_134,
   },
   {
     id: "docstore",
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
     note: "collection, defineSchema and openDocStore, which opens kv",
-    budget: 54_746,
+    budget: 53_872,
+  },
+  {
+    id: "tanstack-db",
+    kv: true,
+    source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore"; export { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db"; export { createCollection } from "@tanstack/db";`,
+    note: "docstore + docstoreCollectionOptions + TanStack DB's createCollection",
+    budget: 86_842, // 86,667 measured, plus the 175 bytes of headroom kv and docstore have
+  },
+  {
+    id: "tanstack-query",
+    source: `export { createQueryPersister, queryStore } from "@opfs-lsm/tanstack-query";`,
+    note: "createQueryPersister and queryStore, with the query-core functions they call",
+    budget: 3_557, // 3,382 measured, plus the 175 bytes of headroom kv and docstore have
+  },
+  {
+    id: "tanstack-query-preload",
+    source: `export { preload, queryStore, restore } from "@opfs-lsm/tanstack-query/preload";`,
+    note: "the preload entry an app's entry module imports",
+    budget: 3_318, // 3,143 measured, plus the 175 bytes of headroom kv and docstore have
   },
   { id: "dexie", source: `export { default } from "dexie";`, note: "Dexie" },
   {
