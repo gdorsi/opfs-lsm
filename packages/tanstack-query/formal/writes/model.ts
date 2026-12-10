@@ -12,6 +12,7 @@
  *   request has answered.
  * - `schedule` keeps one waiting job per slot, the latest, and starts it (`fire`) once the one that runs has ended
  *   and the tab is idle. `fire` checks the generation and takes `conn.epoch`; `commit` is the transaction of `apply`.
+ *   The product fires every waiting slot at once and commits them in one transaction: one of the orders modelled.
  * - `clear` (`clearStart`: `end()`, `wipe`: the transaction, `post`: the BroadcastChannel message) and, in every other
  *   tab, `recv` (`end()`) and `reread` (`conn.epoch = readEpoch(...)`). A message may come at any time after its post.
  * A readwrite transaction is one step: IndexedDB runs them one at a time, and each checks and changes in one go.

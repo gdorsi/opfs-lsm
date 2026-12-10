@@ -14,10 +14,10 @@ export type Change = { scope: string; slot: string } & (
 const isQuota = (error: unknown) => error instanceof DOMException && error.name === "QuotaExceededError";
 
 /**
- * One readwrite transaction reads `epoch` and changes the result only if it is still the one this tab read.
- * Readwrite transactions run one at a time across tabs, so the check and the change are atomic.
+ * One readwrite transaction reads `epoch` and makes the changes only if it is still the one this tab read.
+ * Readwrite transactions run one at a time across tabs, so the check and the changes are atomic.
  */
-export async function apply(conn: Conn, change: Change): Promise<void> {
+export async function apply(conn: Conn, changes: readonly Change[]): Promise<void> {
   const epoch = await conn.epoch;
   if (!epoch) return;
   const tx = conn.db.transaction(["r", "t", "meta"], "readwrite");
@@ -25,26 +25,7 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
   const current = tx.objectStore("meta").get("epoch");
   current.onsuccess = () => {
     if (current.result !== epoch) return;
-    const key = [change.scope, change.slot];
-    if (change.kind === "delete") {
-      const remove = () => {
-        tx.objectStore("r").delete(key);
-        tx.objectStore("t").delete(key);
-      };
-      if (change.only === undefined) return remove();
-      const stored = tx.objectStore("r").get(key);
-      stored.onsuccess = () => stored.result === change.only && remove();
-      return;
-    }
-    const results = tx.objectStore("r");
-    const keep = (same: boolean) => {
-      if (!same) results.put(change.text, key);
-      tx.objectStore("t").put(change.at, key);
-    };
-    if (change.text !== change.before) return keep(false);
-    // Another tab may have stored another result since this one was read.
-    const stored = results.get(key);
-    stored.onsuccess = () => keep(stored.result === change.text);
+    for (const change of changes) make(tx, change);
   };
   try {
     await done;
@@ -58,9 +39,33 @@ export async function apply(conn: Conn, change: Change): Promise<void> {
   }
 }
 
+/** One change, in a transaction that found the epoch this tab read. */
+function make(tx: IDBTransaction, change: Change) {
+  const key = [change.scope, change.slot];
+  if (change.kind === "delete") {
+    const remove = () => {
+      tx.objectStore("r").delete(key);
+      tx.objectStore("t").delete(key);
+    };
+    if (change.only === undefined) return remove();
+    const stored = tx.objectStore("r").get(key);
+    stored.onsuccess = () => stored.result === change.only && remove();
+    return;
+  }
+  const results = tx.objectStore("r");
+  const keep = (same: boolean) => {
+    if (!same) results.put(change.text, key);
+    tx.objectStore("t").put(change.at, key);
+  };
+  if (change.text !== change.before) return keep(false);
+  // Another tab may have stored another result since this one was read.
+  const stored = results.get(key);
+  stored.onsuccess = () => keep(stored.result === change.text);
+}
+
 /** Deletes a result that cannot be decoded, unless it was written again since it was read as `text`. */
 export const discard = (conn: Conn, scope: string, slot: string, text: string) =>
-  apply(conn, { kind: "delete", scope, slot, only: text });
+  apply(conn, [{ kind: "delete", scope, slot, only: text }]);
 
 /** A new epoch and an empty store in one transaction: no write of a tab that read the old epoch lands after it. */
 export async function wipe(conn: Conn): Promise<void> {
