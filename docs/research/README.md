@@ -23,6 +23,7 @@ A note's `Status:` line starts with one of four words:
 | [open-meta-in-tail.md](open-meta-in-tail.md) | rejected, 2026-12-10 | One `m/` listing per open and the WAL meta record read in the tail's transaction saved nothing on a desktop: −0.30 ms per round, quartiles −1.66 to +1.13, over 40 rounds of a 13.6 ms median open. In one traced open `indexedDB.open` took 10.90 of 15.53 ms, and both saved calls ran beside calls the open waited on. A phone was not measured. |
 | [batch-size-caps-prior-art.md](batch-size-caps-prior-art.md) | shipped, 2026-11-11 | Embedded engines cap one write by bytes or memory, never by op count. kv dropped its 10,000-op cap and counts 256 bytes per op in a fixed 8 MiB batch limit. |
 | [hot-path-profile-pass.md](hot-path-profile-pass.md) | rejected, 2026-11-24 | The memtable insert is the only hot spot left on kv writes. A keys array saved about 2% of a write for 135 gzip bytes, so it was rejected. The `sync` write tail at 200,000 issues went to compaction-file-waits.md. |
+| [memtable-pin-install-costs.md](memtable-pin-install-costs.md) | rejected, 2026-12-10 | Giving memtable chunks back when the last view ends, skipping `advanceTo`'s row walk and dropping a closed run's pages by key cut their own cost by 23% to 66× in a Node probe (3 runs per side), and moved no `tracker/goals` or `kv/ycsb-a` number. A tab ahead of the flush still walks its rows. A Set iterator kept for eviction was 12× cheaper in one Node run, but keeps every old table of the Set alive. |
 
 ## kv reads
 
