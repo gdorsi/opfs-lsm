@@ -18,7 +18,7 @@ const MiB = 1024 * 1024;
 
 /** An OPFS folder held in memory: what a tab's open needs of one. */
 class FakeDir {
-  readonly children = new Map<string, FakeDir | Uint8Array>();
+  readonly children = new Map<string, FakeDir | Uint8Array<ArrayBuffer>>();
   async getDirectoryHandle(name: string, opts?: { create?: boolean }) {
     let child = this.children.get(name);
     if (!child && opts?.create) this.children.set(name, (child = new FakeDir()));

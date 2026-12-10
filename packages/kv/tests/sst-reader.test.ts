@@ -3,11 +3,13 @@ import { bloomHash } from "../src/store/bloom.js";
 import { compareBytes } from "../src/bytes.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import type { SstEntry } from "../src/store/sst.js";
+import type { MemRow } from "../src/store/memtable.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import { coalesceReads } from "../src/opfs/coalesce-reads.js";
 import { bytesFile, cacheUsage, drain, loadsDone, runGet, readerOf } from "./runs.js";
 import { cat, EDGE_CASES, indexWorkload, utf } from "./sst-workloads.js";
+import { asSeq } from "../src/seq.js";
 
 class Reads {
   count = 0;
@@ -39,7 +41,7 @@ function openRun(body: Uint8Array, cache: PageCache, reads = new Reads(), tail: 
   );
 }
 
-const show = (e: SstEntry | undefined) => (e ? `${[...e.key]}:${e.kind}:${e.seq}:${e.kind === "put" ? [...e.value] : ""}` : "none");
+const show = (e: Pick<MemRow, "key" | "kind" | "seq" | "value"> | undefined) => (e ? `${[...e.key]}:${e.kind}:${e.seq}:${e.value ? [...e.value] : ""}` : "none");
 
 /** Every key, the key just after it, and keys before and after the run. */
 function probesOf(all: readonly SstEntry[]): Uint8Array[] {
@@ -47,10 +49,10 @@ function probesOf(all: readonly SstEntry[]): Uint8Array[] {
 }
 
 function gapWorkload(): SstEntry[] {
-  return Array.from({ length: 900 }, (_, i) =>
+  return Array.from({ length: 900 }, (_, i): SstEntry =>
     i % 7 === 3
-      ? { kind: "del" as const, key: utf(`k${String(i * 2).padStart(5, "0")}`), seq: i + 1 }
-      : { kind: "put" as const, key: utf(`k${String(i * 2).padStart(5, "0")}`), value: utf("v".repeat(i % 50)), seq: i + 1 },
+      ? { kind: "del" as const, key: utf(`k${String(i * 2).padStart(5, "0")}`), seq: asSeq(i + 1) }
+      : { kind: "put" as const, key: utf(`k${String(i * 2).padStart(5, "0")}`), value: utf("v".repeat(i % 50)), seq: asSeq(i + 1) },
   );
 }
 
@@ -188,11 +190,11 @@ describe("lazy sst reader", () => {
   });
 
   describe("a cold scan through coalesced reads", () => {
-    const entries: SstEntry[] = Array.from({ length: 15_000 }, (_, i) => ({
+    const entries: SstEntry[] = Array.from({ length: 15_000 }, (_, i): SstEntry => ({
       kind: "put",
       key: utf(`k${String(i).padStart(6, "0")}`),
       value: utf(`v${i}`.padEnd(200, ".")),
-      seq: i + 1,
+      seq: asSeq(i + 1),
     }));
     const body = encodeSstRef(entries);
     const end = sstRunEnd(body);

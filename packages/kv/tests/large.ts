@@ -1,3 +1,4 @@
+import type { vi } from "vitest";
 import type { Db } from "../src/index.js";
 import { MemoryFs, openHarnessDb, type IngestClient } from "../src/testing.js";
 
@@ -65,7 +66,7 @@ export async function recordSeqs(name: string): Promise<number[]> {
  * Counts the reads of large values from IndexedDB since the call: each is one `get` of an array key on a `wal`
  * store. Restore the spies (`vi.restoreAllMocks`) to stop it.
  */
-export function watchValueReads(spyOn: (object: IDBObjectStore, method: "get") => { mockImplementation(fn: (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) => IDBRequest): unknown }): { count: number } {
+export function watchValueReads(spyOn: typeof vi.spyOn): { count: number } {
   const reads = { count: 0 };
   const get = IDBObjectStore.prototype.get;
   spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (this: IDBObjectStore, key) {

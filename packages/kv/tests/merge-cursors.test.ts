@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { Miss, type LayerCursor, type LayerEntry } from "../src/store/cursor.js";
+import { Miss, valueOf, type LayerCursor, type LayerEntry } from "../src/store/cursor.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import { liveStep } from "../src/store/read.js";
 import { asSeq } from "../src/seq.js";
@@ -71,7 +71,7 @@ describe("a merge of cursors", () => {
             continue;
           }
           if (!e) break;
-          got.push(`${e.key[1]}:${[...e.value!]}`);
+          got.push(`${e.key[1]}:${[...valueOf(e)]}`);
         }
         const want: string[] = [];
         for (let i = 0; i < KEYS; i++) {
@@ -98,13 +98,13 @@ describe("a merge of cursors", () => {
     // Every source holds key 0, and its position after that key is cold.
     const sources = [0, 1, 2].map((i) => coldCursor(entriesOf(["put", "put"], i, false), new Set([1])));
     const step = liveStep(sources.map((s) => s.cursor), NO_MARKS);
-    expect([...(step() as LayerEntry).value!]).toEqual([0, 0]);
+    expect([...valueOf(step() as LayerEntry)]).toEqual([0, 0]);
     expect(sources.map((s) => s.state.misses)).toEqual([0, 0, 0]);
     const miss = step();
     expect(miss).toBeInstanceOf(Miss);
     expect(sources.map((s) => s.state.misses)).toEqual([1, 1, 1]);
     await (miss as Miss).ready;
-    expect([...(step() as LayerEntry).value!]).toEqual([0, 1]);
+    expect([...valueOf(step() as LayerEntry)]).toEqual([0, 1]);
     expect(sources.map((s) => s.state.misses)).toEqual([1, 1, 1]);
   });
 });
