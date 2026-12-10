@@ -73,8 +73,10 @@ describe("engine bytes", () => {
   it("encodes and scans a fixed corpus to the bytes the SST format pins", () => {
     const r = rng(609);
     const digest = createHash("sha256");
+    const length = new DataView(new ArrayBuffer(4));
     const add = (b: Uint8Array) => {
-      digest.update(Uint32Array.of(b.byteLength));
+      length.setUint32(0, b.byteLength, true);
+      digest.update(new Uint8Array(length.buffer));
       digest.update(b);
     };
     const counts = [0, 1, 2, 15, 16, 17, 33, 100, 1_000, 5_000, 20_000];

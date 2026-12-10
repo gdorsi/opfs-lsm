@@ -23,12 +23,14 @@ in fresh tabs, order rotated each round:
 | one listing, meta in the tail read | 13.61 ms | 12.27 to 14.90 |
 | per-round difference | −0.30 ms | −1.66 to +1.13 |
 
-`indexedDB.open` took 10.9 of the 13.6 ms. The listing of `m/` ended 10 ms before IndexedDB
-answered, and the meta record's transaction ran beside the tail's, whose gets answered together
-0.67 ms after the open. Neither saved call was on the path the open waits on.
+One traced open of the changed build took 15.53 ms. In it, `indexedDB.open` ran from 2.55 to
+13.46 ms, 10.90 ms. The `m/` handle was found at 4.26 ms, about 9 ms before IndexedDB answered.
+The meta gets of the tail's transaction started at 13.86 to 13.91 ms, took 0.67 ms each, and ended
+about 1.1 ms after IndexedDB answered. In the base, the meta record's own transaction ran beside
+those gets. Neither saved call was on the path the open waited on.
 
 Not measured: a phone, where research on [phone-cold-open.md](phone-cold-open.md) found that
 IndexedDB and OPFS slow each other by a fifth. The change also made a slow first listing hold the
-open, where the recovery check's own listing could answer first.
+open, where the recovery check's own listing could have answered first.
 
 Reproduce: `node bench/probes/open-paired.ts --a <base packages/kv> --b <changed packages/kv> --rounds 40`.
