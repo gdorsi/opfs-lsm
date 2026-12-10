@@ -98,12 +98,13 @@ export type MetricInfo = {
 export const LEVEL = 0.05;
 
 /**
- * `times` is how many times better b is than a. `distinct` is true when the
+ * `times` is how many times better b is than a, by the medians. `better` is whether b's runs beat a's more often than
+ * not, which the medians alone can miss. `distinct` is true when the
  * rank-sum test of the two sides' runs gives a p below `LEVEL`. `separable` is
  * false when the two sides have too few runs for the test to pass, so their
  * not being `distinct` says nothing.
  */
-export type Verdict = { readonly times: number; readonly distinct: boolean; readonly separable: boolean };
+export type Verdict = { readonly times: number; readonly better: boolean; readonly distinct: boolean; readonly separable: boolean };
 
 /** The fewest runs per side, the same on both, that the test can separate at `LEVEL`. */
 export const ENOUGH_RUNS = (() => {
@@ -331,12 +332,19 @@ function summarize(values: readonly number[]): Summary {
   return split ? { ...all, clusters: [lo, hi] } : all;
 }
 
-/** b against a, by the metric's direction. The medians decide `times`, the rank-sum test of the runs `distinct`. */
+/**
+ * b against a, by the metric's direction. The medians decide `times`, the rank-sum test of the runs `distinct`. Runs
+ * can separate while the medians tie or point the other way (A 10,10,10,20,20 against B 5,5,10,10,10), so `better`
+ * comes from the runs: b wins more of the pairs of one run per side than it loses.
+ */
 export function versus(a: Series, b: Series): Verdict {
   const higher = describe(a.at.metric).direction === "higher";
   const distinct = rankSumP(a.values, b.values) < LEVEL;
+  let wins = 0;
+  for (const x of b.values) for (const y of a.values) wins += Math.sign(higher ? x - y : y - x);
   return {
     times: higher ? b.summary.median / a.summary.median : a.summary.median / b.summary.median,
+    better: wins > 0,
     distinct,
     // Tied values can pass with run counts that distinct values cannot.
     separable: distinct || smallestRankSumP(a.values.length, b.values.length) < LEVEL,

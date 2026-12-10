@@ -190,9 +190,10 @@ export function report(records: readonly RunRecord[], titles: ReadonlyMap<string
 
 function verdict(v: ReturnType<typeof versus>, ratio: boolean): string {
   if (!v.distinct) return "≈";
-  const better = v.times > 1;
-  const times = better ? v.times : 1 / v.times;
-  return `B ${better ? "better" : "worse"}${ratio && Number.isFinite(times) ? ` ×${times.toFixed(2)}` : ""}`;
+  const times = v.better ? v.times : 1 / v.times;
+  // The medians can tie, or lean the other way, while the runs separate: then a ratio would contradict the call.
+  const shown = !ratio || !Number.isFinite(times) ? "" : times > 1 ? ` ×${times.toFixed(2)}` : times === 1 ? " (equal medians)" : " (medians lean the other way)";
+  return `B ${v.better ? "better" : "worse"}${shown}`;
 }
 
 function sideCell(s: Series): string {

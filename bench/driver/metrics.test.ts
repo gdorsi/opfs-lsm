@@ -76,7 +76,7 @@ suite("versus", () => {
 
   test("higher is better: disjoint runs are distinct and times is b over a", () => {
     const v = versus(rate(95, 100, 105, 98, 102), rate(190, 200, 210, 195, 205));
-    assert.deepEqual(v, { times: 2, distinct: true, separable: true });
+    assert.deepEqual(v, { times: 2, better: true, distinct: true, separable: true });
     assert.equal(describe("rate").direction, "higher");
   });
 
@@ -94,6 +94,14 @@ suite("versus", () => {
     assert.equal(versus(wall(4, 5, 6, 4.5, 5.5), wall(9, 10, 11, 9.5, 10.5)).times, 0.5);
   });
 
+  test("the runs decide the direction when the medians tie", () => {
+    const v = versus(wall(10, 10, 10, 10, 10, 20, 20, 20, 20), wall(5, 5, 5, 5, 10, 10, 10, 10, 10));
+    assert.equal(v.distinct, true);
+    assert.equal(v.times, 1);
+    assert.equal(v.better, true);
+    assert.equal(versus(wall(5, 5, 5, 5, 10, 10, 10, 10, 10), wall(10, 10, 10, 10, 10, 20, 20, 20, 20)).better, false);
+  });
+
   test("overlapping runs are not distinct, whatever the medians say", () => {
     const v = versus(rate(95, 100, 150, 99, 140), rate(120, 160, 170, 100, 155));
     assert.equal(v.distinct, false);
@@ -102,7 +110,7 @@ suite("versus", () => {
 
   test("a side with one run is neither distinct nor separable", () => {
     const one = (kops: number) => rate(kops);
-    assert.deepEqual(versus(one(100), one(200)), { times: 2, distinct: false, separable: false });
+    assert.deepEqual(versus(one(100), one(200)), { times: 2, better: true, distinct: false, separable: false });
     const v = versus(one(100), rate(190, 200, 210, 195, 205));
     assert.equal(v.distinct, false);
     assert.equal(v.separable, false);
