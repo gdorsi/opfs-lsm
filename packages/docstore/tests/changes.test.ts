@@ -2,6 +2,7 @@ import { ingest } from "@opfs-lsm/kv/testing";
 import { ClosedError, type ChangeEvent, type Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionChange, type DocStoreError } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { encodeCatalog } from "../src/catalog.js";
 import { CATALOG_KEY, concat, rowPrefix, utf8, type CollectionId } from "../src/keys.js";
 import { schema, type Doc, type Docs } from "./docs.js";
@@ -217,7 +218,7 @@ describe("changes", () => {
     const { events } = listen(c);
     await c.clear();
     await c.put({ id: "new", a: 3 });
-    await store.whenIdle();
+    await whenIdle(store);
     await settled(() => expect(summary(events)).toEqual(["gap", "+new"]));
     await c.put({ id: "later", a: 4 });
     await settled(() => expect(summary(events)).toEqual(["gap", "+new", "+later"]));
@@ -255,7 +256,7 @@ describe("changes", () => {
     rows.changes((e) => events.push(e));
 
     const next = await openDocStore({ db: kvB, ...v2 });
-    await next.whenIdle();
+    await whenIdle(next);
     await kvA.sync();
     await rows.put({ id: "last", a: 1 });
     await settled(() => expect(events.map((e) => e.kind)).toEqual(["append"]));
@@ -277,7 +278,7 @@ describe("changes", () => {
     notes.changes((e) => events.push(e));
 
     const dropped = await openDocStore({ db: kvB, ...withoutNotes });
-    await dropped.whenIdle();
+    await whenIdle(dropped);
     await kvA.sync();
     await settled(() => expect(events.map((e) => e.kind)).toEqual(["gap"]));
     await dropped.collection("docs").put({ id: "unrelated" });
@@ -318,7 +319,7 @@ describe("changes", () => {
 
     await writer.c.clear();
     await writer.c.put({ id: "y", a: 2 });
-    await writer.store.whenIdle();
+    await whenIdle(writer.store);
     await ingest(writer.kv);
     await reader.kv.sync();
     await settled(() => expect(summary(events)).toEqual(["gap"]));
@@ -531,7 +532,7 @@ describe("before", () => {
       }
     });
     const next = await openDocStore({ db: kvB, ...v2 });
-    await next.whenIdle();
+    await whenIdle(next);
     await next.collection("rows").put({ id: "r", a: 1, b: 2 });
     await kvA.sync();
     await settled(() => expect(thrown).toHaveLength(1));

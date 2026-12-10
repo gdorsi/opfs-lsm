@@ -12,6 +12,7 @@ import type { Db } from "@opfs-lsm/kv";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore, type DocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import type { Scalar } from "../src/schema.js";
 import { MODEL, checkQuery, schema, textArb, type Doc } from "./docs.js";
 import { docstoreKeys, freshName, keysUnder, openKv, openKvWithoutBus, storedCatalog, storedPrefix } from "./harness.js";
@@ -112,9 +113,9 @@ async function run(steps: readonly { op: Op; by: number; wait: number }[]): Prom
     for (const s of settled) if (s.status === "rejected") throw s.reason;
 
     const all = [...stores, ...upgraded];
-    await Promise.all(all.map((s) => s.whenIdle()));
+    await Promise.all(all.map((s) => whenIdle(s)));
     for (const kv of kvs) await kv.sync();
-    await Promise.all(all.map((s) => s.whenIdle()));
+    await Promise.all(all.map((s) => whenIdle(s)));
     const docs = (await all.at(-1)!.collection("docs").query({})).docs;
     for (const s of all) expect((await s.collection("docs").query({})).docs).toEqual(docs);
     await reader.reaches(new Map(docs.map((d) => [d.id, d])));

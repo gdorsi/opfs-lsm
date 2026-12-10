@@ -6,6 +6,7 @@
 import type { Db } from "@opfs-lsm/kv";
 import { afterEach, describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import type { Json } from "../src/schema.js";
 import { freshName, gate, openKv } from "./harness.js";
 
@@ -39,7 +40,7 @@ describe("a build whose unindexable row is fixed before it commits", () => {
     await old.put({ id: "x", label: "fixed" });
     held.release();
     const store = await opening;
-    await store.whenIdle();
+    await whenIdle(store);
     expect((await store.collection("todos").queryIds({ index: "byLabel", eq: ["fixed"] } as never)).ids).toEqual(["x"]);
   });
 });

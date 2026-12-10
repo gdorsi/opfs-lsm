@@ -2,6 +2,7 @@ import type { Db, ViewSnapshot } from "@opfs-lsm/kv";
 import { ingest } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { schema } from "./docs.js";
 import { freshName, keysUnder, openKv, openKvWithoutBus, storedPrefix, wrap, wrapViews } from "./harness.js";
 
@@ -80,7 +81,7 @@ describe("a query that started before a clear", () => {
     await pinned;
     afterWrite = () => (release(), query);
     await c.clear();
-    await store.whenIdle();
+    await whenIdle(store);
     expect((await query).docs).toEqual([{ id: "x", a: 1 }]);
     expect(await keysUnder(kv, old)).toBe(0);
   });
@@ -104,7 +105,7 @@ describe("two views in flight, one from before another handle's clear and one fr
     await older.pinned;
     await writer.clear();
     await writer.put({ id: "x", a: 2 });
-    await writerStore.whenIdle();
+    await whenIdle(writerStore);
     // The flush folds the clear, so this handle skips its record and reads the catalog again.
     await ingest(writerKv);
     await kv.sync();

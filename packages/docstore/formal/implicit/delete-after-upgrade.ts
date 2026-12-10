@@ -21,6 +21,7 @@
 import "fake-indexeddb/auto";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { collection, defineSchema, openDocStore } from "../../src/index.js";
+import { whenIdle } from "../../src/internal.js";
 
 const kv = await openHarnessDb({ name: `implicit-delete-${process.pid}`, forceMemory: true, maxWalBytes: 1 << 30 });
 const outcome = (p: Promise<unknown>) =>
@@ -36,7 +37,7 @@ await v1.collection("d").put({ id: "x", tags, a: 1, b: 2, c: 3 });
 
 const d2 = collection<any>().index("i1", "tags[]").index("i2", ["tags[]", "a"]).index("i3", ["tags[]", "b"]).index("i4", ["tags[]", "c"]);
 const v2 = await openDocStore({ db: kv, ...defineSchema({ version: 2, collections: { d: d2 } }) });
-await v2.whenIdle().catch(() => undefined);
+await whenIdle(v2).catch(() => undefined);
 const states = await Promise.all(["i1", "i2", "i3", "i4"].map((index) => v2.collection("d").count({ index } as never).then(String, (e: { code?: string }) => e.code ?? "error")));
 const upgraded = await outcome(v2.collection("d").delete("x"));
 if ((await v2.collection("d").get("x")) !== undefined) problems.push(`c.delete("x") after v2 added three indexes over the tags: ${upgraded}; index counts ${states}`);

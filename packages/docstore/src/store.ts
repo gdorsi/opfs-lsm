@@ -30,8 +30,6 @@ export interface DocStore<S extends Schema> {
   readonly db: Db;
   /** A typed handle. Operations on a collection the stored catalog lacks throw "schema". */
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>>;
-  /** Resolves when this handle's background backfills have finished. */
-  whenIdle(): Promise<void>;
   /** Closes `db` when `openDocStore` opened it from a `name`. A `db` the app passed stays open: the app closes it. */
   close(): Promise<void>;
 }
@@ -140,8 +138,15 @@ function building(bound: BoundCatalog, collection: CollectionId, index: IndexId)
   return undefined;
 }
 
+/** Resolves when the background backfills of `store` have finished. */
+export async function whenIdle<S extends Schema>(store: DocStore<S>): Promise<void> {
+  const { jobs } = store as DocStoreImpl<S>;
+  while (jobs.size > 0) await Promise.all(jobs);
+}
+
 class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
-  private readonly jobs = new Set<Promise<void>>();
+  /** The backfills this handle runs, which `whenIdle` waits for. */
+  readonly jobs = new Set<Promise<void>>();
   readonly feeds: StoreCore["feeds"] = new Set();
   head = 0;
   /**
@@ -212,10 +217,6 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
   collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
     const encode = docEncoder(name, this.declared.validators.get(name));
     return new CollectionImpl(this, name, this.declared.collections.get(name) ?? new Map(), encode);
-  }
-
-  async whenIdle(): Promise<void> {
-    while (this.jobs.size > 0) await Promise.all(this.jobs);
   }
 
   async close(): Promise<void> {

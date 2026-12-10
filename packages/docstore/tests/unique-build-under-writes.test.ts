@@ -13,6 +13,7 @@ import type { Db } from "@opfs-lsm/kv";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore, type DocStore, type Schema } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { freshName, gate, keysUnder, openKv, storedCatalog, storedPrefix } from "./harness.js";
 
 type Doc = { id: string; n: number; slug?: string | null | undefined; ut?: string[] | undefined };
@@ -142,7 +143,7 @@ async function run(initial: readonly { slug: string | null | undefined; ut: stri
     held.release();
     const store = await opening;
     stores.push(store as never);
-    await Promise.all(stores.map((s) => s.whenIdle()));
+    await Promise.all(stores.map((s) => whenIdle(s)));
     const kv = kvs[1]!;
     await kv.sync();
 
@@ -168,7 +169,7 @@ async function run(initial: readonly { slug: string | null | undefined; ut: stri
       expect(await keysUnder(kv, await storedPrefix(kv, "docs", index))).toBe(holders.size);
     }
   } finally {
-    await Promise.allSettled(stores.map((s) => s.whenIdle()));
+    await Promise.allSettled(stores.map((s) => whenIdle(s)));
     await Promise.all(kvs.map((kv) => kv.close()));
   }
 }

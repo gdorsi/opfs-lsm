@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore, type DocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { freshName, gate, openKv, wrap } from "./harness.js";
 
 type Row = { id: string; a: number };
@@ -32,7 +33,7 @@ describe("a build that outlives a drop of its collection", () => {
       update: async (keys, body) => {
         // A backfill step reads its rows besides the catalog.
         if (keys.length > 1 && ++steps === 2) {
-          await (await openDocStore({ db: tab, version: 3, collections: { other: plain }, drop: ["rows"] })).whenIdle();
+          await whenIdle(await openDocStore({ db: tab, version: 3, collections: { other: plain }, drop: ["rows"] }));
           const declared = await openDocStore({ db: tab, version: 4, collections: { rows: plain, other: plain } });
           await declared.collection("rows").putMany(rows("n", 10, 1));
           again = openDocStore({ db: held.db, ...v5 });
@@ -42,11 +43,11 @@ describe("a build that outlives a drop of its collection", () => {
         return kv.update(keys, body);
       },
     });
-    await (await openDocStore({ db, version: 2, collections: { rows: byA, other: plain } })).whenIdle();
+    await whenIdle(await openDocStore({ db, version: 2, collections: { rows: byA, other: plain } }));
     expect(steps).toBeGreaterThanOrEqual(2);
     held.release();
     const store = await again!;
-    await store.whenIdle();
+    await whenIdle(store);
     expect((await store.collection("rows").queryIds({ index: "byA" })).ids).toEqual(rows("n", 10).map((r) => r.id));
     await tab.close();
     await kv.close();

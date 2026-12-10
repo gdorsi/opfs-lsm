@@ -16,6 +16,7 @@ import type { Db } from "@opfs-lsm/kv";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { collection, defineSchema, openDocStore, type CollectionDecl, type DocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import type { QueryInput, Scalar } from "../src/schema.js";
 import { ARITY, MODEL, UNIQUE_TAGS, checkQuery, queryArbOn, schema, textArb, withUniqueTags, type Doc } from "./docs.js";
 import { mirror } from "./mirror.js";
@@ -188,7 +189,7 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
         continue;
       }
       if (cmd.tab && cmd.kind === "reopen") {
-        await tab.whenIdle();
+        await whenIdle(tab);
         await tabKv.close();
         tabKv = await openKv(name);
         tab = await openDocStore({ db: tabKv, ...schemaAt(version, storeNames) });
@@ -278,7 +279,7 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
           await ingest(kv);
           break;
         case "reopen":
-          if (cmd.idle) await Promise.all([store.whenIdle(), previous?.whenIdle()]);
+          if (cmd.idle) await Promise.all([whenIdle(store), previous && whenIdle(previous)]);
           reader.stop();
           await kv.close();
           kv = await openKv(name);
@@ -316,10 +317,10 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
         }
       }
     }
-    await Promise.all([store.whenIdle(), previous?.whenIdle(), tab.whenIdle()]);
+    await Promise.all([whenIdle(store), previous && whenIdle(previous), whenIdle(tab)]);
     await kv.sync();
     await reader.reaches(model);
-    await Promise.all([store.whenIdle(), previous?.whenIdle()]);
+    await Promise.all([whenIdle(store), previous && whenIdle(previous)]);
     const docs = [...model.values()];
     const kept = await storedCatalog(kv);
     const states = Object.entries(kept.collections["docs"]!.indexes).map(([n, i]) => [n, i.state.kind]);
@@ -332,7 +333,7 @@ async function run(declared: boolean, cmds: readonly Cmd[]): Promise<void> {
     }
     expect((await docstoreKeys(kv)).length).toBe(1 + docs.length + entries);
   } finally {
-    await Promise.all([store.whenIdle(), previous?.whenIdle(), tab.whenIdle()]).catch(() => undefined);
+    await Promise.all([whenIdle(store), previous && whenIdle(previous), whenIdle(tab)]).catch(() => undefined);
     await tabKv.close();
     await kv.close();
   }

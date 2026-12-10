@@ -25,6 +25,7 @@ import fc from "fast-check";
 import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { openDocStore, type DocStore } from "../../src/index.js";
+import { whenIdle } from "../../src/internal.js";
 import { entryOf, results, type Doc } from "./lib/oracle.js";
 import { IDS, cmd as anyCmd } from "./lib/random.js";
 import { ALL, INDEXES, schemaAt } from "./lib/schema.js";
@@ -118,7 +119,7 @@ await fc.assert(
       b.seen = floor(seq, 0);
     };
     const closeB = async () => {
-      await b?.store.whenIdle();
+      if (b) await whenIdle(b.store);
       await b?.kv.close();
     };
     /** The oldest state a snapshot at `seq` can be: the last one whose mark it passed, and no older than `seen`. */
@@ -148,7 +149,7 @@ await fc.assert(
     const check = async () => {
       await b!.kv.sync();
       await w.kv.sync();
-      await b!.store.whenIdle();
+      await whenIdle(b!.store);
       await w.check(IDS);
       await asB(w, b!, () => w.checkReads(IDS, b!.names));
       a.seen = b!.seen = w.log.length - 1;

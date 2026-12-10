@@ -3,6 +3,7 @@ import { destroyHarnessDb } from "@opfs-lsm/kv/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { encodeCatalog, type StoredCatalog } from "../src/catalog.js";
 import { collection, defineSchema, openDocStore } from "../src/index.js";
+import { whenIdle } from "../src/internal.js";
 import { CATALOG_KEY, bytesEqual } from "../src/keys.js";
 import { codeOf, freshName, openKv, openKvWithoutBus, recording, storedCatalog, wrap, wrapViews } from "./harness.js";
 
@@ -129,7 +130,7 @@ describe("a reader and the catalog", () => {
     expect(await todos.count({ index: "byTitle" })).toBe(2);
     await todos.clear();
     await todos.put({ id: "c", title: "z" });
-    await store.whenIdle();
+    await whenIdle(store);
     expect(await todos.get("c")).toEqual({ id: "c", title: "z" });
     expect((await todos.query({ index: "byTitle" })).docs).toEqual([{ id: "c", title: "z" }]);
     expect(catalogReads).toBe(1);
@@ -212,7 +213,7 @@ describe("destroyDb of one of two names", () => {
     expect(await codeOf(a.put({ id: "d", title: "z" }))).toBe("closed");
     expect((await b.query({ index: "byTitle" })).docs.map((d) => d.id)).toEqual(["a", "c"]);
     await b.put({ id: "d", title: "r" });
-    await bStore.whenIdle();
+    await whenIdle(bStore);
     await readerKv.sync();
     expect(await bReader.count({ index: "byTitle" })).toBe(3);
 
