@@ -11,6 +11,7 @@ import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
 import { KvPersistence } from "../src/index.ts";
+import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
   return `yjs${randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -33,14 +34,14 @@ test("a doc that loads under trimSize merges once updates made while open bring 
   await seed.p.destroy();
 
   const open = await reopen(db, "doc", 10);
-  assert.equal(open.p.loadedUpdates, 6);
+  assert.equal(await storedUpdates(db, "doc"), 6);
   open.p.trimDelayMs = 20;
   for (let i = 0; i < 4; i++) open.doc.getText("t").insert(0, "b");
   await sleep(80);
   await open.p.destroy();
 
   const again = await reopen(db, "doc", 1000);
-  assert.equal(again.p.loadedUpdates, 1);
+  assert.equal(await storedUpdates(db, "doc"), 1);
   assert.equal(again.doc.getText("t").toString(), "bbbbaaaaaa");
   await again.p.destroy();
 });
@@ -64,7 +65,7 @@ test("a doc that loads under trimSize merges once updates made while it loads br
   await p.destroy();
 
   const again = await reopen(db, "doc", 1000);
-  assert.equal(again.p.loadedUpdates, 1);
+  assert.equal(await storedUpdates(db, "doc"), 1);
   assert.equal(again.doc.getText("t").toString(), merged);
   await again.p.destroy();
 });

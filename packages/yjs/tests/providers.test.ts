@@ -6,6 +6,7 @@ import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
 import { KvPersistence } from "../src/index.ts";
+import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
   return `yjs${randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -35,10 +36,10 @@ test("a second persistence on the same doc stores what the first one loads, and 
 
   const inBackup = await reopen(backup, "doc");
   assert.equal(inBackup.doc.getText("t").toString(), "from main, edited");
-  assert.equal(inBackup.p.loadedUpdates, 2, "the main load and the edit");
+  assert.equal(await storedUpdates(backup, "doc"), 2, "the main load and the edit");
   const inMain = await reopen(main, "doc");
   assert.equal(inMain.doc.getText("t").toString(), "from main, edited");
-  assert.equal(inMain.p.loadedUpdates, 2, "the seed and the edit");
+  assert.equal(await storedUpdates(main, "doc"), 2, "the seed and the edit");
   assert.deepEqual(Y.encodeStateVector(inMain.doc), Y.encodeStateVector(doc));
   assert.deepEqual(Y.encodeStateVector(inBackup.doc), Y.encodeStateVector(doc));
 });

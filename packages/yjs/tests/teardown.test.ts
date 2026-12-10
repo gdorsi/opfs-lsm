@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
 import { KvPersistence } from "../src/index.ts";
+import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
   return `yjs${randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -26,7 +27,7 @@ test("doc.destroy() destroys the persistence: a merge waiting for the doc to go 
 
   const again = new KvPersistence(db, "doc", new Y.Doc(), 1000);
   await again.whenSynced;
-  assert.equal(again.loadedUpdates, 12);
+  assert.equal(await storedUpdates(db, "doc"), 12);
   assert.equal(again.doc.getText("t").toString(), "x".repeat(12));
   await again.destroy();
 });

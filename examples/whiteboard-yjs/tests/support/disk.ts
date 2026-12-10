@@ -74,10 +74,13 @@ function kvDisk(): Disk {
   return {
     storage: { attach: async (docName, doc) => kvStorage(await flaky).attach(docName, doc) },
     async holds(docName) {
-      const probe = new KvPersistence(await ready, docName, new Y.Doc(), Infinity);
+      const doc = new Y.Doc();
+      const probe = new KvPersistence(await ready, docName, doc, Infinity);
       await probe.whenSynced;
       await probe.destroy();
-      return probe.loadedUpdates > 0;
+      // A doc that loaded a stored update holds its content, or holds it as pending.
+      const { clients, pendingStructs, pendingDs } = doc.store;
+      return clients.size > 0 || pendingStructs !== null || pendingDs !== null;
     },
     failWrites: (on) => void (failing = on),
     close: async () => (await ready).close(),
