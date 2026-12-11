@@ -242,14 +242,14 @@ describe("bind", () => {
     const failed = markFailed(c2, collOf(c2, "todos"), idOf(c2, "todos", "byD"), "value", ["9"])!;
     const old = bind(encodeCatalog(failed), failed, declare(1, { ...v1, todos: { ...v1["todos"], byD: { by: "d" }, byE: { by: "e" } } }));
     const todos = old.collections.get("todos")!;
-    expect(todos.readable.get("byA")).toMatchObject({ name: "byA", state: { kind: "ready" } });
-    expect(todos.readable.get("byB")).toEqual({ kind: "spec-changed" });
-    expect(todos.readable.get("byD")).toEqual({ kind: "failed", reason: "value", ids: ["9"] });
-    expect(todos.readable.get("byE")).toEqual({ kind: "missing" });
+    expect(todos.declared.get("byA")).toMatchObject({ name: "byA", state: { kind: "ready" } });
+    expect(todos.declared.get("byB")).toEqual({ kind: "spec-changed" });
+    expect(todos.declared.get("byD")).toEqual({ kind: "failed", reason: "value", ids: ["9"] });
+    expect(todos.declared.get("byE")).toEqual({ kind: "missing" });
     expect(todos.maintained.map((p) => p.name).sort()).toEqual(["byA", "byB"]);
 
     const building = bind(encodeCatalog(c2), c2, declare(2, { todos: { byD: { by: "d" } } }));
-    expect(building.collections.get("todos")!.readable.get("byD")).toMatchObject({ name: "byD", state: { kind: "building" } });
+    expect(building.collections.get("todos")!.declared.get("byD")).toMatchObject({ name: "byD", state: { kind: "building" } });
     expect(building.collections.get("todos")!.maintained.map((p) => p.name).sort()).toEqual(["byA", "byB", "byD"]);
     expect(bind(encodeCatalog(c2), c2, declare(1, { gone: {} })).collections.has("gone")).toBe(false);
   });

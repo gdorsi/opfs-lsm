@@ -28,7 +28,7 @@ export type Reads = {
 /** The most documents one page of a filtered read holds. */
 export const LAST_PAGE = 4096;
 
-const present = (docs: readonly (JsonDoc | undefined)[], matches: Matcher) => docs.filter((d): d is JsonDoc => d !== undefined && matches(d));
+const matching = (docs: readonly (JsonDoc | undefined)[], matches: Matcher) => docs.filter((d): d is JsonDoc => d !== undefined && matches(d));
 
 /**
  * The plan a run takes and its index queries. An open field costs one seek
@@ -96,14 +96,14 @@ export async function readDocs(snap: Reads, { spec, plan, matches, compare }: Co
     }
     if (ordered && !ids) return docs.slice(offset);
   }
-  if (ids) docs = present(await snap.getMany(ids), matches);
+  if (ids) docs = matching(await snap.getMany(ids), matches);
   return docs.sort(compare).slice(offset, end);
 }
 
 /** How many documents pass the `where` of the plan. An exact plan counts index entries and reads no document. */
 export async function readCount(snap: Reads, plan: ReadPlan, matches: Matcher): Promise<number> {
   if (plan.kind === "none") return 0;
-  if (plan.kind === "ids") return present(await snap.getMany(plan.ids), matches).length;
+  if (plan.kind === "ids") return matching(await snap.getMany(plan.ids), matches).length;
   const [{ exact }, ranges] = await resolve(snap, plan);
   let n = 0;
   for (const range of ranges) {
@@ -112,7 +112,7 @@ export async function readCount(snap: Reads, plan: ReadPlan, matches: Matcher): 
       let after: Cursor | undefined;
       do {
         const page = await snap.query({ ...range, limit: LAST_PAGE, after });
-        n += present(page.docs, matches).length;
+        n += matching(page.docs, matches).length;
         after = page.next;
       } while (after !== undefined);
     }
