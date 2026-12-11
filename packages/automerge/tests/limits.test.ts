@@ -13,7 +13,7 @@ function dbName(): string {
 test("a key with a segment past 65,535 bytes rejects ConstraintError, as any key over 8 KiB does", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   const storage = kvStorage(db);
-  t.after(() => storage.close?.());
+  t.after(() => storage.close());
   for (const key of [["x".repeat(65_536)], ["doc", "x".repeat(70_000)]]) {
     await assert.rejects(storage.save(key, Uint8Array.of(1)), ConstraintError, `segment of ${key.at(-1)!.length} bytes`);
   }

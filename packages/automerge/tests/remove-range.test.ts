@@ -12,7 +12,7 @@ function dbName(): string {
 test("a loadRange running alongside removeRange sees every chunk of the prefix or none", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   const storage = kvStorage(db);
-  t.after(() => storage.close?.());
+  t.after(() => storage.close());
   const count = 200;
   for (let i = 0; i < count; i++) await storage.save(["doc", "incremental", String(i)], Uint8Array.of(i & 0xff));
   await storage.save(["doc", "snapshot", "s"], Uint8Array.of(1));

@@ -76,5 +76,5 @@ for (const p of [["a"], ["x".repeat(255)], ["\u0000"], ["ab", "a"]]) {
   if (wrong.length > 0) fail(`removeRange(${id(p)}) left or removed the wrong keys: ${wrong.slice(0, 3).map(id).join(", ")}`);
   stored.splice(0, stored.length, ...stored.filter((k) => !startsWith(k, p)));
 }
-await storage.close?.();
+await storage.close();
 console.log(`A2: VERIFIED over ${keys.length} keys of up to 3 segments (${pairs} prefix pairs) and ${keysUpTo(2).length} loadRange prefixes on kv`);

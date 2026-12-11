@@ -77,6 +77,6 @@ test("a chunk of 9 MiB saves and loads, and one over kv's 64 MiB of a value reje
     await assert.rejects(storage.save(["big"], new Uint8Array((64 << 20) + 1)), ConstraintError);
     assert.equal(await storage.load(["big"]), undefined);
   } finally {
-    await storage.close?.();
+    await storage.close();
   }
 });
