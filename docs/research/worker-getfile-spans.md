@@ -33,8 +33,9 @@ nearby blocks of a message as one span bring them back?
 ## Results
 
 `node bench/cli.ts run kv/large-values tracker/goals --size small --reps 1`, 4 runs a side, then
-`node bench/cli.ts compare`. kv/large-values in Firefox ran at `236fb605`, the same reads before the
-span grouping moved into one function. The other rows ran at `ac5aa19b` and `edb5a383`, whose read
+`node bench/cli.ts compare`. kv/large-values in Firefox, the 1.50× row, ran at `236fb605`, whose
+worker grouped spans inline, with the same 128 KiB gap, 1 MiB cap and copy per block as the shipped
+`spans()`. The other rows ran at `ac5aa19b` and `edb5a383`, whose read
 worker is the shipped one. Firefox and WebKit ran through a Node loader that swaps the bench's
 Chrome driver for Playwright's browser. Each cell is the median (min–max).
 
