@@ -130,10 +130,11 @@ async function unreadBTrees(fn: () => Promise<void>): Promise<string[]> {
   const proto = BTreeIndex.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
   const made: object[] = [];
   const read = new Set<object>();
-  const originals = new Map<string, (...args: unknown[]) => unknown>();
+  // A method BTreeIndex inherits from BaseIndex is restored by deleting the patch, so the prototype chain is as it was.
+  const originals = new Map<string, ((...args: unknown[]) => unknown) | undefined>();
   for (const method of ["initialize", "lookup", "rangeQuery", "rangeQueryReversed", "take", "takeFromStart", "takeReversed", "takeReversedFromEnd"]) {
     const original = proto[method]!;
-    originals.set(method, original);
+    originals.set(method, Object.hasOwn(proto, method) ? original : undefined);
     proto[method] = function (this: object, ...args: unknown[]) {
       if (method === "initialize") made.push(this);
       else read.add(this);
@@ -143,7 +144,10 @@ async function unreadBTrees(fn: () => Promise<void>): Promise<string[]> {
   try {
     await fn();
   } finally {
-    for (const [method, original] of originals) proto[method] = original;
+    for (const [method, original] of originals) {
+      if (original) proto[method] = original;
+      else delete proto[method];
+    }
   }
   return made.filter((i) => !read.has(i)).map((i) => (i as { expression: { path: readonly string[] } }).expression.path.join("."));
 }
