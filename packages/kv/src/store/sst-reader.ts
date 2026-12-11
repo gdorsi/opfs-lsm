@@ -3,7 +3,6 @@ import { CorruptDatabaseError } from "../errors.js";
 import type { Seq } from "../seq.js";
 import { bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
-import { packPatterns, scanBlock, unpackHits } from "./engine.js";
 import type { OpenFile } from "../opfs/async-fs.js";
 import type { RunMeta } from "./generation.js";
 import type { LargeOf } from "./memtable.js";
@@ -39,12 +38,16 @@ export type RunFile = Omit<OpenFile, "close">;
  * a `Miss` otherwise.
  */
 export class SstReader {
-  private readonly runId: number;
+  readonly #runId: number;
   /** Undefined for a run with no keys. */
   readonly range: KeyRange | undefined;
-  private decoded: BlockIndex | undefined;
+  #decoded: BlockIndex | undefined;
   /** Whether `file` is the size the manifest records. */
-  private readonly sized: boolean;
+  readonly #sized: boolean;
+  readonly #file: RunFile;
+  readonly #cache: PageCache;
+  readonly #run: RunEnd & Pick<RunMeta, "marksThrough">;
+  readonly #largeOf: LargeOf | undefined;
 
   /** The run holds no version past it, so an infinite one claims nothing and no mark lets a scan pass the run unread. */
   readonly marksThrough: Seq;
@@ -54,20 +57,24 @@ export class SstReader {
    * values of the run's large puts (`BlockBytes.large`).
    */
   constructor(
-    private readonly file: RunFile,
-    private readonly cache: PageCache,
-    private readonly run: RunEnd & Pick<RunMeta, "marksThrough">,
-    private readonly largeOf?: LargeOf,
+    file: RunFile,
+    cache: PageCache,
+    run: RunEnd & Pick<RunMeta, "marksThrough">,
+    largeOf?: LargeOf,
   ) {
+    this.#file = file;
+    this.#cache = cache;
+    this.#run = run;
+    this.#largeOf = largeOf;
     this.marksThrough = run.marksThrough;
-    this.runId = cache.nextRunId();
+    this.#runId = cache.nextRunId();
     this.range = run.range;
-    this.sized = file.size === run.bytes;
+    this.#sized = file.size === run.bytes;
   }
 
   /** The run's block index, checked when first needed: opening a tab reads no run's. */
-  private get index(): BlockIndex {
-    return (this.decoded ??= decodeIndex(this.run.index, this.run.bytes));
+  get #index(): BlockIndex {
+    return (this.#decoded ??= decodeIndex(this.#run.index, this.#run.bytes));
   }
 
   /**
@@ -78,12 +85,12 @@ export class SstReader {
    * inside the run's range: a level asks only the run whose range holds it.
    */
   get(key: Uint8Array, hash: number): Maybe<RecordWalker | undefined> {
-    const { index } = this;
-    const bloom = this.bloom();
+    const index = this.#index;
+    const bloom = this.#bloom();
     if (bloom && !bloomMightContain(bloom, hash)) return undefined;
     const b = findBlock(index, key);
     if (b < 0) return undefined;
-    const block = this.block(b, "main");
+    const block = this.#block(b, "main");
     if (block instanceof Miss) return bloom ? block : new Miss(block.ready, true);
     return findInBlock(block, key);
   }
@@ -91,36 +98,23 @@ export class SstReader {
   /** Every entry in `bounds`, in key order, or from the largest key down with `reverse`. */
   cursor(bounds?: ScanBounds, reverse = false): LayerCursor {
     const entriesOf = reverse ? reverseBlockEntries : blockEntries;
-    return this.blocks(bounds, reverse, entriesOf);
+    return this.#blocks(bounds, reverse, entriesOf);
   }
 
   /**
    * The puts in `bounds` whose value holds every pattern, in key order or
    * with `reverse` from the largest key down, and every large put, whose
    * bytes the caller loads and judges.
-   * Each block is decoded and matched in the wasm engine, and only hits
-   * cross back.
+   * Each block is walked in place, so a non-matching record allocates nothing.
    */
   scanContains(patterns: readonly Uint8Array[], bounds?: ScanBounds, reverse = false): LayerCursor {
-    const packed = packPatterns(patterns);
-    const before = reverse ? isAtOrAbove : isBelow;
-    const past = reverse ? isBelow : isAtOrAbove;
-    return this.blocks(bounds, reverse, (block, seek, stop) => {
-      const hits = unpackHits(scanBlock(block.buf.subarray(block.start, block.end), packed), block.large);
-      const walk = reverse ? [...hits].reverse().values() : hits;
-      return () => {
-        for (let h = walk.next(); !h.done; h = walk.next()) {
-          if (seek && before(h.value, seek)) continue;
-          return stop && past(h.value, stop) ? undefined : h.value;
-        }
-        return undefined;
-      };
-    });
+    const entriesOf = reverse ? reverseBlockEntries : blockEntries;
+    return this.#blocks(bounds, reverse, (block, seek, stop) => entriesOf(block, seek, stop, patterns));
   }
 
   /** Drops this run's cached bytes. */
   close(): void {
-    this.cache.dropRun(this.runId);
+    this.#cache.dropRun(this.#runId);
   }
 
   /**
@@ -132,12 +126,13 @@ export class SstReader {
    * Scans admit blocks to probation. Only entering a block can miss, and a
    * miss leaves the cursor where it was.
    */
-  private blocks(
+  #blocks(
     bounds: ScanBounds | undefined,
     reverse: boolean,
     open: (block: BlockBytes, seek: Uint8Array | undefined, stop: Uint8Array | undefined) => () => BlockEntry | undefined,
   ): LayerCursor {
-    const { range, index } = this;
+    const range = this.range;
+    const index = this.#index;
     if (!range) return NO_ENTRIES;
     const blockCount = index.sepEnd.length;
     const start = bounds?.start;
@@ -169,13 +164,13 @@ export class SstReader {
         // Not on the first block, so a scan that ends there reads no further.
         if (entered) {
           ahead ??= readAhead(
-            (q) => this.block(q, "probation"),
+            (q) => this.#block(q, "probation"),
             stopAt ? Math.max(0, reverse ? findBlock(index, stopAt) : blockBelow(index, stopAt)) : reverse ? 0 : blockCount - 1,
             step,
           );
           ahead.extend(b);
         }
-        const block = ahead?.take(b) ?? this.block(b, "probation");
+        const block = ahead?.take(b) ?? this.#block(b, "probation");
         if (block instanceof Miss) return block;
         entered = true;
         // Every key of block `b` is at or after its separator and before the next
@@ -205,13 +200,13 @@ export class SstReader {
    * starts, and no read waits for it or fails with it: the next get asks
    * again.
    */
-  private bloom(): BloomFilter | undefined {
+  #bloom(): BloomFilter | undefined {
     // One read of the rest of the file past the blocks: the filter and the footer.
     // Skips the CRC, which would cost a pass over the whole file: compaction checks it.
-    const bloom = this.cache.lookup(metaKey(this.runId), "meta", async (): Promise<Sized<BloomFilter>> => {
-      const { size } = this.file;
-      const from = this.index.blockStart[this.index.sepEnd.length]!;
-      const tail = await this.read(from, size - from);
+    const bloom = this.#cache.lookup(metaKey(this.#runId), "meta", async (): Promise<Sized<BloomFilter>> => {
+      const { size } = this.#file;
+      const from = this.#index.blockStart[this.#index.sepEnd.length]!;
+      const tail = await this.#read(from, size - from);
       const { dataLen, bloomHashCount: hashCount } = readFooter(tail);
       if (dataLen !== from) throw new CorruptDatabaseError("sst bloom OOB");
       // A copy: the read may share its buffer with blocks, which the filter would keep alive past their eviction.
@@ -223,13 +218,13 @@ export class SstReader {
     return undefined;
   }
 
-  private block(b: number, admit: Admit): Maybe<BlockBytes> {
-    return this.cache.lookup(pageKey(this.runId, b), admit, async (): Promise<Sized<BlockBytes>> => {
-      const { blockStart } = this.index;
+  #block(b: number, admit: Admit): Maybe<BlockBytes> {
+    return this.#cache.lookup(pageKey(this.#runId, b), admit, async (): Promise<Sized<BlockBytes>> => {
+      const { blockStart } = this.#index;
       const from = blockStart[b]!;
       const bytes = blockStart[b + 1]! - from;
-      const buf = await this.read(from, bytes);
-      return { value: blockBytes(buf, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, bytes, this.largeOf), bytes };
+      const buf = await this.#read(from, bytes);
+      return { value: blockBytes(buf, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, bytes, this.#largeOf), bytes };
     });
   }
 
@@ -238,9 +233,9 @@ export class SstReader {
    * records. A file of another size is not the run it describes, and a read
    * past its end would fail the reads that share its span.
    */
-  private read(offset: number, length: number): Promise<Uint8Array> {
-    if (!this.sized) throw new CorruptDatabaseError("sst size");
-    return this.file.read(offset, length);
+  #read(offset: number, length: number): Promise<Uint8Array> {
+    if (!this.#sized) throw new CorruptDatabaseError("sst size");
+    return this.#file.read(offset, length);
   }
 }
 
@@ -279,9 +274,6 @@ function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, ste
     },
   };
 }
-
-const isBelow = (e: BlockEntry, bound: Uint8Array) => e.compareKey(bound, 0) < 0;
-const isAtOrAbove = (e: BlockEntry, bound: Uint8Array) => e.compareKey(bound, 0) >= 0;
 
 /**
  * The last block whose separator is <= `key`, or -1 when `key` sorts before

@@ -2,14 +2,12 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { EngineExports } from "../src/store/engine.js";
 import { checkedFile, openChecked, openShipped, takeCheckedReports, type CheckedEngine } from "../checked/engine-under-test.ts";
-import { blocksOf, fixIndexCrc } from "./targets.js";
+import { fixIndexCrc } from "./targets.js";
 import {
-  blockFields,
   concat,
   DONE,
   driveEncode,
   driveMerge,
-  driveScan,
   encodeCase,
   encoded,
   entryFields,
@@ -20,9 +18,7 @@ import {
   NEED,
   pack,
   packIndex,
-  patternFields,
   randomEntries,
-  scanCase,
   sourceRecord,
   u32s,
   unpackIndex,
@@ -148,20 +144,6 @@ describe("the engine on its checked twin", () => {
   );
 
   it(
-    "scans valid and corrupt blocks with valid and corrupt pattern lists",
-    async () => {
-      const r = xorshift(SEED + 1);
-      const found: string[] = [];
-      for (let c = 0; c < 3 * CASES; c++) {
-        found.push(...differences(`scan case ${c}`, scanCase(r, shipped), driveScan));
-        await breathe();
-      }
-      expect({ seed: SEED, found, reports: takeCheckedReports() }).toEqual({ seed: SEED, found: [], reports: [] });
-    },
-    TIMEOUT,
-  );
-
-  it(
     "merges valid and corrupt runs, whatever the host does",
     async () => {
       const r = xorshift(SEED + 2);
@@ -180,19 +162,12 @@ describe("the engine on its checked twin", () => {
     const es = randomEntries(xorshift(1), 100, 1).sort((a, b) => Buffer.compare(a.key, b.key));
     const input = pack(es);
     const run = encoded(shipped, es);
-    const block = blocksOf(run.bytes)[1]!;
-    const pats = concat([u32s([3]), Uint8Array.of(1, 2, 3), u32s([0]), u32s([1]), Uint8Array.of(9)]);
     const found: string[] = [];
     const refused = refuser(found);
     for (const value of HUGE) {
       for (const f of entryFields(input)) refused(`entry length at ${f.at} = ${value}`, { input: inflated(input, f, value) }, driveEncode, status(-5));
-      for (const f of blockFields(block)) refused(`block length at ${f.at} = ${value}`, { block: inflated(block, f, value), patterns: pats }, driveScan, status(-5));
-      for (const f of patternFields(pats)) refused(`pattern length at ${f.at} = ${value}`, { block, patterns: inflated(pats, f, value) }, driveScan, status(-11));
       for (const f of indexFields(run.index)) refused(`index length at ${f.at} = ${value}`, merge({ ...run, index: withCrc(inflated(run.index, f, value)) }), driveMerge, refusedAtOpen(-5));
     }
-    // A check written `o + len > end` takes this: a length of 0xffffffff steps back to offset 3, where `ff 00 00 00` names the 255 bytes left.
-    const stepsBack = concat([u32s([0xffffffff]), new Uint8Array(3), new Uint8Array(255).fill(7)]);
-    refused("a pattern list whose first length steps back", { block, patterns: stepsBack }, driveScan, status(-11));
     refused("an index whose block lengths wrap the data offset", merge({ ...run, index: wrapsDataOffset(run.index) }), driveMerge, refusedAtOpen(-5));
     refused("an index whose separator lengths wrap to its bytes", merge({ ...run, index: wrapsSeparators(run.index) }), driveMerge, refusedAtOpen(-5));
     expect({ found, reports: takeCheckedReports() }).toEqual({ found: [], reports: [] });
@@ -202,8 +177,6 @@ describe("the engine on its checked twin", () => {
     const es = randomEntries(xorshift(1), 100, 1).sort((a, b) => Buffer.compare(a.key, b.key));
     const run = encoded(shipped, es);
     const { lengths, seps } = unpackIndex(run.index);
-    const block = blocksOf(run.bytes)[1]!;
-    const prefix = blockFields(block)[0]!;
     const found: string[] = [];
     const refused = refuser(found);
     const flipped = run.index.slice();
@@ -213,7 +186,6 @@ describe("the engine on its checked twin", () => {
     refused("an index with a changed separator", merge({ ...run, index: flipped }), driveMerge, refusedAtOpen(-4));
     refused("an index with a byte after its separators", merge({ ...run, index: packIndex(lengths, concat([seps, Uint8Array.of(0)])) }), driveMerge, refusedAtOpen(-5));
     refused("an index whose blocks stop short of the data", merge({ ...run, index: packIndex(lengths.slice(0, -1), seps.subarray(0, seps.byteLength - lengths.at(-1)![0])) }), driveMerge, refusedAtTail(-5));
-    refused("a varint of six bytes", { block: concat([block.subarray(0, prefix.at), Uint8Array.of(0x80, 0x80, 0x80, 0x80, 0x80, 0), block.subarray(prefix.at + prefix.width)]), patterns: new Uint8Array(0) }, driveScan, (t) => t[0] === "-9:");
     expect({ found, reports: takeCheckedReports() }).toEqual({ found: [], reports: [] });
   });
 

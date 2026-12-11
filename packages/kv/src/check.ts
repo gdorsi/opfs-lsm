@@ -181,8 +181,8 @@ export class CheckedBatch {
   readonly ops: CheckedOp[] = [];
   /** The bytes of each `putLarge` of `ops`, by its `at`. They are written beside the record, never in it. */
   readonly large: CheckedValue[] = [];
-  private bytes = 0;
-  private largeBytes = 0;
+  #bytes = 0;
+  #largeBytes = 0;
 
   add(op: BatchOp): void {
     if (op.type === "put" && op.value == null) {
@@ -190,10 +190,10 @@ export class CheckedBatch {
     }
     const large = op.type === "put" && op.value.byteLength > LARGE_VALUE_BYTES ? op.value.byteLength : 0;
     // Counted before the copies below, so an oversized value is never copied.
-    this.bytes += ROW_OVERHEAD + opBytes(op) - large;
-    this.largeBytes += large;
-    const tooLarge = this.largeBytes > LIMITS.largeBytes;
-    if (tooLarge || this.bytes > LIMITS.batchBytes) {
+    this.#bytes += ROW_OVERHEAD + opBytes(op) - large;
+    this.#largeBytes += large;
+    const tooLarge = this.#largeBytes > LIMITS.largeBytes;
+    if (tooLarge || this.#bytes > LIMITS.batchBytes) {
       throw new ConstraintError(
         tooLarge
           ? `batch holds over ${LIMITS.largeBytes} bytes of large values`

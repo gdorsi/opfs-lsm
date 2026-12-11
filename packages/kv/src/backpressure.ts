@@ -29,27 +29,33 @@ export function memtableCaps(requested = DEFAULT_MEMTABLE_BYTES): MemtableCaps {
  * the budget past where it ended.
  */
 export class Backpressure {
-  private askAt: number;
+  #askAt: number;
   /** The flush in flight, if any. */
-  private flushing: Promise<boolean> | undefined;
+  #flushing: Promise<boolean> | undefined;
   /** The wait of the last held write, which the next held write goes after. */
-  private turn: Promise<void> | undefined;
+  #turn: Promise<void> | undefined;
+  readonly #caps: MemtableCaps;
+  readonly #bytes: () => number;
+  readonly #flush: () => Promise<boolean>;
 
   /**
    * `flush` asks the host to flush the WAL and loads what it published. It
    * resolves true when that moved the tab to a newer generation.
    */
   constructor(
-    private readonly caps: MemtableCaps,
-    private readonly bytes: () => number,
-    private readonly flush: () => Promise<boolean>,
+    caps: MemtableCaps,
+    bytes: () => number,
+    flush: () => Promise<boolean>,
   ) {
-    this.askAt = caps.soft;
+    this.#caps = caps;
+    this.#bytes = bytes;
+    this.#flush = flush;
+    this.#askAt = caps.soft;
   }
 
   /** A write joined the memtable. Past the soft cap, ask for a flush and do not wait for it. */
   landed(): void {
-    if (!this.flushing && this.bytes() >= this.askAt) this.start();
+    if (!this.#flushing && this.#bytes() >= this.#askAt) this.#start();
   }
 
   /**
@@ -65,25 +71,25 @@ export class Backpressure {
     // again. After a flush that failed or left the generation where it was,
     // writes go on until the table has grown an eighth of the limit more, so a
     // host that cannot help neither stops writes nor is asked on every one.
-    const full = () => this.bytes() >= this.caps.hard && (this.flushing || this.bytes() >= this.askAt);
-    if (!this.turn && !full()) return write?.();
+    const full = () => this.#bytes() >= this.#caps.hard && (this.#flushing || this.#bytes() >= this.#askAt);
+    if (!this.#turn && !full()) return write?.();
     const room = async () => {
-      while (full()) await (this.flushing ?? this.start());
+      while (full()) await (this.#flushing ?? this.#start());
     };
-    const turn = (this.turn = this.turn ? this.turn.then(room) : room());
+    const turn = (this.#turn = this.#turn ? this.#turn.then(room) : room());
     return turn.then(() => {
-      if (this.turn === turn) this.turn = undefined;
+      if (this.#turn === turn) this.#turn = undefined;
       return write?.();
     });
   }
 
-  private start(): Promise<boolean> {
+  #start(): Promise<boolean> {
     const finish = (advanced: boolean): boolean => {
-      this.flushing = undefined;
-      this.askAt = advanced ? this.caps.soft : this.bytes() + (this.caps.hard - this.caps.soft);
+      this.#flushing = undefined;
+      this.#askAt = advanced ? this.#caps.soft : this.#bytes() + (this.#caps.hard - this.#caps.soft);
       return advanced;
     };
-    this.flushing = this.flush().then(finish, () => finish(false));
-    return this.flushing;
+    this.#flushing = this.#flush().then(finish, () => finish(false));
+    return this.#flushing;
   }
 }

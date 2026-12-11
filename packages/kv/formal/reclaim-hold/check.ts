@@ -81,18 +81,18 @@ function sourceSync(): string[] {
   );
   need(
     "db.ts",
-    /const first = await attempt\(\);\s*if \(finished\(first\)\) return first;\s*return holdingFiles\(this\.name, async \(\) => \{\s*for \(let gone = 0; ; \) \{\s*const step = await attempt\(\);/,
+    /const first = await attempt\(\);\s*if \(finished\(first\)\) return first;\s*return holdingFiles\(name, async \(\) => \{\s*for \(let gone = 0; ; \) \{\s*const step = await attempt\(\);/,
     "the first attempt takes no reclaim lock, and every retry runs whole under it",
   );
-  need("db.ts", /this\.retrying<"done">\(\(\) =>\s*this\.closed \? Promise\.resolve\("done"\) : this\.wal\.tail\(this\.mem\.appliedThrough, this\.installed\.generation\)\.then\(\(tail\) => this\.follow\(tail\)\),/, "an attempt reads the tail inside the attempt");
+  need("db.ts", /retrying<"done">\(\(\) =>\s*closed \? Promise\.resolve\("done"\) : wal\.tail\(mem\.appliedThrough, installed\.generation\)\.then\(\(tail\) => follow\(tail\)\),/, "an attempt reads the tail inside the attempt");
   need(
     "db.ts",
-    /let run = this\.runs\.get\(path\);\s*if \(!run\) \{\s*const opened = early\?\.get\(path\);\s*early\?\.delete\(path\);\s*const file = await \(opened \?\? this\.fs\.open\(path\)\);\s*if \(!file\) return undefined;/,
+    /let run = openRuns\.get\(path\);\s*if \(!run\) \{\s*const opened = early\?\.get\(path\);\s*early\?\.delete\(path\);\s*const file = await \(opened \?\? fs\.open\(path\)\);\s*if \(!file\) return undefined;/,
     "openRun reuses a run the tab holds open, else takes the one its open opened ahead, else opens it",
   );
   need(
     "db.ts",
-    /const \{ head \} = this;\s*this\.head = undefined;[\s\S]*?const early = head\?\.generation === generation \? head : undefined;[\s\S]*?this\.openRun\(paths\[i\]!, i, manifest, early\?\.files\)/,
+    /const started = head;\s*head = undefined;[\s\S]*?const early = started\?\.generation === generation \? started : undefined;[\s\S]*?openRun\(paths\[i\]!, i, manifest, early\?\.files\)/,
     "only the first load of an open takes the runs opened ahead, and only for their generation, so a retry under the reclaim lock opens its own",
   );
   need("db.ts", /const file = fs\.open\(path\);\s*file\.catch\(\(\) => undefined\);\s*head\.files\.set\(path, file\);/, "a run opened ahead of IndexedDB is opened as any other, under its shared lock");
@@ -101,11 +101,11 @@ function sourceSync(): string[] {
     /\} finally \{[^}]*head\.taken = true;\s*head\.manifest = undefined;\s*for \(const file of head\.files\.values\(\)\) file\.then\(\(f\) => f\?\.close\(\)\)/,
     "an open closes the runs it opened ahead that no load took",
   );
-  need("db.ts", /if \(--run\.layers > 0\) continue;\s*this\.runs\.delete\(run\.path\);\s*run\.reader\.close\(\);\s*run\.file\.close\(\);/, "a run closes when no layers hold it");
-  need("db.ts", /if \(layers\) \{\s*this\.release\(this\.installed\);\s*this\.installed = layers;/, "the old layers are released only once the new ones are installed");
+  need("db.ts", /if \(--run\.layers > 0\) continue;\s*openRuns\.delete\(run\.path\);\s*run\.reader\.close\(\);\s*run\.file\.close\(\);/, "a run closes when no layers hold it");
+  need("db.ts", /if \(layers\) \{\s*release\(installed\);\s*installed = layers;/, "the old layers are released only once the new ones are installed");
   need(
     "db.ts",
-    /const layers = this\.installed;\s*this\.retain\(layers\);\s*const snap = new ViewSnapshotImpl\([\s\S]*?\} finally \{\s*snap\.close\(\);\s*this\.release\(layers\);/,
+    /const layers = installed;\s*retain\(layers\);\s*const snap = new ViewSnapshotImpl\([\s\S]*?\} finally \{\s*snap\.close\(\);\s*release\(layers\);/,
     "a view retains its layers until its callback ends",
   );
   need(

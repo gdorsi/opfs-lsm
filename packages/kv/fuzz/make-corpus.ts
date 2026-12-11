@@ -126,7 +126,7 @@ async function main(): Promise<void> {
   await seeds(join(tsCorpus, "wal-row"), db.walRows.slice(0, 8));
   // The engine targets read their input as a drive case's choices (engine-drive.ts), so any bytes make a case.
   const choices = xorshift(1);
-  for (const target of ["engine-encode", "engine-scan", "engine-merge"]) {
+  for (const target of ["engine-encode", "engine-merge"]) {
     await seeds(join(tsCorpus, target), [16, 64, 256, 1024, 4096].map((n) => choices.bytes(n)));
   }
   console.log(`seeds: ${runs.length} runs, ${db.manifests.length} manifests, ${db.walRows.length} WAL rows`);

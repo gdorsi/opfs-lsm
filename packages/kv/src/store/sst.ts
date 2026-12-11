@@ -1,3 +1,4 @@
+import { containsAllIn } from "../bytes.js";
 import { CorruptDatabaseError } from "../errors.js";
 import type { Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
@@ -163,6 +164,7 @@ export class RecordWalker {
 
   /** One block: u32 count, varint prefix length, prefix, then records. */
   constructor(b: BlockBytes) {
+    if (b.end - b.start < 4) throw new CorruptDatabaseError("sst block short");
     this.buf = b.buf;
     this.view = b.view;
     this.largeOf = b.large;
@@ -391,16 +393,34 @@ export function findInBlock(b: BlockBytes, key: Uint8Array): RecordWalker | unde
  * A step through the records of one block in key order, from the first key at
  * or after `seek` to the last one below `stop`, each as
  * `RecordWalker.inPlace` gives it. A bound is found by one search of the
- * block, so no record is compared with it.
+ * block, so no record is compared with it. With `patterns`, keeps only puts
+ * whose value holds every pattern and every large put (judged once loaded).
  */
-export function blockEntries(b: BlockBytes, seek?: Uint8Array, stop?: Uint8Array): () => BlockEntry | undefined {
+export function blockEntries(
+  b: BlockBytes,
+  seek?: Uint8Array,
+  stop?: Uint8Array,
+  patterns?: readonly Uint8Array[],
+): () => BlockEntry | undefined {
   const w = new RecordWalker(b);
   let left = (seek ? seekInBlock(w, seek) : w.count) - (stop ? seekInBlock(new RecordWalker(b), stop) : 0);
+  if (!patterns) {
+    return () => {
+      if (left <= 0) return undefined;
+      left--;
+      w.next();
+      return w.inPlace();
+    };
+  }
   return () => {
-    if (left <= 0) return undefined;
-    left--;
-    w.next();
-    return w.inPlace();
+    while (left > 0) {
+      left--;
+      w.next();
+      if (w.tag !== TAG_DEL && (w.tag === TAG_LARGE || containsAllIn(w.buf, w.valAt, w.valLen, patterns))) {
+        return w.inPlace();
+      }
+    }
+    return undefined;
   };
 }
 
@@ -410,19 +430,29 @@ export function blockEntries(b: BlockBytes, seek?: Uint8Array, stop?: Uint8Array
  * records at a time, from the last group back, so a scan that stops early
  * reads only the groups it reached.
  */
-export function reverseBlockEntries(b: BlockBytes, seek?: Uint8Array, stop?: Uint8Array): () => BlockEntry | undefined {
+export function reverseBlockEntries(
+  b: BlockBytes,
+  seek?: Uint8Array,
+  stop?: Uint8Array,
+  patterns?: readonly Uint8Array[],
+): () => BlockEntry | undefined {
   const w = new RecordWalker(b);
   const first = w.o;
   const floor = stop ? w.count - seekInBlock(new RecordWalker(b), stop) : 0;
   let left = seek ? w.count - seekInBlock(w, seek) : w.count;
   const group: BlockEntry[] = [];
   return () => {
-    if (group.length === 0 && left > floor) {
+    while (group.length === 0 && left > floor) {
       const g = ((left - 1) / OFFSET_STRIDE) | 0;
       w.o = g === 0 ? first : w.sampleAt(g);
       for (let i = g * OFFSET_STRIDE; i < left; i++) {
         w.next();
-        if (i >= floor) group.push(w.inPlace());
+        if (
+          i >= floor &&
+          (!patterns || (w.tag !== TAG_DEL && (w.tag === TAG_LARGE || containsAllIn(w.buf, w.valAt, w.valLen, patterns))))
+        ) {
+          group.push(w.inPlace());
+        }
       }
       left = g * OFFSET_STRIDE;
     }

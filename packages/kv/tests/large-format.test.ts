@@ -1,9 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { asSeq } from "../src/seq.js";
-import { encodeRun, preloadEngine, packPatterns, scanBlockContainsIn, unpackHits, type MergeSpec } from "../src/store/engine.js";
-import type { SstEntry } from "../src/store/sst.js";
-import { loadWasm, type FlatEngine } from "../fuzz/wasm.js";
+import { encodeRun, preloadEngine, type MergeSpec } from "../src/store/engine.js";
+import { blockBytes, blockEntries, type SstEntry } from "../src/store/sst.js";
 import { blocksOf } from "../fuzz/targets.js";
 import { openMergeTs } from "./oracle/merge-ts.js";
 import { decodeSst, encodeRunRef, entryRefs } from "./oracle/sst-ref.js";
@@ -19,10 +18,8 @@ const pairs = (refs: Uint8Array): [number, number][] => {
   return Array.from({ length: refs.byteLength / 12 }, (_, i) => [Number(view.getBigUint64(12 * i, true)), view.getUint32(12 * i + 8, true)]);
 };
 
-let wasm: FlatEngine;
 beforeAll(async () => {
   await preloadEngine();
-  wasm = await loadWasm();
 });
 
 describe("a large put in a run", () => {
@@ -54,16 +51,13 @@ describe("a large put in a run", () => {
   it("is a hit of a block scan whatever the patterns, marked as large", async () => {
     const run = await encodeRun([put("a", "has needle", 1), put("b", "has none", 2), large("c", 5, 3)]);
     const block = blocksOf(run.body)[0]!;
-    const hits = [...unpackHits(scanBlockContainsIn(wasm, block, packPatterns([utf("needle")])))];
+    const b = blockBytes(block, new DataView(block.buffer, block.byteOffset, block.byteLength), 0, block.byteLength, (seq, at) => () => Uint8Array.of(seq, at));
+    const next = blockEntries(b, undefined, undefined, [utf("needle")]);
+    const hits = [];
+    for (let e = next(); e; e = next()) hits.push(e);
     expect(hits.map((h) => new TextDecoder().decode(h.key))).toEqual(["a", "c"]);
-    const raw = scanBlockContainsIn(wasm, block, packPatterns([utf("needle")]));
-    const lengths: number[] = [];
-    for (let o = 0; o < raw.byteLength; ) {
-      const view = new DataView(raw.buffer, raw.byteOffset + o);
-      lengths.push(view.getUint32(4, true));
-      o += 16 + view.getUint32(0, true) + (view.getUint32(4, true) & 0x7fffffff);
-    }
-    expect(lengths).toEqual([10, 0x80000004]);
+    expect(hits[0]!.large).toBeUndefined();
+    expect(hits[1]!.large?.()).toEqual(Uint8Array.of(3, 5));
   });
 });
 

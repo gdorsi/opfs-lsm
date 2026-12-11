@@ -162,30 +162,30 @@ type Ranged = SstReader & { readonly range: NonNullable<SstReader["range"]> };
  */
 export class RunLevel {
   /** Runs with no keys have no range to route by, so they are dropped. */
-  private readonly runs: Ranged[];
+  readonly #runs: Ranged[];
   /** Each run's largest key, as `lowerBoundKeys` searches them. */
-  private readonly largest: { readonly key: Uint8Array }[];
+  readonly #largest: { readonly key: Uint8Array }[];
 
   constructor(readers: readonly SstReader[]) {
-    this.runs = readers.filter((reader): reader is Ranged => reader.range !== undefined);
-    this.largest = this.runs.map((run) => ({ key: run.range.largest }));
+    this.#runs = readers.filter((reader): reader is Ranged => reader.range !== undefined);
+    this.#largest = this.#runs.map((run) => ({ key: run.range.largest }));
   }
 
   /** `hash` is `bloomHash(key)`. */
   get(key: Uint8Array, hash: number): Maybe<RecordWalker | undefined> {
-    const r = lowerBoundKeys(this.largest, key);
-    if (r >= this.runs.length || compareBytes(this.runs[r]!.range.smallest, key) > 0) return undefined;
-    return this.runs[r]!.get(key, hash);
+    const r = lowerBoundKeys(this.#largest, key);
+    if (r >= this.#runs.length || compareBytes(this.#runs[r]!.range.smallest, key) > 0) return undefined;
+    return this.#runs[r]!.get(key, hash);
   }
 
   /** `marks` is the read point the scan judges by. */
   cursor(bounds: ScanBounds | undefined, reverse: boolean, marks: Marks): LayerCursor {
-    return this.concat(bounds, reverse, marks, (run) => run.cursor(bounds, reverse));
+    return this.#concat(bounds, reverse, marks, (run) => run.cursor(bounds, reverse));
   }
 
   /** The puts in `bounds` whose value holds every pattern, in key order or backward. */
   scanContains(patterns: readonly Uint8Array[], bounds: ScanBounds | undefined, reverse: boolean, marks: Marks): LayerCursor {
-    return this.concat(bounds, reverse, marks, (run) => run.scanContains(patterns, bounds, reverse));
+    return this.#concat(bounds, reverse, marks, (run) => run.scanContains(patterns, bounds, reverse));
   }
 
   /**
@@ -194,17 +194,17 @@ export class RunLevel {
    * run before. A run that one of `marks` covers within `bounds` is passed
    * over unread (`coversRun`).
    */
-  private concat(
+  #concat(
     bounds: ScanBounds | undefined,
     reverse: boolean,
     marks: Marks,
     cursorOf: (run: SstReader) => LayerCursor,
   ): LayerCursor {
-    const { runs } = this;
+    const runs = this.#runs;
     const start = bounds?.start;
     const end = bounds?.endExclusive;
     const step = reverse ? -1 : 1;
-    let r = reverse ? Math.min(end ? lowerBoundKeys(this.largest, end) : runs.length, runs.length - 1) : start ? lowerBoundKeys(this.largest, start) : 0;
+    let r = reverse ? Math.min(end ? lowerBoundKeys(this.#largest, end) : runs.length, runs.length - 1) : start ? lowerBoundKeys(this.#largest, start) : 0;
     // Backward, the first run that reaches `end` may start at or past it: it is not opened, so a cold scan reads none of its blocks.
     if (reverse && end && r >= 0 && compareBytes(runs[r]!.range.smallest, end) >= 0) r--;
     const cursorAt = (run: Ranged) => (coversRun(marks, run, bounds) ? NO_ENTRIES : cursorOf(run));
@@ -265,47 +265,55 @@ export function runLevels(
 class Merge {
   /** The source of the entry `next` returned last. */
   source = -1;
-  /** `heads[s]` is the entry source `s` waits on while it is in `order`. */
-  private readonly heads: LayerEntry[];
-  /** The waiting sources, the one with the next key last: `order[size - 1]`. */
-  private readonly order: number[];
-  private size = 0;
+  /** `#heads[s]` is the entry source `s` waits on while it is in `#order`. */
+  readonly #heads: LayerEntry[];
+  /** The waiting sources, the one with the next key last: `#order[#size - 1]`. */
+  readonly #order: number[];
+  #size = 0;
   /**
-   * `tied[s]` is a newer waiting source whose head holds the same key as the
-   * head of `s`, or -1 when no newer one does. `enter` sets it for every
+   * `#tied[s]` is a newer waiting source whose head holds the same key as the
+   * head of `s`, or -1 when no newer one does. `#enter` sets it for every
    * source it puts behind one with its key, and sources with one key leave
    * together, so two keys are compared once and a source left first in
-   * `order` with a tie holds the key of the entry just taken.
+   * `#order` with a tie holds the key of the entry just taken.
    */
-  private readonly tied: number[];
+  readonly #tied: number[];
   /** The sources the last step moved, which the next step peeks. */
-  private readonly moved: number[];
-  private movedCount: number;
+  readonly #moved: number[];
+  #movedCount: number;
   /** -1 when the merge runs backward, so the largest key sorts first. */
-  private readonly sign: number;
+  readonly #sign: number;
+  readonly #cursors: readonly LayerCursor[];
+  readonly #skip: number;
 
   /**
    * `skip` is how many leading bytes every key of every cursor shares, so
    * no compare reads them: the keys of one index query repeat its prefix.
    */
   constructor(
-    private readonly cursors: readonly LayerCursor[],
+    cursors: readonly LayerCursor[],
     reverse: boolean,
-    private readonly skip: number,
+    skip: number,
   ) {
-    this.heads = new Array<LayerEntry>(cursors.length);
-    this.order = cursors.map(() => 0);
-    this.tied = cursors.map(() => -1);
-    this.moved = cursors.map((_, i) => i);
-    this.movedCount = cursors.length;
-    this.sign = reverse ? -1 : 1;
+    this.#cursors = cursors;
+    this.#skip = skip;
+    this.#heads = new Array<LayerEntry>(cursors.length);
+    this.#order = cursors.map(() => 0);
+    this.#tied = cursors.map(() => -1);
+    this.#moved = cursors.map((_, i) => i);
+    this.#movedCount = cursors.length;
+    this.#sign = reverse ? -1 : 1;
   }
 
   next(): Maybe<LayerEntry | undefined> {
-    const { cursors, heads, order, moved, tied } = this;
+    const cursors = this.#cursors;
+    const heads = this.#heads;
+    const order = this.#order;
+    const moved = this.#moved;
+    const tied = this.#tied;
     let misses: Miss[] | undefined;
     let waiting = 0;
-    for (let i = 0; i < this.movedCount; i++) {
+    for (let i = 0; i < this.#movedCount; i++) {
       const s = moved[i]!;
       const e = cursors[s]!.peek();
       if (e instanceof Miss) {
@@ -313,33 +321,35 @@ class Merge {
         moved[waiting++] = s;
       } else if (e) {
         heads[s] = e;
-        this.enter(s, e);
+        this.#enter(s, e);
       }
     }
-    this.movedCount = waiting;
+    this.#movedCount = waiting;
     if (misses) return allMissed(misses);
-    if (this.size === 0) return undefined;
-    const top = order[--this.size]!;
+    if (this.#size === 0) return undefined;
+    const top = order[--this.#size]!;
     cursors[top]!.next();
-    moved[this.movedCount++] = top;
+    moved[this.#movedCount++] = top;
     // Every older source that holds the same key steps past it.
-    while (this.size > 0 && tied[order[this.size - 1]!] !== -1) {
-      const dup = order[--this.size]!;
+    while (this.#size > 0 && tied[order[this.#size - 1]!] !== -1) {
+      const dup = order[--this.#size]!;
       cursors[dup]!.next();
-      moved[this.movedCount++] = dup;
+      moved[this.#movedCount++] = dup;
     }
     this.source = top;
     return heads[top]!;
   }
 
   /** Puts source `s`, which waits on `e`, where it sorts. */
-  private enter(s: number, e: LayerEntry): void {
-    const { heads, order, tied } = this;
+  #enter(s: number, e: LayerEntry): void {
+    const heads = this.#heads;
+    const order = this.#order;
+    const tied = this.#tied;
     tied[s] = -1;
-    let i = this.size++;
+    let i = this.#size++;
     while (i > 0) {
       const t = order[i - 1]!;
-      const c = this.sign * compareEntries(e, heads[t]!, this.skip);
+      const c = this.#sign * compareEntries(e, heads[t]!, this.#skip);
       if (c < 0) break;
       if (c === 0 && s < t) {
         tied[t] = s;

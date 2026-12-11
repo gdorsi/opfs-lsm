@@ -4,8 +4,6 @@
  * so a context where it does not load cannot flush.
  */
 import { REF_BYTES, TAG_DEL, TAG_LARGE, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
-import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
-import type { LargeOf } from "./memtable.js";
 import { encodeMarks, type Marks } from "./marks.js";
 import { CorruptDatabaseError, unavailable } from "../errors.js";
 
@@ -32,7 +30,7 @@ const STATUS_NAMES = [
   "count mismatch",
   "bad block",
   "",
-  "patterns truncated",
+  "",
   "",
   "keys out of order",
 ];
@@ -56,7 +54,6 @@ export type EngineExports = {
   result_ptr(): number;
   result_len(): number;
   encode_sst(ptr: number, len: number): number;
-  scan_block_contains(ptr: number, len: number, patPtr: number, patLen: number): number;
   merge_open(ptr: number, len: number, drop: number, target: number, chunkBytes: number, tailBytes: number, yieldBytes: number): number;
   merge_pump(): number;
   merge_feed(source: number, len: number): number;
@@ -130,10 +127,6 @@ export interface MergeCore {
  * One engine module behind typed calls. Everything crosses as flat bytes;
  * this file is the only place that packs and unpacks them. Results are
  * copied out of wasm memory once, so they stay valid after later calls.
- *
- * What a tab calls on its reads, `scanBlockContainsIn`, and what only the
- * host calls, `encodeRunIn` and `openMergeIn`, are functions over the
- * engine, so a bundle carries only the side it runs.
  */
 export type FlatEngine = {
   readonly ex: EngineExports;
@@ -166,52 +159,6 @@ export function flatEngine(instance: { readonly exports: WebAssembly.Exports }):
   }
 
   return { ex, call, memoryBytes: () => ex.memory.buffer.byteLength, sessionOpen: false };
-}
-
-/** `patterns` as `scanBlockContainsIn` takes them: each a u32 length, then its bytes. */
-export function packPatterns(patterns: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(patterns.reduce((n, p) => n + 4 + p.length, 0));
-  const view = new DataView(out.buffer);
-  let o = 0;
-  for (const p of patterns) {
-    view.setUint32(o, p.length, true);
-    out.set(p, o + 4);
-    o += 4 + p.length;
-  }
-  return out;
-}
-
-/**
- * The puts of `hits`, records of `u32 keyLen, u32 valueLen, u64 seq, key, value`. Bit 31 of `valueLen` marks a large
- * put, whose value is its u32 `at`: `largeOf` gives its loader.
- */
-export function* unpackHits(hits: Uint8Array, largeOf?: LargeOf): Generator<BlockEntry> {
-  const view = new DataView(hits.buffer, hits.byteOffset, hits.byteLength);
-  let o = 0;
-  while (o < hits.length) {
-    const keyLen = view.getUint32(o, true);
-    const flagged = view.getUint32(o + 4, true);
-    const valueLen = flagged & 0x7fffffff;
-    const seqAt = o + 8;
-    o += 16;
-    // The engine flags only a record whose value is the four bytes of an `at`.
-    const large = flagged > valueLen ? largeOf?.(seqIn(hits, seqAt), view.getUint32(o + keyLen, true)) : undefined;
-    yield new BlockEntry(hits, "put", seqAt, o + keyLen, valueLen, NO_PREFIX, o, keyLen, large);
-    o += keyLen + valueLen;
-  }
-}
-
-/** The puts of one block whose value holds every pattern, as `engine` packs them. */
-export function scanBlockContainsIn(engine: FlatEngine, block: Uint8Array, patterns: Uint8Array): Uint8Array {
-  return engine.call(
-    "scan_block_contains",
-    block.byteLength + patterns.byteLength,
-    (into) => {
-      into.set(block);
-      into.set(patterns, block.byteLength);
-    },
-    (ptr) => engine.ex.scan_block_contains(ptr, block.byteLength, ptr + block.byteLength, patterns.byteLength),
-  );
 }
 
 /** `entries` as one run, encoded by `engine`: in any key order, and of the entries of one key the last is kept. */
@@ -463,25 +410,6 @@ export function preloadEngine(): Promise<void> {
     initOnce.catch(() => undefined);
   }
   return initOnce;
-}
-
-/**
- * The hits of `patterns` in one block, on whichever instance is current, and
- * once more after a trap: the fresh instance says whether the block is
- * corrupt or the old instance was spent. A bad status means the bytes are
- * corrupt, or the module ran out of memory, and is thrown as is.
- */
-export function scanBlock(block: Uint8Array, patterns: Uint8Array): Uint8Array {
-  for (let retried = false; ; retried = true) {
-    try {
-      return scanBlockContainsIn(engine!, block, patterns);
-    } catch (err) {
-      if (!afterTrap(err) || retried) {
-        if (err instanceof CorruptDatabaseError || err instanceof EngineOutOfMemoryError) throw err;
-        throw new CorruptDatabaseError(`sst block corrupt: ${String(err)}`);
-      }
-    }
-  }
 }
 
 /** The loaded engine. */

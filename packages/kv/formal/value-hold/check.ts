@@ -81,26 +81,26 @@ function sourceSync(): string[] {
     /const \{ held = \[\], pending = \[\] \} = await navigator\.locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
     "the host reads the pins that are held and the ones asked for, and counts the open lock as one",
   );
-  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, reserveBytes, engine, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
+  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, reserveBytes, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
   need(
     "db.ts",
-    /const unpin = holdPin\(this\.name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?this\.loaded = \{\s*generation,\s*pin: \{ through: ingestedThrough, unpin \},/,
+    /const unpin = holdPin\(name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?loaded = \{\s*generation,\s*pin: \{ through: ingestedThrough, unpin \},/,
     "a load pins the state its tail names before its layers can be installed",
   );
-  need("db.ts", /if \(--layers\.refs > 0\) return;\s*this\.dropRuns\(layers\.runs\);\s*layers\.pin\?\.unpin\(\);/, "layers let go of their pin with their last holder");
+  need("db.ts", /if \(--layers\.refs > 0\) return;\s*dropRuns\(layers\.runs\);\s*layers\.pin\?\.unpin\(\);/, "layers let go of their pin with their last holder");
   need(
     "db.ts",
-    /if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*if \(this\.installed\.pin\?\.through !== this\.mem\.ingestedThrough\) this\.repin\(\);/,
+    /if \(installed\.generation === tail\.generation\) \{\s*advance\(tail\.ingestedThrough\);\s*if \(installed\.pin\?\.through !== mem\.ingestedThrough\) repin\(\);/,
     "catchUp pins the state again when the memtable moved under the installed layers",
   );
   need(
     "db.ts",
-    /for \(const run of old\.runs\) run\.layers \+= 1;\s*this\.installed = \{ \.\.\.old, pin: \{ through, unpin: holdPin\(this\.name, `\$\{old\.generation\}\.\$\{through\}`\) \}, refs: 1 \};\s*this\.release\(old\);/,
+    /for \(const run of old\.runs\) run\.layers \+= 1;\s*installed = \{ \.\.\.old, pin: \{ through, unpin: holdPin\(name, `\$\{old\.generation\}\.\$\{through\}`\) \}, refs: 1 \};\s*release\(old\);/,
     "repin installs a copy of the layers under a pin of the state read now, asked for before the old ones are let go",
   );
   need(
     "db.ts",
-    /const layers = this\.installed;\s*this\.retain\(layers\);\s*const snap = new ViewSnapshotImpl\(\s*this\.mem\.appliedThrough,\s*this\.mem\.pin\(\),/,
+    /const layers = installed;\s*retain\(layers\);\s*const snap = new ViewSnapshotImpl\(\s*mem\.appliedThrough,\s*mem\.pin\(\),/,
     "a view retains the installed layers, with their pin, and the rows of its turn",
   );
   need("host/values.ts", /for \(const key of keys\) if \(key\[0\] <= ingestedThrough && !listed\.has\(valueId\(key\)\)\) unreferenced\.set\(valueId\(key\), key\);/, "a value is referenced past ingestedThrough or by the recorded manifest");

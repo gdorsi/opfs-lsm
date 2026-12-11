@@ -44,7 +44,6 @@ export const BOUNDARY = [
   "result_ptr",
   "result_len",
   "encode_sst",
-  "scan_block_contains",
   "merge_open",
   "merge_pump",
   "merge_feed",

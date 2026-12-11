@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSeq } from "../src/seq.js";
-import { encodeRunIn, packPatterns, scanBlockContainsIn } from "../src/store/engine.js";
-import type { SstEntry } from "../src/store/sst.js";
+import { encodeRunIn } from "../src/store/engine.js";
+import { valueOf } from "../src/store/cursor.js";
+import { blockBytes, blockEntries, type SstEntry } from "../src/store/sst.js";
 import { blocksOf } from "../fuzz/targets.js";
 import { loadWasm, type FlatEngine } from "../fuzz/wasm.js";
 
 /**
- * The bytes the engine writes and the hits it scans, over a fixed corpus, as
- * one digest. A run on disk must read the same after an engine change, so the
- * digest only changes with the SST format, and DATA_VERSION with it.
+ * The bytes the engine writes and the hits `blockEntries` scans, over a fixed
+ * corpus, as one digest. A run on disk must read the same after an engine
+ * change, so the digest only changes with the SST format, and DATA_VERSION
+ * with it.
  */
 const DIGEST = "1881e1f9c6fe3c140fc829904bc3b249af557a45b32a418c3cc5269a8b7fcf87";
 
@@ -93,7 +95,35 @@ describe("engine bytes", () => {
         add(run.end.index);
         add(run.end.refs);
         const lists = patternLists(r);
-        for (const block of blocksOf(run.body)) for (const patterns of lists) add(scanBlockContainsIn(wasm, block, packPatterns(patterns)));
+        for (const block of blocksOf(run.body)) {
+          const b = blockBytes(block, new DataView(block.buffer, block.byteOffset, block.byteLength), 0, block.byteLength, (_seq, at) => () => {
+            const raw = new Uint8Array(4);
+            new DataView(raw.buffer).setUint32(0, at, true);
+            return raw;
+          });
+          for (const patterns of lists) {
+            const next = blockEntries(b, undefined, undefined, patterns);
+            const parts: Uint8Array[] = [];
+            let total = 0;
+            for (let h = next(); h; h = next()) {
+              const key = h.key;
+              const val = h.large ? (h.large() as Uint8Array) : valueOf(h);
+              const rec = new Uint8Array(16 + key.byteLength + val.byteLength);
+              const view = new DataView(rec.buffer);
+              view.setUint32(0, key.byteLength, true);
+              view.setUint32(4, h.large ? (val.byteLength | 0x80000000) >>> 0 : val.byteLength, true);
+              view.setBigUint64(8, BigInt(h.seq), true);
+              rec.set(key, 16);
+              rec.set(val, 16 + key.byteLength);
+              parts.push(rec);
+              total += rec.byteLength;
+            }
+            const joined = new Uint8Array(total);
+            let o = 0;
+            for (const p of parts) { joined.set(p, o); o += p.byteLength; }
+            add(joined);
+          }
+        }
       }
     }
     expect(digest.digest("hex")).toBe(DIGEST);

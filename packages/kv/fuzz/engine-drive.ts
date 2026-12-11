@@ -7,7 +7,7 @@
  * stop, which two builds of the engine must agree on.
  */
 import type { EngineExports } from "../src/store/engine.js";
-import { blocksOf, fixIndexCrc, fixSstCrc } from "./targets.js";
+import { fixIndexCrc, fixSstCrc } from "./targets.js";
 
 /** Where a case builder takes its choices from. */
 export interface Source {
@@ -179,36 +179,6 @@ export function entryFields(b: Uint8Array): LengthField[] {
   return fields;
 }
 
-/** The lengths of a pattern list. */
-export function patternFields(b: Uint8Array): LengthField[] {
-  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  const fields: LengthField[] = [];
-  for (let o = 0; o + 4 <= b.byteLength; o += 4 + view.getUint32(o, true)) fields.push({ at: o, width: 4, varint: false });
-  return fields;
-}
-
-/** The prefix, key suffix and value lengths of a data block (`tests/oracle/sst-ref.ts`, `encodeBlock`). */
-export function blockFields(b: Uint8Array): LengthField[] {
-  const fields: LengthField[] = [];
-  if (b.byteLength < 4) return fields;
-  const count = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(0, true);
-  let o = 4;
-  const skipLength = () => {
-    const v = readVarint(b, o);
-    if (!v) return false;
-    fields.push({ at: o, width: v.width, varint: true });
-    o += v.width + v.value;
-    return true;
-  };
-  if (!skipLength()) return fields;
-  for (let i = 0; i < count && o + 9 < b.byteLength; i++) {
-    const put = b[o] === TAG_PUT || b[o] === TAG_LARGE;
-    o += 9;
-    if (!skipLength() || (put && !skipLength())) break;
-  }
-  return fields;
-}
-
 /** The block count of a run's index (packages/kv/engine/abi.md, "Wire formats"), then each block's separator length and byte length. */
 export function indexFields(index: Uint8Array): LengthField[] {
   const fields: LengthField[] = [];
@@ -299,32 +269,6 @@ export function encodeCase(r: Source): EncodeCase {
 
 export function driveEncode(ex: EngineExports, c: EncodeCase): Transcript {
   return transcript((log) => log.push(call(ex, c.input, (ptr) => ex.encode_sst(ptr, c.input.byteLength))));
-}
-
-export type ScanCase = { readonly block: Uint8Array; readonly patterns: Uint8Array };
-
-function patterns(r: Source): Uint8Array {
-  return concat(Array.from({ length: r.int(3) }, () => r.bytes(r.int(3), r.int(2) ? 6 : 256)).flatMap((p) => [u32s([p.byteLength]), p]));
-}
-
-/** A data block of a run `encoder` writes, and a pattern list, either of them corrupt or with a length near 2^32, or neither. */
-export function scanCase(r: Source, encoder: EngineExports): ScanCase {
-  const blocks = blocksOf(encoded(encoder, randomEntries(r, r.pick([1, 5, 30, 200]), 1)).bytes);
-  const block = blocks[r.int(blocks.length)] ?? new Uint8Array(0);
-  const pats = patterns(r);
-  const kind = r.int(5);
-  if (kind === 1) return { block: corrupt(r, block), patterns: pats };
-  if (kind === 2) return { block, patterns: corrupt(r, pats) };
-  if (kind === 3) return { block: inflate(r, block, blockFields(block)), patterns: pats };
-  if (kind === 4) return { block, patterns: inflate(r, pats, patternFields(pats)) };
-  return { block, patterns: pats };
-}
-
-export function driveScan(ex: EngineExports, c: ScanCase): Transcript {
-  const { block, patterns: pats } = c;
-  return transcript((log) =>
-    log.push(call(ex, concat([block, pats]), (ptr) => ex.scan_block_contains(ptr, block.byteLength, ptr + block.byteLength, pats.byteLength))),
-  );
 }
 
 export type MergeCase = {

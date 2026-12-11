@@ -267,6 +267,7 @@ describe("the layers a view reads", () => {
       const seen: Marks[] = [];
       const spied = levels.map((level) =>
         Object.assign(Object.create(level) as RunLevel, {
+          get: (k: Uint8Array, h: number) => level.get(k, h),
           cursor: (b: ScanBounds | undefined, r: boolean, m: Marks) => (seen.push(m), level.cursor(b, r, m)),
           scanContains: (p: readonly Uint8Array[], b: ScanBounds | undefined, r: boolean, m: Marks) => (seen.push(m), level.scanContains(p, b, r, m)),
         }),

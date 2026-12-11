@@ -586,61 +586,6 @@ export class BlockWalk {
   }
 }
 
-/** True when the `hn` bytes at `hay` hold the `nn` bytes at `needle` as a contiguous run. */
-function contains(hay: usize, hn: usize, needle: usize, nn: usize): bool {
-  if (nn == 0) return true;
-  const first = load<u8>(needle);
-  const rest = needle + 1;
-  const restLen = nn - 1;
-  const end = hay + hn;
-  for (let p = hay; p < end; p++) {
-    if (load<u8>(p) != first) continue;
-    const at = p + 1;
-    if (end - at >= restLen && memory.compare(at, rest, restLen) == 0) return true;
-  }
-  return false;
-}
-
-/** True when the value has every pattern of the pattern list (abi.md) `patterns[..len]`. */
-function hasAll(value: usize, valueLen: usize, patterns: usize, len: usize): bool {
-  let o: usize = 0;
-  while (o < len) {
-    const n = <usize>load<u32>(patterns + o);
-    if (!contains(value, valueLen, patterns + o + 4, n)) return false;
-    o += 4 + n;
-  }
-  return true;
-}
-
-const walk = new BlockWalk();
-
-/**
- * The puts of one data block of a run whose value contains every pattern of
- * the checked pattern list `patterns[..patLen]`, as hit records in key
- * order. A large put is a hit whatever the patterns, with bit 31 of its
- * value length set: its bytes are not here to judge. Records are read in
- * place, so a block that misses allocates nothing.
- */
-export function scanBlock(block: usize, len: usize, patterns: usize, patLen: usize, out: Bytes): i32 {
-  let status = walk.start(block, len);
-  if (status < 0) return status;
-  while (true) {
-    status = walk.next(block);
-    if (status <= 0) return status;
-    const valueLen = walk.valueLen;
-    if (valueLen == NO_VALUE) continue;
-    const value = block + walk.valueAt;
-    const large = walk.tag == TAG_LARGE;
-    if (!large && !hasAll(value, valueLen, patterns, patLen)) continue;
-    out.pushU32(<u32>(walk.prefixLen + walk.suffixLen));
-    out.pushU32(large ? <u32>valueLen | 0x80000000 : <u32>valueLen);
-    out.pushU64(walk.seq);
-    out.append(block + walk.prefixAt, walk.prefixLen);
-    out.append(block + walk.suffixAt, walk.suffixLen);
-    out.append(value, valueLen);
-  }
-}
-
 /** Where the sections of a run are, as offsets into the run. Data starts at 0 and the bloom filter at `dataLen`. `crcOff` holds the CRC of every byte before it. */
 @final @unmanaged
 export class Layout {

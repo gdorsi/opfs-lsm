@@ -77,20 +77,25 @@ export function successor(prefix: Uint8Array): Uint8Array | undefined {
   return undefined;
 }
 
-/** True when `hay` holds `needle` as a contiguous run of bytes. */
-function containsBytes(hay: Uint8Array, needle: Uint8Array): boolean {
-  const first = needle[0];
-  if (first === undefined) return true;
-  const last = hay.length - needle.length;
-  for (let i = hay.indexOf(first); i >= 0 && i <= last; i = hay.indexOf(first, i + 1)) {
-    let j = 1;
-    while (j < needle.length && hay[i + j] === needle[j]) j++;
-    if (j === needle.length) return true;
+/** True when `buf[start, start + len)` holds `needle` as a contiguous run of bytes. */
+function containsBytesIn(buf: Uint8Array, start: number, len: number, needle: Uint8Array): boolean {
+  const n = needle.length;
+  if (n === 0) return true;
+  const first = needle[0]!;
+  const last = start + len - n;
+  outer: for (let i = start; i <= last; i++) {
+    if (buf[i] !== first) continue;
+    for (let j = 1; j < n; j++) if (buf[i + j] !== needle[j]) continue outer;
+    return true;
   }
   return false;
 }
 
-export function containsAll(hay: Uint8Array, needles: readonly Uint8Array[]): boolean {
-  for (const needle of needles) if (!containsBytes(hay, needle)) return false;
+export function containsAllIn(buf: Uint8Array, start: number, len: number, needles: readonly Uint8Array[]): boolean {
+  for (const needle of needles) if (!containsBytesIn(buf, start, len, needle)) return false;
   return true;
+}
+
+export function containsAll(hay: Uint8Array, needles: readonly Uint8Array[]): boolean {
+  return containsAllIn(hay, 0, hay.length, needles);
 }

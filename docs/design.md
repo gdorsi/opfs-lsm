@@ -653,7 +653,7 @@ of OPFS, independently.
 |---|---|---|
 | Append, memtable, point get, range merge, bloom checks | Tab main thread | TypeScript |
 | Open and read run files for every tab of a page | Read worker | TypeScript |
-| Filter a scan inside a block | Tab main thread | wasm |
+| Filter a scan inside a block | Tab main thread | TypeScript |
 | Fold the WAL into L0, encode SSTs | Host | TypeScript applies range deletes, wasm sorts and encodes |
 | Compaction merge, CRC check | Host | wasm session, pumped by TypeScript |
 

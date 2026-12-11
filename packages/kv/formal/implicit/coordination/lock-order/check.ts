@@ -77,7 +77,7 @@ for (const s of sites) {
   if (/reclaimLock|runLock\(/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:4", "locks.ts:41", "locks.ts:117", "locks.ts:127", "locks.ts:129", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:142", "opfs/browser-fs.ts:160", "opfs/read-worker.ts:113"]);
+const knownSites = new Set(["locks.ts:4", "locks.ts:41", "locks.ts:117", "locks.ts:127", "locks.ts:129", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:145", "opfs/browser-fs.ts:163", "opfs/read-worker.ts:113"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?navigator\.locks\s*\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {

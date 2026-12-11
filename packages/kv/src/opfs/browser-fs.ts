@@ -117,12 +117,15 @@ type SyncAccess = {
  * file where `writes` says so.
  */
 export class BrowserFs extends BrowserReadFs implements AsyncFs {
+  readonly #writes: FileWrites;
+
   constructor(
     root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>,
     private readonly dbName: DbName,
-    private readonly writes: FileWrites,
+    writes: FileWrites,
   ) {
     super(root);
+    this.#writes = writes;
   }
 
   /**
@@ -174,11 +177,11 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
   }
 
   create(path: string): Promise<FileWriter> {
-    return this.writes === "staged" ? this.stage(path) : this.writable(path);
+    return this.#writes === "staged" ? this.#stage(path) : this.#writable(path);
   }
 
   /** Default createWritable: new staged version, no keepExistingData. */
-  private async writable(path: string): Promise<FileWriter> {
+  async #writable(path: string): Promise<FileWriter> {
     const writable = await (await this.fileHandle(path, true)).createWritable();
     return {
       write: (bytes) => writable.write(bytes as Uint8Array<ArrayBuffer>),
@@ -194,7 +197,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
    * over it. The handle locks the staged file, so a step that fails closes
    * and removes it: the host writes a refused file again at once.
    */
-  private async stage(path: string): Promise<FileWriter> {
+  async #stage(path: string): Promise<FileWriter> {
     const [dir, name] = await this.entry(path, true);
     const swap = `${name}.crswap`;
     const handle = (await dir.getFileHandle(swap, { create: true })) as StagedHandle;

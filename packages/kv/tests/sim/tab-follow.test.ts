@@ -38,6 +38,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { compareBytes } from "../../src/bytes.js";
+import { Memtable, type WalRecord } from "../../src/store/memtable.js";
 import type { ChangeEvent, Db, ViewSnapshot } from "../../src/index.js";
 import * as walModule from "../../src/idb/wal.js";
 import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb } from "../../src/testing.js";
@@ -489,59 +490,49 @@ async function explore(depth: number): Promise<{ readonly ran: number; readonly 
   return { ran, failure: undefined };
 }
 
-// --- Broken variants: one decision of the real DbImpl, patched on its prototype.
+// --- Broken variants: one decision of the real Memtable/Db handle, patched on Memtable.prototype.
 
-type Proto = Record<string, (this: Record<string, unknown>, ...args: never[]) => unknown>;
-
-async function dbProto(): Promise<Proto> {
-  const fs = new MemoryFs();
-  const name = "tab-follow-proto";
-  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), maxWalBytes: 1 << 30 });
-  const proto = Object.getPrototypeOf(db) as Proto;
-  await db.close();
-  await deleteWal(name);
-  return proto;
-}
-
-// No command records a lower generation (only a repair does), so none breaks `has` counting a lower generation as held.
-type Variant = { readonly name: string; readonly method: string; readonly broken: (original: (...args: never[]) => unknown) => (this: never, ...args: never[]) => unknown };
+type Variant = {
+  readonly name: string;
+  readonly method: "advanceTo" | "apply";
+  readonly broken: (original: (...args: never[]) => unknown) => (this: Memtable, ...args: never[]) => unknown;
+};
 
 const VARIANTS: readonly Variant[] = [
   {
     name: "a generation install that jumps the memtable announces no gap",
-    method: "advance",
-    broken: () =>
-      function (this: { mem: { advanceTo(through: number): boolean } }, through: number) {
-        this.mem.advanceTo(through);
+    method: "advanceTo",
+    broken: (advanceTo) =>
+      function (this: Memtable, through: number) {
+        (advanceTo as (this: Memtable, through: number) => boolean).call(this, through);
+        return false;
       } as never,
   },
   {
     name: "a record the memtable already holds is announced again",
-    method: "applyRecord",
-    broken: () =>
-      function (this: { mem: { apply(r: unknown): string }; unannounced: unknown[] }, record: { seq: number; ops: unknown }) {
-        const applied = this.mem.apply(record);
-        if (applied !== "gap") this.unannounced.push({ kind: "append", seq: record.seq, ops: record.ops });
-        return applied;
+    method: "apply",
+    broken: (apply) =>
+      function (this: Memtable, record: WalRecord) {
+        const applied = (apply as (this: Memtable, record: WalRecord) => "applied" | "already" | "gap").call(this, record);
+        return applied === "already" ? "applied" : applied;
       } as never,
   },
   {
     name: "a record is announced before the memtable holds it",
-    method: "applyRecord",
-    broken: (applyRecord) =>
-      function (this: { mem: { appliedThrough: number }; unannounced: unknown[]; announce(): void }, record: { seq: number; ops: unknown }) {
-        if (record.seq === this.mem.appliedThrough + 1) {
-          this.unannounced.push({ kind: "append", seq: record.seq, ops: record.ops });
-          this.announce();
-          this.unannounced.pop();
+    method: "apply",
+    broken: (apply) =>
+      function (this: Memtable, record: WalRecord) {
+        if (record.seq === this.appliedThrough + 1) {
+          queueMicrotask(() => (apply as (this: Memtable, record: WalRecord) => unknown).call(this, record));
+          return "applied";
         }
-        return (applyRecord as (this: unknown, r: unknown) => unknown).call(this, record);
+        return (apply as (this: Memtable, record: WalRecord) => unknown).call(this, record);
       } as never,
   },
   {
     name: "a generation install leaves the memtable as it was",
-    method: "advance",
-    broken: () => function () {} as never,
+    method: "advanceTo",
+    broken: () => (() => false) as never,
   },
 ];
 
@@ -551,10 +542,10 @@ describe("TabFollow (two handles, real Db)", () => {
   }, 60_000);
 
   it.skipIf(REPLAY)("catches each broken variant", async () => {
-    const proto = await dbProto();
+    const proto = Memtable.prototype as unknown as Record<string, (...args: never[]) => unknown>;
     for (const v of VARIANTS) {
       const original = proto[v.method]!;
-      expect(typeof original, `DbImpl.${v.method} exists`).toBe("function");
+      expect(typeof original, `Memtable.${v.method} exists`).toBe("function");
       proto[v.method] = v.broken(original as never) as never;
       try {
         const { failure } = await explore(Math.min(DEPTH, 3));
