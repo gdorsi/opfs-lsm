@@ -89,12 +89,34 @@ async function run(scripts: readonly [Script, Script], bus: boolean, broken?: (t
   } finally {
     g.BroadcastChannel = real;
   }
-  if (broken) Object.defineProperty(db, "announce", { value: broken });
   const close = db.close.bind(db);
-  db.close = () => {
-    closed = true;
-    return close();
-  };
+  if (broken) {
+    const state: Announcer = { announcing: false, unannounced: [], listeners: new Set() };
+    let announcedClose = false;
+    const deliver = (event: ChangeEvent) => {
+      if (event.kind === "closed") {
+        if (announcedClose) return;
+        announcedClose = true;
+      }
+      state.unannounced.push(event);
+      broken.call(state);
+    };
+    db.changes(deliver);
+    db.changes = (listener) => {
+      if (!closed) state.listeners.add(listener);
+      return () => state.listeners.delete(listener);
+    };
+    db.close = () => {
+      closed = true;
+      deliver({ kind: "closed", reason: "close" });
+      return close();
+    };
+  } else {
+    db.close = () => {
+      closed = true;
+      return close();
+    };
+  }
 
   const witness: Feed = { name: "witness", events: [], from: 0, unsubscribed: false };
   const feeds: Feed[] = [witness];
