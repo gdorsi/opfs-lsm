@@ -32,6 +32,28 @@ const SHARE_DENOMINATOR = 4;
 const QUIET_TURNS = 2;
 
 /**
+ * Splits ranges sorted by offset into the spans one read each covers:
+ * ranges closer than `MAX_GAP` share a span of at most `MAX_SPAN`.
+ */
+export function spans<R extends { readonly offset: number; readonly length: number }>(sorted: readonly R[]): { ranges: R[]; from: number; to: number }[] {
+  const out: { ranges: R[]; from: number; to: number }[] = [];
+  let first = 0;
+  let end = sorted[0]!.offset + sorted[0]!.length;
+  const close = (i: number) => out.push({ ranges: sorted.slice(first, i), from: sorted[first]!.offset, to: end });
+  for (let i = 1; i < sorted.length; i++) {
+    const r = sorted[i]!;
+    const joined = Math.max(end, r.offset + r.length);
+    if (r.offset - end > MAX_GAP || joined - sorted[first]!.offset > MAX_SPAN) {
+      close(i);
+      first = i;
+      end = r.offset + r.length;
+    } else end = joined;
+  }
+  close(sorted.length);
+  return out;
+}
+
+/**
  * A `read(offset, length)` over one immutable file that serves the reads
  * of a batch with one `readSpan` per run of nearby ranges. A batch is
  * every read issued before the microtask queue goes quiet, so a lone read
@@ -70,18 +92,7 @@ export function coalesceReads(readSpan: ReadSpan): (offset: number, length: numb
     }
     const wants = batch.sort((a, b) => a.offset - b.offset);
     batch = [];
-    let first = 0;
-    let end = wants[0]!.offset + wants[0]!.length;
-    for (let i = 1; i < wants.length; i++) {
-      const w = wants[i]!;
-      const joined = Math.max(end, w.offset + w.length);
-      if (w.offset - end > MAX_GAP || joined - wants[first]!.offset > MAX_SPAN) {
-        issue(wants.slice(first, i), end);
-        first = i;
-        end = w.offset + w.length;
-      } else end = joined;
-    }
-    issue(wants.slice(first), end);
+    for (const { ranges, to } of spans(wants)) issue(ranges, to);
   };
 
   return (offset, length) =>

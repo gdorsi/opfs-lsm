@@ -88,8 +88,7 @@ Each cell is the median before → after.
 
 ## Not measured
 
-- Firefox and Safari, where the worker reads with `getFile()` and the tab's merged reads of nearby pages
-  are gone. [worker-read-only-handles.md](worker-read-only-handles.md) measured the async API at about the
-  same cost in a worker as on the main thread, in Chrome only.
+- Firefox and Safari, where the worker reads with `getFile()`.
+  [worker-getfile-spans.md](worker-getfile-spans.md) brought back merged reads of nearby pages there.
 - Chrome on Android, sizes above `small`, and memory of the worker beyond the bench's heap samples.
 - A page in the back/forward cache that holds read-only handles in Safari, which has no such handle today.

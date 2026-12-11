@@ -327,6 +327,20 @@ describe("a read fs over the read worker", () => {
     fs.quiesce?.();
   });
 
+  it("reads nearby reads of a batch through getFile() as one span, each into a buffer of its own", async () => {
+    syncAccessHandles(false);
+    await put("r/1.run", Uint8Array.from({ length: 64 }, (_, i) => i));
+    const slice = vi.spyOn(BrowserFile.prototype, "slice");
+    const fs = readFs();
+    const file = await opened(fs, "r/1.run");
+    const got = await Promise.all([file.read(0, 8), file.read(8, 8), file.read(40, 8)]);
+    expect(got).toEqual([0, 8, 40].map((at) => Uint8Array.from({ length: 8 }, (_, i) => at + i)));
+    expect(got.map((b) => b.buffer.byteLength)).toEqual([8, 8, 8]);
+    expect(slice).toHaveBeenCalledTimes(1);
+    file.close();
+    fs.quiesce?.();
+  });
+
   it("ends the worker once the last fs quiesced and its last file closed, and starts another for the next fs", async () => {
     await put("r/1.run", bytes(1));
     const fs = readFs();
