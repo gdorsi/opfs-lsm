@@ -24,7 +24,7 @@ import { CollectionImpl, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError, badSchema } from "./errors.js";
 import { CATALOG_KEY, after, bytesEqual, idOf, touches } from "./keys.js";
-import type { CollectionName, DocOf, IndexesOf, InputOf, JsonDoc, Schema } from "./schema.js";
+import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
 export interface DocStore<S extends Schema> {
   /** The kv database the store keeps its documents in, to share with other packages. Keys starting with 0x64 belong to this package. */
@@ -236,7 +236,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     this.move(next ?? this.bound, next ? event.seq : NaN);
   }
 
-  collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
+  collection<C extends CollectionName<S>>(name: C): CollectionImpl<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
     const encode = docEncoder(name, this.declared.validators.get(name));
     return new CollectionImpl(this, name, this.declared.collections.get(name) ?? new Map(), encode);
   }
@@ -253,10 +253,10 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     try {
       ret = body({
         collection: (name) => {
-          const coll = this.collection(name) as unknown as CollectionImpl<JsonDoc, unknown, unknown>;
+          const coll = this.collection(name);
           return {
             putMany: (docs) => add(name, coll.putPlanner(docs)),
-            modifyMany: (ids, fn) => add(name, coll.modifyPlanner(ids, fn as never)),
+            modifyMany: (ids, fn) => add(name, coll.modifyPlanner(ids, fn)),
             deleteMany: (ids) => add(name, coll.deletePlanner(ids)),
           };
         },
@@ -387,7 +387,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
 
   /** Start a backfill for every building index. Resolves once the declared ones are ready. */
   startBackfills(): Promise<unknown> {
-    const declared: Promise<void>[] = [];
+    const waited: Promise<void>[] = [];
     const { lineage } = this.bound.catalog;
     for (const coll of this.bound.collections.values()) {
       for (const ix of coll.maintained) {
@@ -400,10 +400,10 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
           .finally(() => this.jobs.delete(job));
         job.catch(() => undefined);
         this.jobs.add(job);
-        if (coll.readable.get(ix.name) === ix) declared.push(job);
+        if (coll.declared.get(ix.name) === ix) waited.push(job);
       }
     }
-    return Promise.all(declared);
+    return Promise.all(waited);
   }
 
   /**

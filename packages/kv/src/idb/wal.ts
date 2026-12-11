@@ -475,10 +475,10 @@ function storageFull(cause: unknown): StorageFullError {
 /** The bytes of each `putLarge` of a batch, by its `at` (`CheckedBatch.large`). */
 type LargeValues = readonly CheckedValue[];
 
-type Decide<R> = (tail: WalTail) => { readonly ops: readonly CheckedOp[]; readonly large?: LargeValues; readonly result: R } | undefined;
+type Decide<R> = (tail: WalTail) => { readonly ops: readonly CheckedOp[]; readonly large: LargeValues; readonly result: R } | undefined;
 
 /** `row` is the row written: none when `decide` chose no ops. */
-type Appended<R> = { readonly row?: WalRow; readonly result: R };
+export type Appended<R> = { readonly row?: WalRow; readonly result: R };
 
 /** A committed row of `wal`. Every append the row holds resolves with this one object. */
 export type WalRow = {
@@ -611,7 +611,7 @@ export type TabWal = IdbWal & {
    * large values commit or abort together. Such a group commits one round
    * trip later: it cannot ask for the commit before that event.
    */
-  append(ops: readonly CheckedOp[], large?: LargeValues, validAt?: Seq): Promise<WalRow>;
+  append(ops: readonly CheckedOp[], large: LargeValues, validAt?: Seq): Promise<WalRow>;
   /**
    * The large value stored under `[seq, at]`, as a load of the page cache
    * that the cache keeps none of: its `bytes` are infinite, so a large value
@@ -760,7 +760,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     const record = encodeOps(decision.ops);
     const records = tx.objectStore(WAL_STORE);
     records.add(record, seq);
-    decision.large?.forEach((value, at) => records.add(value, [seq, at]));
+    decision.large.forEach((value, at) => records.add(value, [seq, at]));
     // Without this, Chrome waits for the add's success event to reach the
     // tab before it commits: one more round trip per write.
     tx.commit();
@@ -775,7 +775,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     return { value, bytes: Infinity };
   }
 
-  function append(ops: readonly CheckedOp[], large: LargeValues = [], validAt?: Seq): Promise<WalRow> {
+  function append(ops: readonly CheckedOp[], large: LargeValues, validAt?: Seq): Promise<WalRow> {
     return new Promise((resolve, reject) => {
       const entry: GroupEntry = { ops, large, validAt, resolve, reject };
       if (open?.joinable) open.entries.push(entry);

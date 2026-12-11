@@ -323,7 +323,7 @@ export type BoundCollection = {
   /** Every building or ready index in the catalog, declared by this handle or not. Writes derive entries for exactly these. */
   readonly maintained: readonly BoundIndex[];
   /** By declared index name: the index if writes maintain it under the declared spec, ready or building, else why not. */
-  readonly readable: ReadonlyMap<string, BoundIndex | Unreadable>;
+  readonly declared: ReadonlyMap<string, BoundIndex | Unreadable>;
   /** The declared indexes that are ready under their declared spec, in declared order: what a query plans over. */
   readonly ready: ReadonlyMap<string, IndexInfo>;
 };
@@ -343,7 +343,7 @@ export function readableTarget(coll: BoundCollection, index: string): ScanTarget
 
 /** Declared `index`, ready or building. Throws why writes do not maintain it under the declared spec. */
 export function declaredIndex(coll: BoundCollection, index: string): BoundIndex {
-  const r = coll.readable.get(index);
+  const r = coll.declared.get(index);
   if (r === undefined) badSchema(`"${coll.name}" has no index "${index}" in this schema`);
   if (!("kind" in r)) return r;
   const where = `index "${index}" of "${coll.name}"`;
@@ -357,7 +357,7 @@ export function declaredIndex(coll: BoundCollection, index: string): BoundIndex 
   }
 }
 
-/** Compile `catalog` for a handle that declared `declared`. `readable` holds an index when its stored spec equals the declared one and it is ready or building. `readableTarget` refuses a building one. */
+/** Compile `catalog` for a handle that declared `declared`. A collection's `declared` map holds an index when its stored spec equals the declared one and it is ready or building. `readableTarget` refuses a building one. */
 export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: DeclaredSchema): BoundCatalog {
   const collections = new Map<string, BoundCollection>();
   for (const [name, specs] of declared.collections) {
@@ -369,18 +369,18 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
     for (const [index, i] of Object.entries(stored.indexes)) {
       if (i.state.kind !== "failed") maintained.set(index, compile(id, rows, index, i));
     }
-    const readable = new Map<string, BoundIndex | Unreadable>();
+    const byName = new Map<string, BoundIndex | Unreadable>();
     const ready = new Map<string, IndexInfo>();
     for (const [index, spec] of specs) {
       const i = stored.indexes[index];
-      if (!i) readable.set(index, { kind: "missing" });
-      else if (!sameSpec(i.spec, spec)) readable.set(index, { kind: "spec-changed" });
+      if (!i) byName.set(index, { kind: "missing" });
+      else if (!sameSpec(i.spec, spec)) byName.set(index, { kind: "spec-changed" });
       else {
-        readable.set(index, i.state.kind === "failed" ? i.state : maintained.get(index)!);
+        byName.set(index, i.state.kind === "failed" ? i.state : maintained.get(index)!);
         if (i.state.kind === "ready") ready.set(index, spec);
       }
     }
-    collections.set(name, { name, id, rows: { kind: "rows", prefix: rows }, maintained: [...maintained.values()], readable, ready });
+    collections.set(name, { name, id, rows: { kind: "rows", prefix: rows }, maintained: [...maintained.values()], declared: byName, ready });
   }
   return { bytes, catalog, collections };
 }

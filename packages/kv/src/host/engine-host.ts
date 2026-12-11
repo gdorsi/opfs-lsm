@@ -168,7 +168,7 @@ export class EngineHost implements HostCalls {
    * With `waitForCompaction`, also wait until the levels are in shape. A
    * host that writes no run file flushes and compacts nothing.
    */
-  async ingest(name: string, waitForCompaction = false): Promise<{ generation: Generation }> {
+  async ingest(name: string, waitForCompaction?: boolean): Promise<{ generation: Generation }> {
     return this.db(name).ingest(waitForCompaction);
   }
 
@@ -288,7 +288,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   /** A host that writes no run file answers with the recorded generation. */
-  async function ingest(waitForCompaction: boolean): Promise<{ generation: Generation }> {
+  async function ingest(waitForCompaction?: boolean): Promise<{ generation: Generation }> {
     if (writes) {
       const generation = await fold();
       const compaction = compact();
@@ -812,7 +812,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         await removeReserve(fs);
         return undefined;
       case "flush":
-        ingest(false).catch((err: unknown) => {
+        ingest().catch((err: unknown) => {
           if (!(err instanceof ClosedError)) failed("ingest", err);
         });
         return undefined;
@@ -958,7 +958,7 @@ export function serveWorker(build: (writes: FileWrites) => EngineHost): void {
     return;
   }
   scope.onconnect = (ev) => {
-    const port = (ev as MessageEvent & { ports: MessagePort[] }).ports[0];
+    const port = ev.ports[0];
     attachEngineHostPort(port!, host);
   };
 }
@@ -982,7 +982,7 @@ export function attachEngineHostPort(
       const message = err instanceof Error ? err.message : String(err);
       if (id !== undefined) port.postMessage({ id, message, code: codeOfError(err) } satisfies HostToClient);
     }
-  }) as unknown as EventListener;
+  });
   port.addEventListener("message", listener);
   port.start?.();
   return () => port.removeEventListener("message", listener);

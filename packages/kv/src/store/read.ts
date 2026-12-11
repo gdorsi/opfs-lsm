@@ -61,14 +61,10 @@ function isLiveEntry(e: LayerEntry, inside: Marks): boolean {
  */
 export type Decode<T> = (value: Uint8Array) => T;
 
-/**
- * A found put's value: a copy `copyOut` made, or what `decode` makes of the
- * bytes where they are stored. A Miss while a large value loads.
- */
-function valueOfPut<T>(put: MemRow | RecordWalker, decode: Decode<T> | undefined): Maybe<T> {
+/** A found put's bytes where they are stored. A Miss while a large value loads. */
+function bytesOf(put: MemRow | RecordWalker): Maybe<Uint8Array> {
   const load = put.large;
-  const bytes = load ? load() : put instanceof RecordWalker ? put.valueInPlace() : put.value!;
-  return bytes instanceof Miss ? bytes : decode ? decode(bytes) : (copyOut(bytes) as T);
+  return load ? load() : put instanceof RecordWalker ? put.valueInPlace() : put.value!;
 }
 
 /** A copy of the value of `key`, or undefined. See `livePut`. */
@@ -79,7 +75,9 @@ export function pointGet(
   marks: Marks,
 ): Maybe<Uint8Array | undefined> {
   const put = livePut(mem, levels, key, marks);
-  return put === undefined || put instanceof Miss ? put : valueOfPut<Uint8Array>(put, undefined);
+  if (put === undefined || put instanceof Miss) return put;
+  const bytes = bytesOf(put);
+  return bytes instanceof Miss ? bytes : copyOut(bytes);
 }
 
 /**
@@ -97,7 +95,7 @@ export function keysReader<T = Uint8Array>(
   marks: Marks,
   decode?: Decode<T>,
 ): (levels: readonly RunLevel[]) => Maybe<(T | undefined)[]> {
-  const found = new Array<MemRow | RecordWalker | undefined>(keys.length);
+  const found = new Array<Uint8Array | undefined>(keys.length);
   let missed: number[] | undefined;
   return (levels) => {
     const misses: Miss[] = [];
@@ -112,20 +110,17 @@ export function keysReader<T = Uint8Array>(
         continue;
       }
       // A large value is one more thing a key waits for, so they load together and before `decode` runs on any value.
-      const miss = put?.large?.();
-      if (miss instanceof Miss) {
-        misses.push(miss);
+      const bytes = put && bytesOf(put);
+      if (bytes instanceof Miss) {
+        misses.push(bytes);
         still.push(i);
-      } else found[i] = put;
+      } else found[i] = bytes;
     }
     missed = still;
     if (misses.length) return allMissed(misses);
     // Pushed, not assigned by index: a key with no value must be an element, not a hole.
     const values: (T | undefined)[] = [];
-    for (let i = 0; i < keys.length; i++) {
-      const put = found[i];
-      values.push(put === undefined ? undefined : (valueOfPut(put, decode) as T));
-    }
+    for (const bytes of found) values.push(bytes === undefined ? undefined : decode ? decode(bytes) : (copyOut(bytes) as T));
     return values;
   };
 }

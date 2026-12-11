@@ -15,7 +15,7 @@ import { decodeKey, encodeKey } from "./key.js";
  * handoff, or the one a snapshot read in flight would make, since its view
  * predates the write, so a read after the write sees it.
  */
-export function kvStorage(db: Db): StorageAdapterInterface {
+export function kvStorage(db: Db): StorageAdapterInterface & { close(): Promise<void> } {
   const handoffs = new Map<string, Chunk[]>();
   /** Documents with a snapshot read in flight that no write has passed. */
   const reading = new Map<string, object>();

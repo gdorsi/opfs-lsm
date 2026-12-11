@@ -326,7 +326,7 @@ describe("a flush with L0 full", () => {
       const put = (i: number): CheckedOp[] => [
         { type: "put", key: checkKey(key(i)), value: checkValue(value(i, 100)) },
       ];
-      for (let i = 0; i < 3; i++) await wal.append(put(i));
+      for (let i = 0; i < 3; i++) await wal.append(put(i), []);
       // 100 op bytes a record and a cap of 100: one record a run.
       const limits = { maxBytes: 100, l0Stop: 2 };
       const chunk = (through: number) => ingestChunk(wal, fs, asSeq(through), undefined, limits);

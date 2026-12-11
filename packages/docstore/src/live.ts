@@ -137,9 +137,9 @@ export function watchDocs(source: Source, q: Compiled, next: (docs: JsonDoc[]) =
           const old = byId.get(doc.id);
           return old !== undefined && sameJson(old, doc) ? old : doc;
         });
-        byId = new Map(rows.map((row) => [row.id, row]));
         if (told?.length === rows.length && rows.every((row, i) => row === told![i])) return;
         told = rows;
+        byId = new Map(rows.map((row) => [row.id, row]));
         call(() => next(rows));
       },
       apply: (changes) =>

@@ -189,15 +189,15 @@ describe("ingest policy", () => {
       key: checkKey(utf("b")),
       value: checkValue(new Uint8Array(34)),
     };
-    const { seq } = await wal.append([first]);
+    const { seq } = await wal.append([first], []);
     expect(seq).toBe(1);
     expect(await uningestedBytes(wal, 1 << 30)).toBe(flushBytes([first]));
-    const { seq: next } = await wal.append([second]);
+    const { seq: next } = await wal.append([second], []);
     expect(next).toBe(2);
     await advance(wal, { through: seq ?? 0, generation: 1 });
     expect(await uningestedBytes(wal, 1 << 30)).toBe(flushBytes([second]));
     expect((await listUningested(wal, { maxBytes: 1 << 30 })).map((record) => record.seq)).toEqual([2]);
-    await wal.append([first]);
+    await wal.append([first], []);
     const secondBytes = flushBytes([second]);
     const bothBytes = secondBytes + flushBytes([first]);
     expect(await uningestedBytes(wal, 1 << 20), "under the cap: exact").toBe(bothBytes);
@@ -222,9 +222,9 @@ describe("ingest policy", () => {
       },
     ];
     const size = (n: number) => flushBytes(op(n));
-    await wal.append(op(50));
-    await wal.append(op(48));
-    await wal.append(op(40));
+    await wal.append(op(50), []);
+    await wal.append(op(48), []);
+    await wal.append(op(40), []);
     const full = size(50) + size(48) + size(40);
     expect(full).toBe(141);
     expect(await uningestedBytes(wal, 1 << 30)).toBe(full);
@@ -309,8 +309,8 @@ describe("ingest policy", () => {
       value: checkValue(utf("2")),
     };
     const wal = await openTabWal(checkDbName(name), undefined, async () => {});
-    await wal.append([first]);
-    await wal.append([second]);
+    await wal.append([first], []);
+    await wal.append([second], []);
     await wal.close();
     // An older build wrote `meta.head` on each append and kept `pendingBytes`.
     // This build reads neither: the stored head is behind the last key, and

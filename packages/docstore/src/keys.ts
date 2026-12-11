@@ -159,14 +159,14 @@ export function keyString(key: Uint8Array): string {
   return String.fromCharCode.apply(null, key as unknown as number[]);
 }
 
-/** The order of `a` from `from` and `b` from `to`, as bytes. */
-export function compareBytes(a: Uint8Array, b: Uint8Array, from = 0, to = 0): number {
-  const n = Math.min(a.length - from, b.length - to);
+/** The order of `a` from `aFrom` and `b` from `bFrom`, as bytes. */
+export function compareBytes(a: Uint8Array, b: Uint8Array, aFrom = 0, bFrom = 0): number {
+  const n = Math.min(a.length - aFrom, b.length - bFrom);
   for (let i = 0; i < n; i++) {
-    const d = a[from + i]! - b[to + i]!;
+    const d = a[aFrom + i]! - b[bFrom + i]!;
     if (d !== 0) return d;
   }
-  return a.length - from - (b.length - to);
+  return a.length - aFrom - (b.length - bFrom);
 }
 
 export function checkQueryValue(value: unknown): Scalar {

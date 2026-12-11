@@ -4,7 +4,7 @@ import type { AsyncFs } from "../../src/opfs/async-fs.js";
 import { listRuns } from "../../src/host/reclaim.js";
 import {
   decodeGeneration,
-  GENERATION_ZERO,
+  EMPTY_MANIFEST,
   type GenerationMeta,
   type RunMeta,
 } from "../../src/store/generation.js";
@@ -121,7 +121,7 @@ export async function checkDatabase(fs: AsyncFs, name: string): Promise<Database
     }
   }
   const current: GenerationMeta | undefined =
-    recorded === 0 ? GENERATION_ZERO : manifests.get(recorded);
+    recorded === 0 ? EMPTY_MANIFEST : manifests.get(recorded);
   if (!current) problems.push(`recorded generation ${recorded} has no readable manifest`);
   if (current && current.through > ingestedThrough) {
     problems.push(`manifest through ${current.through} past ingestedThrough ${ingestedThrough}`);

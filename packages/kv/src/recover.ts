@@ -5,7 +5,7 @@ import { adopt, emptyWal, hasValues, recordedGeneration, recordNew } from "./idb
 import type { FolderFs } from "./opfs/async-fs.js";
 import { asGeneration, asSeq, GENERATION_NONE, nextSeq, SEQ_ZERO, type Generation, type Seq } from "./seq.js";
 import {
-  GENERATION_ZERO,
+  EMPTY_MANIFEST,
   isIntact,
   manifestNumbers,
   readManifest,
@@ -268,5 +268,5 @@ async function choose(
     if (m === "corrupt") throw new CorruptDatabaseError(`manifest ${n} does not decode`);
     if (m !== "missing" && (await intact(m))) return m;
   }
-  return GENERATION_ZERO;
+  return EMPTY_MANIFEST;
 }

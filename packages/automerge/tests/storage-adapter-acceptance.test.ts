@@ -27,7 +27,7 @@ for (const moved of [false, true]) {
   test(`the automerge-repo storage adapter acceptance cases hold${moved ? " once the rows are in SST files" : ""}`, async (t) => {
     const db = await openHarnessDb({ name: dbName(), forceMemory: true });
     const storage = kvStorage(db);
-    t.after(() => storage.close?.());
+    t.after(() => storage.close());
     const settle = (d: Db) => (moved ? ingest(d) : Promise.resolve());
 
     assert.equal(await storage.load(["AAAAA", "sync-state", "xxxxx"]), undefined);

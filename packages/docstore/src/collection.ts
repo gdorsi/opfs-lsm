@@ -197,7 +197,7 @@ function planRows(
         /** The stored value of each claim's key. */
         const owners: (Uint8Array | undefined)[] = [];
         /** Unique entries of a building index, removed only if their row owns them. */
-        const kept: Claim[] = [];
+        const ifOwned: Claim[] = [];
         const olds = before ? undefined : decodeDocs(changed.map((i) => rows[i]));
         for (let c = 0; c < changed.length; c++) {
           const i = changed[c]!;
@@ -209,7 +209,7 @@ function planRows(
           if (!deletable(rowKeys[i]!, now)) throw new DocStoreError("document", `"${ids[i]}" would be too large to delete`);
           const diff = diffEntries(was, now);
           for (const key of diff.remove) {
-            if (uniqueOf(key)?.state.kind === "building") kept.push({ key, id });
+            if (uniqueOf(key)?.state.kind === "building") ifOwned.push({ key, id });
             else removes.push(key);
           }
           for (const e of diff.write) {
@@ -220,12 +220,12 @@ function planRows(
           }
         }
         // What only the stored rows decide is read here.
-        const late = after ? kept : [...claims, ...kept];
+        const late = after ? ifOwned : [...claims, ...ifOwned];
         if (late.length > 0) {
           const read = tx.read(late.map((c) => c.key));
-          const from = read.length - kept.length;
+          const from = read.length - ifOwned.length;
           for (let j = 0; j < from; j++) owners.push(read[j]);
-          kept.forEach((k, j) => {
+          ifOwned.forEach((k, j) => {
             if (bytesEqual(read[from + j], k.id)) removes.push(k.key);
           });
         }

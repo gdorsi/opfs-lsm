@@ -505,7 +505,7 @@ function sourceSync(): string[] {
   need("idb/wal.ts", /let large = 0;\s*while \(at < bytes\.byteLength\) \{[\s\S]*?\} else if \(type === OP_PUT_LARGE\) \{\s*ops\.push\(\{ type: "putLarge", key, at: large\+\+ \}\);/, "decodeOps numbers the large puts of a row in op order");
   need(
     "idb/wal.ts",
-    /records\.add\(record, seq\);\s*decision\.large\?\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);\s*(?:\/\/[^\n]*\n\s*)*tx\.commit\(\);/,
+    /records\.add\(record, seq\);\s*decision\.large\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);\s*(?:\/\/[^\n]*\n\s*)*tx\.commit\(\);/,
     "an update's transaction adds its large values under the seq of its row, before it commits",
   );
   need(

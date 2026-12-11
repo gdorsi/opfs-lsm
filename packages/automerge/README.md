@@ -21,10 +21,10 @@ const repo = new Repo({ storage });
 The adapter owns the db, and closing the storage closes it.
 
 ```ts
-await storage.close?.(); // closes db
+await storage.close(); // closes db
 ```
 
 ## Limits
 
-- A key is at most 8 KiB, and a chunk with its key and 256 bytes at most 8 MiB, kv's batch limit. A larger write throws `ConstraintError`.
+- A key is at most 8 KiB, and a chunk at most 64 MiB, the most kv stores in one value. A larger write throws `ConstraintError`.
 - A key segment with a lone surrogate throws `Error`, since it cannot round-trip through UTF-8.

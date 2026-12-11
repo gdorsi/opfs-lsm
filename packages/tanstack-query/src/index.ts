@@ -82,7 +82,7 @@ type Scope = {
 };
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
 /** Set the moment a request answers, so a stored result read after it is not taken for what the request replaces. */
-type Request = { completed: boolean };
+type Completion = { completed: boolean };
 /** What a request leaves: its data, stored as JSON, with the stored text it read as `before`, or no result. */
 type Outcome = { kind: "put"; data: unknown; before?: string | undefined } | { kind: "delete" };
 type Job = { generation: number; scope: string; slot: string; at: number; outcome: Outcome };
@@ -298,7 +298,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     context: QueryFunctionContext<K>,
     query: Query,
     scope: Scope,
-    state: Request = { completed: false },
+    state: Completion = { completed: false },
   ): Promise<T> {
     const request = ++requests;
     let data: T;
@@ -334,7 +334,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
       return pending as Promise<T>;
     }
-    const state: Request = { completed: false };
+    const state: Completion = { completed: false };
     const request = fetchAndKeep(slot, run, context, query, scope, state);
     if (query.state.data !== undefined) return request;
     // Only an answer beats the stored result. A failure waits for it, so the
