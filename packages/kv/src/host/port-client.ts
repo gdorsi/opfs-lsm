@@ -43,7 +43,7 @@ export function createPortIngestClient(open: Host | (() => Host)): IngestClient 
     pending.delete(msg.id);
     if ("message" in msg) p.reject(errorOfCode(msg.code, msg.message));
     else p.resolve(msg.value);
-  }) as unknown as EventListener;
+  });
   const end = (err: Error) => {
     ended = err;
     for (const p of pending.values()) p.reject(err);
@@ -72,8 +72,8 @@ export function createPortIngestClient(open: Host | (() => Host)): IngestClient 
       start();
       stopped = false;
     }
-  }) as EventListener;
-  const pageEvents = typeof open === "function" && typeof window !== "undefined" ? ["pagehide", "pageshow"] : [];
+  });
+  const pageEvents: ("pagehide" | "pageshow")[] = typeof open === "function" && typeof window !== "undefined" ? ["pagehide", "pageshow"] : [];
   for (const type of pageEvents) addEventListener(type, lifecycle);
   start();
 

@@ -25,7 +25,7 @@ import { storageFullResponder, type StorageFullResponder } from "./storage-full.
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
-import { decodeOps, openTabWal, resolveOps, rowValid, type TabWal, type WalRow, type WalTail } from "./idb/wal.js";
+import { decodeOps, openTabWal, resolveOps, rowValid, type Appended, type TabWal, type WalRow, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
 import { GENERATION_NONE, SEQ_ZERO, nextSeq, type Generation, type Seq } from "./seq.js";
 import { Memtable, type LargeOf, type MemRow, type WalRecord } from "./store/memtable.js";
@@ -99,7 +99,7 @@ const MIN_CACHE_BYTES = 1024 * 1024;
  * them. `openDb` passes the browser's, and `@opfs-lsm/kv/testing` builds one
  * from a test's options.
  */
-export type OpenParts = {
+type OpenParts = {
   readonly fs: ReadFs;
   /** Closed with the handle. */
   readonly ingest: IngestClient;
@@ -1011,7 +1011,7 @@ class DbImpl implements Db {
   private async write<R>(
     plan: () => Maybe<Batch & { readonly result: R }>,
     warm: () => Promise<unknown>,
-  ): Promise<{ readonly row?: WalRow; readonly result: R }> {
+  ): Promise<Appended<R>> {
     // Only its turn: the handle is checked open again below.
     await this.pressure.admit();
     const out = await this.retrying(async () => {

@@ -44,7 +44,7 @@ export type GenerationMeta = {
 };
 
 /** The empty database: no runs, no seqs, no marks. */
-export const GENERATION_ZERO: GenerationMeta = { generation: GENERATION_NONE, runs: [], through: SEQ_ZERO, marks: NO_MARKS };
+export const EMPTY_MANIFEST: GenerationMeta = { generation: GENERATION_NONE, runs: [], through: SEQ_ZERO, marks: NO_MARKS };
 
 /** The manifest file of `generation`, relative to the db root. */
 export function manifestPath(generation: Generation): string {
@@ -255,7 +255,7 @@ export async function loadGeneration(
   fs: FolderFs,
   generation: Generation,
 ): Promise<GenerationMeta | undefined> {
-  if (generation === GENERATION_NONE) return GENERATION_ZERO;
+  if (generation === GENERATION_NONE) return EMPTY_MANIFEST;
   const buf = await fs.read(manifestPath(generation), 0, Number.POSITIVE_INFINITY);
   return buf?.byteLength ? decodeGeneration(buf) : undefined;
 }

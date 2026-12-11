@@ -11,9 +11,7 @@ export async function publishGeneration(
   meta: GenerationMeta,
 ): Promise<Uint8Array> {
   const body = encodeGeneration(meta);
-  const w = await fs.create(manifestPath(meta.generation));
-  await w.write(body);
-  await w.finish();
+  await writeFile(fs, manifestPath(meta.generation), body);
   return manifestHead(body);
 }
 
@@ -26,8 +24,12 @@ export async function publishL0(
 ): Promise<RunMeta> {
   const path = levelRunPath(0, name);
   const { body, end } = await encodeRun(entries);
+  await writeFile(fs, path, body);
+  return { path, level: 0, ...end, marksThrough };
+}
+
+async function writeFile(fs: AsyncFs, path: string, body: Uint8Array): Promise<void> {
   const w = await fs.create(path);
   await w.write(body);
   await w.finish();
-  return { path, level: 0, ...end, marksThrough };
 }

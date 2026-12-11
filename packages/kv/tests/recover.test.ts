@@ -40,7 +40,7 @@ function put(i: number): CheckedOp[] {
 async function walWith(appends: number): Promise<TabWal> {
   name = `recover-${++n}`;
   const wal = await openTabWal(checkDbName(name), undefined, async () => {});
-  for (let i = 1; i <= appends; i++) await wal.append(put(i));
+  for (let i = 1; i <= appends; i++) await wal.append(put(i), []);
   return wal;
 }
 
@@ -102,13 +102,13 @@ describe("advanceIngested", () => {
     expect((await walRows(name)).map((r) => r.seq)).toEqual([3, 4]);
     expect(await wal.meta()).toMatchObject({ head: 4, ingestedThrough: 4 });
     expect((await wal.tail(asSeq(0))).head).toBe(4);
-    const next = await wal.appendAfter(asSeq(0), () => ({ ops: put(5), result: 0 }));
+    const next = await wal.appendAfter(asSeq(0), () => ({ large: [], ops: put(5), result: 0 }));
     expect(next?.row?.seq).toBe(5);
     await advance(wal, { through: 5, generation: 3 });
     expect((await walRows(name)).map((r) => r.seq)).toEqual([5]);
     expect(await wal.meta()).toMatchObject({ head: 5, ingestedThrough: 5 });
     expect((await wal.tail(asSeq(0))).head).toBe(5);
-    expect((await wal.appendAfter(asSeq(0), () => ({ ops: put(6), result: 0 })))?.row?.seq).toBe(6);
+    expect((await wal.appendAfter(asSeq(0), () => ({ large: [], ops: put(6), result: 0 })))?.row?.seq).toBe(6);
     wal.close();
   });
 
@@ -160,7 +160,7 @@ describe("reconcile", () => {
     await manifest(fs, 1, 2, ["l0/1-2.sst"]);
     expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 1, top: 1 });
     expect(await wal.meta()).toMatchObject({ head: 2, ingestedThrough: 2, generation: 1 });
-    expect((await wal.append(put(3))).seq).toBe(3);
+    expect((await wal.append(put(3), [])).seq).toBe(3);
     wal.close();
   });
 
@@ -224,7 +224,7 @@ describe("reconcile", () => {
     expect((await reconcile(wal, fs, undefined)).generation).toBe(0);
     expect(await wal.meta()).toMatchObject({ head: 5, ingestedThrough: 5, generation: 0 });
     expect(await seqs(wal)).toEqual([]);
-    expect((await wal.append(put(5))).seq).toBe(6);
+    expect((await wal.append(put(5), [])).seq).toBe(6);
     wal.close();
   });
 
@@ -299,7 +299,7 @@ describe("reconcile", () => {
           // `ingestedThrough`, not a leftover key, is what keeps the head from falling.
           expect(after.ingestedThrough).toBe(after.head);
         }
-        const seq = (await wal.appendAfter(asSeq(0), () => ({ ops: put(9), result: 0 })))?.row?.seq;
+        const seq = (await wal.appendAfter(asSeq(0), () => ({ large: [], ops: put(9), result: 0 })))?.row?.seq;
         expect(seq).toBe(after.head + 1);
         expect(seq).toBeGreaterThan(after.ingestedThrough);
       } finally {
@@ -318,7 +318,7 @@ describe("reconcile", () => {
     await manifest(fs, 1, 2, ["l0/old.sst"]);
     await advance(wal, { through: 2, generation: 1 });
     await recordEmpty(wal, fs, undefined);
-    const after = await wal.appendAfter(asSeq(0), () => ({ ops: put(9), result: undefined }));
+    const after = await wal.appendAfter(asSeq(0), () => ({ large: [], ops: put(9), result: undefined }));
     await advance(wal, { through: after!.row!.seq, generation: 2 });
 
     expect((await reconcile(wal, fs, undefined)).generation).toBe(0);
@@ -329,7 +329,7 @@ describe("reconcile", () => {
   it("writes nothing when the WAL changed since it was read", async () => {
     const wal = await walWith(1);
     const stale = await wal.meta();
-    await wal.append(put(2));
+    await wal.append(put(2), []);
     expect(await adopt(wal, { expect: stale, generation: asGeneration(0), through: asSeq(0), floor: asSeq(0), top: asGeneration(0) })).toBe(false);
     expect(await wal.meta()).toEqual({ head: 2, ingestedThrough: 0, generation: undefined, top: 0, destroyedTop: 0 });
     wal.close();
@@ -757,7 +757,7 @@ describe("an older build sharing the database", () => {
     const fs = new MemoryFs();
     // This build never writes `meta.head`, so the older build reads 0.
     expect(await reconcile(wal, fs, undefined)).toEqual({ generation: 0, top: 0 });
-    for (let i = 1; i <= 4; i++) await wal.append(put(i));
+    for (let i = 1; i <= 4; i++) await wal.append(put(i), []);
     await advance(wal, { through: 2, generation: 1 });
     expect((await legacyMeta(name)).head).toBe(0);
     expect((await wal.meta()).head).toBe(4);

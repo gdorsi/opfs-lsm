@@ -49,7 +49,7 @@ describe("WAL group commit", () => {
   it("packs appends issued in one turn into one row, in call order", async () => {
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
     const groups = watchWalGroups();
-    const rows = await Promise.all([1, 2, 3, 4, 5].map((i) => wal.append(put(i))));
+    const rows = await Promise.all([1, 2, 3, 4, 5].map((i) => wal.append(put(i), [])));
     expect(rows.map((r) => r.seq)).toEqual([1, 1, 1, 1, 1]);
     expect(new Set(rows).size).toBe(1);
     expect(groups).toEqual([1]);
@@ -61,7 +61,7 @@ describe("WAL group commit", () => {
   it("starts the commit before the adds' results reach the tab", async () => {
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
     const commit = vi.spyOn(IDBTransaction.prototype, "commit");
-    const first = wal.append(put(1));
+    const first = wal.append(put(1), []);
     await Promise.resolve();
     expect(commit).toHaveBeenCalledTimes(1);
     expect((await first).seq).toBe(1);
@@ -71,10 +71,10 @@ describe("WAL group commit", () => {
   it("groups the appends that arrive while a group commits into the next one", async () => {
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
     const groups = watchWalGroups();
-    const first = wal.append(put(1));
+    const first = wal.append(put(1), []);
     await Promise.resolve();
     await new Promise((r) => setTimeout(r, 0));
-    const rest = [2, 3, 4].map((i) => wal.append(put(i)));
+    const rest = [2, 3, 4].map((i) => wal.append(put(i), []));
     expect((await Promise.all([first, ...rest])).map((r) => r.seq)).toEqual([1, 2, 2, 2]);
     // The first group's commit started at the end of its turn, so the rest form the next group, in one row.
     expect(groups).toEqual([1, 1]);
@@ -84,7 +84,7 @@ describe("WAL group commit", () => {
   it("starts a new row past 64 KiB, so no row is stored as a blob", async () => {
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
     const value = checkValue(new Uint8Array(1000));
-    const rows = await Promise.all(Array.from({ length: 200 }, (_, i) => wal.append([{ type: "put", key: checkKey(utf(`k${i}`)), value }])));
+    const rows = await Promise.all(Array.from({ length: 200 }, (_, i) => wal.append([{ type: "put", key: checkKey(utf(`k${i}`)), value }], [])));
     const distinct = [...new Set(rows)];
     expect(distinct.map((r) => r.seq)).toEqual(Array.from({ length: distinct.length }, (_, i) => i + 1));
     expect(distinct.length).toBeGreaterThan(1);
@@ -96,7 +96,7 @@ describe("WAL group commit", () => {
 
   it("gives an append with a header a row of its own", async () => {
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
-    const rows = await Promise.all([wal.append(put(1)), wal.append(put(2), [], asSeq(2)), wal.append(put(3)), wal.append(put(4), [], asSeq(3))]);
+    const rows = await Promise.all([wal.append(put(1), []), wal.append(put(2), [], asSeq(2)), wal.append(put(3), []), wal.append(put(4), [], asSeq(3))]);
     expect(rows.map((r) => [r.seq, r.ops.length])).toEqual([
       [1, 1],
       [2, 1],
@@ -175,9 +175,9 @@ describe("WAL group commit", () => {
       }
       return tx;
     });
-    const outcomes = await Promise.allSettled([1, 2, 3].map((i) => wal.append(put(i))));
+    const outcomes = await Promise.allSettled([1, 2, 3].map((i) => wal.append(put(i), [])));
     expect(outcomes.map((o) => o.status)).toEqual(["rejected", "rejected", "rejected"]);
-    expect((await wal.append(put(4))).seq).toBe(1);
+    expect((await wal.append(put(4), [])).seq).toBe(1);
     const tail = await wal.tail(asSeq(0));
     expect(tail.records.map((r) => [r.seq, text(keyOf(r.ops[0]!))])).toEqual([[1, "k4"]]);
     wal.close();
@@ -186,8 +186,8 @@ describe("WAL group commit", () => {
   it("gives the appends after a raised head the seqs past it", async () => {
     const head = await raiseHead(10);
     const wal = await openTabWal(checkDbName(NAME), undefined, async () => {});
-    expect((await wal.append(put(1))).seq).toBe(head + 1);
-    const seqs = (await Promise.all([2, 3].map((i) => wal.append(put(i))))).map((r) => r.seq);
+    expect((await wal.append(put(1), [])).seq).toBe(head + 1);
+    const seqs = (await Promise.all([2, 3].map((i) => wal.append(put(i), [])))).map((r) => r.seq);
     expect(seqs).toEqual([head + 2, head + 2]);
     const tail = await wal.tail(asSeq(0));
     expect(tail.head).toBe(head + 2);

@@ -107,7 +107,6 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
   const held = new Promise<void>((r) => (free = r));
   let told!: Promise<void>;
   const release = () => (free(), told);
-  let size = -1;
   try {
     await new Promise<void>((granted, failed) => {
       // The request settles once the lock is gone.
@@ -115,8 +114,7 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
     });
     const f: Open = { fs: m.fs, handle: await handle, sync: undefined, file: undefined, release };
     if (syncReads && m.sync) f.sync = await f.handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
-    if (f.sync) size = f.sync.getSize();
-    else size = (await (f.file = f.handle.getFile())).size;
+    const size = f.sync ? f.sync.getSize() : (await (f.file = f.handle.getFile())).size;
     post({ kind: "opened", id: m.id, size });
     return f;
   } catch (err) {

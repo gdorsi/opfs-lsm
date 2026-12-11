@@ -61,19 +61,19 @@ function boundsOf(range?: Range): ScanBounds | undefined {
  */
 export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks, range: Range | undefined): ScanStep {
   const bounds = boundsOf(range);
-  const rows = mem.range(bounds);
   const patterns = range?.valueContains;
   // Iterating a lone Uint8Array in place of the array yields numbers, which this refuses too.
   if (patterns) for (const p of patterns) assertBuffer(p, "valueContains");
+  const limit = range?.limit ?? Number.POSITIVE_INFINITY;
+  let skip = range?.offset ?? 0;
+  // A whole number or Infinity, which has no remainder to compare.
+  for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) throw new ConstraintError(`limit and offset must be integers >= 0: got ${n}`);
+  const rows = mem.range(bounds);
   const reverse = range?.reverse ?? false;
   const step =
     patterns && patterns.length > 0
       ? matchingStep(rows, levels, patterns, marks, bounds, reverse)
       : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, bounds, reverse);
-  const limit = range?.limit ?? Number.POSITIVE_INFINITY;
-  let skip = range?.offset ?? 0;
-  // A whole number or Infinity, which has no remainder to compare.
-  for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) throw new ConstraintError(`limit and offset must be integers >= 0: got ${n}`);
   if (limit === Number.POSITIVE_INFINITY && skip === 0) return step;
   let n = 0;
   return () => {
