@@ -1,11 +1,14 @@
 # Span reads in the read worker where it reads with `getFile()`
 
-Status: shipped. The read worker reads the nearby blocks of one message as one span where it has no
-read-only sync access handle ([Where code runs](../design.md#where-code-runs)).
+Status: shipped in `fa54785e`. Where it has no read-only sync access handle, the read worker reads the
+nearby blocks of one message as one span ([Where code runs](../design.md#where-code-runs)).
 
 Date: 2026-12-10. Firefox 159 headless through Playwright, Chrome 158.0.8127.108 headless, macOS arm64,
-Apple M2 Pro. Base `012db9fb`, change at `5206af64`. Seven other agents benchmarked on the machine in
-turn, one at a time; every comparison alternates its two sides, one run of each in turn.
+Apple M2 Pro. Base `012db9fb`. The change ran at pre-rebase commits of PR 614, named in each result
+below; `fa54785e` is the same change rebased onto main. Seven other agents benchmarked on the machine in
+turn, one at a time; every comparison alternates its two sides, one run of each in turn. Runs and the
+probe source: [PR 614 comment](https://github.com/gdorsi/opfs-lsm/pull/614#issuecomment-7602425821) and
+[this one](https://github.com/gdorsi/opfs-lsm/pull/614#issuecomment-7606416406).
 
 ## Question
 
@@ -16,20 +19,23 @@ nearby blocks of a message as one span bring them back?
 
 ## The change
 
-- **Spans per file, per message.** The worker sorts a message's reads of one file by offset and joins
+- **Spans per file, per message.** The worker sorted a message's reads of one file by offset and joined
   reads less than 128 KiB apart into spans of at most 1 MiB, the limits of
-  [coalesced-page-reads.md](coalesced-page-reads.md). One `slice().arrayBuffer()` reads each span.
-- **A buffer per block.** Each block is copied out of its span, so the tab's cache never holds a span
+  [coalesced-page-reads.md](coalesced-page-reads.md). One `slice().arrayBuffer()` read each span.
+- **A buffer per block.** Each block was copied out of its span, so the tab's cache never held a span
   for one block.
-- **No quiet-turn wait.** The tab already sends the reads of a turn as one message. Reusing the tab's
-  `coalesceReads` in the worker cost 304 brotli bytes after open, against 234 for spans built from the
-  message.
+- **No quiet-turn wait.** The tab already sent the reads of a turn as one message. The shipped change,
+  with one span grouping shared with the host's `coalesceReads`, added 266 brotli bytes after open to
+  kv, 320 to docstore and 276 to tanstack-db, against main at `4cb74405`. Earlier variants, against
+  `012db9fb`: calling `coalesceReads` itself in the worker (`c7a2ffd7`) added 304 to kv, and spans built
+  in the worker without the shared function (`236fb605`) added 234.
 
 ## Results
 
 `node bench/cli.ts run kv/large-values tracker/goals --size small --reps 1`, 4 runs a side, then
 `node bench/cli.ts compare`. kv/large-values in Firefox ran at `236fb605`, the same reads before the
-span grouping moved into one function. Firefox and WebKit ran through a Node loader that swaps the bench's
+span grouping moved into one function. The other rows ran at `ac5aa19b` and `edb5a383`, whose read
+worker is the shipped one. Firefox and WebKit ran through a Node loader that swaps the bench's
 Chrome driver for Playwright's browser. Each cell is the median (min–max).
 
 | Row | Base | Change |
@@ -46,17 +52,17 @@ Chrome driver for Playwright's browser. Each cell is the median (min–max).
 - **The gap limit fits Firefox.** In a dedicated Worker on Firefox 159, a `slice().arrayBuffer()` took
   about 100 µs and 1 MiB about 0.8 ms, so a read costs about as much as 128 KiB of bytes, as in Chrome.
   One span of 8 neighbouring 32 KiB blocks took 200 to 300 µs, against 450 to 550 µs for the 8 reads at once.
-- **Chrome reads the same way.** Its worker reads through sync handles, and only the batch loop changed.
+- **Chrome read the same way.** Its worker read through sync handles, and only the batch loop changed.
   Chrome's one separated series was the worker's memory peak, 101.4 → 93.5 MB.
 
 ## What was not kept
 
 - **A synchronous batch loop for sync handles.** Storing each open file as itself rather than a promise
-  would answer a batch with no promise. The change above already reads a file's blocks in one loop, one
-  promise per file rather than three per block, against about 20 µs a block for the round trip.
-- **A counter in place of the worker's chain of pending work.** It runs once per message, and a counter
-  is no shorter.
-- **One `released` post per close batch.** A host answers each post by restarting a 2 s idle timer, so
+  would have answered a batch with no promise. The change above already read a file's blocks in one loop,
+  one promise per file rather than three per block, against about 20 µs a block for the round trip.
+- **A counter in place of the worker's chain of pending work.** The chain ran once per message, and a
+  counter was no shorter.
+- **One `released` post per close batch.** A host answered each post by restarting a 2 s idle timer, so
   several posts cost a host nothing more than one.
 
 ## Not measured
