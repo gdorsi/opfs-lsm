@@ -21,7 +21,7 @@ import {
 import { compactionMemoryOf, DEFAULT_MAX_WAL_BYTES, reserveOf } from "./host/budget.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull, WatchPolicy } from "./host/protocol.js";
-import { storageFullResponder, type StorageFullResponder } from "./storage-full.js";
+import { storageFullResponder } from "./storage-full.js";
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
@@ -37,7 +37,6 @@ import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
 import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
-import { preloadEngine } from "./store/engine.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
 import { ViewSnapshotImpl, rangeScan, scanStep, type ViewSnapshot } from "./view.js";
@@ -276,11 +275,22 @@ export function prefixBound(prefix: Uint8Array): {
 }
 
 /** What `@opfs-lsm/kv/testing` reads from an open Db. */
-type DbInternals = Pick<DbImpl, "name" | "wal" | "fs" | "ingestClient" | "flush">;
+type DbInternals = {
+  readonly name: DbName;
+  readonly wal: TabWal;
+  readonly fs: ReadFs;
+  readonly ingestClient: IngestClient;
+  readonly cache: PageCache;
+  readonly mem: Memtable;
+  flush(waitForCompaction: boolean): Promise<{ generation: number }>;
+};
+
+const internals = new WeakMap<Db, DbInternals>();
 
 /** Throws for a Db this package did not open. */
 export function dbInternals(db: Db): DbInternals {
-  if (db instanceof DbImpl) return db;
+  const own = internals.get(db);
+  if (own) return own;
   throw new Error("db was not opened by @opfs-lsm/kv");
 }
 
@@ -360,13 +370,11 @@ export async function openOn(
 ): Promise<Db> {
   const name = checkDbName(options.name);
   const reserveBytes = reserveOf(options.reserveBytes);
-  // Started first, so the module loads while the rest of open runs, and awaited last.
-  const engine = preloadEngine();
   // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
   // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
     const connect = prepare();
-    return await withLock(openLock(name), () => openStores(name, options, reserveBytes, engine, connect(name)), "shared");
+    return await withLock(openLock(name), () => openStores(name, options, reserveBytes, connect(name)), "shared");
   } catch (cause) {
     // What is left raw is a browser API that is there and refused: OPFS, the SharedWorker or IndexedDB.
     if (!(cause instanceof DOMException)) throw cause;
@@ -378,14 +386,13 @@ async function openStores(
   name: DbName,
   options: OpenOptions & OpenKnobs,
   reserveBytes: number,
-  engine: Promise<unknown>,
   parts: OpenParts,
 ): Promise<Db> {
   const { fs: tabFs, ingest } = parts;
   const caps = memtableCaps(options.memtableBytes);
   // What the catch below closes: the Db once it exists, else the WAL and an owned port.
   let heldWal: TabWal | undefined;
-  let heldDb: DbImpl | undefined;
+  let heldDb: OpenedDb | undefined;
   const head: HeadStart = { files: new Map() };
   headStart(tabFs, head).catch(() => undefined);
   try {
@@ -402,7 +409,7 @@ async function openStores(
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
     // A comparison, not Math.max: NaN gets the minimum too.
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
-    const db = new DbImpl(
+    const opened = createDb(
       name,
       wal,
       tabFs,
@@ -411,19 +418,17 @@ async function openStores(
       caps,
       options.rowPostMs ?? ROW_POST_MS,
     );
-    heldDb = db;
-    await db.boot(recovering, head);
+    heldDb = opened;
+    await opened.boot(recovering, head);
     // The host takes the smallest limit across tabs, so this tab's soft cap counts as one.
-    db.watch({
+    opened.watch({
       maxWalBytes: Math.min(options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES, caps.soft),
       compactionMemoryBytes: compactionMemoryOf(options.compactionMemoryBytes),
       reserveBytes,
     });
-    // The host cannot flush without the module, so a page that cannot load it does not open.
-    await engine;
-    return db;
+    return opened.db;
   } catch (err) {
-    if (heldDb) await heldDb.close();
+    if (heldDb) await heldDb.db.close();
     else {
       ingest.close();
       heldWal?.close();
@@ -561,15 +566,31 @@ const GENERATION_GONE = "the recorded generation's runs are missing";
 
 let handles = 0;
 
+type OpenedDb = {
+  readonly db: Db;
+  boot(recovering: Promise<boolean>, head: HeadStart): Promise<void>;
+  watch(policy: WatchPolicy): void;
+  closeWith(reason: "close" | "destroyed"): Promise<void>;
+};
+
 /**
  * Reads come from this tab's memtable over the installed SST generation and
  * touch IndexedDB only to load a large value. The memtable is always an exact WAL prefix, and the
  * installed generation never holds seqs past it, so every read sees the
  * state after one WAL prefix. Other tabs' writes arrive over BroadcastChannel.
  */
-class DbImpl implements Db {
+function createDb(
+  name: DbName,
+  wal: TabWal,
+  fs: ReadFs,
+  cache: PageCache,
+  ingestClient: IngestClient,
+  caps: MemtableCaps,
+  rowPostMs: number,
+): OpenedDb {
   /** What every close returns, once one started. */
-  private closed: Promise<void> | undefined;
+  let closed: Promise<void> | undefined;
+  const handle = handles++;
   /**
    * The loader of the large value under `[seq, at]`, for the memtable and
    * every run. It goes through the page cache, which shares one load between
@@ -579,10 +600,9 @@ class DbImpl implements Db {
    * a read of another database started inside this one's attempt shares
    * its `ReadSet`, and seqs repeat across databases.
    */
-  private readonly largeOf: LargeOf = (seq, at) => () => this.cache.lookup(`${this.handle}.${seq}.${at}`, "probation", () => this.wal.large(seq, at));
-  private readonly handle = handles++;
-  private readonly mem = new Memtable(this.largeOf);
-  private installed: Layers = {
+  const largeOf: LargeOf = (seq, at) => () => cache.lookup(`${handle}.${seq}.${at}`, "probation", () => wal.large(seq, at));
+  const mem = new Memtable(largeOf);
+  let installed: Layers = {
     generation: GENERATION_NONE,
     runs: [],
     levels: [],
@@ -590,94 +610,82 @@ class DbImpl implements Db {
     refs: 1,
   };
   /** The newest generation loaded and not yet installed. */
-  private loaded: Layers | undefined = undefined;
+  let loaded: Layers | undefined = undefined;
   /** What the open read ahead of IndexedDB, from `boot` until its first load. */
-  private head: HeadStart | undefined = undefined;
+  let head: HeadStart | undefined = undefined;
   /** Open runs of every held generation by path. Paths are immutable, so a hit never goes stale. */
-  private readonly runs = new Map<string, Run>();
+  const openRuns = new Map<string, Run>();
   /** Read the tail and catch up to it. After close the connection is gone, and as in `follow` there is nothing to catch up. */
-  private readonly catchUpToWal = coalesced(async () => {
-    await this.retrying<"done">(() =>
-      this.closed ? Promise.resolve("done") : this.wal.tail(this.mem.appliedThrough, this.installed.generation).then((tail) => this.follow(tail)),
+  const catchUpToWal = coalesced(async () => {
+    await retrying<"done">(() =>
+      closed ? Promise.resolve("done") : wal.tail(mem.appliedThrough, installed.generation).then((tail) => follow(tail)),
     );
     return "done";
   });
-  private readonly listeners = new Set<ChangeListener>();
+  const listeners = new Set<ChangeListener>();
   /** Applied and not yet announced, in seq order. Drained outside IndexedDB callbacks. */
-  private unannounced: ChangeEvent[] = [];
-  private announcing = false;
-  private readonly bus: BroadcastChannel | undefined;
+  let unannounced: ChangeEvent[] = [];
+  let announcing = false;
+  let bus: BroadcastChannel | undefined;
   /** Batches this tab's rows onto `bus`. */
-  private readonly rows: RowPost | undefined;
-  private readonly pressure: Backpressure;
-  private readonly full: StorageFullResponder;
+  let rows: RowPost | undefined;
   /** Appends of this handle that have not joined the memtable yet. A read now would miss them. */
-  private appending = 0;
+  let appending = 0;
   /** The landing of each row an append of this handle resolved with. */
-  private readonly landings = new WeakMap<WalRow, Promise<void>>();
+  const landings = new WeakMap<WalRow, Promise<void>>();
   /** The `update` turns of this handle. Each waits for the one before it. */
-  private readonly updating = serial();
+  const updating = serial();
   /** A row of an `update` of this handle lost its seq, and no transaction of one has found the tail empty since. */
-  private beaten = false;
+  let beaten = false;
   /** The host counts this handle among its watchers. An open that failed or closed before `watch` must not take another tab's place. */
-  private watched = false;
+  let watched = false;
 
-  constructor(
-    readonly name: DbName,
-    readonly wal: TabWal,
-    readonly fs: ReadFs,
-    private readonly cache: PageCache,
-    readonly ingestClient: IngestClient,
-    caps: MemtableCaps,
-    rowPostMs: number,
-  ) {
-    this.pressure = new Backpressure(
-      caps,
-      () => this.mem.bytes,
-      () => this.relieve(),
-    );
-    if (typeof BroadcastChannel !== "undefined") {
-      this.bus = new BroadcastChannel(layersChannel(name));
-      this.bus.addEventListener("message", (ev: MessageEvent<BusMessage>) => this.onMessage(ev.data));
-      this.rows = rowPost(this.bus, rowPostMs);
-    }
-    this.full = storageFullResponder(name, this.bus);
+  const pressure = new Backpressure(
+    caps,
+    () => mem.bytes,
+    () => relieve(),
+  );
+  if (typeof BroadcastChannel !== "undefined") {
+    bus = new BroadcastChannel(layersChannel(name));
+    bus.addEventListener("message", (ev: MessageEvent<BusMessage>) => onMessage(ev.data));
+    rows = rowPost(bus, rowPostMs);
   }
+  const full = storageFullResponder(name, bus);
 
-  private onMessage(data: BusMessage): void {
-    if (this.closed) return;
+  function onMessage(data: BusMessage): void {
+    if (closed) return;
     if (data.kind === "rows") {
       for (const row of data.rows) {
         // The catch-up reads the rest of the message's rows too.
-        if (this.applyRecord({ seq: row.seq, ops: decodeOps(row.record, row.seq) }) === "gap") {
-          void this.sync().catch(() => undefined);
+        if (applyRecord({ seq: row.seq, ops: decodeOps(row.record, row.seq) }) === "gap") {
+          void sync().catch(() => undefined);
           break;
         }
       }
-      return this.announce();
+      return announce();
     }
-    if (data.kind === "full") return void this.full.answer(data.full).catch(() => undefined);
+    if (data.kind === "full") return void full.answer(data.full).catch(() => undefined);
     // Every other kind catches up from the WAL: `generation`, `full-pull`, `full-done`, and any this build does not know.
-    void this.sync().catch(() => undefined);
+    void sync().catch(() => undefined);
   }
 
-  private ensureOpen(): void {
-    if (this.closed) throw new ClosedError("database is closed");
+  function ensureOpen(): void {
+    if (closed) throw new ClosedError("database is closed");
   }
 
   /** The one place a record joins the memtable. */
-  private applyRecord(record: WalRecord): "applied" | "already" | "gap" {
-    const applied = this.mem.apply(record);
+  function applyRecord(record: WalRecord): "applied" | "already" | "gap" {
+    const applied = mem.apply(record);
     if (applied === "applied") {
-      this.unannounced.push({ kind: "append", seq: record.seq, ops: record.ops });
+      unannounced.push({ kind: "append", seq: record.seq, ops: record.ops });
     }
     return applied;
   }
 
   /** The one place the memtable drops rows an installed generation covers. */
-  private advance(through: Seq): void {
-    if (this.mem.advanceTo(through)) {
-      this.unannounced.push({ kind: "gap", through: this.mem.appliedThrough });
+  function advance(through: Seq): void {
+    if (mem.advanceTo(through)) {
+      unannounced.push({ kind: "gap", through: mem.appliedThrough });
     }
   }
 
@@ -686,25 +694,25 @@ class DbImpl implements Db {
    * and the loop already running delivers `closed` once every listener has
    * the events before it.
    */
-  private announce(): void {
-    if (this.announcing) return;
-    this.announcing = true;
+  function announce(): void {
+    if (announcing) return;
+    announcing = true;
     try {
-      for (let events = this.unannounced; events.length > 0; events = this.unannounced) {
-        this.unannounced = [];
+      for (let events = unannounced; events.length > 0; events = unannounced) {
+        unannounced = [];
         for (const event of events) {
-          for (const listener of this.listeners) {
+          for (const listener of listeners) {
             try {
               listener(event);
             } catch (err) {
               console.error("changes() listener threw", err);
             }
           }
-          if (event.kind === "closed") this.listeners.clear();
+          if (event.kind === "closed") listeners.clear();
         }
       }
     } finally {
-      this.announcing = false;
+      announcing = false;
     }
   }
 
@@ -713,8 +721,8 @@ class DbImpl implements Db {
    * the installed or loaded one is stale, unless the tail that names it is
    * `ahead` of the memtable (see `catchUp`).
    */
-  private has(generation: Generation, ahead: boolean): boolean {
-    return [this.installed, this.loaded].some(
+  function has(generation: Generation, ahead: boolean): boolean {
+    return [installed, loaded].some(
       (layers) =>
         layers !== undefined &&
         (layers.generation === generation || (layers.generation > generation && !ahead)),
@@ -731,27 +739,27 @@ class DbImpl implements Db {
    * copy and lose the file with its runs. False when its manifest or one of
    * its runs is gone.
    */
-  private async load({ generation, ingestedThrough }: Pick<WalTail, "generation" | "ingestedThrough">, ahead: boolean, copy?: Uint8Array): Promise<boolean> {
-    if (this.has(generation, ahead)) return true;
+  async function load({ generation, ingestedThrough }: Pick<WalTail, "generation" | "ingestedThrough">, ahead: boolean, copy?: Uint8Array): Promise<boolean> {
+    if (has(generation, ahead)) return true;
     // Only the first load of an open takes the head start. A retry reads the manifest again, which the host may
     // have been writing when the head start read it, and opens its files under the reclaim lock.
-    const { head } = this;
-    this.head = undefined;
-    if (head) head.taken = true;
+    const started = head;
+    head = undefined;
+    if (started) started.taken = true;
     // A head start of another generation is not taken: a manifest no flush recorded can list a run path that a
     // later flush of the same records writes again, and a file opened before that reads the replaced file.
-    const early = head?.generation === generation ? head : undefined;
-    const manifest = early?.manifest ?? loadGeneration(this.fs, generation);
+    const early = started?.generation === generation ? started : undefined;
+    const manifest = early?.manifest ?? loadGeneration(fs, generation);
     const paths = runsOfCopy(copy, generation) ?? (await manifest)?.runs.map((r) => r.path);
     if (!paths) return false;
-    const unpin = holdPin(this.name, `${generation}.${ingestedThrough}`);
+    const unpin = holdPin(name, `${generation}.${ingestedThrough}`);
     const runs: (Run | undefined)[] = [];
     let next = 0;
     let gone = false;
     const openNext = async (): Promise<void> => {
       while (next < paths.length && !gone) {
         const i = next++;
-        runs[i] = await this.openRun(paths[i]!, i, manifest, early?.files);
+        runs[i] = await openRun(paths[i]!, i, manifest, early?.files);
         if (!runs[i]) gone = true;
       }
     };
@@ -762,14 +770,14 @@ class DbImpl implements Db {
     const held = runs.filter((r) => r !== undefined);
     const failed = settled.find((r) => r.status === "rejected");
     const meta = failed ? undefined : await manifest;
-    if (failed || gone || !meta || this.closed || this.has(generation, ahead)) {
-      this.dropRuns(held);
+    if (failed || gone || !meta || closed || has(generation, ahead)) {
+      dropRuns(held);
       unpin();
       if (failed) throw failed.reason;
       return !gone && !!meta;
     }
-    if (this.loaded) this.release(this.loaded);
-    this.loaded = {
+    if (loaded) release(loaded);
+    loaded = {
       generation,
       pin: { through: ingestedThrough, unpin },
       runs: held,
@@ -786,31 +794,31 @@ class DbImpl implements Db {
    * generation retries handle. Reads no run bytes: the reader loads its
    * blocks and its Bloom filter on first use.
    */
-  private async openRun(path: string, i: number, manifest: Promise<GenerationMeta | undefined>, early?: HeadStart["files"]): Promise<Run | undefined> {
-    let run = this.runs.get(path);
+  async function openRun(path: string, i: number, manifest: Promise<GenerationMeta | undefined>, early?: HeadStart["files"]): Promise<Run | undefined> {
+    let run = openRuns.get(path);
     if (!run) {
       const opened = early?.get(path);
       early?.delete(path);
-      const file = await (opened ?? this.fs.open(path));
+      const file = await (opened ?? fs.open(path));
       if (!file) return undefined;
       // A manifest that does not decode fails the load, which awaits it too.
       const meta = (await manifest.catch(() => undefined))?.runs[i];
-      run = this.runs.get(path);
+      run = openRuns.get(path);
       if (run || !meta) file.close();
-      else this.runs.set(path, (run = { path, file, reader: new SstReader(file, this.cache, meta, this.largeOf), layers: 0 }));
+      else openRuns.set(path, (run = { path, file, reader: new SstReader(file, cache, meta, largeOf), layers: 0 }));
       if (!run) return undefined;
     }
     run.layers += 1;
     return run;
   }
 
-  private retain(layers: Layers): void {
+  function retain(layers: Layers): void {
     layers.refs += 1;
   }
 
-  private release(layers: Layers): void {
+  function release(layers: Layers): void {
     if (--layers.refs > 0) return;
-    this.dropRuns(layers.runs);
+    dropRuns(layers.runs);
     layers.pin?.unpin();
   }
 
@@ -821,26 +829,26 @@ class DbImpl implements Db {
    * The layers are replaced by a copy over the same runs, pinned before the
    * old ones, which a view may still hold with their pin, are let go.
    */
-  private repin(): void {
-    const old = this.installed;
-    const through = this.mem.ingestedThrough;
+  function repin(): void {
+    const old = installed;
+    const through = mem.ingestedThrough;
     for (const run of old.runs) run.layers += 1;
-    this.installed = { ...old, pin: { through, unpin: holdPin(this.name, `${old.generation}.${through}`) }, refs: 1 };
-    this.release(old);
+    installed = { ...old, pin: { through, unpin: holdPin(name, `${old.generation}.${through}`) }, refs: 1 };
+    release(old);
   }
 
-  private dropRuns(runs: readonly Run[]): void {
+  function dropRuns(runs: readonly Run[]): void {
     for (const run of runs) {
       if (--run.layers > 0) continue;
-      this.runs.delete(run.path);
+      openRuns.delete(run.path);
       run.reader.close();
       run.file.close();
     }
   }
 
   /** True when `tail` was read before the installed generation was recorded. */
-  private old(tail: WalTail): boolean {
-    return tail.ingestedThrough < this.mem.ingestedThrough;
+  function old(tail: WalTail): boolean {
+    return tail.ingestedThrough < mem.ingestedThrough;
   }
 
   /**
@@ -848,9 +856,9 @@ class DbImpl implements Db {
    * IndexedDB transaction. Returns the tail when it needs a generation this
    * tab does not have yet.
    */
-  private catchUp(tail: WalTail): WalTail | undefined {
-    const behind = tail.ingestedThrough > this.mem.appliedThrough;
-    const layers = this.loaded?.generation === tail.generation ? this.loaded : undefined;
+  function catchUp(tail: WalTail): WalTail | undefined {
+    const behind = tail.ingestedThrough > mem.appliedThrough;
+    const layers = loaded?.generation === tail.generation ? loaded : undefined;
     // A tail read before the installed generation was recorded names a
     // stale generation and ingestedThrough. It is never ahead of the
     // memtable, which caught up to the installed one, and when it is `old`
@@ -859,27 +867,27 @@ class DbImpl implements Db {
     // generation comes after a repair (design.md, "Recovery"), so this tab
     // follows it.
     if (
-      (tail.generation > this.installed.generation && !this.old(tail)) ||
-      (behind && tail.generation < this.installed.generation)
+      (tail.generation > installed.generation && !old(tail)) ||
+      (behind && tail.generation < installed.generation)
     ) {
       if (layers) {
-        this.release(this.installed);
-        this.installed = layers;
-        this.loaded = undefined;
+        release(installed);
+        installed = layers;
+        loaded = undefined;
       } else if (behind) {
         return tail;
       }
     }
-    if (this.loaded && (this.loaded.generation <= this.installed.generation || this.loaded === layers)) {
-      this.release(this.loaded);
-      this.loaded = undefined;
+    if (loaded && (loaded.generation <= installed.generation || loaded === layers)) {
+      release(loaded);
+      loaded = undefined;
     }
-    if (this.installed.generation === tail.generation) {
-      this.advance(tail.ingestedThrough);
-      if (this.installed.pin?.through !== this.mem.ingestedThrough) this.repin();
+    if (installed.generation === tail.generation) {
+      advance(tail.ingestedThrough);
+      if (installed.pin?.through !== mem.ingestedThrough) repin();
     }
     for (const record of tail.records) {
-      if (this.applyRecord(record) === "gap") {
+      if (applyRecord(record) === "gap") {
         throw new CommitError(`wal gap before seq ${record.seq}`);
       }
     }
@@ -890,9 +898,9 @@ class DbImpl implements Db {
    * Catch up to everything acked before the call, and install the current
    * generation. Reads after it resolves see other tabs' acked writes.
    */
-  async sync(): Promise<void> {
-    this.ensureOpen();
-    return this.catchUpToWal();
+  async function sync(): Promise<void> {
+    ensureOpen();
+    return catchUpToWal();
   }
 
   /**
@@ -906,10 +914,10 @@ class DbImpl implements Db {
    * retry that finds one "gone" repairs, and gives up after
    * `GENERATION_RETRIES`.
    */
-  private async retrying<T>(attempt: () => Promise<T | Retry>): Promise<T> {
+  async function retrying<T>(attempt: () => Promise<T | Retry>): Promise<T> {
     const first = await attempt();
     if (finished(first)) return first;
-    return holdingFiles(this.name, async () => {
+    return holdingFiles(name, async () => {
       for (let gone = 0; ; ) {
         const step = await attempt();
         if (finished(step)) return step;
@@ -918,7 +926,7 @@ class DbImpl implements Db {
           // After a power loss the files can be gone for good: the host's `reconcile` records a
           // generation that pairs with the WAL (design.md, "Recovery"), and changes nothing while
           // IndexedDB names another generation than the one found broken.
-          await this.ingestClient.repair(this.name);
+          await ingestClient.repair(name);
         }
       }
     });
@@ -929,50 +937,50 @@ class DbImpl implements Db {
    * recovery checks, and the tail applies when recovery wrote nothing.
    * Otherwise the tail is not one any more, and a sync reads again.
    */
-  async boot(recovering: Promise<boolean>, head: HeadStart): Promise<void> {
-    this.head = head;
+  async function boot(recovering: Promise<boolean>, earlyHead: HeadStart): Promise<void> {
+    head = earlyHead;
     // The runs open while the records are read. The read settles once the
     // load has, so no load installs its generation after the fallback below.
     let loading: Promise<boolean> | undefined;
-    const reading = this.wal
+    const reading = wal
       .tail(SEQ_ZERO, GENERATION_NONE, (generation, ingestedThrough, manifest) => {
-        loading = Promise.resolve(manifest).then((copy) => this.load({ generation, ingestedThrough }, ingestedThrough > SEQ_ZERO, copy));
+        loading = Promise.resolve(manifest).then((copy) => load({ generation, ingestedThrough }, ingestedThrough > SEQ_ZERO, copy));
         loading.catch(() => undefined);
       })
       .finally(() => loading);
     const [kept, tail] = await Promise.all([recovering, reading.catch(() => undefined)]);
-    if (tail && kept && (await this.follow(tail)) === "done") return;
-    if (this.loaded) this.release(this.loaded);
-    this.loaded = undefined;
-    await this.sync();
+    if (tail && kept && (await follow(tail)) === "done") return;
+    if (loaded) release(loaded);
+    loaded = undefined;
+    await sync();
   }
 
   /**
    * Catch up to `tail`. "behind" when another load installed a newer
    * generation meanwhile, "gone" when the tail's generation lacks a file.
    */
-  private async follow(tail: WalTail): Promise<"done" | Retry> {
-    if (this.closed) return "done";
+  async function follow(tail: WalTail): Promise<"done" | Retry> {
+    if (closed) return "done";
     let whole = true;
-    if (tail.generation !== this.installed.generation && !this.old(tail)) {
-      const ahead = tail.ingestedThrough > this.mem.appliedThrough;
-      whole = await this.load(tail, ahead, tail.manifest);
-      if (this.closed) return "done";
+    if (tail.generation !== installed.generation && !old(tail)) {
+      const ahead = tail.ingestedThrough > mem.appliedThrough;
+      whole = await load(tail, ahead, tail.manifest);
+      if (closed) return "done";
     }
     let missing: WalTail | undefined;
     try {
-      missing = this.catchUp(tail);
+      missing = catchUp(tail);
     } finally {
-      this.announce();
+      announce();
     }
     if (missing === undefined) return "done";
     return whole ? "behind" : "gone";
   }
 
   /** The appends of this handle that one row holds land it once, and each waits for that landing. */
-  private landed(row: WalRow): Promise<void> {
-    let landing = this.landings.get(row);
-    if (!landing) this.landings.set(row, (landing = this.land(row)));
+  function landed(row: WalRow): Promise<void> {
+    let landing = landings.get(row);
+    if (!landing) landings.set(row, (landing = land(row)));
     return landing;
   }
 
@@ -982,19 +990,19 @@ class DbImpl implements Db {
    * which reads the row too. A row with no ops lost its seq, and the
    * transaction `write` runs next reads the tail, so it waits for no catch-up.
    */
-  private async land({ seq, ops, record }: WalRow): Promise<void> {
-    if (this.applyRecord({ seq, ops: resolveOps(ops, seq) }) === "gap" && ops.length && !this.closed) await this.sync();
-    this.pressure.landed();
-    this.announce();
+  async function land({ seq, ops, record }: WalRow): Promise<void> {
+    if (applyRecord({ seq, ops: resolveOps(ops, seq) }) === "gap" && ops.length && !closed) await sync();
+    pressure.landed();
+    announce();
     // Tell the other tabs and the host about the row.
-    this.rows?.add({ seq, record });
+    rows?.add({ seq, record });
   }
 
   /** One flush for the backpressure gate. True when it moved this tab to a newer generation. */
-  private async relieve(): Promise<boolean> {
-    const before = this.installed.generation;
-    await this.flush(false);
-    return this.installed.generation > before;
+  async function relieve(): Promise<boolean> {
+    const before = installed.generation;
+    await flush(false);
+    return installed.generation > before;
   }
 
   /**
@@ -1008,35 +1016,35 @@ class DbImpl implements Db {
    * It first waits out a full memtable (`Backpressure.admit`). Resolves with the
    * appended row, none when `plan` chose no ops, and `plan`'s result.
    */
-  private async write<R>(
+  async function write<R>(
     plan: () => Maybe<Batch & { readonly result: R }>,
     warm: () => Promise<unknown>,
   ): Promise<Appended<R>> {
     // Only its turn: the handle is checked open again below.
-    await this.pressure.admit();
-    const out = await this.retrying(async () => {
+    await pressure.admit();
+    const out = await retrying(async () => {
       for (;;) {
         await warm();
-        this.ensureOpen();
+        ensureOpen();
         let missing: WalTail | undefined;
         let miss: Miss | undefined;
-        const appended = await this.wal
-          .appendAfter(this.mem.appliedThrough, (tail) => {
-            missing = this.catchUp(tail);
+        const appended = await wal
+          .appendAfter(mem.appliedThrough, (tail) => {
+            missing = catchUp(tail);
             if (missing !== undefined) return undefined;
             const planned = plan();
             if (!(planned instanceof Miss)) return planned;
             miss = planned;
             return undefined;
           })
-          .finally(() => this.announce());
+          .finally(() => announce());
         if (appended) return appended;
-        if (missing !== undefined) return (await this.load(missing, true)) ? "behind" : "gone";
+        if (missing !== undefined) return (await load(missing, true)) ? "behind" : "gone";
         // The next warm reads again and surfaces a real failure.
         await miss?.ready.catch(() => undefined);
       }
     });
-    if (out.row) await this.landed(out.row);
+    if (out.row) await landed(out.row);
     return out;
   }
 
@@ -1045,27 +1053,27 @@ class DbImpl implements Db {
    * it waits it holds those levels, so a generation installed meanwhile
    * cannot let the host delete the files it is reading.
    */
-  private async settleInstalled<T>(
+  async function settleInstalled<T>(
     attempt: (levels: readonly RunLevel[]) => Maybe<T>,
     held?: ReadSet,
   ): Promise<T> {
-    const layers = this.installed;
+    const layers = installed;
     const read = () => attempt(layers.levels);
     const first = held ? held.attempt(read) : read();
     if (!(first instanceof Miss)) return first;
-    return this.holding(layers, () => (held ?? new ReadSet()).settle(read, first));
+    return holding(layers, () => (held ?? new ReadSet()).settle(read, first));
   }
 
   /** Runs `read` holding `layers`. A read that fails on a handle closed meanwhile throws ClosedError. */
-  private async holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
-    this.retain(layers);
+  async function holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
+    retain(layers);
     try {
       return await read();
     } catch (err) {
-      this.ensureOpen();
+      ensureOpen();
       throw err;
     } finally {
-      this.release(layers);
+      release(layers);
     }
   }
 
@@ -1074,47 +1082,22 @@ class DbImpl implements Db {
    * the memtable's. Take it in the turn that captures the installed levels,
    * and keep it for the whole operation.
    */
-  private marks(): Marks {
-    const installed = this.installed.marks;
-    const mem = this.mem.marks;
-    return mem.length > 0 ? [...installed, ...mem] : installed;
+  function marks(): Marks {
+    const base = installed.marks;
+    const live = mem.marks;
+    return live.length > 0 ? [...base, ...live] : base;
   }
 
-  async get(key: Uint8Array): Promise<Uint8Array | undefined> {
-    this.ensureOpen();
-    const k = checkKey(key);
-    const row = this.mem.get(k);
-    const marks = this.marks();
-    return this.settleInstalled((levels) => pointGet(row, levels, k, marks));
+  function memRows(keys: readonly Uint8Array[]): (MemRow | undefined)[] {
+    return keys.map((k) => mem.get(k));
   }
 
-  async getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
-    this.ensureOpen();
-    const ks = keys.map(checkKey);
-    // With the levels `settleInstalled` holds, these rows are one state of the store, whatever lands while a page loads.
-    const mems = this.memRows(ks);
-    const marks = this.marks();
-    return this.settleInstalled(keysReader(mems, ks, marks, decode));
-  }
-
-  private memRows(keys: readonly Uint8Array[]): (MemRow | undefined)[] {
-    return keys.map((k) => this.mem.get(k));
-  }
-
-  put(key: Uint8Array, value: Uint8Array): Promise<number> {
-    return this.batch((tx) => tx.put(key, value));
-  }
-
-  delete(key: Uint8Array): Promise<number> {
-    return this.batch((tx) => tx.delete(key));
-  }
-
-  async batch(build: (tx: BatchTx) => void): Promise<number> {
-    this.ensureOpen();
-    const batch = collectBatch(build);
-    if (batch.ops.length === 0) return this.mem.appliedThrough;
+  async function batch(build: (tx: BatchTx) => void): Promise<number> {
+    ensureOpen();
+    const collected = collectBatch(build);
+    if (collected.ops.length === 0) return mem.appliedThrough;
     // After a close that came while it waited its turn, the append rejects with ClosedError.
-    return this.pressure.admit(() => this.commit(batch));
+    return pressure.admit(() => commit(collected));
   }
 
   /**
@@ -1123,24 +1106,15 @@ class DbImpl implements Db {
    * (`rowValid`): at any other it lands with none, here as in every other
    * reader.
    */
-  private async commit({ ops, large }: Batch, validAt?: Seq): Promise<Seq> {
-    this.appending++;
+  async function commit({ ops, large }: Batch, validAt?: Seq): Promise<Seq> {
+    appending++;
     try {
-      const row = await this.wal.append(ops, large, validAt);
-      await this.landed(row);
+      const row = await wal.append(ops, large, validAt);
+      await landed(row);
       return row.seq;
     } finally {
-      this.appending--;
+      appending--;
     }
-  }
-
-  async update<T>(
-    keys: readonly Uint8Array[],
-    body: (values: readonly (Uint8Array | undefined)[], tx: UpdateTx) => T,
-  ): Promise<T> {
-    this.ensureOpen();
-    const ks = keys.map(checkKey);
-    return this.updating(() => this.updateOnce(ks, body));
   }
 
   /**
@@ -1162,31 +1136,31 @@ class DbImpl implements Db {
    * of `body`, here and in the transaction: nothing is appended, the page
    * loads, and `body` runs again from a new read of every key.
    */
-  private async updateOnce<T>(
+  async function updateOnce<T>(
     ks: readonly CheckedKey[],
     body: (values: readonly (Uint8Array | undefined)[], tx: UpdateTx) => T,
   ): Promise<T> {
     // One set for the warm reads and the reads that cannot wait for a load.
     const held = new ReadSet();
-    const read = (keys: readonly CheckedKey[]) => keysReader(this.memRows(keys), keys, this.marks());
+    const read = (keys: readonly CheckedKey[]) => keysReader(memRows(keys), keys, marks());
     /** A read that cannot wait: of the memtable and the pages in memory, in this turn. */
-    const now = (keys: readonly CheckedKey[]) => held.attempt(() => read(keys)(this.installed.levels));
+    const now = (keys: readonly CheckedKey[]) => held.attempt(() => read(keys)(installed.levels));
     /** What `warm` loads: `ks`, then the keys the last run of `body` gave `tx.read`. */
     let wanted = ks;
     /** What the last `warm` read of `ks`, and the `appliedThrough` it read at. */
     let warmed: [Seq, (Uint8Array | undefined)[]] | undefined;
     const plan = () => {
       // Nothing landed since the warm read, so it read this state: no second read.
-      const values = warmed?.[0] === this.mem.appliedThrough ? warmed[1] : now(ks);
+      const values = warmed?.[0] === mem.appliedThrough ? warmed[1] : now(ks);
       warmed = undefined;
       if (values instanceof Miss) return held.keep(values);
       wanted = ks;
       let result!: T;
       /** The load a `tx.read` waits for. This run of `body` does not count, whatever it did after. */
       let miss: Miss | undefined;
-      let batch: Batch | undefined;
+      let collected: Batch | undefined;
       try {
-        batch = collectBatch(
+        collected = collectBatch(
           (tx) => (result = body(values, tx)),
           (keys) => {
             if (!miss) {
@@ -1202,25 +1176,25 @@ class DbImpl implements Db {
       } catch (err) {
         if (!miss) throw err;
       }
-      return miss ? held.keep(miss) : { ops: batch!.ops, large: batch!.large, result };
+      return miss ? held.keep(miss) : { ops: collected!.ops, large: collected!.large, result };
     };
     const warm = async () => {
       // The rows, levels and marks it reads are all taken now, so the values are the state at `at`.
-      const at = this.mem.appliedThrough;
-      const values = await this.settleInstalled(read(wanted), held);
+      const at = mem.appliedThrough;
+      const values = await settleInstalled(read(wanted), held);
       // Only the values of `ks` are kept: `tx.read` reads its keys in the turn `body` runs in.
       values.length = ks.length;
       warmed = [at, values];
     };
     // Only its turn: the handle is checked open again below.
-    await this.pressure.admit();
+    await pressure.admit();
     let next: Seq;
     for (;;) {
       await warm();
-      this.ensureOpen();
+      ensureOpen();
       // No await from here to the append: the seq the row is valid at and the state `body` reads are one instant.
-      next = nextSeq(this.mem.appliedThrough);
-      if (this.appending || this.beaten) break;
+      next = nextSeq(mem.appliedThrough);
+      if (appending || beaten) break;
       let planned: ReturnType<typeof plan> | undefined;
       try {
         planned = plan();
@@ -1233,93 +1207,30 @@ class DbImpl implements Db {
         continue;
       }
       if (planned?.ops.length) {
-        if (rowValid(next, await this.commit(planned, next))) return planned.result;
-        this.beaten = true;
+        if (rowValid(next, await commit(planned, next))) return planned.result;
+        beaten = true;
       }
       break;
     }
-    const out = await this.write(plan, warm);
+    const out = await write(plan, warm);
     // The transaction took the seq this update started at: no other write is in the way.
-    if (out.row?.seq === next) this.beaten = false;
+    if (out.row?.seq === next) beaten = false;
     return out.result;
   }
 
-  async count(range?: Range): Promise<number> {
-    this.ensureOpen();
-    const layers = this.installed;
-    const step = scanStep(this.mem, layers.levels, this.marks(), range);
-    return this.holding(layers, () => countOf(step));
-  }
-
-  range(range?: Range): AsyncIterable<Entry> {
-    return rangeScan({
-      start: () => {
-        this.ensureOpen();
-        const layers = this.installed;
-        const step = withValues(scanStep(this.mem, layers.levels, this.marks(), range));
-        this.retain(layers);
-        return { step, release: () => this.release(layers) };
-      },
-      check: () => this.ensureOpen(),
-      failed: () => this.ensureOpen(),
-    });
-  }
-
-  async view<T>(body: (snap: ViewSnapshot) => Promise<T> | T): Promise<T> {
-    this.ensureOpen();
-    const layers = this.installed;
-    this.retain(layers);
-    const snap = new ViewSnapshotImpl(
-      this.mem.appliedThrough,
-      this.mem.pin(),
-      layers.levels,
-      this.marks(),
-      () => {
-        this.retain(layers);
-        return () => this.release(layers);
-      },
-      () => this.ensureOpen(),
-    );
-    try {
-      return await body(snap);
-    } finally {
-      snap.close();
-      this.release(layers);
-    }
-  }
-
-  changes(listener: ChangeListener): () => void {
-    this.ensureOpen();
-    // A function of its own per call, so two subscriptions of one function end apart.
-    const own: ChangeListener = (event) => listener(event);
-    this.listeners.add(own);
-    return () => {
-      this.listeners.delete(own);
-    };
-  }
-
-  onStorageFull(handler: (full: StorageFull) => Promise<void>): () => void {
-    this.ensureOpen();
-    return this.full.on(handler);
-  }
-
-  watch(policy: WatchPolicy): void {
+  function watch(policy: WatchPolicy): void {
     // A handle the browser closed while it loaded has already run its close.
-    if (this.closed) return;
-    this.ingestClient.watch(this.name, policy);
-    this.watched = true;
+    if (closed) return;
+    ingestClient.watch(name, policy);
+    watched = true;
   }
 
   /** Have the host flush the WAL, and load what it published. */
-  async flush(waitForCompaction: boolean): Promise<{ generation: number }> {
-    this.ensureOpen();
-    const result = await this.ingestClient.ingest(this.name, waitForCompaction);
-    await this.sync();
+  async function flush(waitForCompaction: boolean): Promise<{ generation: number }> {
+    ensureOpen();
+    const result = await ingestClient.ingest(name, waitForCompaction);
+    await sync();
     return result;
-  }
-
-  close(): Promise<void> {
-    return this.closeWith("close");
   }
 
   /**
@@ -1329,23 +1240,108 @@ class DbImpl implements Db {
    * with `ClosedError`: the files may be gone. A later call returns the
    * first one's promise. Not on `Db`: only the open's WAL hook passes "destroyed".
    */
-  closeWith(reason: "close" | "destroyed"): Promise<void> {
-    if (this.closed) return this.closed;
-    this.closed = (async () => {
+  function closeWith(reason: "close" | "destroyed"): Promise<void> {
+    if (closed) return closed;
+    closed = (async () => {
       // Before the connection closes: `destroyDb` removes the folder once every connection has.
-      await this.fs.quiesce?.();
-      this.wal.close();
-      this.release(this.installed);
-      if (this.loaded) this.release(this.loaded);
-      this.loaded = undefined;
+      await fs.quiesce?.();
+      wal.close();
+      release(installed);
+      if (loaded) release(loaded);
+      loaded = undefined;
     })();
-    this.unannounced.push({ kind: "closed", reason });
-    this.announce();
-    this.full.close();
-    this.rows?.close();
-    this.bus?.close();
-    if (this.watched) this.ingestClient.unwatch(this.name);
-    this.ingestClient.close();
-    return this.closed;
+    unannounced.push({ kind: "closed", reason });
+    announce();
+    full.close();
+    rows?.close();
+    bus?.close();
+    if (watched) ingestClient.unwatch(name);
+    ingestClient.close();
+    return closed;
   }
+
+  const db: Db = {
+    name,
+    async get(key) {
+      ensureOpen();
+      const k = checkKey(key);
+      const row = mem.get(k);
+      const m = marks();
+      return settleInstalled((levels) => pointGet(row, levels, k, m));
+    },
+    async getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
+      ensureOpen();
+      const ks = keys.map(checkKey);
+      // With the levels `settleInstalled` holds, these rows are one state of the store, whatever lands while a page loads.
+      const mems = memRows(ks);
+      const m = marks();
+      return settleInstalled(keysReader(mems, ks, m, decode));
+    },
+    put: (key, value) => batch((tx) => tx.put(key, value)),
+    delete: (key) => batch((tx) => tx.delete(key)),
+    batch,
+    async update(keys, body) {
+      ensureOpen();
+      const ks = keys.map(checkKey);
+      return updating(() => updateOnce(ks, body));
+    },
+    async count(range) {
+      ensureOpen();
+      const layers = installed;
+      const step = scanStep(mem, layers.levels, marks(), range);
+      return holding(layers, () => countOf(step));
+    },
+    range: (range) =>
+      rangeScan({
+        start: () => {
+          ensureOpen();
+          const layers = installed;
+          const step = withValues(scanStep(mem, layers.levels, marks(), range));
+          retain(layers);
+          return { step, release: () => release(layers) };
+        },
+        check: ensureOpen,
+        failed: ensureOpen,
+      }),
+    async view(body) {
+      ensureOpen();
+      const layers = installed;
+      retain(layers);
+      const snap = new ViewSnapshotImpl(
+        mem.appliedThrough,
+        mem.pin(),
+        layers.levels,
+        marks(),
+        () => {
+          retain(layers);
+          return () => release(layers);
+        },
+        ensureOpen,
+      );
+      try {
+        return await body(snap);
+      } finally {
+        snap.close();
+        release(layers);
+      }
+    },
+    changes(listener) {
+      ensureOpen();
+      // A function of its own per call, so two subscriptions of one function end apart.
+      const own: ChangeListener = (event) => listener(event);
+      listeners.add(own);
+      return () => {
+        listeners.delete(own);
+      };
+    },
+    onStorageFull(handler) {
+      ensureOpen();
+      return full.on(handler);
+    },
+    sync,
+    close: () => closeWith("close"),
+  };
+
+  internals.set(db, { name, wal, fs, ingestClient, cache, mem, flush });
+  return { db, boot, watch, closeWith };
 }

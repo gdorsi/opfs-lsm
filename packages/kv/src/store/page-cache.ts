@@ -51,10 +51,10 @@ const PROBATION_SHARE = 0.1;
  * to the operation, which holds it in its `ReadSet` and finds it there.
  */
 export class PageCache {
-  private readonly entries = new Map<CacheKey, Entry>();
+  readonly #entries = new Map<CacheKey, Entry>();
   private readonly loading = new Map<CacheKey, Promise<readonly Fill[]>>();
   // Sets iterate in insertion order, so each is a FIFO with O(1) removal.
-  private readonly queues: Record<Admit, Set<CacheKey>> = {
+  readonly #queues: Record<Admit, Set<CacheKey>> = {
     probation: new Set(),
     main: new Set(),
     meta: new Set(),
@@ -79,7 +79,7 @@ export class PageCache {
     const held = heldReads();
     const kept = held?.get(key);
     if (kept !== undefined) return kept as T;
-    const e = this.entries.get(key);
+    const e = this.#entries.get(key);
     if (e) {
       e.hit = true;
       held?.set(key, e.value);
@@ -91,7 +91,7 @@ export class PageCache {
         (s) => {
           if (this.loading.get(key) === started) {
             this.loading.delete(key);
-            this.insert(key, s, admit);
+            this.#insert(key, s, admit);
           }
           return [[key, s.value]];
         },
@@ -111,28 +111,28 @@ export class PageCache {
     const from = runId * SLOTS;
     const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + SLOTS;
     for (const key of this.loading.keys()) if (inRun(key)) this.loading.delete(key);
-    for (const [key, e] of this.entries) if (inRun(key)) this.remove(key, e);
+    for (const [key, e] of this.#entries) if (inRun(key)) this.#remove(key, e);
   }
 
   /**
    * A value over the whole budget is not kept. Any other is counted before
    * it is queued, so eviction weighs its queue with it and cannot pick it.
    */
-  private insert(key: CacheKey, s: Sized<unknown>, admit: Admit): void {
+  #insert(key: CacheKey, s: Sized<unknown>, admit: Admit): void {
     if (s.bytes > this.budget) return;
     const q = this.queueBytes;
     q[admit] += s.bytes;
-    while (q.meta + q.main + q.probation > this.budget && (this.evictPage() || this.evictFrom("meta"))) {}
-    this.entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
-    this.queues[admit].add(key);
+    while (q.meta + q.main + q.probation > this.budget && (this.#evictPage() || this.#evictFrom("meta"))) {}
+    this.#entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
+    this.#queues[admit].add(key);
   }
 
-  private evictPage(): boolean {
+  #evictPage(): boolean {
     const probationFirst =
-      this.queueBytes.probation > this.budget * PROBATION_SHARE || this.queues.main.size === 0;
+      this.queueBytes.probation > this.budget * PROBATION_SHARE || this.#queues.main.size === 0;
     return probationFirst
-      ? this.evictFrom("probation") || this.evictFrom("main")
-      : this.evictFrom("main") || this.evictFrom("probation");
+      ? this.#evictFrom("probation") || this.#evictFrom("main")
+      : this.#evictFrom("main") || this.#evictFrom("probation");
   }
 
   /**
@@ -140,35 +140,35 @@ export class PageCache {
    * another round instead (a probation hit moves to main), with its hit
    * cleared, so the walk ends.
    */
-  private evictFrom(queue: Admit): boolean {
-    const q = this.queues[queue];
+  #evictFrom(queue: Admit): boolean {
+    const q = this.#queues[queue];
     for (;;) {
       const key = q.values().next().value;
       if (key === undefined) return false;
-      const e = this.entries.get(key)!;
+      const e = this.#entries.get(key)!;
       if (!e.hit) {
-        this.remove(key, e);
+        this.#remove(key, e);
         return true;
       }
       e.hit = false;
-      this.dequeue(key, e);
-      this.enqueue(key, e, queue === "probation" ? "main" : queue);
+      this.#dequeue(key, e);
+      this.#enqueue(key, e, queue === "probation" ? "main" : queue);
     }
   }
 
-  private enqueue(key: CacheKey, e: Entry, queue: Admit): void {
+  #enqueue(key: CacheKey, e: Entry, queue: Admit): void {
     e.queue = queue;
-    this.queues[queue].add(key);
+    this.#queues[queue].add(key);
     this.queueBytes[queue] += e.bytes;
   }
 
-  private dequeue(key: CacheKey, e: Entry): void {
-    this.queues[e.queue].delete(key);
+  #dequeue(key: CacheKey, e: Entry): void {
+    this.#queues[e.queue].delete(key);
     this.queueBytes[e.queue] -= e.bytes;
   }
 
-  private remove(key: CacheKey, e: Entry): void {
-    this.dequeue(key, e);
-    this.entries.delete(key);
+  #remove(key: CacheKey, e: Entry): void {
+    this.#dequeue(key, e);
+    this.#entries.delete(key);
   }
 }

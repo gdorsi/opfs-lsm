@@ -8,7 +8,7 @@
  * Decoder targets: sst-read, sst-decode, manifest, wal-row (entries.ts), the
  * TypeScript decoders, which Jazzer instruments; sst-read scans blocks in
  * the shipped wasm engine, as a tab does. Engine targets:
- * engine-encode, engine-scan, engine-merge (engine-entries.ts), the wasm
+ * engine-encode, engine-merge (engine-entries.ts), the wasm
  * engine, whose checked twin counts its own coverage.
  * The run starts from `fuzz/corpus/<target>/` (the committed `seed-*` files
  * plus whatever earlier runs added, which git ignores) and adds new inputs
@@ -28,7 +28,6 @@ const ENTRIES: Record<string, { fn: string; engine?: true }> = {
   manifest: { fn: "manifest" },
   "wal-row": { fn: "walRow" },
   "engine-encode": { fn: "engineEncode", engine: true },
-  "engine-scan": { fn: "engineScan", engine: true },
   "engine-merge": { fn: "engineMerge", engine: true },
 };
 

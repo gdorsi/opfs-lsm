@@ -9,7 +9,7 @@
  * disagreeing.
  */
 import { openChecked, openShipped } from "../../checked/engine-under-test.ts";
-import { bytesSource, driveEncode, driveMerge, driveScan, encodeCase, mergeCase, scanCase, type Transcript } from "../engine-drive.ts";
+import { bytesSource, driveEncode, driveMerge, encodeCase, mergeCase, type Transcript } from "../engine-drive.ts";
 
 declare const Fuzzer: { coverageTracker: { createModuleCounters(size: number): Uint8Array } };
 
@@ -38,11 +38,6 @@ function agree(what: string, got: Transcript, want: Transcript, mayTrap = false)
 export function engineEncode(data: Uint8Array): void {
   const c = encodeCase(bytesSource(data));
   agree("encode", driveEncode(twin.exports, c), driveEncode(shipped, c));
-}
-
-export function engineScan(data: Uint8Array): void {
-  const c = scanCase(bytesSource(data), shipped);
-  agree("scan", driveScan(twin.exports, c), driveScan(shipped, c));
 }
 
 export function engineMerge(data: Uint8Array): void {

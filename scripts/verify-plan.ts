@@ -84,7 +84,7 @@ const CRASH_LONG = kvTest("tests/sim/crash-enum.test.ts", "KV_CRASH_RUNS=300 KV_
 const CHURN = kvTest("tests/sim/crash-enum.test.ts -t churn");
 const KILL_10 = kv("kill-chrome --minutes 10");
 const DECODER_FUZZ = ["sst-read", "sst-decode", "manifest", "wal-row"].map(jazzer);
-const ENGINE_FUZZ = ["engine-encode", "engine-scan", "engine-merge"].map(jazzer);
+const ENGINE_FUZZ = ["engine-encode", "engine-merge"].map(jazzer);
 const PERF = "you claim a speedup";
 
 const INGEST = { why: "WAL append or ack, ingestChunk, readUningested, advanceIngested", run: [FORMAL_ALL] };

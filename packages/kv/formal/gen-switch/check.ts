@@ -88,7 +88,7 @@ function sourceSync(): string[] {
   };
   need(
     "db.ts",
-    /const behind = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*const layers = this\.loaded\?\.generation === tail\.generation \? this\.loaded : undefined;[\s\S]*?if \(\s*\(tail\.generation > this\.installed\.generation && !this\.old\(tail\)\) \|\|\s*\(behind && tail\.generation < this\.installed\.generation\)\s*\) \{\s*if \(layers\) \{\s*this\.release\(this\.installed\);\s*this\.installed = layers;\s*this\.loaded = undefined;\s*\} else if \(behind\) \{\s*return tail;\s*\}\s*\}\s*if \(this\.loaded && \(this\.loaded\.generation <= this\.installed\.generation \|\| this\.loaded === layers\)\) \{\s*this\.release\(this\.loaded\);\s*this\.loaded = undefined;\s*\}\s*if \(this\.installed\.generation === tail\.generation\) \{\s*this\.advance\(tail\.ingestedThrough\);\s*if \(this\.installed\.pin\?\.through !== this\.mem\.ingestedThrough\) this\.repin\(\);\s*\}\s*for \(const record of tail\.records\) \{\s*if \(this\.applyRecord\(record\) === "gap"\) \{/,
+    /const behind = tail\.ingestedThrough > mem\.appliedThrough;\s*const layers = loaded\?\.generation === tail\.generation \? loaded : undefined;[\s\S]*?if \(\s*\(tail\.generation > installed\.generation && !old\(tail\)\) \|\|\s*\(behind && tail\.generation < installed\.generation\)\s*\) \{\s*if \(layers\) \{\s*release\(installed\);\s*installed = layers;\s*loaded = undefined;\s*\} else if \(behind\) \{\s*return tail;\s*\}\s*\}\s*if \(loaded && \(loaded\.generation <= installed\.generation \|\| loaded === layers\)\) \{\s*release\(loaded\);\s*loaded = undefined;\s*\}\s*if \(installed\.generation === tail\.generation\) \{\s*advance\(tail\.ingestedThrough\);\s*if \(installed\.pin\?\.through !== mem\.ingestedThrough\) repin\(\);\s*\}\s*for \(const record of tail\.records\) \{\s*if \(applyRecord\(record\) === "gap"\) \{/,
     "catchUp installs a loaded generation by the rule the model encodes, advances only to its own generation's ingestedThrough, then applies the records",
   );
   need(
@@ -96,18 +96,18 @@ function sourceSync(): string[] {
     /layers !== undefined &&\s*\(layers\.generation === generation \|\| \(layers\.generation > generation && !ahead\)\)/,
     "has counts a lower generation as held only when the tail is not ahead",
   );
-  need("db.ts", /return tail\.ingestedThrough < this\.mem\.ingestedThrough;/, "old compares the tail's ingestedThrough with the memtable's");
-  need("db.ts", /if \(this\.mem\.advanceTo\(through\)\) \{\s*this\.unannounced\.push\(\{ kind: "gap", through: this\.mem\.appliedThrough \}\);/, "advance announces a gap when the memtable jumps, and only then");
+  need("db.ts", /return tail\.ingestedThrough < mem\.ingestedThrough;/, "old compares the tail's ingestedThrough with the memtable's");
+  need("db.ts", /if \(mem\.advanceTo\(through\)\) \{\s*unannounced\.push\(\{ kind: "gap", through: mem\.appliedThrough \}\);/, "advance announces a gap when the memtable jumps, and only then");
   need(
     "db.ts",
-    /if \(tail\.generation !== this\.installed\.generation && !this\.old\(tail\)\) \{\s*const ahead = tail\.ingestedThrough > this\.mem\.appliedThrough;\s*whole = await this\.load\(tail, ahead, tail\.manifest\);/,
+    /if \(tail\.generation !== installed\.generation && !old\(tail\)\) \{\s*const ahead = tail\.ingestedThrough > mem\.appliedThrough;\s*whole = await load\(tail, ahead, tail\.manifest\);/,
     "follow loads a tail's generation unless it is installed or the tail is old",
   );
-  need("db.ts", /private async load\([^)]*\): Promise<boolean> \{\s*if \(this\.has\(generation, ahead\)\) return true;/, "load returns at once for a generation the tab has");
-  need("db.ts", /\|\| this\.closed \|\| this\.has\(generation, ahead\)\) \{\s*this\.dropRuns\(held\);/, "load asks has again after its awaits");
-  need("db.ts", /if \(missing !== undefined\) return \(await this\.load\(missing, true\)\) \? "behind" : "gone";/, "write loads a missing generation as ahead, then tries again");
-  need("db.ts", /=== "gap"\) \{\s*void this\.sync\(\)\.catch\(\(\) => undefined\);\s*break;/, "a BroadcastChannel row past a gap syncs");
-  need("db.ts", /=== "gap" && ops\.length && !this\.closed\) await this\.sync\(\);/, "a landing past a gap waits for a sync");
+  need("db.ts", /async function load\([^)]*\): Promise<boolean> \{\s*if \(has\(generation, ahead\)\) return true;/, "load returns at once for a generation the tab has");
+  need("db.ts", /\|\| closed \|\| has\(generation, ahead\)\) \{\s*dropRuns\(held\);/, "load asks has again after its awaits");
+  need("db.ts", /if \(missing !== undefined\) return \(await load\(missing, true\)\) \? "behind" : "gone";/, "write loads a missing generation as ahead, then tries again");
+  need("db.ts", /=== "gap"\) \{\s*void sync\(\)\.catch\(\(\) => undefined\);\s*break;/, "a BroadcastChannel row past a gap syncs");
+  need("db.ts", /=== "gap" && ops\.length && !closed\) await sync\(\);/, "a landing past a gap waits for a sync");
   need("store/memtable.ts", /const jumped = through > this\.applied;[\s\S]*?if \(jumped\) this\.applied = through;\s*this\.rebuild\(jumped \? \[\] : this\.chunks\.flat\(\)\.filter\(\(row\) => row\.seq > through\)\);/, "advanceTo drops the rows at or below through, every row when it jumps");
   need(
     "store/memtable.ts",
@@ -127,7 +127,7 @@ function sourceSync(): string[] {
     /case "putLarge":\s*this\.put\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.largeOf\(record\.seq, op\.at\) \}\);/,
     "apply turns a large put into a put row of the record's seq that loads its value by the record's seq and the op's at",
   );
-  need("db.ts", /this\.unannounced\.push\(\{ kind: "append", seq: record\.seq, ops: record\.ops \}\);/, "an append event carries the ops the memtable applied, a large put among them");
+  need("db.ts", /unannounced\.push\(\{ kind: "append", seq: record\.seq, ops: record\.ops \}\);/, "an append event carries the ops the memtable applied, a large put among them");
   need("turns.ts", /running \? \(queued \?\?= running\.then\(start, start\)\) : start\(\)/, "a sync called while one runs waits for the one pass queued after it");
   need(
     "idb/wal.ts",

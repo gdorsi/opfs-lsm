@@ -34,11 +34,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildChecked, ensureChecked } from "../checked/build.ts";
 import { checkedFile, openChecked, openShipped, SHIPPED } from "../checked/engine-under-test.ts";
-import { encodeRunIn, flatEngine, openMergeIn, packPatterns, scanBlockContainsIn, type EngineExports } from "../src/store/engine.js";
+import { encodeRunIn, flatEngine, openMergeIn, type EngineExports } from "../src/store/engine.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import type { SstEntry } from "../src/store/sst.js";
-import { driveEncode, driveMerge, driveScan, encodeCase, mergeCase, scanCase, xorshift, type Transcript } from "../fuzz/engine-drive.ts";
-import { blocksOf } from "../fuzz/targets.ts";
+import { driveEncode, driveMerge, encodeCase, mergeCase, xorshift, type Transcript } from "../fuzz/engine-drive.ts";
 import { memoryProbes } from "./wasm-memory.ts";
 
 const KV = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,14 +80,8 @@ function workloads(): Record<string, (ex: EngineExports) => void> {
   const shipped = flatEngine({ exports: openShipped() });
   const run = (from: number) => encodeRunIn(shipped, puts.slice(from, from + 2000).map((e, i) => ({ ...e, seq: from + i + 1 })));
   const sources = [run(0), run(1000), run(2000), run(3000)];
-  const blocks = blocksOf(sources[0]!.body);
-  const patterns = packPatterns([new Uint8Array([r.int(256)])]);
   return {
     encode: (ex) => void encodeRunIn(flatEngine({ exports: ex }), puts),
-    scan: (ex) => {
-      const engine = flatEngine({ exports: ex });
-      for (const block of blocks) scanBlockContainsIn(engine, block, patterns);
-    },
     merge: (ex) => {
       const core = openMergeIn(flatEngine({ exports: ex }), {
         sources: sources.map((s) => [{ size: s.body.byteLength, index: s.end.index }]),
@@ -137,7 +130,6 @@ function output(base: EngineExports, head: EngineExports, merges: boolean): Line
   // After a change to the run format it cannot encode this checkout's entries, and head writes the blocks.
   const text = [
     family("encode", 300, () => encodeCase(r), driveEncode),
-    family("scan", 300, () => scanCase(r, merges ? base : head), driveScan),
     ...(merges ? [family("merge", 100, () => mergeCase(r, base), driveMerge)] : []),
   ].join(" · ");
   return { axis: "output", text, fails };
@@ -182,6 +174,9 @@ async function baseTwin(rev: string): Promise<Uint8Array | undefined> {
     execFileSync("sh", ["-c", `git archive ${rev}:packages/kv engine | tar -x -C ${JSON.stringify(root)}`], { cwd: top });
     await buildChecked(root, join(root, "build"));
     return readFileSync(join(root, "build/engine.wasm"));
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("the exports are ")) return undefined;
+    throw err;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

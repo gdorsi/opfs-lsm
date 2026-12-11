@@ -5,9 +5,8 @@
  */
 import { Bytes } from "./buf";
 import { MergeSession, NEED, RUN_END, WRITE } from "./merge";
-import { encodeSst, FOOTER_BYTES, RUN_HEAD, scanBlock, TOO_SHORT, TRUNCATED } from "./sst";
+import { encodeSst, FOOTER_BYTES, RUN_HEAD, TOO_SHORT, TRUNCATED } from "./sst";
 
-const PATTERNS_TRUNCATED: i32 = -11;
 const SESSION_OPEN: i32 = -12;
 const NO_SESSION: i32 = -14;
 
@@ -45,16 +44,6 @@ export function result_len(): u32 {
 
 export function encode_sst(ptr: usize, len: usize): i32 {
   return finish(encodeSst(ptr, len, result));
-}
-
-export function scan_block_contains(ptr: usize, len: usize, patPtr: usize, patLen: usize): i32 {
-  let o: usize = 0;
-  while (o < patLen) {
-    if (patLen - o < 4 || <usize>load<u32>(patPtr + o) > patLen - o - 4) return finish(PATTERNS_TRUNCATED);
-    o += 4 + <usize>load<u32>(patPtr + o);
-  }
-  result.clear();
-  return finish(scanBlock(ptr, len, patPtr, patLen, result));
 }
 
 /**

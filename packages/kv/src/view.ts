@@ -195,25 +195,36 @@ export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefine
  * iterator that outlives the view callback still reads open files.
  */
 export class ViewSnapshotImpl implements ViewSnapshot {
-  private closed = false;
+  #closed = false;
+  readonly #rows: MemRows;
+  readonly #levels: readonly RunLevel[];
+  readonly #marks: Marks;
+  readonly #hold: () => () => void;
+  readonly #handleOpen: () => void;
 
   constructor(
     readonly seq: number,
-    private readonly rows: MemRows,
-    private readonly levels: readonly RunLevel[],
-    private readonly marks: Marks,
-    private readonly hold: () => () => void,
+    rows: MemRows,
+    levels: readonly RunLevel[],
+    marks: Marks,
+    hold: () => () => void,
     /** Throws `ClosedError` once the handle closed, so a read that fails after `destroyDb` says so. */
-    private readonly handleOpen: () => void,
-  ) {}
+    handleOpen: () => void,
+  ) {
+    this.#rows = rows;
+    this.#levels = levels;
+    this.#marks = marks;
+    this.#hold = hold;
+    this.#handleOpen = handleOpen;
+  }
 
-  private ensureOpen(): void {
-    if (this.closed) throw new ClosedError("view snapshot is closed");
+  #ensureOpen(): void {
+    if (this.#closed) throw new ClosedError("view snapshot is closed");
   }
 
   /** Called once the view callback settles: later reads throw `ClosedError`. */
   close(): void {
-    this.closed = true;
+    this.#closed = true;
   }
 
   async get(key: Uint8Array): Promise<Uint8Array | undefined> {
@@ -221,24 +232,24 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   }
 
   async getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
-    this.ensureOpen();
+    this.#ensureOpen();
     try {
-      return await this.read(keys.map(checkKey), decode);
+      return await this.#read(keys.map(checkKey), decode);
     } catch (err) {
-      this.handleOpen();
+      this.#handleOpen();
       throw err;
     }
   }
 
   /** `getMany` past its checks: `keys` are checked and the caller answers for the snapshot being open. */
-  private async read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {
-    const mems = keys.map((k) => this.rows.get(k));
-    const attempt = keysReader(mems, keys, this.marks, decode);
-    const read = () => attempt(this.levels);
+  async #read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {
+    const mems = keys.map((k) => this.#rows.get(k));
+    const attempt = keysReader(mems, keys, this.#marks, decode);
+    const read = () => attempt(this.#levels);
     const first = read();
     if (!(first instanceof Miss)) return first;
     // The view's callback can return while a page loads: hold the runs until the read settles.
-    const release = this.hold();
+    const release = this.#hold();
     try {
       return await untilHit(read, first);
     } finally {
@@ -247,14 +258,14 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   }
 
   /** What `read` makes of the scan of `range`. Holds the readers until it settles. */
-  private async withScan<R>(range: Range | undefined, read: (step: ScanStep) => Promise<R>): Promise<R> {
-    this.ensureOpen();
-    const step = scanStep(this.rows, this.levels, this.marks, range);
-    const release = this.hold();
+  async #withScan<R>(range: Range | undefined, read: (step: ScanStep) => Promise<R>): Promise<R> {
+    this.#ensureOpen();
+    const step = scanStep(this.#rows, this.#levels, this.#marks, range);
+    const release = this.#hold();
     try {
       return await read(step);
     } catch (err) {
-      this.handleOpen();
+      this.#handleOpen();
       throw err;
     } finally {
       release();
@@ -265,8 +276,8 @@ export class ViewSnapshotImpl implements ViewSnapshot {
    * What `each` makes of every entry of `range`, in scan order and once each.
    * Runs `after` once the scan ends, and holds the readers until it settles.
    */
-  private scan<R>(range: Range, each: (e: LayerEntry) => R, after?: () => Promise<void>): Promise<R[]> {
-    return this.withScan(range, async (bare) => {
+  #scan<R>(range: Range, each: (e: LayerEntry) => R, after?: () => Promise<void>): Promise<R[]> {
+    return this.#withScan(range, async (bare) => {
       const step = withValues(bare);
       const out: R[] = [];
       for (;;) {
@@ -284,7 +295,7 @@ export class ViewSnapshotImpl implements ViewSnapshot {
   rangeJoin<T>(range: Range, keyOf: (entry: Entry) => Uint8Array | undefined, decode?: Decode<T>): Promise<Joined<T>[]> {
     const keys: Uint8Array[] = [];
     const owners: { entry: Entry; joined: T | undefined }[] = [];
-    return this.scan(
+    return this.#scan(
       range,
       (e) => {
         const hit = { entry: entryOf(e), joined: undefined };
@@ -297,28 +308,28 @@ export class ViewSnapshotImpl implements ViewSnapshot {
       },
       async () => {
         // One read for every key, so the pages they lack load together.
-        (await this.read(keys, decode)).forEach((value, i) => (owners[i]!.joined = value));
+        (await this.#read(keys, decode)).forEach((value, i) => (owners[i]!.joined = value));
       },
     );
   }
 
   rangeValues<T>(range: Range, decode: Decode<T>): Promise<{ key: Uint8Array; value: T }[]> {
-    return this.scan(range, (e) => ({ key: keyOf(e), value: decode(valueOf(e)) }));
+    return this.#scan(range, (e) => ({ key: keyOf(e), value: decode(valueOf(e)) }));
   }
 
   count(range?: Range): Promise<number> {
-    return this.withScan(range, countOf);
+    return this.#withScan(range, countOf);
   }
 
   range(range?: Range): AsyncIterable<Entry> {
     return rangeScan({
       start: () => {
-        this.ensureOpen();
-        const step = withValues(scanStep(this.rows, this.levels, this.marks, range));
-        return { step, release: this.hold() };
+        this.#ensureOpen();
+        const step = withValues(scanStep(this.#rows, this.#levels, this.#marks, range));
+        return { step, release: this.#hold() };
       },
-      check: () => this.ensureOpen(),
-      failed: this.handleOpen,
+      check: () => this.#ensureOpen(),
+      failed: this.#handleOpen,
     });
   }
 }

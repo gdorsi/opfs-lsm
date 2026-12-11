@@ -245,7 +245,7 @@ function explore(Table: Table, by: By, layout: Layout): { found: string; sequenc
 function viewPinsInSource(): boolean {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const db = fs.readFileSync(path.resolve(here, "../../src/db.ts"), "utf8");
-  return /new ViewSnapshotImpl\([^)]*this\.mem\.pin\(\),\s*layers\.levels,\s*this\.marks\(\)/s.test(db);
+  return /new ViewSnapshotImpl\([^)]*mem\.pin\(\),\s*layers\.levels,\s*marks\(\)/s.test(db);
 }
 
 if (!viewPinsInSource()) {

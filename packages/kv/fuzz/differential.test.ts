@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { valueOf, type LayerEntry } from "../src/store/cursor.js";
-import { encodeRun as encodeWasmRun, openMergeIn, packPatterns, scanBlockContainsIn, unpackHits, type MergeSpec } from "../src/store/engine.js";
+import { encodeRun as encodeWasmRun, openMergeIn, type MergeSpec } from "../src/store/engine.js";
 import { openMergeTs } from "../tests/oracle/merge-ts.js";
 import { blockBytes, blockEntries, type EncodedRun, type SstEntry } from "../src/store/sst.js";
 import { decodeBlock, decodeSst, encodeSstRef } from "../tests/oracle/sst-ref.js";
@@ -51,15 +51,6 @@ function attempt<T>(fn: () => T): Outcome<T> {
   }
 }
 
-/** A wasm call may throw CorruptDatabaseError, never a WebAssembly.RuntimeError. */
-function wasmOutcome<T>(what: string, fn: () => T): Outcome<T> {
-  const out = attempt(fn);
-  if (!out.ok && out.error instanceof WebAssembly.RuntimeError) {
-    throw new RuleBroken(`${what} trapped in wasm: ${out.error.message}`);
-  }
-  return out;
-}
-
 /** The TypeScript side may fail only with CorruptDatabaseError. */
 function tsOutcome<T>(what: string, fn: () => T): Outcome<T> {
   const out = attempt(fn);
@@ -79,17 +70,25 @@ async function encodeRun(r: { entries: SstEntry[]; encoder: Encoder; blockTarget
 const plain = (es: readonly { kind: string; key: Uint8Array; value?: Uint8Array; seq?: number; large?: true }[]) =>
   es.map((e) => ({ kind: e.kind, key: [...e.key], value: e.value ? [...e.value] : undefined, seq: e.seq ?? 0, large: e.large ?? false }));
 
-/** Both block scans of one block: `scanBlockContains` and the TypeScript cursor a tab falls back to. */
+/** Both block scans of one block: filtered `blockEntries` and unfiltered `blockEntries` + reference `contains`. */
 async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" | "differ" | "rejected"> {
-  return bounded("scan_block_contains (both)", () => {
-    const w = wasmOutcome("scanBlockContains", () => [...unpackHits(scanBlockContainsIn(wasm, block, packPatterns([pattern])))]);
+  return bounded("blockEntries contains (both)", () => {
+    const b = blockBytes(block, new DataView(block.buffer, block.byteOffset, block.byteLength), 0, block.byteLength);
+    const w = tsOutcome("blockEntries(patterns)", () => {
+      const next = blockEntries(b, undefined, undefined, [pattern]);
+      const out: LayerEntry[] = [];
+      for (let e = next(); e; e = next()) {
+        if (out.length > block.byteLength) throw new RuleBroken("blockEntries(patterns) did not end");
+        out.push(e);
+      }
+      return out;
+    });
     const t = tsOutcome("blockEntries", () => {
-      const b = blockBytes(block, new DataView(block.buffer, block.byteOffset, block.byteLength), 0, block.byteLength);
       const next = blockEntries(b);
       const out: LayerEntry[] = [];
       for (let e = next(); e; e = next()) {
         if (out.length > block.byteLength) throw new RuleBroken("blockEntries did not end");
-        // The engine cannot judge a large put, whose bytes are stored apart: it is a hit whatever the pattern.
+        // The scanner cannot judge a large put, whose bytes are stored apart: it is a hit whatever the pattern.
         if (e.kind === "put" && (isLarge(block, e) || contains(valueOf(e), pattern))) out.push(e);
       }
       return out;

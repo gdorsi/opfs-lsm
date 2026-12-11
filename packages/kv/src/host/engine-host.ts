@@ -10,7 +10,7 @@ import { REF_BYTES } from "../store/sst.js";
 import { marksOf } from "../store/fold.js";
 import { coversRun, type Mark } from "../store/marks.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
-import { recycleEngine } from "../store/engine.js";
+import { preloadEngine, recycleEngine } from "../store/engine.js";
 import { bytesOf } from "../store/levels.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
 import { installStep, nextStep } from "./compact.js";
@@ -949,6 +949,8 @@ function announce(dbName: DbName, message: BusMessage): void {
  * so no connect event and no request is lost.
  */
 export function serveWorker(build: (writes: FileWrites) => EngineHost): void {
+  // Start loading the wasm engine as the worker boots, before the first flush asks.
+  void preloadEngine();
   // Read off `globalThis`, so the main tsc build needs no webworker lib.
   const scope = globalThis as unknown as MessagePort & { onconnect?: ((ev: MessageEvent) => void) | null };
   const shared = "onconnect" in scope;

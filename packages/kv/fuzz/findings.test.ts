@@ -1,12 +1,11 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
-import { encodeRunIn, packPatterns, scanBlockContainsIn } from "../src/store/engine.js";
+import { asSeq } from "../src/seq.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
-import { readFooter, SST_FOOTER_BYTES, type RunEnd } from "../src/store/sst.js";
+import { blockBytes, blockEntries, readFooter, SST_FOOTER_BYTES, type RunEnd } from "../src/store/sst.js";
 import { decodeSst, encodeSstRef, sstRunEnd } from "../tests/oracle/sst-ref.js";
 import { bytesFile, loadsDone, mergeRuns, runGet, readerOf } from "../tests/runs.js";
-import { blocksOf, bounded, fixIndexCrc, fixSstCrc, RuleBroken } from "./targets.js";
-import { loadWasm, type FlatEngine } from "./wasm.js";
+import { bounded, fixIndexCrc, fixSstCrc, RuleBroken } from "./targets.js";
 
 /**
  * Bugs the decoder fuzzing found, each reduced to one input and kept as a
@@ -15,17 +14,12 @@ import { loadWasm, type FlatEngine } from "./wasm.js";
  */
 
 const utf = (s: string) => new TextEncoder().encode(s);
-let wasm: FlatEngine;
-
-beforeAll(async () => {
-  wasm = await loadWasm();
-});
 
 const entries = Array.from({ length: 40 }, (_, i) => ({
   kind: "put" as const,
   key: utf(`k${String(i).padStart(3, "0")}`),
   value: utf(`value ${i}`),
-  seq: i + 1,
+  seq: asSeq(i + 1),
 }));
 const footer = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset + b.byteLength - SST_FOOTER_BYTES, SST_FOOTER_BYTES);
 /** What the manifest records for the run of `entries`. */
@@ -103,13 +97,12 @@ describe("decoder bugs the fuzzers found", () => {
     await expect(corruptWithinBounds("decodeSst", () => decodeSst(buf))).resolves.toBeUndefined();
   });
 
-  // KW1, tab path (`range({ valueContains })`). On wasm32 an offset is 32
-  // bits and wraps, so a check written `o + key_len > end` passes for a
-  // varint near 2^32 and the read after it is out of bounds. The engine
-  // checks `key_len > end - o`, with `o <= end`.
-  it("KW1: scan_block_contains does not panic on a varint near 2^32", () => {
+  // KW1, tab path (`range({ valueContains })`). A varint near 2^32 must
+  // reject with CorruptDatabaseError and never read out of bounds.
+  it("KW1: blockEntries rejects a varint near 2^32", () => {
     const block = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0x0f, 1, 2, 3]);
-    expect(() => scanBlockContainsIn(wasm, block, packPatterns([]))).not.toThrow(WebAssembly.RuntimeError);
+    const b = blockBytes(block, new DataView(block.buffer), 0, block.byteLength);
+    expect(() => blockEntries(b, undefined, undefined, [])()).toThrow(CorruptDatabaseError);
   });
 
   // KW2, SharedWorker with wasm. The module threw the Rust error as a bare
@@ -126,27 +119,8 @@ describe("decoder bugs the fuzzers found", () => {
 });
 
 describe("wasm traps", () => {
-  // KW3, tabs and the SharedWorker. A wasm panic traps without unwinding,
-  // so the frames of the trapped call stay on the shadow stack. After
-  // ~3,000-4,000 panics (KW1 or KB2 inputs, e.g. a `valueContains` scan an
-  // app repeats over one corrupt block) the stack was used up and every
-  // wasm call trapped with "memory access out of bounds". Input no longer
-  // panics, and after any trap engine.ts drops wasm for the context.
-  it("KW3: valid calls still work after many calls that used to panic", () => {
-    const block = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0x0f, 1, 2, 3]);
-    for (let i = 0; i < 5_000; i++) {
-      try {
-        scanBlockContainsIn(wasm, block, packPatterns([]));
-      } catch {
-        // KW1 panicked here.
-      }
-    }
-    expect(decodeSst(encodeRunIn(wasm, entries).body)).toHaveLength(entries.length);
-  });
-
-  // A trap that is not a panic on input: the instance's memory cannot grow.
-  // The engine replaces the instance and asks the new one, so one trap
-  // never poisons later calls.
+  // KW3, SharedWorker. A trap that is not a panic on input: the instance's
+  // memory cannot grow. The engine replaces the instance and keeps answering.
   it("KW3: after a trap the engine replaces the instance and keeps answering", async () => {
     vi.resetModules();
     const engine = await import("../src/store/engine.js");
@@ -164,13 +138,16 @@ describe("wasm traps", () => {
     } finally {
       spy.mockRestore();
     }
-    const block = blocksOf(encodeSstRef([{ kind: "put", key: utf("big"), value: new Uint8Array(3 << 20).fill(7), seq: 1 }]))[0]!;
-    // A scan with no hit leaves the block's input region in place, then the memory takes every page wasm32 allows.
-    expect(engine.scanBlock(block, packPatterns([utf("absent")]))).toHaveLength(0);
+    // Deduplicating a large put to a tombstone grows `input` to 3 MiB while keeping `result` tiny, so after filling
+    // wasm32 memory the next encode passes `input_ptr` and traps growing `result` inside `encode_sst`.
+    await engine.encodeRun([
+      { kind: "put", key: utf("big"), value: new Uint8Array(3 << 20).fill(7), seq: asSeq(1) },
+      { kind: "del", key: utf("big"), seq: asSeq(2) },
+    ]);
     memory!.grow(65_536 - memory!.buffer.byteLength / 65_536);
-
-    const hits = engine.unpackHits(engine.scanBlock(block, packPatterns([])));
-    expect([...hits].map((h) => h.key)).toEqual([utf("big")]);
+    await expect(
+      engine.encodeRun([{ kind: "put", key: utf("big"), value: new Uint8Array(2 << 20).fill(7), seq: asSeq(1) }]),
+    ).rejects.toThrow(WebAssembly.RuntimeError);
     expect(engineMemory()).toMatchObject({ wasmPeakBytes: 2 ** 32 });
     expect(engineMemory().wasmBytes).toBeLessThan(2 ** 28);
     expect(decodeSst((await engine.encodeRun(entries)).body)).toHaveLength(entries.length);

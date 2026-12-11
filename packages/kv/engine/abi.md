@@ -34,12 +34,6 @@ encode_sst(ptr, len) -> i32
     key order. Result: one run record (below): the SST, which holds each
     key once as its last record, and what the encoder knows about it.
     Returns -6 for a large put whose value is not 4 bytes.
-
-scan_block_contains(ptr, len, pat_ptr, pat_len) -> i32
-    Input: one data block, the bytes the run's index names, and a
-    pattern list. Both live in the input region; `pat_ptr` may point
-    anywhere inside it. Result: hit records in key order. A large put is
-    a hit whatever the patterns: its bytes are not in the block.
 ```
 
 ### Merge session
@@ -115,10 +109,6 @@ All integers little-endian.
 entry record     u8 tag (1 put, 2 del, 3 large put) · u64 seq · u32 key_len
                  · key · for a put only: u32 value_len · value. A large
                  put's value is the u32 `at` of its reference
-pattern list     repeated: u32 len · bytes
-hit record       u32 key_len · u32 value_len · u64 seq · key · value. Bit 31
-                 of value_len is set for a large put, whose value is its
-                 u32 `at`
 run record       run head · sst (size bytes) · first_key · last_key · refs
                  · index
 source list      u32 count · repeated: u32 run_count · run_count × (u32 size
@@ -157,7 +147,7 @@ a merge is opened with the one its encoder reported.
 ```text
 -1  TOO_SHORT          -5  TRUNCATED           -9  BAD_BLOCK           -13  OUT_OF_ORDER
 -2  BAD_MAGIC          -6  BAD_TAG            -10  OUT_OF_MEMORY       -14  NO_SESSION
--3  BAD_VERSION        -7  TRAILING_GARBAGE   -11  PATTERNS_TRUNCATED  -15  UNFED
+-3  BAD_VERSION        -7  TRAILING_GARBAGE   -11  (unused)            -15  UNFED
 -4  CRC_MISMATCH       -8  COUNT_MISMATCH     -12  SESSION_OPEN
 -99 other
 ```

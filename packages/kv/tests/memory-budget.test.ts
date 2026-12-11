@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb, __resetMemoryFsForTests, ingest } from "../src/testing.js";
 import type { OpenFile } from "../src/opfs/async-fs.js";
-import type { PageCache } from "../src/store/page-cache.js";
+import { dbInternals } from "../src/db.js";
 import type { Db } from "../src/index.js";
 import { cacheUsage, collect } from "./runs.js";
 
@@ -103,7 +103,7 @@ function open(fs: TracingFs, host: EngineHost, cacheBytes: number): Promise<Db> 
   });
 }
 
-const usage = (db: Db) => cacheUsage((db as unknown as { cache: PageCache }).cache);
+const usage = (db: Db) => cacheUsage(dbInternals(db).cache);
 
 function expectWithinBudget(db: Db): void {
   const u = usage(db);

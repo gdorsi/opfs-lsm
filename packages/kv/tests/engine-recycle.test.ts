@@ -19,13 +19,11 @@ import {
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
-import { drain, readerOfBytes } from "./runs.js";
 import { asSeq } from "../src/seq.js";
 
 const MiB = 1024 * 1024;
 const enc = new TextEncoder();
 const utf = (s: string) => enc.encode(s);
-const dec = new TextDecoder();
 
 /** A run whose one value is 3 MiB, so encoding or scanning it grows the instance that does. */
 const bigRun = () => encodeRun([{ kind: "put", key: utf("big"), value: new Uint8Array(3 * MiB).fill(7), seq: asSeq(1) }]).then((run) => run.body);
@@ -88,18 +86,6 @@ describe("recycleEngine", () => {
 
       expect(engineMemory().mergeReservedBytes).toBeGreaterThanOrEqual(10 * MiB);
     });
-  });
-
-  it("keeps the block scanner on the current instance", async () => {
-    await preloadEngine();
-    const run = await bigRun();
-
-    recycleEngine(0);
-    const freshForScan = engineMemory().wasmBytes;
-    const hits = await drain(readerOfBytes(run).scanContains([new Uint8Array([7, 7, 7])]));
-    expect(hits.map((h) => dec.decode(h.key))).toEqual(["big"]);
-    // The 3 MiB block it scanned went into the new instance. A hook that kept the old one would leave this at its fresh size.
-    expect(engineMemory().wasmBytes).toBeGreaterThan(freshForScan + 2 * MiB);
   });
 });
 

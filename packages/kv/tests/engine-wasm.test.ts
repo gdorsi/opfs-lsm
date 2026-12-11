@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EngineOutOfMemoryError,
   encodeRun,
+  encodeRunIn,
   preloadEngine,
   flatEngine,
-  scanBlockContainsIn,
 } from "../src/store/engine.js";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { crc32 } from "../src/store/crc32.js";
@@ -167,7 +167,6 @@ describe("engine status codes", () => {
         result_ptr: () => 0,
         result_len: () => 0,
         encode_sst: fail,
-        scan_block_contains: fail,
         merge_open: fail,
       },
     } as unknown as WebAssembly.Instance;
@@ -175,42 +174,42 @@ describe("engine status codes", () => {
 
   it("turns a negative status into CorruptDatabaseError", () => {
     const engine = flatEngine(stub(-4));
-    expect(() => scanBlockContainsIn(engine, new Uint8Array(4), new Uint8Array(0))).toThrow(CorruptDatabaseError);
+    expect(() => encodeRunIn(engine, [])).toThrow(CorruptDatabaseError);
   });
 
   it("turns -10 into an error naming the operation and input size", () => {
     const engine = flatEngine(stub(-10));
-    const run = () => scanBlockContainsIn(engine, new Uint8Array(40), new Uint8Array(0));
+    const run = () => encodeRunIn(engine, [{ kind: "del", key: new Uint8Array(27), seq: asSeq(1) }]);
     expect(run).toThrow(EngineOutOfMemoryError);
     expect(run).not.toThrow(CorruptDatabaseError);
-    expect(run).toThrow(/scan_block_contains.*40 bytes/);
+    expect(run).toThrow(/encode_sst.*40 bytes/);
   });
 
   it("reports a refused input region as an out of memory error", () => {
     const instance = stub(0);
     (instance.exports as unknown as { input_ptr: () => number }).input_ptr = () => 0;
-    expect(() => scanBlockContainsIn(flatEngine(instance), new Uint8Array(40), new Uint8Array(0))).toThrow(EngineOutOfMemoryError);
+    expect(() => encodeRunIn(flatEngine(instance), [{ kind: "del", key: new Uint8Array(27), seq: asSeq(1) }])).toThrow(EngineOutOfMemoryError);
   });
 });
 
 describe("a context where the wasm module does not load", () => {
-  it("rejects preloadEngine and openDb with StorageUnavailableError, and loads on a later try", async () => {
+  it("rejects preloadEngine and ingest with StorageUnavailableError, and loads on a later try", async () => {
     vi.resetModules();
     const engine = await import("../src/store/engine.js");
     const { StorageUnavailableError } = await import("../src/errors.js");
-    const { openHarnessDb } = await import("../src/testing.js");
+    const { ingest, openHarnessDb } = await import("../src/testing.js");
     const { readFile } = await import("node:fs/promises");
+    const db = await openHarnessDb({ name: "no-wasm", forceMemory: true });
+    await db.put(new Uint8Array([1]), new Uint8Array([2]));
     try {
       engine.readEngineWith(() => Promise.reject(new Error("no such engine")));
       await expect(engine.preloadEngine()).rejects.toBeInstanceOf(StorageUnavailableError);
-      await expect(openHarnessDb({ name: "no-wasm", forceMemory: true })).rejects.toBeInstanceOf(
-        StorageUnavailableError,
-      );
+      await expect(ingest(db)).rejects.toBeInstanceOf(StorageUnavailableError);
     } finally {
       engine.readEngineWith((url) => readFile(url));
     }
     await engine.preloadEngine();
-    const db = await openHarnessDb({ name: "no-wasm", forceMemory: true });
+    await expect(ingest(db)).resolves.toBeDefined();
     await db.close();
     vi.resetModules();
   });
