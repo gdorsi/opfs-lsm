@@ -1,5 +1,25 @@
 # @opfs-lsm/tanstack-query
 
+## 0.7.0
+
+### Minor Changes
+
+- cad37c2: `name` and `maxAgeMs` move into a store that `preload`, `restore` and the persister share, so they always read the same database and expire results at the same age. Create it once with `queryStore({ name, maxAgeMs })`, exported from both entry points, and pass it to each:
+  
+  ```ts
+  const store = queryStore(); // from "@opfs-lsm/tanstack-query/preload"
+  preload(store); // was preload(href, { name })
+  await restore(queryClient, store, { schemaFor }); // was restore(queryClient, { schemaFor, name, maxAgeMs })
+  const cache = createQueryPersister(store); // was createQueryPersister({ name, maxAgeMs })
+  ```
+  
+  `queryStore()` with no options uses the database `"qc"` and 7 days.
+
+### Patch Changes
+
+- fed888f: The results that wait for the tab to be idle are stored in one transaction instead of one each: 20 results (826 KB) are stored in 5.9 ms instead of 13.5 in Chrome.
+- d3da2ed: `clear()`, in this tab or another, drops the results `preload` read, so a query of the next scope no longer shows a wiped result first.
+
 ## 0.6.0
 
 ### Minor Changes

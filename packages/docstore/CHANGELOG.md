@@ -1,5 +1,29 @@
 # @opfs-lsm/docstore
 
+## 0.7.0
+
+### Minor Changes
+
+- 5a8ea84: `store.batch(body)` writes to several collections in one kv transaction: every write lands or none does. `body` names one `putMany`, `modifyMany` or `deleteMany` per collection. Each collection's `changes()` feed still gets only its own documents.
+- 4fd342c: `DocStore` no longer has `whenIdle()`. `openDocStore` already waits for the indexes the schema declares, so an app has nothing to wait for.
+  
+  A change from `changes()` no longer has `before(index)`, and `DocChange` and `CollectionChange` take only the document type: `CollectionChange<Todo>`, not `CollectionChange<Todo, Indexes>`. Live queries still use the entries before a change internally.
+  
+  `Plan`, which `explain()` returns, says `index` and `each` only when `kind` is `"index"`, so checking `kind` gives the index name as a `string`.
+
+### Patch Changes
+
+- 50faa8e: kv no longer exports the `ChangeKind` type; use `ChangeEvent["kind"]`. docstore changes only internally.
+- 24b8191: A backfill no longer marks an index ready or failed in a database that another handle emptied with `db.batch((tx) => tx.deleteRange({}))` while the backfill ran. The catalog now carries a lineage, so its format is 6, and a database with a format 5 catalog does not open.
+- Updated dependencies [50faa8e]
+- Updated dependencies [a1a7163]
+- Updated dependencies [38cdb86]
+- Updated dependencies [d27cb9e]
+- Updated dependencies [bc77527]
+- Updated dependencies [8b94007]
+- Updated dependencies [a69e290]
+  - @opfs-lsm/kv@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
