@@ -81,7 +81,7 @@ async function openMemory() {
   };
 }
 
-test("every tracker goal of the SQLite contender answers as the oracle and reads through its index", async () => {
+test("every tracker goal of the SQLite contender answers as the oracle and reads through its index, and every index it declares serves a goal", async () => {
   const database = await openMemory();
   const store = await sqliteTracker(database);
   const oracle = TRACKER.oracle();
@@ -99,6 +99,10 @@ test("every tracker goal of the SQLite contender answers as the oracle and reads
       assert.deepEqual(database.plans.flat(), PLANS[goal], goal);
     }
   }
+  // An index the schema declares has SQL; SQLite's own, for PRIMARY KEY and UNIQUE columns, has none.
+  const declared = await database.execute<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL");
+  const used = new Set(Object.values(PLANS).flatMap((lines) => lines.flatMap((l) => [...l.matchAll(/USING (?:COVERING )?INDEX (\S+)/g)].map((m) => m[1]))));
+  assert.deepEqual(declared.map((i) => i.name).filter((n) => !used.has(n)), [], "declared indexes no goal reads");
   await database.close();
 });
 
