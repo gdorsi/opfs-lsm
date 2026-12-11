@@ -387,7 +387,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
 
   /** Start a backfill for every building index. Resolves once the declared ones are ready. */
   startBackfills(): Promise<unknown> {
-    const declared: Promise<void>[] = [];
+    const waited: Promise<void>[] = [];
     const { lineage } = this.bound.catalog;
     for (const coll of this.bound.collections.values()) {
       for (const ix of coll.maintained) {
@@ -400,10 +400,10 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
           .finally(() => this.jobs.delete(job));
         job.catch(() => undefined);
         this.jobs.add(job);
-        if (coll.declared.get(ix.name) === ix) declared.push(job);
+        if (coll.declared.get(ix.name) === ix) waited.push(job);
       }
     }
-    return Promise.all(declared);
+    return Promise.all(waited);
   }
 
   /**
