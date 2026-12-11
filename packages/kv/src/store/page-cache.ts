@@ -51,10 +51,10 @@ const PROBATION_SHARE = 0.1;
  * to the operation, which holds it in its `ReadSet` and finds it there.
  */
 export class PageCache {
-  readonly #entries = new Map<CacheKey, Entry>();
+  private readonly entries = new Map<CacheKey, Entry>();
   private readonly loading = new Map<CacheKey, Promise<readonly Fill[]>>();
   // Sets iterate in insertion order, so each is a FIFO with O(1) removal.
-  readonly #queues: Record<Admit, Set<CacheKey>> = {
+  private readonly queues: Record<Admit, Set<CacheKey>> = {
     probation: new Set(),
     main: new Set(),
     meta: new Set(),
@@ -79,7 +79,7 @@ export class PageCache {
     const held = heldReads();
     const kept = held?.get(key);
     if (kept !== undefined) return kept as T;
-    const e = this.#entries.get(key);
+    const e = this.entries.get(key);
     if (e) {
       e.hit = true;
       held?.set(key, e.value);
@@ -111,7 +111,7 @@ export class PageCache {
     const from = runId * SLOTS;
     const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + SLOTS;
     for (const key of this.loading.keys()) if (inRun(key)) this.loading.delete(key);
-    for (const [key, e] of this.#entries) if (inRun(key)) this.#remove(key, e);
+    for (const [key, e] of this.entries) if (inRun(key)) this.#remove(key, e);
   }
 
   /**
@@ -123,13 +123,13 @@ export class PageCache {
     const q = this.queueBytes;
     q[admit] += s.bytes;
     while (q.meta + q.main + q.probation > this.budget && (this.#evictPage() || this.#evictFrom("meta"))) {}
-    this.#entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
-    this.#queues[admit].add(key);
+    this.entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
+    this.queues[admit].add(key);
   }
 
   #evictPage(): boolean {
     const probationFirst =
-      this.queueBytes.probation > this.budget * PROBATION_SHARE || this.#queues.main.size === 0;
+      this.queueBytes.probation > this.budget * PROBATION_SHARE || this.queues.main.size === 0;
     return probationFirst
       ? this.#evictFrom("probation") || this.#evictFrom("main")
       : this.#evictFrom("main") || this.#evictFrom("probation");
@@ -141,11 +141,11 @@ export class PageCache {
    * cleared, so the walk ends.
    */
   #evictFrom(queue: Admit): boolean {
-    const q = this.#queues[queue];
+    const q = this.queues[queue];
     for (;;) {
       const key = q.values().next().value;
       if (key === undefined) return false;
-      const e = this.#entries.get(key)!;
+      const e = this.entries.get(key)!;
       if (!e.hit) {
         this.#remove(key, e);
         return true;
@@ -158,17 +158,17 @@ export class PageCache {
 
   #enqueue(key: CacheKey, e: Entry, queue: Admit): void {
     e.queue = queue;
-    this.#queues[queue].add(key);
+    this.queues[queue].add(key);
     this.queueBytes[queue] += e.bytes;
   }
 
   #dequeue(key: CacheKey, e: Entry): void {
-    this.#queues[e.queue].delete(key);
+    this.queues[e.queue].delete(key);
     this.queueBytes[e.queue] -= e.bytes;
   }
 
   #remove(key: CacheKey, e: Entry): void {
     this.#dequeue(key, e);
-    this.#entries.delete(key);
+    this.entries.delete(key);
   }
 }

@@ -5,11 +5,10 @@
  *   pnpm --filter @opfs-lsm/kv fuzz:jazzer <target> [seconds]
  *   pnpm --filter @opfs-lsm/kv fuzz:jazzer engine-merge 600
  *
- * Decoder targets: sst-read, sst-decode, manifest, wal-row (entries.ts), the
- * TypeScript decoders, which Jazzer instruments; sst-read scans blocks in
- * the shipped wasm engine, as a tab does. Engine targets:
- * engine-encode, engine-merge (engine-entries.ts), the wasm
- * engine, whose checked twin counts its own coverage.
+ * Decoder targets: sst-read, sst-decode, manifest, wal-row, engine-scan
+ * (entries.ts), the TypeScript decoders and block scanner, which Jazzer
+ * instruments. Engine targets: engine-encode, engine-merge (engine-entries.ts),
+ * the wasm engine, whose checked twin counts its own coverage.
  * The run starts from `fuzz/corpus/<target>/` (the committed `seed-*` files
  * plus whatever earlier runs added, which git ignores) and adds new inputs
  * there. A finding is written to `fuzz/.build/crash-*`; replay it with
@@ -27,6 +26,7 @@ const ENTRIES: Record<string, { fn: string; engine?: true }> = {
   "sst-decode": { fn: "sstDecode" },
   manifest: { fn: "manifest" },
   "wal-row": { fn: "walRow" },
+  "engine-scan": { fn: "engineScan" },
   "engine-encode": { fn: "engineEncode", engine: true },
   "engine-merge": { fn: "engineMerge", engine: true },
 };

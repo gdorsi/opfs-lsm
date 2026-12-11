@@ -7,8 +7,14 @@
  * engine, which scans a tab's blocks.
  */
 import { readFile } from "node:fs/promises";
+import { compareBytes, containsAll } from "../../src/bytes.js";
+import { CorruptDatabaseError } from "../../src/errors.js";
+import { asSeq } from "../../src/seq.js";
+import { keyOf, valueOf, type BlockEntry } from "../../src/store/cursor.js";
 import { engineMemoryBytes, preloadEngine, readEngineWith } from "../../src/store/engine.js";
-import { decodeIndex, type BlockIndex } from "../../src/store/sst.js";
+import type { LargeOf } from "../../src/store/memtable.js";
+import { blockBytes, blockEntries, decodeIndex, reverseBlockEntries, type BlockBytes, type BlockIndex, type SstEntry } from "../../src/store/sst.js";
+import { encodeSstRef, sstBlockIndex } from "../../tests/oracle/sst-ref.js";
 import {
   checkDecodeSst,
   checkManifest,
@@ -16,6 +22,7 @@ import {
   checkWalRow,
   fixManifestCrc,
   repairSst,
+  RuleBroken,
   type Repair,
   watchWasmMemory,
 } from "../targets.js";
@@ -86,4 +93,107 @@ export async function manifest(data: Uint8Array): Promise<void> {
 /** `decodeOps` on one WAL row. */
 export async function walRow(data: Uint8Array): Promise<void> {
   await checkWalRow(data.slice().buffer);
+}
+
+const STUB_LARGE: LargeOf = (_seq, at) => () => Promise.resolve(new Uint8Array([at & 0xff]));
+
+type ScanRow = { key: Uint8Array; value: Uint8Array; kind: "put" | "del"; seq: number; large: boolean };
+
+function drainBlock(step: () => BlockEntry | undefined, limit: number): ScanRow[] {
+  const out: ScanRow[] = [];
+  for (let e = step(); e; e = step()) {
+    if (out.length >= limit) throw new RuleBroken("blockEntries exceeded record limit");
+    out.push({ key: keyOf(e), value: valueOf(e), kind: e.kind, seq: e.seq, large: e.large !== undefined });
+  }
+  return out;
+}
+
+function sameRows(a: readonly ScanRow[], b: readonly ScanRow[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.kind !== y.kind || x.seq !== y.seq || x.large !== y.large || compareBytes(x.key, y.key) !== 0 || compareBytes(x.value, y.value) !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function checkBlockScan(block: BlockBytes, lo: Uint8Array | undefined, hi: Uint8Array | undefined, patterns: readonly Uint8Array[]): void {
+  const cap = block.end - block.start + 1;
+  let all: ScanRow[] | undefined;
+  try {
+    all = drainBlock(blockEntries(block, lo, hi), cap);
+  } catch (err) {
+    if (!(err instanceof CorruptDatabaseError)) throw err;
+  }
+  const run = (fn: () => ScanRow[]) => {
+    try {
+      return fn();
+    } catch (err) {
+      if (all === undefined && err instanceof CorruptDatabaseError) return undefined;
+      throw err;
+    }
+  };
+  const fwd = run(() => drainBlock(blockEntries(block, lo, hi, patterns), cap));
+  const rev = run(() => drainBlock(reverseBlockEntries(block, hi, lo, patterns), cap));
+  if (all === undefined) return;
+  const want = all.filter((e) => e.kind === "put" && (e.large || containsAll(e.value, patterns)));
+  if (!fwd || !sameRows(fwd, want)) throw new RuleBroken("blockEntries(patterns) disagreed with reference filter");
+  if (!rev || !sameRows(rev, [...want].reverse())) throw new RuleBroken("reverseBlockEntries(patterns) disagreed with forward scan");
+}
+
+/**
+ * TypeScript `valueContains` block scanning (`blockEntries` and `reverseBlockEntries`
+ * with `patterns`): differential checks over encoded SST blocks (including puts,
+ * tombstones, large puts, shared prefixes, and bounds) plus corruption hardening
+ * on arbitrary raw block bytes.
+ */
+export function engineScan(data: Uint8Array): void {
+  if (data.byteLength < 2) return;
+  let o = 0;
+  const flags = data[o++]!;
+  const take = (max: number) => {
+    if (o >= data.byteLength) return new Uint8Array(0);
+    const len = Math.min(data[o++]! & max, data.byteLength - o);
+    const out = data.subarray(o, o + len);
+    o += len;
+    return out;
+  };
+  const patterns: Uint8Array[] = [];
+  for (let i = 0; i < (flags & 3); i++) patterns.push(take(15));
+  const lo = flags & 8 ? take(15) : undefined;
+  const hi = flags & 16 ? take(15) : undefined;
+  if (flags & 32) {
+    const raw = data.subarray(o);
+    checkBlockScan(blockBytes(raw, new DataView(raw.buffer, raw.byteOffset, raw.byteLength), 0, raw.byteLength, STUB_LARGE), lo, hi, patterns);
+    return;
+  }
+  const entries: SstEntry[] = [];
+  let seq = 1;
+  while (o < data.byteLength && entries.length < 32) {
+    const kind = data[o++]! % 3;
+    const key = take(15);
+    if (kind === 1) {
+      entries.push({ kind: "del", key, seq: asSeq(seq++) });
+    } else if (kind === 2) {
+      const ref = new Uint8Array(4);
+      new DataView(ref.buffer).setUint32(0, seq, true);
+      entries.push({ kind: "put", key, value: ref, seq: asSeq(seq++), large: true });
+    } else {
+      entries.push({ kind: "put", key, value: take(63), seq: asSeq(seq++) });
+    }
+  }
+  entries.sort((a, b) => compareBytes(a.key, b.key));
+  const unique: SstEntry[] = [];
+  for (const e of entries) if (unique.length === 0 || compareBytes(unique[unique.length - 1]!.key, e.key) !== 0) unique.push(e);
+  if (unique.length === 0) return;
+  const run = encodeSstRef(unique, 128);
+  const view = new DataView(run.buffer, run.byteOffset, run.byteLength);
+  const { blockStart } = sstBlockIndex(run);
+  for (let i = 0; i + 1 < blockStart.length; i++) {
+    const start = blockStart[i]!;
+    checkBlockScan(blockBytes(run, view, start, blockStart[i + 1]! - start, STUB_LARGE), lo, hi, patterns);
+  }
 }
