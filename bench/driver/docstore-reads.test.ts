@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
+import { BTreeIndex } from "@tanstack/db";
 import { kvOnDemand } from "../contenders/tanstack-ondemand/kv.ts";
 import indexedDbLive from "../contenders/tanstack-live/indexeddb.ts";
 import { kvLive } from "../contenders/tanstack-live/kv.ts";
@@ -121,32 +122,62 @@ test("every screen of the on-demand docstore contender of tanstack-live answers 
   assert.deepEqual(warnings, [], "TanStack DB warnings");
 });
 
+/**
+ * Runs `fn` and returns the fields of the TanStack BTree indexes made meanwhile that no load read: no lookup, range or
+ * walk in order. An index names the field it holds, not its collection.
+ */
+async function unreadBTrees(fn: () => Promise<void>): Promise<string[]> {
+  const proto = BTreeIndex.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const made: object[] = [];
+  const read = new Set<object>();
+  const originals = new Map<string, (...args: unknown[]) => unknown>();
+  for (const method of ["initialize", "lookup", "rangeQuery", "rangeQueryReversed", "take", "takeFromStart", "takeReversed", "takeReversedFromEnd"]) {
+    const original = proto[method]!;
+    originals.set(method, original);
+    proto[method] = function (this: object, ...args: unknown[]) {
+      if (method === "initialize") made.push(this);
+      else read.add(this);
+      return original.apply(this, args);
+    };
+  }
+  try {
+    await fn();
+  } finally {
+    for (const [method, original] of originals) proto[method] = original;
+  }
+  return made.filter((i) => !read.has(i)).map((i) => (i as { expression: { path: readonly string[] } }).expression.path.join("."));
+}
+
 for (const [name, openStore] of [
   ["docstore", async () => kvLive(await openKv())],
   ["IndexedDB", () => indexedDbLive.open(`bench-live-${process.pid}`, {} as never)],
 ] as const) {
-test(`every screen of the eager ${name} contender of tanstack-live answers as the oracle, with no TanStack DB warning`, async () => {
+test(`every screen of the eager ${name} contender of tanstack-live answers as the oracle, every TanStack index it makes serves a load, and TanStack DB warns of nothing`, async () => {
+  let unread: string[] = [];
   const warnings = await tanstackWarnings(async () => {
-    const store = (await openStore()) as LiveStore;
-    const oracle = TRACKER.oracle();
-    const history = [...TRACKER.history("tiny", 1).load].map((tx) => ({ ...tx, events: tx.events.filter((e) => e.entity !== "comments") }));
-    const imports = history.filter((tx) => tx.kind === "import");
-    for (const tx of imports) {
-      await store.apply(tx);
-      oracle.apply(tx);
-    }
-    const bindings = SCREENS.map((s) => [s, TRACKER.goals[s].curate(oracle, picker(seedOf(1, s)))[0]!] as const);
-    const screens: LiveScreen[] = [];
-    for (const [s, binding] of bindings) screens.push(await store.open(s, binding as never));
-    for (const tx of history.slice(imports.length)) {
-      await store.apply(tx);
-      oracle.apply(tx);
-    }
-    bindings.forEach(([s, binding], k) => assert.equal(differ(screens[k]!.answer() as never, oracle.goals[s](binding as never) as never), undefined, s));
-    for (const screen of screens) await screen.close();
-    await store.close();
+    unread = await unreadBTrees(async () => {
+      const store = (await openStore()) as LiveStore;
+      const oracle = TRACKER.oracle();
+      const history = [...TRACKER.history("tiny", 1).load].map((tx) => ({ ...tx, events: tx.events.filter((e) => e.entity !== "comments") }));
+      const imports = history.filter((tx) => tx.kind === "import");
+      for (const tx of imports) {
+        await store.apply(tx);
+        oracle.apply(tx);
+      }
+      const bindings = SCREENS.map((s) => [s, TRACKER.goals[s].curate(oracle, picker(seedOf(1, s)))[0]!] as const);
+      const screens: LiveScreen[] = [];
+      for (const [s, binding] of bindings) screens.push(await store.open(s, binding as never));
+      for (const tx of history.slice(imports.length)) {
+        await store.apply(tx);
+        oracle.apply(tx);
+      }
+      bindings.forEach(([s, binding], k) => assert.equal(differ(screens[k]!.answer() as never, oracle.goals[s](binding as never) as never), undefined, s));
+      for (const screen of screens) await screen.close();
+      await store.close();
+    });
   });
   assert.deepEqual(warnings, [], "TanStack DB warnings");
+  assert.deepEqual(unread, [], "TanStack indexes no load reads");
 });
 }
 
