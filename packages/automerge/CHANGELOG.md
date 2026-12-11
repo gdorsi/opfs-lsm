@@ -1,5 +1,19 @@
 # @opfs-lsm/automerge
 
+## 0.7.0
+
+### Patch Changes
+
+- e016aeb: `kvStorage` now returns a type with `close()` required, so `await storage.close()` closes the db without `?.`. The README's chunk limit now says 64 MiB, the most kv stores in one value.
+- Updated dependencies [50faa8e]
+- Updated dependencies [a1a7163]
+- Updated dependencies [38cdb86]
+- Updated dependencies [d27cb9e]
+- Updated dependencies [bc77527]
+- Updated dependencies [8b94007]
+- Updated dependencies [a69e290]
+  - @opfs-lsm/kv@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes

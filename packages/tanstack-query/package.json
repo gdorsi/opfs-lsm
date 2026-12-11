@@ -1,6 +1,6 @@
 {
   "name": "@opfs-lsm/tanstack-query",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A TanStack Query persister on IndexedDB: a query starts from its last result while it fetches the current one, and the first render can already show it",
   "keywords": [
     "tanstack-query",
