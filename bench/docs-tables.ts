@@ -36,7 +36,7 @@ const SCREENS = [...GOALS, ...BOARD].map(({ label, phase }) => ({ label, phase, 
 export const TABLES: readonly Table[] = [
   {
     id: "storage-calls",
-    file: "2026-12-06T21-44-19-apple-m2-pro",
+    file: "2026-12-11T20-33-18-apple-m5-max",
     columns: [
       { head: "Workload" },
       { head: "IndexedDB", at: "kv/idb" },
@@ -59,7 +59,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "framework-adapters",
-    file: "2026-12-06T22-01-00-apple-m2-pro",
+    file: "2026-12-11T18-20-59-apple-m5-max",
     columns: [
       { head: "Framework" },
       { head: "Workload" },
@@ -98,7 +98,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "typing-reopening",
-    file: "2026-12-06T22-13-52-apple-m2-pro",
+    file: "2026-12-11T18-20-59-apple-m5-max",
     columns: [
       { head: "" },
       { head: "y-indexeddb", at: { workload: "yjs/trace", contender: "yjs/y-indexeddb" } },
@@ -117,7 +117,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "on-demand-sqlite",
-    file: "2026-12-01T19-42-49-apple-m2-pro",
+    file: "2026-12-11T18-35-06-apple-m5-max",
     workload: "tanstack-ondemand/queries",
     columns: [
       { head: "Workload" },
@@ -134,7 +134,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "goals",
-    file: "2026-12-01T08-03-23-apple-m5-max",
+    file: "2026-12-11T18-44-27-apple-m5-max",
     workload: "tracker/goals",
     unit: null,
     columns: [
@@ -151,7 +151,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "goals-large",
-    file: "2026-12-01T08-51-16-apple-m5-max",
+    file: "2026-12-11T19-29-04-apple-m5-max",
     size: "large",
     workload: "tracker/goals",
     unit: null,
@@ -165,7 +165,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "writes-large",
-    file: "2026-12-01T08-51-16-apple-m5-max",
+    file: "2026-12-11T19-29-04-apple-m5-max",
     size: "large",
     workload: "tracker/goals",
     columns: [
@@ -183,7 +183,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "goals-large-sqlite",
-    file: "2026-12-03T10-26-59-apple-m2-pro",
+    file: "2026-12-11T19-29-04-apple-m5-max",
     size: "large",
     workload: "tracker/goals",
     unit: null,
@@ -200,7 +200,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "writes-large-sqlite",
-    file: "2026-12-03T10-26-59-apple-m2-pro",
+    file: "2026-12-11T19-29-04-apple-m5-max",
     size: "large",
     workload: "tracker/goals",
     columns: [
@@ -218,7 +218,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "writes",
-    file: "2026-12-01T08-03-23-apple-m5-max",
+    file: "2026-12-11T18-44-27-apple-m5-max",
     workload: "tracker/goals",
     columns: [
       { head: "Writes" },
@@ -237,7 +237,7 @@ export const TABLES: readonly Table[] = [
   },
   {
     id: "live-queries",
-    file: "2026-12-01T08-47-23-apple-m5-max",
+    file: "2026-12-11T18-40-41-apple-m5-max",
     workload: "tanstack-live/screens",
     columns: [
       { head: "" },
