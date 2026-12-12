@@ -176,8 +176,9 @@ const leaveApp = () => (usingApp = false);
 const LINE_PX = 40;
 
 function scrollPage(e: WheelEvent) {
-  // A wheel the browser can't cancel has already scrolled something.
+  // A wheel the browser can't cancel has already scrolled something. A sideways one may be a swipe back.
   if (usingApp || expanded.value || e.ctrlKey || e.metaKey || !e.cancelable) return;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
   e.preventDefault();
   const px = [1, LINE_PX, innerHeight][e.deltaMode] ?? 1;
   scrollBy({ left: e.deltaX * px, top: e.deltaY * px, behavior: "instant" });
