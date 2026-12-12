@@ -7,8 +7,8 @@ import type { Visit } from "./demo.ts";
 /**
  * LinearLite in a browser frame. The app is the static build of `examples/linearlite-docstore`, served next to the site.
  * It measures itself and posts each timing here (`examples/linearlite-docstore/src/protocol.ts` lists the messages). This
- * component keeps the visit those messages tell, and a toast over the frame says it. The toast stays through a reload,
- * until the app's next message replaces it.
+ * component keeps the visit those messages tell, and a toast in a strip under the frame says it. The toast stays through
+ * a reload, until the app's next message replaces it.
  *
  * On a touch screen or a narrow one the frame is a preview the page scrolls past: the app inside it takes no input,
  * so a swipe over it scrolls the page, not the app's list. Tapping it opens the app full screen.
@@ -220,38 +220,40 @@ const starting = computed(() => visit.value.kind === "waiting");
           <span class="demo-screen-title">Example app</span>
         </div>
 
-        <iframe
-          ref="frame"
-          class="demo-frame"
-          :src="src"
-          :data-shown="shown ? '' : undefined"
-          :inert="compact && !expanded ? '' : undefined"
-          referrerpolicy="no-referrer"
-          title="LinearLite, an issue tracker running on opfs-lsm with no server"
-        />
+        <div class="demo-app">
+          <iframe
+            ref="frame"
+            class="demo-frame"
+            :src="src"
+            :data-shown="shown ? '' : undefined"
+            :inert="compact && !expanded ? '' : undefined"
+            referrerpolicy="no-referrer"
+            title="LinearLite, an issue tracker running on opfs-lsm with no server"
+          />
 
-        <!-- The preview's cover: a swipe on it scrolls the page, a tap opens the app. -->
-        <button
-          v-if="compact && !expanded"
-          ref="openButton"
-          type="button"
-          class="demo-open"
-          :disabled="starting"
-          :aria-label="starting ? 'Starting the app' : 'Open the app full screen'"
-          @click="open"
-        >
-          <span class="demo-open-pill">
-            <template v-if="starting">Starting the app</template>
-            <template v-else>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" /></svg>
-              Open the app
-            </template>
-          </span>
-        </button>
+          <!-- The preview's cover: a swipe on it scrolls the page, a tap opens the app. -->
+          <button
+            v-if="compact && !expanded"
+            ref="openButton"
+            type="button"
+            class="demo-open"
+            :disabled="starting"
+            :aria-label="starting ? 'Starting the app' : 'Open the app full screen'"
+            @click="open"
+          >
+            <span class="demo-open-pill">
+              <template v-if="starting">Starting the app</template>
+              <template v-else>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" /></svg>
+                Open the app
+              </template>
+            </span>
+          </button>
+        </div>
 
-        <DemoToast :visit="visit" :filter="filter" :count="countLabel" @reload="reload" @start-over="startOver" />
-
-        <div v-if="!compact && starting" class="demo-status" role="status">Starting the app</div>
+        <DemoToast :visit="visit" :filter="filter" :count="countLabel" @reload="reload" @start-over="startOver">
+          <p v-if="!compact && starting" class="demo-status">Starting the app</p>
+        </DemoToast>
       </div>
     </div>
   </div>

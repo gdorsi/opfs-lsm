@@ -841,12 +841,18 @@
   height: auto;
 }
 
+/* The app, and the preview's cover over it. It takes the screen's height that the toast's strip leaves. */
+.demo-app {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
 /* The app goes out of sight at once and comes back with a fade, once it has something to draw. */
 .demo-frame {
   display: block;
-  flex: 1;
-  min-height: 0;
   width: 100%;
+  height: 100%;
   border: 0;
   opacity: 0;
 }
@@ -953,41 +959,46 @@
   outline-offset: 2px;
 }
 
-/* On a wide screen, until the app's first message, a chip at the frame's foot says so. It goes without a fade, so
-   it never overlaps the toast that takes its place. */
-.demo-status {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
+/* The toast's strip, under the app. On a wide screen every message fits its height, so the app keeps its height from
+   one message to the next. */
+.demo-toast-region {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
   padding: 8px 16px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: var(--vp-c-bg);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.18);
-  color: var(--vp-c-text-1);
-  font-size: 13px;
-  text-align: center;
-  transform: translateX(-50%);
+  border-top: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
 }
 
-/* The toast: the visit's message, centered at the frame's foot. Its region spans the frame and lets clicks through to
-   the app; only the message takes them. */
-.demo-toast-region {
-  position: absolute;
-  inset: auto 16px 16px;
-  z-index: 2;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
+.demo-toast-region:not(:has(> *)) {
+  min-height: 0;
+  padding-block: 0;
+  border-top: 0;
+}
+
+/* Down to 800 px the longest messages take two lines, so the strip keeps room for two. Narrower, they take more. */
+@media (max-width: 1279px) {
+  .demo-toast-region {
+    min-height: 69px;
+  }
+}
+
+.demo[data-compact] .demo-toast-region {
+  min-height: 0;
 }
 
 .demo-screen[data-expanded] .demo-toast-region {
-  bottom: calc(16px + env(safe-area-inset-bottom));
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
 }
 
-/* On the phone's preview the cover's button holds the foot, so the toast sits at the top. */
-.demo[data-compact] .demo-screen:not([data-expanded]) .demo-toast-region {
-  inset: 12px 16px auto;
+/* On a wide screen, until the app's first message, the strip says so. */
+.demo-status {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .demo-toast {
@@ -996,15 +1007,9 @@
   gap: 10px 16px;
   min-width: 0;
   max-width: 100%;
-  padding: 8px 16px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: var(--vp-c-bg-elv);
-  box-shadow: var(--vp-shadow-3);
   color: var(--vp-c-text-1);
   font-size: 14px;
   line-height: 20px;
-  pointer-events: auto;
 }
 
 .demo-toast p {
@@ -1123,6 +1128,8 @@
 /* Closed, the toast is a pill with the latest time. */
 .demo-toast-pill {
   gap: 6px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-elv);
   height: 34px;
   padding: 0 14px;
   border-radius: 999px;
@@ -1144,14 +1151,13 @@
 
 @media (max-width: 639px) {
   .demo-toast-region {
-    inset-inline: 12px;
+    padding-inline: 14px 8px;
   }
 
   .demo-toast:not(.demo-toast-pill) {
     flex-direction: column;
     align-items: stretch;
     width: 100%;
-    padding: 6px 8px 10px 14px;
   }
 
   .demo-toast-actions {
@@ -1184,15 +1190,9 @@
   opacity: 0;
 }
 
-/* At the top of the preview the toast drops in, the way it would rise at the foot. */
-.demo[data-compact] .demo-screen:not([data-expanded]) .demo-toast-enter-from {
-  transform: translateY(-8px);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .notice-enter-from,
   .demo-toast-enter-from,
-  .demo[data-compact] .demo-screen:not([data-expanded]) .demo-toast-enter-from,
   .demo-toast-button:active,
   .demo-toast-close:active,
   .demo-toast-pill:active {

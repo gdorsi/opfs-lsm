@@ -3,9 +3,9 @@ import { computed, ref, watch } from "vue";
 import { ms, n, type Visit } from "./demo.ts";
 
 /**
- * The visit's message, over the frame: the write as it runs, then what it took, then what a reload or a return visit
- * took. A filter's time shows over it for a few seconds. Closed, it shrinks to a pill with the latest time, and a new kind
- * of visit restores it.
+ * The visit's message, in a strip under the frame: the write as it runs, then what it took, then what a reload or a
+ * return visit took. A filter's time shows over it for a few seconds. Closed, it shrinks to a pill with the latest time,
+ * and a new kind of visit restores it.
  */
 const props = defineProps<{ visit: Visit; filter?: { label: string; ms: number }; count: string }>();
 defineEmits<{ reload: []; startOver: [] }>();
@@ -32,6 +32,7 @@ const latest = computed(() => {
 
 <template>
   <div class="demo-toast-region" aria-live="polite">
+    <slot />
     <Transition name="demo-toast" mode="out-in">
       <button
         v-if="hidden && latest !== undefined"
@@ -64,7 +65,7 @@ const latest = computed(() => {
       </div>
 
       <div v-else-if="visit.kind === 'reopened'" key="reopened" class="demo-toast">
-        <p>Opened them in <b>{{ ms(visit.ms) }}</b>, as on a return visit.</p>
+        <p>Opened them in <b>{{ ms(visit.ms) }}</b>, as on a return visit. Filter or search the list to time it.</p>
         <div class="demo-toast-actions">
           <button type="button" class="demo-toast-button" @click="$emit('reload')">Reload again</button>
           <button type="button" class="demo-toast-button demo-toast-quiet" @click="$emit('startOver')">Start over</button>
@@ -75,7 +76,7 @@ const latest = computed(() => {
       </div>
 
       <div v-else-if="visit.kind === 'returning'" key="returning" class="demo-toast">
-        <p>Welcome back. Your browser kept the issues, and opened them in <b>{{ ms(visit.ms) }}</b>.</p>
+        <p>Welcome back. Your browser kept the issues, and opened them in <b>{{ ms(visit.ms) }}</b>. Filter or search the list to time it.</p>
         <div class="demo-toast-actions">
           <button type="button" class="demo-toast-button" @click="$emit('reload')">Reload</button>
           <button type="button" class="demo-toast-button demo-toast-quiet" @click="$emit('startOver')">Start as a new visitor</button>

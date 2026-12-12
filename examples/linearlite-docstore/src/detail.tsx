@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Loading, onSettled, Show } from "solid-j
 import type { App } from "./app.ts";
 import { shortDate, shortId } from "./issues.tsx";
 import { live } from "./live.ts";
-import { CodeLabel, codeItems, MenuButton } from "./menu.tsx";
+import { CodeLabel, codeItems, codeName, MenuButton } from "./menu.tsx";
 import type { Detail as Details, Issue } from "./model.ts";
 
 const full = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
@@ -22,7 +22,17 @@ function Detail(props: { app: App; issue: Issue; detail: Details | undefined }) 
 
   // Removing the page blurs a focused title after its issue is gone, and that blur saves nothing.
   let open = true;
-  onSettled(() => () => (open = false));
+  let back!: HTMLButtonElement;
+  // Opened from a row that has the focus, as from the keyboard, the page takes the focus and gives it back on close.
+  onSettled(() => {
+    const focused = document.activeElement;
+    const row = focused instanceof HTMLElement && focused.closest(".row") ? focused : undefined;
+    if (row) back.focus({ preventScroll: true });
+    return () => {
+      open = false;
+      if (row) queueMicrotask(() => row.focus({ preventScroll: true }));
+    };
+  });
 
   const save = () => {
     if (!open) return;
@@ -38,7 +48,7 @@ function Detail(props: { app: App; issue: Issue; detail: Details | undefined }) 
       <div class="detail-grid">
         <div>
           <div class="crumbs">
-            <button class="btn" id="back" onClick={() => props.app.close()}>
+            <button ref={(el) => (back = el)} class="btn" id="back" onClick={() => props.app.close()}>
               ← Issues
             </button>
             <span class="mono" id="issue-id">
@@ -83,13 +93,13 @@ function Detail(props: { app: App; issue: Issue; detail: Details | undefined }) 
         <aside class="props">
           <div class="prop">
             <span>Status</span>
-            <MenuButton class="menu-btn" title="Status" items={pick("status")}>
+            <MenuButton class="menu-btn" title="Status" label={codeName("status", props.issue.status)} items={pick("status")}>
               <CodeLabel field="status" code={props.issue.status} />
             </MenuButton>
           </div>
           <div class="prop">
             <span>Priority</span>
-            <MenuButton class="menu-btn" title="Priority" items={pick("priority")}>
+            <MenuButton class="menu-btn" title="Priority" label={codeName("priority", props.issue.priority)} items={pick("priority")}>
               <CodeLabel field="priority" code={props.issue.priority} />
             </MenuButton>
           </div>
