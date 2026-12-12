@@ -3,9 +3,9 @@ import { computed, ref, watch } from "vue";
 import { ms, n, type Visit } from "./demo.ts";
 
 /**
- * The visit's message, over the frame: the write as it runs, then what it took, then what a reload or a return visit
- * took. A filter's time shows over it for a few seconds. Closed, it shrinks to a pill with the latest time, and a new kind
- * of visit restores it.
+ * The visit's message, in a strip under the frame: the write as it runs, then what it took, then what a reload or a
+ * return visit took. A filter's time shows over it for a few seconds. Closed, it shrinks to a pill with the latest time,
+ * and a new kind of visit restores it.
  */
 const props = defineProps<{ visit: Visit; filter?: { label: string; ms: number }; count: string }>();
 defineEmits<{ reload: []; startOver: [] }>();
@@ -32,6 +32,7 @@ const latest = computed(() => {
 
 <template>
   <div class="demo-toast-region" aria-live="polite">
+    <slot />
     <Transition name="demo-toast" mode="out-in">
       <button
         v-if="hidden && latest !== undefined"
