@@ -22,7 +22,17 @@ function Detail(props: { app: App; issue: Issue; detail: Details | undefined }) 
 
   // Removing the page blurs a focused title after its issue is gone, and that blur saves nothing.
   let open = true;
-  onSettled(() => () => (open = false));
+  let back!: HTMLButtonElement;
+  // Opened from a row that has the focus, as from the keyboard, the page takes the focus and gives it back on close.
+  onSettled(() => {
+    const focused = document.activeElement;
+    const row = focused instanceof HTMLElement && focused.closest(".row") ? focused : undefined;
+    if (row) back.focus({ preventScroll: true });
+    return () => {
+      open = false;
+      if (row) queueMicrotask(() => row.focus({ preventScroll: true }));
+    };
+  });
 
   const save = () => {
     if (!open) return;
@@ -38,7 +48,7 @@ function Detail(props: { app: App; issue: Issue; detail: Details | undefined }) 
       <div class="detail-grid">
         <div>
           <div class="crumbs">
-            <button class="btn" id="back" onClick={() => props.app.close()}>
+            <button ref={(el) => (back = el)} class="btn" id="back" onClick={() => props.app.close()}>
               ← Issues
             </button>
             <span class="mono" id="issue-id">

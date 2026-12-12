@@ -72,7 +72,13 @@ export function IssueList(props: { app: App; total: number; hidden: boolean }) {
         <Show when={props.total === 0}>
           <div class="none">
             <p>No issues match</p>
-            <button class="btn" onClick={() => props.app.setFilter(CLEARED)}>
+            <button
+              class="btn"
+              onClick={() => {
+                props.app.setFilter(CLEARED);
+                document.getElementById("search")?.focus({ preventScroll: true });
+              }}
+            >
               Show all issues
             </button>
           </div>

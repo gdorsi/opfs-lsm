@@ -978,7 +978,7 @@
   border-top: 0;
 }
 
-/* Narrower, the longest messages take two lines, so the strip keeps room for two. */
+/* Down to 800 px the longest messages take two lines, so the strip keeps room for two. Narrower, they take more. */
 @media (max-width: 1279px) {
   .demo-toast-region {
     min-height: 69px;

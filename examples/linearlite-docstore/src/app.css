@@ -59,6 +59,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.2s linear; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.list-view { display: contents; }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 48px; border-bottom: 1px solid var(--line); flex: none; position: relative; }
 .topbar .bar { position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 0; }
 .title { font-size: 14px; font-weight: 600; white-space: nowrap; }

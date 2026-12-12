@@ -128,45 +128,48 @@ function Issues(props: { app: App }) {
 
   return (
     <>
-      <Toolbar
-        // The filter as picked, before the list under it is read: the chips answer the click at once.
-        filter={latest(props.app.filter)}
-        // While a new list is counted, the last total stays on screen, dimmed.
-        total={isPending(total) ? undefined : total()}
-        data={data}
-        progress={props.app.generating() && !empty() ? width(props.app.generating()!) : undefined}
-        set={(patch) => props.app.setFilter(patch)}
-        create={() => setComposing(true)}
-      />
-      <IssueList app={props.app} total={total()} hidden={empty()} />
-      <Show when={empty()}>
-        <div class="empty">
-          <Show
-            when={props.app.generating()}
-            fallback={
-              <div id="start">
-                <h2>No issues yet</h2>
-                <p>They are generated in a dedicated WebWorker and stored in this browser.</p>
-                <button class="btn primary" id="demo-generate" onClick={generate}>
-                  Generate {n(COUNT)} issues
-                </button>
-              </div>
-            }
-          >
-            {(generating) => (
-              <div class="demo-progress">
-                <h2>Writing issues</h2>
-                <p class="mono">
-                  {n(generating().written)} of {n(generating().count)}
-                </p>
-                <div class="bar">
-                  <i style={{ width: width(generating()) }} />
+      {/* Under the issue page or the new issue dialog, the list takes no focus. */}
+      <div class="list-view" inert={props.app.opened() !== undefined || composing() || undefined}>
+        <Toolbar
+          // The filter as picked, before the list under it is read: the chips answer the click at once.
+          filter={latest(props.app.filter)}
+          // While a new list is counted, the last total stays on screen, dimmed.
+          total={isPending(total) ? undefined : total()}
+          data={data}
+          progress={props.app.generating() && !empty() ? width(props.app.generating()!) : undefined}
+          set={(patch) => props.app.setFilter(patch)}
+          create={() => setComposing(true)}
+        />
+        <IssueList app={props.app} total={total()} hidden={empty()} />
+        <Show when={empty()}>
+          <div class="empty">
+            <Show
+              when={props.app.generating()}
+              fallback={
+                <div id="start">
+                  <h2>No issues yet</h2>
+                  <p>They are generated in a dedicated WebWorker and stored in this browser.</p>
+                  <button class="btn primary" id="demo-generate" onClick={generate}>
+                    Generate {n(COUNT)} issues
+                  </button>
                 </div>
-              </div>
-            )}
-          </Show>
-        </div>
-      </Show>
+              }
+            >
+              {(generating) => (
+                <div class="demo-progress">
+                  <h2>Writing issues</h2>
+                  <p class="mono">
+                    {n(generating().written)} of {n(generating().count)}
+                  </p>
+                  <div class="bar">
+                    <i style={{ width: width(generating()) }} />
+                  </div>
+                </div>
+              )}
+            </Show>
+          </div>
+        </Show>
+      </div>
       <Show when={props.app.opened()}>
         {(id) => (
           <Loading>
