@@ -8,7 +8,8 @@ export type Item = Choice | { readonly head: string } | "separator";
 
 /**
  * A button that opens a menu under itself. A pick closes the menu, unless `keepOpen`: a menu of toggles stays open
- * and shows the items as they are after the pick. `label` names a button that holds only an icon.
+ * and shows the items as they are after the pick. `label` names the button for a screen reader, when its icon or its
+ * value alone would not.
  */
 export function MenuButton(props: ParentProps<{ class: JSX.ClassValue; title: string; label?: string; keepOpen?: boolean; items: Item[] }>) {
   let anchor!: HTMLButtonElement;
@@ -99,6 +100,10 @@ const ChoiceItem = (props: { choice: Choice; pick(choice: Choice): void }) => (
 /** The items of a menu that picks one status or one priority. */
 export const codeItems = (field: "status" | "priority", on: (code: Code) => boolean, pick: (code: Code) => void): Item[] =>
   CODES.map((c) => ({ label: () => <CodeLabel field={field} code={c} />, on: on(c), pick: () => pick(c) }));
+
+/** The name of a button that shows a status or a priority, such as "Priority: Low". */
+export const codeName = (field: "status" | "priority", code: Code) =>
+  field === "status" ? `Status: ${STATUS_LABELS[code]}` : `Priority: ${PRIORITY_LABELS[code]}`;
 
 /** A status or a priority as its icon and its name. */
 export const CodeLabel = (props: { field: "status" | "priority"; code: Code }) => (

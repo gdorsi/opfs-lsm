@@ -3,7 +3,7 @@ import type { App } from "./app.ts";
 import { PriorityIcon, StatusIcon } from "./icons.tsx";
 import { PAGE } from "./list.ts";
 import { live } from "./live.ts";
-import { codeItems, MenuButton } from "./menu.tsx";
+import { codeItems, codeName, MenuButton } from "./menu.tsx";
 import { CLEARED, type Issue } from "./model.ts";
 
 const ROW = 40;
@@ -120,14 +120,16 @@ function Row(props: { at: number; issue: Issue; stale: boolean; app: App }) {
     codeItems(field, (c) => props.issue[field] === c, (c) => props.app.edit(props.issue.id, { [field]: c }));
   return (
     <div class={["row", { stale: props.stale }]} style={{ transform: `translateY(${props.at * ROW}px)` }} onClick={() => props.app.open(props.issue.id)}>
-      <MenuButton class="icon-btn" title="Priority" items={pick("priority")}>
+      <MenuButton class="icon-btn" title="Priority" label={codeName("priority", props.issue.priority)} items={pick("priority")}>
         <PriorityIcon code={props.issue.priority} />
       </MenuButton>
       <span class="id">{shortId(props.issue.id)}</span>
-      <MenuButton class="icon-btn" title="Status" items={pick("status")}>
+      <MenuButton class="icon-btn" title="Status" label={codeName("status", props.issue.status)} items={pick("status")}>
         <StatusIcon code={props.issue.status} />
       </MenuButton>
-      <span class="name">{props.issue.title}</span>
+      <button type="button" class="name">
+        {props.issue.title}
+      </button>
       <span class="avatar" title={props.issue.username}>
         {props.issue.username.slice(0, 1)}
       </span>

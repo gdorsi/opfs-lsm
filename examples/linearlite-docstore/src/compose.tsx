@@ -1,5 +1,5 @@
 import { createSignal, onSettled } from "solid-js";
-import { CodeLabel, codeItems, MenuButton } from "./menu.tsx";
+import { CodeLabel, codeItems, codeName, MenuButton } from "./menu.tsx";
 import type { Code } from "./model.ts";
 import type { Draft } from "./store.ts";
 
@@ -27,6 +27,7 @@ export function Compose(props: { create(draft: Draft): void; close(): void; more
     <MenuButton
       class="pill"
       title={field === "status" ? "Status" : "Priority"}
+      label={codeName(field, picked()[field])}
       items={codeItems(field, (c) => picked()[field] === c, (c) => setPicked({ ...picked(), [field]: c }))}
     >
       <CodeLabel field={field} code={picked()[field]} />

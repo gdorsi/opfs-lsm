@@ -80,7 +80,9 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .row.stale { opacity: 0.5; }
 .row:hover { background: var(--hover); }
 .row .id { width: 64px; flex: none; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.row .name:focus-visible { outline: none; }
+.row:has(> .name:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row .date { width: 88px; flex: none; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .icon-btn { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; flex: none; }
 .row .icon-btn:hover { background: var(--hover); }
