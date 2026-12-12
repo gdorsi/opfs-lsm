@@ -51,76 +51,76 @@ bench:
         versus: docstore against Dexie
         stores: [docstore, Dexie]
         setup: A task tracker at 200,000 issues, timed to the last answer. Medians of 4 runs on an Apple M5 Max
-        note: The board asks for 6 reads as it opens, all started together. Read one at a time, the 11 screens of the full table are all faster on docstore in a warm tab. In a fresh tab 6 are faster and 3 are slower, the issue most of all.
+        note: The board asks for 6 reads as it opens, all started together. Read one at a time, the 11 screens of the full table are all faster on docstore in a warm tab. In a fresh tab 8 are faster, and the runs do not separate the other 3.
         rows:
-          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 5.90 ms, theirs: 15.7 ms, ratio: 2.7× }
-          - { measure: "The same board, read again", ours: 0.638 ms, theirs: 11.5 ms, ratio: 18× }
-          - { measure: "An issue with its comments, in a fresh tab", ours: 4.48 ms, theirs: 1.89 ms, ratio: 0.42× }
-          - { measure: "The same issue, read again", ours: 0.0817 ms, theirs: 0.352 ms, ratio: 4.3× }
+          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 4.48 ms, theirs: 16.7 ms, ratio: 3.7× }
+          - { measure: "The same board, read again", ours: 0.601 ms, theirs: 12.7 ms, ratio: 21× }
+          - { measure: "An issue with its comments, in a fresh tab", ours: 2.22 ms, theirs: 1.82 ms, ratio: 0.82× ‡ }
+          - { measure: "The same issue, read again", ours: 0.0842 ms, theirs: 0.313 ms, ratio: 3.7× }
       - title: Writing a large workspace
         versus: docstore against Dexie
         stores: [docstore, Dexie]
         setup: The same tracker at 200,000 issues, its history written with no pause. Medians of 4 runs on an Apple M5 Max
-        note: The history is written faster than kv compacts, so a few batches wait for it. The slowest 0.1% of docstore's sync batches take 303 ms or more, against 39.9 ms on Dexie.
+        note: The history is written faster than kv compacts, so a few batches wait for it. The slowest 0.1% of docstore's sync batches take 606 ms or more, against 39.9 ms on Dexie.
         rows:
-          - { measure: "Import, mean of 310 batches of up to 1,000 rows", ours: 15.4 ms, theirs: 56.4 ms, ratio: 3.7× }
-          - { measure: "Sync, mean of 7,536 batches of about 50 changes", ours: 2.86 ms, theirs: 9.33 ms, ratio: 3.3× }
-          - { measure: "One edit", ours: 0.223 ms, theirs: 0.644 ms, ratio: 2.9× }
+          - { measure: "Import, mean of 310 batches of up to 1,000 rows", ours: 15.5 ms, theirs: 58.8 ms, ratio: 3.8× }
+          - { measure: "Sync, mean of 7,536 batches of about 50 changes", ours: 2.49 ms, theirs: 9.81 ms, ratio: 3.9× }
+          - { measure: "One edit", ours: 0.216 ms, theirs: 0.599 ms, ratio: 2.8× }
       - title: Your library on opfs-lsm
         versus: against each library's IndexedDB storage
         stores: [opfs-lsm, the IndexedDB option]
         setup: TanStack DB, y-indexeddb and automerge-repo's IndexedDB storage
-        note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.350 ms of the main thread on kv against 0.259 ms on y-indexeddb. The runs do not separate the two stores on Automerge.
+        note: No frames dropped while typing, on any of the three. A Yjs keystroke takes 0.189 ms of the main thread on kv against 0.139 ms on y-indexeddb. The runs do not separate the two stores on Automerge.
         rows:
-          - { measure: "TanStack DB: cold load of 91,000 rows", ours: 146 ms, theirs: 937 ms, ratio: 6.4× }
-          - { measure: "TanStack DB: bulk insert, 99,999 rows", ours: 145k rows/s, theirs: 12.2k rows/s, ratio: 12× }
-          - { measure: "Yjs: cold load of 500 notes", ours: 65.3 ms, theirs: 224 ms, ratio: 3.4× }
-          - { measure: "Yjs: reopening right after typing", ours: 18.1 ms, theirs: 12.5 ms, ratio: 0.69× }
-          - { measure: "Automerge: cold load of 500 notes", ours: 245 ms, theirs: 355 ms, ratio: 1.4× }
-          - { measure: "Automerge: reopening right after typing", ours: 66.8 ms, theirs: 60.7 ms, ratio: 0.91× }
+          - { measure: "TanStack DB: cold load of 91,000 rows", ours: 101 ms, theirs: 616 ms, ratio: 6.1× }
+          - { measure: "TanStack DB: bulk insert, 99,999 rows", ours: 210k rows/s, theirs: 20.5k rows/s, ratio: 10× }
+          - { measure: "Yjs: cold load of 500 notes", ours: 48.4 ms, theirs: 140 ms, ratio: 2.9× }
+          - { measure: "Yjs: reopening right after typing", ours: 15.2 ms, theirs: 11.3 ms, ratio: 0.74× }
+          - { measure: "Automerge: cold load of 500 notes", ours: 181 ms, theirs: 254 ms, ratio: 1.4× }
+          - { measure: "Automerge: reopening right after typing", ours: 49.1 ms, theirs: 47.1 ms, ratio: 0.96× ‡ }
       - title: Your own adapter on kv
         versus: kv against IndexedDB
         stores: [kv, IndexedDB]
         setup: Medians of 4 runs, 100,000 entries
         rows:
-          - { measure: "Random writes, batches of 1,000", ours: 522k ops/s, theirs: 26.7k ops/s, ratio: 20× }
-          - { measure: "Random point reads", ours: 579k ops/s, theirs: 16.4k ops/s, ratio: 35× }
-          - { measure: "Single put, awaited one at a time", ours: 8.41k ops/s, theirs: 9.56k ops/s, ratio: 0.88× }
-          - { measure: "Opening the database in a fresh tab", ours: 11.4 ms, theirs: 16.5 ms, ratio: 1.5× }
+          - { measure: "Random writes, batches of 1,000", ours: 714k ops/s, theirs: 42.7k ops/s, ratio: 17× }
+          - { measure: "Random point reads", ours: 831k ops/s, theirs: 21.1k ops/s, ratio: 39× }
+          - { measure: "Single put, awaited one at a time", ours: 13.3k ops/s, theirs: 13.5k ops/s, ratio: 0.98× ‡ }
+          - { measure: "Opening the database in a fresh tab", ours: 9.50 ms, theirs: 15.6 ms, ratio: 1.6× }
   - title: Against SQLite on OPFS
     theirs: SQLite
     groups:
       - title: Opening a screen
         versus: docstore against SQLite on OPFS
         stores: [docstore, SQLite on OPFS]
-        setup: The same tracker at 200,000 issues, timed to the last answer. Medians of 4 runs on an Apple M2 Pro
-        note: Read one at a time, docstore is faster than SQLite on 10 of the 11 screens in a fresh tab, and the runs do not separate the other. In a warm tab it is faster on 8, slower on 1, at 0.76×, and the runs do not separate 2.
+        setup: The same tracker at 200,000 issues, timed to the last answer. Medians of 4 runs on an Apple M5 Max
+        note: Read one at a time, docstore is faster than SQLite on 8 of the 11 screens in a fresh tab, and the runs do not separate the other 3. In a warm tab it is faster on 7, slower on 1, at 0.73×, and the runs do not separate 3.
         rows:
-          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 6.29 ms, theirs: 10.0 ms, ratio: 1.6× }
-          - { measure: "The same board, read again", ours: 0.829 ms, theirs: 1.52 ms, ratio: 1.8× }
-          - { measure: "An issue with its comments, in a fresh tab", ours: 2.84 ms, theirs: 6.56 ms, ratio: 2.3× }
-          - { measure: "The same issue, read again", ours: 0.0900 ms, theirs: 0.284 ms, ratio: 3.2× }
+          - { measure: "A board, 6 reads at once, in a fresh tab", ours: 4.48 ms, theirs: 7.21 ms, ratio: 1.6× }
+          - { measure: "The same board, read again", ours: 0.601 ms, theirs: 1.14 ms, ratio: 1.9× }
+          - { measure: "An issue with its comments, in a fresh tab", ours: 2.22 ms, theirs: 4.42 ms, ratio: 2.0× }
+          - { measure: "The same issue, read again", ours: 0.0842 ms, theirs: 0.230 ms, ratio: 2.7× }
       - title: Edits and sync
         versus: docstore against SQLite on OPFS
         stores: [docstore, SQLite on OPFS]
-        setup: The same tracker at 200,000 issues, 600 people and 120 projects. Medians of 4 runs on an Apple M2 Pro
+        setup: The same tracker at 200,000 issues, 600 people and 120 projects. Medians of 4 runs on an Apple M5 Max
         note: SQLite waits for each commit to be crash-safe before returning, its default. docstore returns sooner, with Chrome's relaxed durability.
         rows:
-          - { measure: "Opening the store in a fresh tab", ours: 32.3 ms, theirs: 30.3 ms, ratio: 0.94× ‡ }
-          - { measure: "One edit", ours: 0.281 ms, theirs: 1.21 ms, ratio: 4.3× }
-          - { measure: "Sync, mean of 7,536 batches of about 50 changes", ours: 3.72 ms, theirs: 17.0 ms, ratio: 4.6× }
-          - { measure: "Import, mean of 310 batches of up to 1,000 rows", ours: 22.2 ms, theirs: 80.9 ms, ratio: 3.6× }
-          - { measure: "Re-reading the 50 latest issues during the sync", ours: 0.419 ms, theirs: 0.616 ms, ratio: 1.5× }
+          - { measure: "Opening the store in a fresh tab", ours: 20.4 ms, theirs: 21.0 ms, ratio: 1.0× ‡ }
+          - { measure: "One edit", ours: 0.216 ms, theirs: 2.79 ms, ratio: 13× }
+          - { measure: "Sync, mean of 7,536 batches of about 50 changes", ours: 2.49 ms, theirs: 14.7 ms, ratio: 5.9× }
+          - { measure: "Import, mean of 310 batches of up to 1,000 rows", ours: 15.5 ms, theirs: 64.3 ms, ratio: 4.2× }
+          - { measure: "Re-reading the 50 latest issues during the sync", ours: 0.302 ms, theirs: 0.483 ms, ratio: 1.6× }
       - title: Sync under open screens
         versus: TanStack DB live queries, docstore against SQLite
         stores: [docstore, SQLite]
         setup: The tracker through TanStack DB, both on demand, with four screens open as live queries while the sync batches land
-        note: "Median frames dropped over 376 batches with the screens open: 0 on docstore, 20 on SQLite. SQLite waits for each commit to be crash-safe, its default; docstore doesn't."
+        note: "Median frames dropped over 376 batches with the screens open: 0 on docstore, 13.5 on SQLite. SQLite waits for each commit to be crash-safe, its default; docstore doesn't."
         rows:
-          - { measure: "Opening the collections in a fresh tab", ours: 8.22 ms, theirs: 50.3 ms, ratio: 6.1× }
-          - { measure: "First answer: a project's backlog column", ours: 16.9 ms, theirs: 21.2 ms, ratio: 1.3× }
-          - { measure: "First answer: the 50 latest issues", ours: 6.43 ms, theirs: 6.42 ms, ratio: 1.0× ‡ }
-          - { measure: "A sync batch, four screens open", ours: 3.51 ms, theirs: 32.6 ms, ratio: 9.3× }
+          - { measure: "Opening the collections in a fresh tab", ours: 8.58 ms, theirs: 46.7 ms, ratio: 5.4× }
+          - { measure: "First answer: a project's backlog column", ours: 18.6 ms, theirs: 21.1 ms, ratio: 1.1× }
+          - { measure: "First answer: the 50 latest issues", ours: 3.95 ms, theirs: 6.03 ms, ratio: 1.5× }
+          - { measure: "A sync batch, four screens open", ours: 3.29 ms, theirs: 29.7 ms, ratio: 9.0× }
 demo:
   count: 100,000
 ---
@@ -300,7 +300,7 @@ These benchmarks show our work in this direction.
 
 <div class="bench-foot">
 
-Runs in headless Chrome 158 on an Apple M2 Pro and an Apple M5 Max, as each group says.
+Runs in headless Chrome 159 on an Apple M5 Max.
 
 [Every table](../docs/benchmarks.md) · [How we measure](../bench/README.md)
 
