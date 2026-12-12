@@ -12,6 +12,11 @@ import type { Visit } from "./demo.ts";
  *
  * On a touch screen or a narrow one the frame is a preview the page scrolls past: the app inside it takes no input,
  * so a swipe over it scrolls the page, not the app's list. Tapping it opens the app full screen.
+ *
+ * On a desktop the app takes input, but its list is millions of pixels tall: a wheel over it would scroll the list and
+ * never hand the scroll back to the page. So a wheel over the frame scrolls the page until the visitor uses the app,
+ * with a click or a focus inside it. Moving the pointer off the frame, or focus out of it, gives the wheel back to the
+ * page. Full screen, the wheel always scrolls the app.
  */
 const SOURCE = "linearlite-demo";
 
@@ -164,6 +169,33 @@ async function close(animate = true) {
   openButton.value?.focus({ preventScroll: true });
 }
 
+let usingApp = false;
+const useApp = () => (usingApp = true);
+const leaveApp = () => (usingApp = false);
+/** Firefox counts a wheel's turn in lines. */
+const LINE_PX = 40;
+
+function scrollPage(e: WheelEvent) {
+  // A wheel the browser can't cancel has already scrolled something.
+  if (usingApp || expanded.value || e.ctrlKey || e.metaKey || !e.cancelable) return;
+  e.preventDefault();
+  const px = [1, LINE_PX, innerHeight][e.deltaMode] ?? 1;
+  scrollBy({ left: e.deltaX * px, top: e.deltaY * px, behavior: "instant" });
+}
+
+let frameListeners: AbortController | undefined;
+/** Each reload of the frame replaces its window, and the listeners on it. */
+function listenInFrame() {
+  frameListeners?.abort();
+  frameListeners = new AbortController();
+  const win = frame.value?.contentWindow;
+  const { signal } = frameListeners;
+  win?.addEventListener("wheel", scrollPage, { capture: true, passive: false, signal });
+  win?.addEventListener("pointerdown", useApp, { capture: true, signal });
+  win?.addEventListener("focusin", useApp, { capture: true, signal });
+  win?.addEventListener("blur", leaveApp, { signal });
+}
+
 const onKey = (e: KeyboardEvent) => {
   if (e.key === "Escape" && expanded.value) close();
 };
@@ -181,6 +213,7 @@ onMounted(() => {
   media.addEventListener("change", onMedia);
   addEventListener("message", onMessage);
   addEventListener("keydown", onKey);
+  listenInFrame();
   const early = window.__demoMessages;
   window.__demoMessages = undefined;
   early?.forEach(onMessage);
@@ -189,6 +222,7 @@ onBeforeUnmount(() => {
   media?.removeEventListener("change", onMedia);
   removeEventListener("message", onMessage);
   removeEventListener("keydown", onKey);
+  frameListeners?.abort();
   clearTimeout(filterTimer);
   if (expanded.value) lock(false);
 });
@@ -203,7 +237,7 @@ const starting = computed(() => visit.value.kind === "waiting");
       <span class="demo-title">Example app</span>
     </div>
 
-    <div ref="view" class="demo-view">
+    <div ref="view" class="demo-view" @pointerleave="leaveApp">
       <div
         ref="screen"
         class="demo-screen"
@@ -227,6 +261,7 @@ const starting = computed(() => visit.value.kind === "waiting");
             :src="src"
             :data-shown="shown ? '' : undefined"
             :inert="compact && !expanded ? '' : undefined"
+            @load="listenInFrame"
             referrerpolicy="no-referrer"
             title="LinearLite, an issue tracker running on opfs-lsm with no server"
           />
