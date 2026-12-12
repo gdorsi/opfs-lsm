@@ -85,7 +85,7 @@ export function Toolbar(props: {
         <Dots />
       </MenuButton>
       <label class="search">
-        <input id="search" type="search" placeholder="Search titles" autocomplete="off" value={search()} onInput={(e) => type(e.currentTarget.value)} />
+        <input id="search" type="search" placeholder="Search titles, try “cache”" aria-label="Search titles" autocomplete="off" value={search()} onInput={(e) => type(e.currentTarget.value)} />
       </label>
       <Show when={props.progress}>
         {(width) => (

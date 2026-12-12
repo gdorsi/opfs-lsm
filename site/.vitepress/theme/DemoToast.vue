@@ -65,7 +65,7 @@ const latest = computed(() => {
       </div>
 
       <div v-else-if="visit.kind === 'reopened'" key="reopened" class="demo-toast">
-        <p>Opened them in <b>{{ ms(visit.ms) }}</b>, as on a return visit.</p>
+        <p>Opened them in <b>{{ ms(visit.ms) }}</b>, as on a return visit. Filter or search the list to time it.</p>
         <div class="demo-toast-actions">
           <button type="button" class="demo-toast-button" @click="$emit('reload')">Reload again</button>
           <button type="button" class="demo-toast-button demo-toast-quiet" @click="$emit('startOver')">Start over</button>
@@ -76,7 +76,7 @@ const latest = computed(() => {
       </div>
 
       <div v-else-if="visit.kind === 'returning'" key="returning" class="demo-toast">
-        <p>Welcome back. Your browser kept the issues, and opened them in <b>{{ ms(visit.ms) }}</b>.</p>
+        <p>Welcome back. Your browser kept the issues, and opened them in <b>{{ ms(visit.ms) }}</b>. Filter or search the list to time it.</p>
         <div class="demo-toast-actions">
           <button type="button" class="demo-toast-button" @click="$emit('reload')">Reload</button>
           <button type="button" class="demo-toast-button demo-toast-quiet" @click="$emit('startOver')">Start as a new visitor</button>
