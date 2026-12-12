@@ -60,6 +60,9 @@ export type Filter = {
 
 export const DEFAULT_FILTER: Filter = { status: [], priority: [], q: "", sort: "modified", dir: "desc" };
 
+/** The change to a filter that clears the chips and the search, and keeps the order. */
+export const CLEARED = { status: [], priority: [], q: "" } satisfies Partial<Filter>;
+
 /** What changed between two filters, for the page that shows the timing of the change. */
 export function describe(filter: Filter, before: Filter): string {
   const parts: string[] = [];

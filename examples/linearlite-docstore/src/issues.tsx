@@ -4,7 +4,7 @@ import { PriorityIcon, StatusIcon } from "./icons.tsx";
 import { PAGE } from "./list.ts";
 import { live } from "./live.ts";
 import { codeItems, MenuButton } from "./menu.tsx";
-import type { Issue } from "./model.ts";
+import { CLEARED, type Issue } from "./model.ts";
 
 const ROW = 40;
 const OVERSCAN = 8;
@@ -70,7 +70,12 @@ export function IssueList(props: { app: App; total: number; hidden: boolean }) {
     <div class="scroller" id="scroller" hidden={props.hidden} ref={(el) => (scroller = el)}>
       <div class="rows" style={{ height: `${props.total * ROW}px` }}>
         <Show when={props.total === 0}>
-          <div class="none">No issues match</div>
+          <div class="none">
+            <p>No issues match</p>
+            <button class="btn" onClick={() => props.app.setFilter(CLEARED)}>
+              Show all issues
+            </button>
+          </div>
         </Show>
         <For each={pages()}>
           {(page) => {

@@ -1,7 +1,7 @@
 import { createMemo, createSignal, onSettled, Show } from "solid-js";
 import { Dots } from "./icons.tsx";
 import { codeItems, MenuButton, type Item } from "./menu.tsx";
-import { PRIORITY_LABELS, SORTS, SORT_LABELS, STATUS_LABELS, type Code, type Filter } from "./model.ts";
+import { CLEARED, PRIORITY_LABELS, SORTS, SORT_LABELS, STATUS_LABELS, type Code, type Filter } from "./model.ts";
 
 const toggled = (codes: readonly Code[], code: Code) => (codes.includes(code) ? codes.filter((c) => c !== code) : [...codes, code].sort((a, b) => a - b));
 
@@ -30,7 +30,8 @@ export function Toolbar(props: {
   set(patch: Partial<Filter>): void;
   create(): void;
 }) {
-  const [search, setSearch] = createSignal("");
+  const typedUnlessSearchChanged = (typed: string | undefined) => (typed?.trim() === props.filter.q ? typed : props.filter.q);
+  const [search, setSearch] = createSignal<string>(typedUnlessSearchChanged);
   let typing: ReturnType<typeof setTimeout> | undefined;
   onSettled(() => () => clearTimeout(typing));
 
@@ -45,7 +46,7 @@ export function Toolbar(props: {
   const clear = () => {
     clearTimeout(typing);
     setSearch("");
-    props.set({ status: [], priority: [], q: "" });
+    props.set(CLEARED);
   };
 
   const codes = (field: "status" | "priority") =>
