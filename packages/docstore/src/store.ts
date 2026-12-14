@@ -155,7 +155,7 @@ function building(bound: BoundCatalog, { lineage, collection, index }: IndexRef)
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
     const ix = coll.maintained.find((p) => p.id === index);
-    return ix?.state.kind === "building" ? { coll, ix } : undefined;
+    return ix?.building ? { coll, ix } : undefined;
   }
   return undefined;
 }
@@ -391,7 +391,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     const { lineage } = this.bound.catalog;
     for (const coll of this.bound.collections.values()) {
       for (const ix of coll.maintained) {
-        if (ix.state.kind !== "building") continue;
+        if (!ix.building) continue;
         const ref: IndexRef = { lineage, collection: coll.id, index: ix.id };
         // Start on the next task: kv's first scan copies every memtable row in its
         // bounds at once, which would otherwise run inside `openDocStore`'s call.
