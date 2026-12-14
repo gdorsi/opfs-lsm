@@ -443,8 +443,8 @@ export function liveStep(cursors: readonly LayerCursor[], marks: Marks, bounds?:
  * order (descending with `reverse`), each key once. `rows` is the memtable
  * range for `bounds`, newer than every level.
  *
- * Each source filters on its own: memtable rows in JS, each level's runs in
- * wasm per block, so a block with no hit costs no JS per row. A large put
+ * Each source filters on its own, record by record: a run's blocks are
+ * walked in place, so a record with no hit allocates nothing. A large put
  * passes every source's filter, since its bytes are stored apart: they are
  * loaded and judged last (`withValues`), only once the entry is known to be
  * live and not shadowed. The newest source that matches a key wins the merge. A newer source can still hold

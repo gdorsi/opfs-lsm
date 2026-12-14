@@ -449,7 +449,7 @@ export function engineMemoryBytes(): number {
  * back, and the dropped one's memory returns once it is collected. Skipped
  * while a merge session is open, since the session lives in the old
  * instance. Nothing holds a view of the old memory across an await: results
- * are copies, and a block scan reads `engine` at each call.
+ * are copies.
  */
 export function recycleEngine(maxBytes: number): boolean {
   if (!engine || engine.sessionOpen || engine.memoryBytes() <= maxBytes || !restartEngine()) return false;
