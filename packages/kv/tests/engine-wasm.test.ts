@@ -216,8 +216,8 @@ describe("a context where the wasm module does not load", () => {
 
   it("rejects preloadEngine with StorageUnavailableError, reports no unhandled rejection for a dropped call, and loads on a later try", async () => {
     vi.resetModules();
-    const { readEngineWith } = await import("../src/store/engine.js");
-    const { preloadEngine, StorageUnavailableError } = await import("../src/index.js");
+    const { preloadEngine, readEngineWith } = await import("../src/store/engine.js");
+    const { StorageUnavailableError } = await import("../src/errors.js");
     const { readFile } = await import("node:fs/promises");
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => void unhandled.push(reason);

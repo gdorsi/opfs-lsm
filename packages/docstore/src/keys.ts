@@ -57,7 +57,7 @@ export function collectionPrefix(collection: CollectionId): Uint8Array {
 }
 
 export function rowPrefix(collection: CollectionId): Uint8Array {
-  return Uint8Array.of(ROOT, collection >> 8, collection & 0xff, ROWS);
+  return indexPrefix(collection, ROWS as IndexId);
 }
 
 export function indexPrefix(collection: CollectionId, index: IndexId): Uint8Array {

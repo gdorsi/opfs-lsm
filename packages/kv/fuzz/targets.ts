@@ -182,7 +182,7 @@ export type ReadProbe = {
   readonly keys: readonly Uint8Array[];
   /** What the manifest records for the run: the size, key range and block index its writer reported. */
   readonly run: RunEnd;
-  /** One pattern for `scanContains`. */
+  /** One pattern for a filtered `cursor`. */
   readonly pattern: Uint8Array;
 };
 
@@ -231,8 +231,8 @@ export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<R
     const seek = await one("SstReader.cursor (seek)", () =>
       drainBounded("SstReader.cursor (seek)", reader.cursor(mid ? { start: mid } : undefined), max),
     );
-    const contains = await one("SstReader.scanContains", () =>
-      drainBounded("SstReader.scanContains", reader.scanContains([probe.pattern]), max),
+    const contains = await one("SstReader.cursor (contains)", () =>
+      drainBounded("SstReader.cursor (contains)", reader.cursor(undefined, false, [probe.pattern]), max),
     );
     const reverse = await one("SstReader.cursor (reverse)", () =>
       drainBounded("SstReader.cursor (reverse)", reader.cursor(undefined, true), max),
@@ -240,8 +240,8 @@ export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<R
     const reverseSeek = await one("SstReader.cursor (reverse seek)", () =>
       drainBounded("SstReader.cursor (reverse seek)", reader.cursor(mid ? { endExclusive: mid } : undefined, true), max),
     );
-    const reverseContains = await one("SstReader.scanContains (reverse)", () =>
-      drainBounded("SstReader.scanContains (reverse)", reader.scanContains([probe.pattern], undefined, true), max),
+    const reverseContains = await one("SstReader.cursor (reverse contains)", () =>
+      drainBounded("SstReader.cursor (reverse contains)", reader.cursor(undefined, true, [probe.pattern]), max),
     );
     reader.close();
     return { first, gets, scan, seek, contains, reverse, reverseSeek, reverseContains };

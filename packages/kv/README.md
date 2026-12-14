@@ -22,9 +22,8 @@ The examples below use `enc` and `dec`.
 ## Open a database
 
 ```ts
-import { destroyDb, openDb, preloadEngine } from "@opfs-lsm/kv";
+import { destroyDb, openDb } from "@opfs-lsm/kv";
 
-preloadEngine(); // optional, at startup: openDb reuses the load
 const db = await openDb({ name: "notes" }); // a name matches /^[A-Za-z0-9_-]{1,64}$/
 await db.close(); // this tab's handle. Later calls throw ClosedError
 await destroyDb("notes"); // every row and file, and closes every handle in every tab

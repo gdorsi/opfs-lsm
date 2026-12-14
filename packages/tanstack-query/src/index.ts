@@ -12,6 +12,7 @@ import {
 import {
   decode,
   dirKey,
+  fresh,
   known,
   knownKey,
   open,
@@ -150,10 +151,20 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   let swept = false;
   let channel: BroadcastChannel | undefined;
 
-  // Page lists: the keys of the `persister` queries read per URL on this page, written to localStorage.
+  // Page lists: the keys of the `persister` queries read per URL on this page under the scope `listed`, written to
+  // localStorage.
   const recorded = new Map<string, Map<string, QueryKey>>();
   const unwritten = new Set<string>();
+  let listed: string | undefined;
   let listening = false;
+
+  // Drops the page lists of the scope before. `next` names the new scope by its version and owner, before scopeId's
+  // hash resolves.
+  function forget(next?: string) {
+    listed = next;
+    recorded.clear();
+    unwritten.clear();
+  }
 
   function adopt(id: string | undefined) {
     const early = preloaded.get(name);
@@ -200,8 +211,6 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     else addEventListener("load", settled, { once: true });
   }
 
-  const fresh = (storedAt: number) => Date.now() - storedAt <= maxAgeMs;
-
   /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
   async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
     const id = await scope.id;
@@ -211,7 +220,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     if (taken) early?.hits.delete(slot);
     const found = await safely(async (conn) => {
       const hit = taken ? await taken.hit : (await read(conn, id, [slot]))[0];
-      if (!hit || !fresh(hit.storedAt)) return undefined;
+      if (!hit || !fresh(hit.storedAt, maxAgeMs)) return undefined;
       return { hit, decoded: await decode(schema, hit.text) };
     }, undefined);
     if (!found) return undefined;
@@ -267,8 +276,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   function end() {
     active = undefined;
     generation++;
-    recorded.clear();
-    unwritten.clear();
+    forget();
   }
 
   function listen() {
@@ -397,11 +405,12 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       listen();
       if (!scope) {
         active = undefined;
-        recorded.clear();
-        unwritten.clear();
+        forget();
         adopt(undefined);
         return;
       }
+      const inputs = JSON.stringify([scope.version, scope.owner]);
+      if (inputs !== listed) forget(inputs);
       const next: Scope = { ready: undefined, generation, id: scopeId(scope).then((id) => (next.ready = id)) };
       active = next;
       void next.id.then((id) => {

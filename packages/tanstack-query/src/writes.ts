@@ -1,5 +1,5 @@
 /** What the persister changes in the store. Every change but the clean-up checks the epoch first. */
-import { finished, request, type Conn } from "./store.js";
+import { finished, fresh, request, type Conn } from "./store.js";
 
 /**
  * A result to store or to delete. A put whose text is the one read as `before` stores only a new `storedAt`, unless
@@ -91,7 +91,7 @@ export async function sweep(conn: Conn, versionPrefix: string, maxAgeMs: number,
   keys.forEach((key, i) => {
     const at: unknown = stored[i];
     const mine = Array.isArray(key) && typeof key[0] === "string" && key[0].startsWith(versionPrefix);
-    if (mine && typeof at === "number" && now - at <= maxAgeMs) kept.push({ key, at });
+    if (mine && typeof at === "number" && fresh(at, maxAgeMs, now)) kept.push({ key, at });
     else doomed.push(key);
   });
   kept.sort((a, b) => a.at - b.at);

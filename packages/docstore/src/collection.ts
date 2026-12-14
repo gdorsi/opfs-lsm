@@ -209,7 +209,7 @@ function planRows(
           if (!deletable(rowKeys[i]!, now)) throw new DocStoreError("document", `"${ids[i]}" would be too large to delete`);
           const diff = diffEntries(was, now);
           for (const key of diff.remove) {
-            if (uniqueOf(key)?.state.kind === "building") ifOwned.push({ key, id });
+            if (uniqueOf(key)?.building) ifOwned.push({ key, id });
             else removes.push(key);
           }
           for (const e of diff.write) {

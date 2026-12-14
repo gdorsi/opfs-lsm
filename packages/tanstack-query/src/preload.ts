@@ -1,6 +1,6 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { hashKey, hydrate, type DehydratedState, type QueryClient, type QueryKey } from "@tanstack/query-core";
-import { decode, dirKey, known, knownKey, open, preloaded, read, readLocal, readPages, type QueryStore } from "./store.js";
+import { decode, dirKey, fresh, known, knownKey, open, preloaded, read, readLocal, readPages, type QueryStore } from "./store.js";
 
 export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
 
@@ -51,7 +51,7 @@ export async function restore(queryClient: QueryClient, store: QueryStore, optio
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reads = [...early.hits].map(async ([slot, { key, hit }]) => {
     const found = await hit;
-    if (!waiting || !found || Date.now() - found.storedAt > maxAgeMs) return;
+    if (!waiting || !found || !fresh(found.storedAt, maxAgeMs)) return;
     const schema = schemaFor(key);
     if (!schema) return;
     const decoded = await decode(schema, found.text);

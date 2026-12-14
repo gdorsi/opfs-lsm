@@ -305,7 +305,8 @@ export type Path = readonly string[];
 export type BoundIndex = {
   readonly name: string;
   readonly id: IndexId;
-  readonly state: IndexState;
+  /** Written by every writer and read by nobody until its backfill settles it. */
+  readonly building: boolean;
   /** The stored definition, and where its entries are. */
   readonly target: IndexTarget;
   /** `by` as paths, without the array mark. */
@@ -337,7 +338,7 @@ export type BoundCatalog = {
 
 export function readableTarget(coll: BoundCollection, index: string): ScanTarget {
   const ix = declaredIndex(coll, index);
-  if (ix.state.kind === "building") badSchema(`a newer schema is building index "${index}" of "${coll.name}"`);
+  if (ix.building) badSchema(`a newer schema is building index "${index}" of "${coll.name}"`);
   return ix.target;
 }
 
@@ -389,5 +390,5 @@ function compile(collection: CollectionId, rows: Uint8Array, name: string, i: St
   const { spec } = i;
   const paths = spec.by.map((f) => withoutArrayMark(f).split("."));
   const target = { ...spec, prefix: indexPrefix(collection, i.id), rowPrefix: rows };
-  return { name, id: i.id, state: i.state, target, paths, text: spec.text?.split(".") };
+  return { name, id: i.id, building: i.state.kind === "building", target, paths, text: spec.text?.split(".") };
 }

@@ -274,4 +274,39 @@ describe("the page list", () => {
 
     await waitFor(() => assert.deepEqual(pagesOf(name).pages, {}));
   });
+
+  test("lists again, under the next scope, a query the page read under the one before", async () => {
+    const { cache, name } = setup();
+    cache.scope(scope);
+    const queryClient = client();
+    const read = () => queryClient.fetchQuery<string[]>({ queryKey: ["a"], queryFn: () => ["a"], persister: cache.persister(strings) });
+    await read();
+    await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"]]));
+    const before = pagesOf(name).scope;
+
+    cache.scope({ ...scope, owner: ["user-2"] });
+    await waitFor(() => assert.notEqual(pagesOf(name).scope, before));
+    await read();
+    leavePage();
+
+    assert.deepEqual(pagesOf(name).pages["/dash?x=1"]?.keys, [["a"]]);
+  });
+
+  test("keeps what the page read when the scope is set again to the same values", async () => {
+    const { cache, name } = setup();
+    cache.scope(scope);
+    const queryClient = client();
+    const read = (key: string) => queryClient.fetchQuery<string[]>({ queryKey: [key], queryFn: () => [key], persister: cache.persister(strings) });
+    await read("a");
+    await read("b");
+    await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"], ["b"]]));
+
+    cache.scope({ ...scope });
+    await read("c");
+
+    await waitFor(() => {
+      leavePage();
+      assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"], ["b"], ["c"]]);
+    });
+  });
 });

@@ -10,7 +10,6 @@ export {
   type DeleteRangeOptions,
   type Range,
 } from "./db.js";
-export { preloadEngine } from "./store/engine.js";
 export type { Entry } from "./store/cursor.js";
 export type { Decode } from "./store/read.js";
 export type { ViewSnapshot } from "./view.js";

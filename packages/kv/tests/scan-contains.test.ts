@@ -47,23 +47,23 @@ beforeAll(async () => {
   await preloadEngine();
 });
 
-describe("SstReader.scanContains", () => {
+describe("SstReader.cursor with patterns", () => {
   it("matches what the cursor filter gives, over several blocks and bounds", async () => {
     const reader = readerOfBytes((await encodeRun(entries)).body);
     for (const patterns of [pats(" w3"), pats(" w3", " c0"), pats(" nope"), pats(" w")]) {
       for (const bounds of [undefined, { start: enc.encode("k/00100") }, { endExclusive: enc.encode("k/00450") }, { start: enc.encode("k/00123"), endExclusive: enc.encode("k/00321") }]) {
-        expect(await keys(reader.scanContains(patterns, bounds))).toEqual(await expected(reader, patterns, bounds));
+        expect(await keys(reader.cursor(bounds, false, patterns))).toEqual(await expected(reader, patterns, bounds));
       }
     }
-    expect(await keys(reader.scanContains(pats(" w0")))).not.toContain("k/00007z");
+    expect(await keys(reader.cursor(undefined, false, pats(" w0")))).not.toContain("k/00007z");
   });
 
   it("gives the forward hits backward", async () => {
     const reader = readerOfBytes((await encodeRun(entries)).body);
     for (const patterns of [pats(" w3"), pats(" w3", " c0"), pats(" nope"), pats(" w")]) {
       for (const bounds of allBounds) {
-        const forward = await keys(reader.scanContains(patterns, bounds));
-        expect(await keys(reader.scanContains(patterns, bounds, true))).toEqual([...forward].reverse());
+        const forward = await keys(reader.cursor(bounds, false, patterns));
+        expect(await keys(reader.cursor(bounds, true, patterns))).toEqual([...forward].reverse());
       }
     }
   });
@@ -74,7 +74,7 @@ describe("SstReader.scanContains", () => {
     head.setUint32(0, head.getUint32(0, true) + 1, true);
     // The run's manifest entry is its encoder's: only the file changed.
     const reader = readerOf(bytesFile(body), end);
-    await expect(drain(reader.scanContains(pats(" w3")))).rejects.toThrow(CorruptDatabaseError);
+    await expect(drain(reader.cursor(undefined, false, pats(" w3")))).rejects.toThrow(CorruptDatabaseError);
   });
 
   it("walks every run of a level in key order", async () => {
@@ -83,12 +83,12 @@ describe("SstReader.scanContains", () => {
     const hi = readerOfBytes((await encodeRun(entries.slice(half))).body);
     const level = new RunLevel([lo, hi]);
     const bounds = { start: enc.encode("k/00200"), endExclusive: enc.encode("k/00400") };
-    expect(await keys(level.scanContains(pats(" w3"), bounds, false, NO_MARKS))).toEqual(
+    expect(await keys(level.cursor(bounds, false, NO_MARKS, pats(" w3")))).toEqual(
       (await expected(lo, pats(" w3"), bounds)).concat(await expected(hi, pats(" w3"), bounds)),
     );
     for (const b of allBounds) {
-      const forward = await keys(level.scanContains(pats(" w3"), b, false, NO_MARKS));
-      expect(await keys(level.scanContains(pats(" w3"), b, true, NO_MARKS))).toEqual([...forward].reverse());
+      const forward = await keys(level.cursor(b, false, NO_MARKS, pats(" w3")));
+      expect(await keys(level.cursor(b, true, NO_MARKS, pats(" w3")))).toEqual([...forward].reverse());
     }
   });
 });

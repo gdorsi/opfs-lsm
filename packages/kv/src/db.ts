@@ -48,7 +48,7 @@ export type OpenOptions = {
   /**
    * Bytes of run files this tab keeps in memory: cached data blocks and
    * Bloom filters. Default 256 MiB, at least 1 MiB. It does not cover the
-   * block indexes of the manifest, the memtable, the wasm heap, or values
+   * block indexes of the manifest, the memtable, or values
    * handed to the caller. Each `openDb` has its own budget.
    */
   readonly cacheBytes?: number;
@@ -124,8 +124,8 @@ export type Range = {
   readonly reverse?: boolean;
   /**
    * Keep only puts whose current value contains every one of these byte
-   * strings. Runs are matched inside the wasm engine one block at a time, so
-   * a block with no match costs no JS per row. `limit` counts matches.
+   * strings. Run blocks are matched in place, so a record with no match
+   * allocates nothing. `limit` counts matches.
    */
   readonly valueContains?: readonly Uint8Array[];
 };
@@ -566,11 +566,13 @@ const GENERATION_GONE = "the recorded generation's runs are missing";
 
 let handles = 0;
 
+type CloseReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
+
 type OpenedDb = {
   readonly db: Db;
   boot(recovering: Promise<boolean>, head: HeadStart): Promise<void>;
   watch(policy: WatchPolicy): void;
-  closeWith(reason: "close" | "destroyed"): Promise<void>;
+  closeWith(reason: CloseReason): Promise<void>;
 };
 
 /**
@@ -1240,7 +1242,7 @@ function createDb(
    * with `ClosedError`: the files may be gone. A later call returns the
    * first one's promise. Not on `Db`: only the open's WAL hook passes "destroyed".
    */
-  function closeWith(reason: "close" | "destroyed"): Promise<void> {
+  function closeWith(reason: CloseReason): Promise<void> {
     if (closed) return closed;
     closed = (async () => {
       // Before the connection closes: `destroyDb` removes the folder once every connection has.

@@ -95,19 +95,13 @@ export class SstReader {
     return findInBlock(block, key);
   }
 
-  /** Every entry in `bounds`, in key order, or from the largest key down with `reverse`. */
-  cursor(bounds?: ScanBounds, reverse = false): LayerCursor {
-    const entriesOf = reverse ? reverseBlockEntries : blockEntries;
-    return this.#blocks(bounds, reverse, entriesOf);
-  }
-
   /**
-   * The puts in `bounds` whose value holds every pattern, in key order or
-   * with `reverse` from the largest key down, and every large put, whose
-   * bytes the caller loads and judges.
-   * Each block is walked in place, so a non-matching record allocates nothing.
+   * Every entry in `bounds`, in key order, or from the largest key down with
+   * `reverse`. With `patterns`, only the puts whose value holds every
+   * pattern, and every large put, whose bytes the caller loads and judges.
+   * Each block is walked in place, so a record left out allocates nothing.
    */
-  scanContains(patterns: readonly Uint8Array[], bounds?: ScanBounds, reverse = false): LayerCursor {
+  cursor(bounds?: ScanBounds, reverse = false, patterns?: readonly Uint8Array[]): LayerCursor {
     const entriesOf = reverse ? reverseBlockEntries : blockEntries;
     return this.#blocks(bounds, reverse, (block, seek, stop) => entriesOf(block, seek, stop, patterns));
   }
