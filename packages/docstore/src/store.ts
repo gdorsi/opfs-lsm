@@ -23,7 +23,7 @@ import {
 import { CollectionImpl, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
 import { DocStoreError, badSchema } from "./errors.js";
-import { CATALOG_KEY, after, bytesEqual, idOf, touches } from "./keys.js";
+import { CATALOG_KEY, EMPTY, after, bytesEqual, idOf, touches } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
 export interface DocStore<S extends Schema> {
@@ -137,8 +137,6 @@ function collectionOf(bound: BoundCatalog, name: string): BoundCollection {
   if (!coll) badSchema(`the stored catalog has no collection "${name}"`);
   return coll;
 }
-
-const NO_CATALOG = new Uint8Array(0);
 
 /** Write `edit` into `tx`: the catalog, then a range delete for each prefix it drops. Returns the catalog's bytes. */
 function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
@@ -374,7 +372,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
    * binds a copy: `bytes` can be a view of a memtable chunk or a read buffer, which `bound` would keep alive.
    */
   private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
-    if (!bytes) return bind(NO_CATALOG, initialCatalog(this.declared).catalog, this.declared);
+    if (!bytes) return bind(EMPTY, initialCatalog(this.declared).catalog, this.declared);
     return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes.slice(), parseCatalog(bytes), this.declared);
   }
 
