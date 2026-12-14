@@ -147,6 +147,18 @@ One run, 10 rounds (3 rounds of the 10,000-result clean-up). `node docs/research
 - Cold, the persister alone gets its data in sooner (−5.0 ms, 15 of 20), but the frame that shows it comes within the spread of kv's. `preload` + `restore` is what moves the cold frame.
 - `uptime` load was 2.4 before and 3.2 after.
 
+## Tried on the package after it shipped
+
+From [#596](https://github.com/gdorsi/opfs-lsm/pull/596), 2026-12-09 and 2026-12-10, Apple M2 Pro, Chrome 158, 30 alternating rounds for writes.
+
+| Change | Result | Verdict |
+|---|---|---|
+| The results waiting for idle stored in one transaction, not one each | 20 `cache.set` (826 KB): 5.9 ms (4.5 to 7.7) against 13.5 (10.9 to 15.9), faster in 30 of 30 | shipped |
+| One read transaction for queries that start together, and the open at `createQueryPersister` | Cold, persister alone, all 20 in the client: 44.0 ms against 44.4, A/A 44.0 | dropped |
+| `JSON.parse` in `preload` while the app chunk loads | `restore` ends 5.2 ms after the app chunk, against 5.0 | dropped |
+
+A restore is now the IndexedDB open, whose callback waits for the app chunk to finish evaluating, then the 1 ms read and the 2 ms parse. Not tried: one record per result in place of `r` and `t` drops 20 of the 40 gets in that 1 ms transaction, which is inside the spread (inferred). The next gains are on the phone and in Safari, which have not run.
+
 ## Not run
 
 - **Safari 26:** `--browser safari` drives `/usr/bin/safaridriver`, and Safari refused the session: "You must enable 'Allow remote automation' in the Developer section of Safari Settings". With it on, run `node docs/research/query-cache-engine/run.ts --browser safari`. The Safari path is untested beyond that refusal.
