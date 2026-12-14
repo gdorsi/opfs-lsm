@@ -178,14 +178,9 @@ export class RunLevel {
     return this.#runs[r]!.get(key, hash);
   }
 
-  /** `marks` is the read point the scan judges by. */
-  cursor(bounds: ScanBounds | undefined, reverse: boolean, marks: Marks): LayerCursor {
-    return this.#concat(bounds, reverse, marks, (run) => run.cursor(bounds, reverse));
-  }
-
-  /** The puts in `bounds` whose value holds every pattern, in key order or backward. */
-  scanContains(patterns: readonly Uint8Array[], bounds: ScanBounds | undefined, reverse: boolean, marks: Marks): LayerCursor {
-    return this.#concat(bounds, reverse, marks, (run) => run.scanContains(patterns, bounds, reverse));
+  /** `marks` is the read point the scan judges by. With `patterns`, as `SstReader.cursor` filters. */
+  cursor(bounds: ScanBounds | undefined, reverse: boolean, marks: Marks, patterns?: readonly Uint8Array[]): LayerCursor {
+    return this.#concat(bounds, reverse, marks, (run) => run.cursor(bounds, reverse, patterns));
   }
 
   /**
@@ -462,7 +457,7 @@ export function matchingStep(
   reverse = false,
 ): ScanStep {
   const merge = new Merge(
-    [filterCursor(rows.cursor(reverse), patterns), ...levels.map((level) => level.scanContains(patterns, bounds, reverse, marks))],
+    [filterCursor(rows.cursor(reverse), patterns), ...levels.map((level) => level.cursor(bounds, reverse, marks, patterns))],
     reverse,
     boundsPrefix(bounds),
   );
