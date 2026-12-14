@@ -37,11 +37,11 @@ for (let o = 0; o < 4 ** KEYS.length; o++) {
       return;
     }
     cases++;
-    const claims: Claim[] = picked.flatMap((p, r) => p.claim.map((k) => ({ key: KEYS[k]!, id: ROWS[r]! })));
+    const claims: Claim[] = picked.flatMap((p, r) => p.claim.map((k): Claim => [KEYS[k]!, ROWS[r]!]));
     const released = new Set(picked.flatMap((p) => p.rel));
     const got = uniqueConflict(
       claims,
-      claims.map((c) => owner[KEYS.indexOf(c.key)]),
+      claims.map((c) => owner[KEYS.indexOf(c[0])]),
       (key) => released.has(KEYS.indexOf(key)),
     );
     const holders = KEYS.map((_, k) => [

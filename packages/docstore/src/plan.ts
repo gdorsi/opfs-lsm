@@ -16,37 +16,37 @@ import { isDocId, MAX_RANGES } from "./keys.js";
 import { keyOnly, type IndexInfo, type QueryInput, type Scalar } from "./schema.js";
 import { compareValues, sameValue, type Bound, type Clause, type OrderKey, type QuerySpec, type RangeType } from "./where.js";
 
-type Index = { readonly name: string; readonly info: IndexInfo };
+type Index = readonly [name: string, info: IndexInfo];
 
 /** Ranges of `index`, or of the rows in id order without one, which is how a scan is expressed. */
-export type Ranges = {
-  readonly kind: "ranges";
-  readonly index?: Index;
+export type Ranges = readonly [
+  kind: 1,
+  index: Index | undefined,
   /** The values of each of the first fields of the index. Undefined for a field the `where` leaves open: a run reads the values it has. */
-  readonly eq: readonly (readonly Scalar[] | undefined)[];
+  eq: readonly (readonly Scalar[] | undefined)[],
   /** The slots of `eq` read one value at a time, in the query's order: one range per combination. One index query merges the lists of the others. */
-  readonly split: readonly number[];
+  split: readonly number[],
   /** What every range shares: the bound on the field after `eq`, the words and the direction. */
-  readonly rest: Omit<QueryInput, "index">;
-  readonly ordered: boolean;
-  readonly exact: boolean;
+  rest: Omit<QueryInput, "index">,
+  ordered: boolean,
+  exact: boolean,
   /**
    * The plan a run turns to, which leaves no field open. Of a plan with an
    * open field: when the values of its fields have more than MAX_RANGES
    * combinations. Of a read in order that filters: an index that yields no
    * order, when it holds fewer documents than the read has left.
    */
-  readonly or?: Ranges;
-};
+  or?: Ranges,
+];
 
 /**
  * Where a run finds its documents.
  *
- * - `none`: no document can pass the `where`, or the limit is 0.
- * - `ids`: the `where` names the ids. Those rows are read, then filtered and sorted.
- * - `ranges`: its ranges are read one after the other.
+ * - `undefined`: no document can pass the `where`, or the limit is 0.
+ * - `[0, ids]`: the `where` names the ids. Those rows are read, then filtered and sorted.
+ * - `[1, ...]`: its ranges are read one after the other.
  */
-export type ReadPlan = { readonly kind: "none" } | { readonly kind: "ids"; readonly ids: readonly string[] } | Ranges;
+export type ReadPlan = undefined | readonly [0, readonly string[]] | Ranges;
 
 /** How a read goes, as `explain()` shows it: `scan` reads the rows, `index` the entries of `index`. */
 export type Plan =
@@ -62,75 +62,77 @@ const MAX_STRING_UNITS = 256;
 export const queryable = (v: Scalar): boolean => typeof v !== "string" || v.length <= MAX_STRING_UNITS;
 
 /** The values of one type between two bounds. */
-type Band = { readonly type: RangeType; readonly lower?: Bound; readonly upper?: Bound; readonly from: readonly number[] };
+type Band = [type: RangeType, lower: Bound | undefined, upper: Bound | undefined, from: number[]];
 
 /** What the clauses say about each field, by dot path. `from` names the clauses a fact stands for. */
-type Facts = {
-  readonly pins: Map<string, { readonly values: readonly Scalar[]; readonly from: number }>;
-  readonly bands: Map<string, Band>;
-  readonly words: Map<string, { readonly words: readonly string[]; readonly from: readonly number[] }>;
-  readonly clauses: number;
-  /** No document can pass. */
-  readonly empty: boolean;
-};
+type Facts = readonly [
+  pins: Map<string, readonly [readonly Scalar[], number]>,
+  bands: Map<string, Band>,
+  words: Map<string, readonly [string[], number[]]>,
+  clauses: number,
+  empty: boolean,
+];
 
 /** `band` with one more bound: the tighter of the two on that side. */
-function tighten(band: Band, side: "lower" | "upper", next: Bound): Band {
+function tighten(band: Band, side: 1 | 2, next: Bound): void {
   const had = band[side];
-  const c = had ? compareValues(next.value, had.value) * (side === "lower" ? 1 : -1) : 1;
-  return c > 0 || (c === 0 && !next.inclusive) ? { ...band, [side]: next } : band;
+  const c = had ? compareValues(next[0], had[0]) * (side === 1 ? 1 : -1) : 1;
+  if (c > 0 || (c === 0 && !next[1])) band[side] = next;
 }
 
 function factsOf(where: readonly Clause[]): Facts {
-  const pins: Facts["pins"] = new Map();
-  const bands: Facts["bands"] = new Map();
-  const words: Facts["words"] = new Map();
+  const pins = new Map<string, readonly [readonly Scalar[], number]>();
+  const bands = new Map<string, Band>();
+  const words = new Map<string, [string[], number[]]>();
   let empty = false;
   where.forEach((clause, i) => {
-    const { path } = clause;
-    if (clause.kind === "in") {
-      if (clause.values.length === 0) empty = true;
+    const path = clause[1];
+    if (clause[0] === 0) {
+      const values = clause[2];
+      if (values.length === 0) empty = true;
       // An array can hold a value of each of two lists, so two lists on one field do not intersect: the filter keeps the second.
       // An id may be any scalar: one no document has reads nothing.
-      else if (!pins.has(path) && (path === "id" || clause.values.every(queryable))) pins.set(path, { values: clause.values, from: i });
-    } else if (clause.kind === "match") {
+      else if (!pins.has(path) && (path === "id" || values.every(queryable))) pins.set(path, [values, i]);
+    } else if (clause[0] === 2) {
       const had = words.get(path);
-      words.set(path, { words: [...(had?.words ?? []), ...clause.words], from: [...(had?.from ?? []), i] });
+      if (had) {
+        had[0].push(...clause[2]);
+        had[1].push(i);
+      } else words.set(path, [[...clause[2]], [i]]);
     } else {
-      let band = bands.get(path) ?? { type: clause.type, from: [] };
+      const [, , type, lower, upper] = clause;
+      let band = bands.get(path);
+      if (!band) bands.set(path, (band = [type, undefined, undefined, []]));
       // Two types on one field, or an id that is no string, hold for nothing.
-      if (band.type !== clause.type || (path === "id" && clause.type !== "string")) empty = true;
-      const bounds = [clause.lower, clause.upper];
-      bounds.forEach((bound, side) => {
-        if (bound && queryable(bound.value)) band = tighten(band, side === 0 ? "lower" : "upper", bound);
-      });
+      if (band[0] !== type || (path === "id" && type !== "string")) empty = true;
+      if (lower && queryable(lower[0])) tighten(band, 1, lower);
+      if (upper && queryable(upper[0])) tighten(band, 2, upper);
       // A clause with a bound too long for a key is only partly in the band, so the filter still runs.
-      if (bounds.every((bound) => !bound || queryable(bound.value))) band = { ...band, from: [...band.from, i] };
-      bands.set(path, band);
+      if ((!lower || queryable(lower[0])) && (!upper || queryable(upper[0]))) band[3].push(i);
     }
   });
-  for (const { lower, upper } of bands.values()) {
-    const c = lower && upper ? compareValues(lower.value, upper.value) : -1;
-    if (c > 0 || (c === 0 && !(lower!.inclusive && upper!.inclusive))) empty = true;
+  for (const [, lower, upper] of bands.values()) {
+    const c = lower && upper ? compareValues(lower[0], upper[0]) : -1;
+    if (c > 0 || (c === 0 && !(lower![1] && upper![1]))) empty = true;
   }
-  return { pins, bands, words, clauses: where.length, empty };
+  return [pins, bands, words, where.length, empty];
 }
 
 /** Where the values of each type lie in the index order: past the greatest value of the type before, short of the least of the type after. */
-const EXTENT: Record<RangeType, { readonly lower: Bound; readonly upper?: Bound }> = {
-  boolean: { lower: { value: false, inclusive: true }, upper: { value: true, inclusive: true } },
-  number: { lower: { value: true, inclusive: false }, upper: { value: "", inclusive: false } },
-  string: { lower: { value: "", inclusive: true } },
+const EXTENT: Record<RangeType, readonly [Bound, Bound?]> = {
+  boolean: [[false, true], [true, true]],
+  number: [[true, false], ["", false]],
+  string: [["", true]],
 };
 
 /** A band as an index range. An index holds every type in one order, so a side the query leaves open ends where the type does. */
-function boundsOf({ type, lower, upper }: Band): QueryInput {
-  const from = lower ?? EXTENT[type].lower;
-  const to = upper ?? EXTENT[type].upper;
-  return { [from.inclusive ? "gte" : "gt"]: from.value, ...(to && { [to.inclusive ? "lte" : "lt"]: to.value }) };
+function boundsOf([type, lower, upper]: Band): QueryInput {
+  const from = lower ?? EXTENT[type][0];
+  const to = upper ?? EXTENT[type][1];
+  return { [from[1] ? "gte" : "gt"]: from[0], ...(to && { [to[1] ? "lte" : "lt"]: to[0] }) };
 }
 
-type Candidate = Ranges & { readonly open: number; readonly first: readonly number[]; readonly every: readonly number[] };
+type Candidate = readonly [ranges: Ranges, open: number, first: readonly number[], every: readonly number[]];
 
 /**
  * How the first `k` fields of `index`, or the rows without one, would serve
@@ -146,72 +148,77 @@ type Candidate = Ranges & { readonly open: number; readonly first: readonly numb
  * their values split into one query per combination, read in the order of
  * the combinations.
  */
-function candidate(index: Index | undefined, k: number, facts: Facts, order: OrderKey, count: boolean): Candidate | undefined {
-  const info = index?.info;
+function candidate(index: Index | undefined, k: number, facts: Facts, [orderPaths, orderDesc]: OrderKey, count: boolean): Candidate | undefined {
+  const info = index?.[1];
   const multi = info?.kind === "multi";
   const by = info ? info.by.map(withoutArrayMark) : ["id"];
-  const { pins, bands } = facts;
+  const [pins, bands, wordMap, clauses] = facts;
 
   // The index must hold every document the `where` accepts. A unique index lacks a document without one of its fields,
   // and a multi index one without an element: a value that is not null, or a range, on the field rejects those.
-  const present = (field: string) => pins.get(field)?.values.every((v) => v !== null) ?? false;
+  const present = (field: string) => pins.get(field)?.[0].every((v) => v !== null) ?? false;
   if (info?.unique && !by.every((field) => present(field) || bands.has(field))) return undefined;
   if (multi && !present(by[0]!)) return undefined;
 
   const pinned = by.slice(0, k);
-  const eq = pinned.map((field) => pins.get(field)?.values);
+  const eq = pinned.map((field) => pins.get(field)?.[0]);
   const open = eq.filter((slot) => !slot).length;
   // A unique index takes one value per field: two of its entries equal after `eq` are two documents.
   if (eq.some((slot) => info!.unique && slot?.length !== 1) || eq.reduce((n, slot) => n * (slot?.length ?? 1), 1) > MAX_RANGES) return undefined;
   const bound = k < by.length ? bands.get(by[k]!) : undefined;
-  const words = info?.text === undefined ? undefined : facts.words.get(info.text);
+  const words = info?.text === undefined ? undefined : wordMap.get(info.text);
 
   // Only a field the index keeps as a scalar has one value across the documents a pin accepts: elsewhere an array passes too.
   const scalar = (field: string) => by.includes(field) && !(multi && field === by[0]);
-  const constant = (field: string) => scalar(field) && pins.get(field)?.values.length === 1;
+  const constant = (field: string) => scalar(field) && pins.get(field)?.[0].length === 1;
   // `id` ends every order, and nothing after an `id` in the index orders anything.
-  const fields = order.paths.slice(0, -1).filter((field) => !constant(field));
+  const fields = orderPaths.slice(0, -1).filter((field) => !constant(field));
   const split = fields.filter((field) => pinned.includes(field));
   const rest = by.slice(k);
-  const yields = (rest.includes("id") ? rest.slice(0, rest.indexOf("id")) : rest).filter((field) => !constant(field));
-  const desc = order.desc[0]!;
+  const idAt = rest.indexOf("id");
+  const yields = (idAt < 0 ? rest : rest.slice(0, idAt)).filter((field) => !constant(field));
+  const desc = orderDesc[0]!;
   const ordered =
-    order.desc.every((d) => d === desc) &&
+    orderDesc.every((d) => d === desc) &&
     fields.every(scalar) &&
     fields.length === split.length + yields.length &&
-    fields.every((field, i) => field === [...split, ...yields][i]);
+    fields.every((field, i) => field === (i < split.length ? split[i] : yields[i - split.length]));
 
-  const consumed = new Set([...pinned.flatMap((field) => pins.get(field)?.from ?? []), ...(bound?.from ?? []), ...(words?.from ?? [])]);
-  const exact = consumed.size === facts.clauses;
+  const consumed = new Set([...pinned.flatMap((field) => pins.get(field)?.[1] ?? []), ...(bound?.[3] ?? []), ...(words?.[1] ?? [])]);
+  const exact = consumed.size === clauses;
   // A count this index answers alone, from entries that are their key: no row is read, and a change tells whether it moves the count.
   const entries = count && exact && keyOnly(info);
   if (info && k === open && !bound && !words && !ordered && !entries) return undefined;
   // Fewer open fields come first, then open fields after the pinned ones, whose ranges lie together in the index.
   const every = [+exact, -open, eq.indexOf(undefined), k - open, bound ? 1 : 0, words ? 1 : 0, +entries, +ordered, -by.length];
-  return {
-    kind: "ranges",
-    ...(index && { index }),
-    eq,
-    split: ordered ? split.map((field) => by.indexOf(field)) : [],
-    rest: { ...(bound && boundsOf(bound)), ...(words && { match: words.words }), ...(desc && ordered && { reverse: true }) },
-    ordered,
-    exact,
+  return [
+    [
+      1,
+      index,
+      eq,
+      ordered ? split.map((field) => by.indexOf(field)) : [],
+      { ...(bound && boundsOf(bound)), ...(words && { match: words[0] }), ...(desc && ordered && { reverse: true }) },
+      ordered,
+      exact,
+    ],
     open,
-    first: [+ordered, ...every],
+    [+ordered, ...every],
     every,
-  };
+  ];
 }
 
 /**
  * The index queries of a plan whose fields have the values `eq`: one per combination of the values of its split
  * fields, in the order of the combinations. Without `eq`, of a plan that leaves no field open.
  */
-export function rangesOf({ index, eq: fixed, split, rest }: Ranges, eq = fixed as readonly (readonly Scalar[])[]): QueryInput[] {
+export function rangesOf([, index, fixed, split, rest]: Ranges, eq = fixed as readonly (readonly Scalar[])[]): QueryInput[] {
   let combos = [eq];
   for (const i of split) combos = combos.flatMap((combo) => combo[i]!.map((v) => combo.with(i, [v])));
   if (rest.reverse) combos.reverse();
-  return combos.map((combo) => ({ ...(index && { index: index.name }), ...rest, ...(combo.length > 0 && { eq: combo.map((slot) => (slot.length === 1 ? slot[0]! : slot)) }) }));
+  return combos.map((combo) => ({ ...(index && { index: index[0] }), ...rest, ...(combo.length > 0 && { eq: combo.map((slot) => (slot.length === 1 ? slot[0]! : slot)) }) }));
 }
+
+const withOr = (r: Ranges, or: Ranges): Ranges => [1, r[1], r[2], r[3], r[4], r[5], r[6], or];
 
 /**
  * The plan of a query whose documents come in `order`. With a limit, an
@@ -223,27 +230,27 @@ export function rangesOf({ index, eq: fixed, split, rest }: Ranges, eq = fixed a
  * that is as ordered and as exact without it, and before any other.
  */
 export function planQuery(spec: QuerySpec, order: OrderKey, indexes: ReadonlyMap<string, IndexInfo>, count: boolean): ReadPlan {
-  const facts = factsOf(spec.where);
-  if (facts.empty || (!count && spec.limit === 0)) return { kind: "none" };
-  const ids = facts.pins.get("id");
-  if (ids) return { kind: "ids", ids: ids.values.filter(isDocId) };
+  const facts = factsOf(spec[0]);
+  if (facts[4] || (!count && spec[2] === 0)) return undefined;
+  const ids = facts[0].get("id");
+  if (ids) return [0, ids[0].filter(isDocId)];
   const all = [candidate(undefined, 0, facts, order, count)!];
-  for (const [name, info] of indexes) {
-    for (let k = 0; k <= info.by.length; k++) {
-      const c = candidate({ name, info }, k, facts, order, count);
+  for (const index of indexes) {
+    for (let k = 0; k <= index[1].by.length; k++) {
+      const c = candidate(index, k, facts, order, count);
       if (c) all.push(c);
     }
   }
-  const wantsFirst = spec.limit !== undefined && !count;
-  const top = (from: readonly Candidate[], key: "first" | "every" = wantsFirst ? "first" : "every") => from.reduce((a, b) => (higher(b[key], a[key]) ? b : a));
-  const fixed = all.filter((c) => !c.open);
-  let plan: Ranges = top(fixed);
+  const wantsFirst = spec[2] !== undefined && !count;
+  const top = (from: readonly Candidate[], key: 2 | 3 = wantsFirst ? 2 : 3) => from.reduce((a, b) => (higher(b[key], a[key]) ? b : a));
+  const fixed = all.filter((c) => !c[1]);
+  let plan = top(fixed)[0];
   // A read in order that filters may leave for an index that narrows the read and yields no order: the one that holds
   // the fewest documents that do not pass.
-  const others = fixed.filter((c) => c.index && !c.ordered);
-  if (wantsFirst && plan.ordered && !plan.exact && others.length) plan = { ...plan, or: top(others, "every") };
+  const others = fixed.filter((c) => c[0][1] && !c[0][5]);
+  if (wantsFirst && plan[5] && !plan[6] && others.length) plan = withOr(plan, top(others, 3)[0]);
   const best = top(all);
-  return best.open ? { ...best, or: plan } : plan;
+  return best[1] ? withOr(best[0], plan) : plan;
 }
 
 function higher(a: readonly number[], b: readonly number[]): boolean {
@@ -252,17 +259,18 @@ function higher(a: readonly number[], b: readonly number[]): boolean {
 }
 
 export function summarize(plan: ReadPlan): Plan {
-  if (plan.kind !== "ranges") return plan;
-  const { index, eq, split, ordered, exact, or } = plan;
+  if (!plan) return { kind: "none" };
+  if (plan[0] === 0) return { kind: "ids", ids: plan[1] };
+  const [, index, eq, split, , ordered, exact, or] = plan;
   const ranges = split.reduce((n, i) => n * (eq[i]?.length ?? 1), 1);
   const rest = or && { or: summarize(or) };
   if (!index) return { kind: "scan", ranges, ordered, exact, ...rest };
-  const each = index.info.by.filter((_, i) => i < eq.length && !eq[i]);
-  return { kind: "index", index: index.name, ranges, ordered, exact, ...(each.length ? { each } : {}), ...rest };
+  const each = index[1].by.filter((_, i) => i < eq.length && !eq[i]);
+  return { kind: "index", index: index[0], ranges, ordered, exact, ...(each.length ? { each } : {}), ...rest };
 }
 
 /** Whether an index entry with these values lies in the ranges of the plan. A `match` is not checked: it can only narrow a range. */
-export function entryInRanges({ eq, rest: { gt, gte, lt, lte } }: Ranges, values: readonly Scalar[]): boolean {
+export function entryInRanges([, , eq, , { gt, gte, lt, lte }]: Ranges, values: readonly Scalar[]): boolean {
   const v = values[eq.length];
   return (
     eq.every((slot, i) => !slot || slot.some((s) => sameValue(s, values[i]))) &&

@@ -17,7 +17,7 @@
  *   ../kv/node_modules/.bin/tsx --conditions=opfs-lsm-source formal/implicit/json-batch.ts [SEED]
  */
 import fc from "fast-check";
-import { JsonBatch } from "../../src/derive.js";
+import { jsonBatch } from "../../src/derive.js";
 
 const SEED = Number(process.argv[2] ?? 20261129);
 const CHUNK = 64 * 1024; // src/derive.ts, not exported
@@ -69,16 +69,16 @@ for (const a of SIZES) for (const b of SIZES) {
   for (const c of SIZES) seqs.push([a, b, c]);
 }
 for (const sizes of seqs) {
-  const batch = new JsonBatch<Record<string, unknown>>();
+  const [add, done] = jsonBatch<Record<string, unknown>>();
   const added: Added[] = [];
   sizes.forEach((size, tag) => {
     const { bytes } = doc(size, tag);
     const input = bytes.slice();
-    const slot = batch.add(input);
+    const slot = add(input);
     input.fill(0x20); // the caller reuses its buffer
     added.push({ size, tag, slot });
   });
-  checkBatch("one batch", added, batch.done() as (s: number) => unknown);
+  checkBatch("one batch", added, done() as (s: number) => unknown);
   sequences++;
 }
 const exhaustive = performance.now();
@@ -98,11 +98,11 @@ fc.assert(
     ),
     ({ n, steps }) => {
       let tag = 0;
-      const live: { batch: JsonBatch<Record<string, unknown>>; added: Added[] }[] = Array.from({ length: n }, () => ({ batch: new JsonBatch(), added: [] }));
+      const live: { batch: ReturnType<typeof jsonBatch<Record<string, unknown>>>; added: Added[] }[] = Array.from({ length: n }, () => ({ batch: jsonBatch(), added: [] }));
       const finish = (i: number) => {
         const b = live[i]!;
-        checkBatch(`batch ${i} of ${n} interleaved`, b.added, b.batch.done() as (s: number) => unknown);
-        live[i] = { batch: new JsonBatch(), added: [] };
+        checkBatch(`batch ${i} of ${n} interleaved`, b.added, b.batch[1]() as (s: number) => unknown);
+        live[i] = { batch: jsonBatch(), added: [] };
       };
       for (const step of steps) {
         if ("done" in step) finish(step.batch);
@@ -110,7 +110,7 @@ fc.assert(
           const b = live[step.batch]!;
           const t = tag++;
           const input = doc(step.size, t).bytes.slice();
-          b.added.push({ size: step.size, tag: t, slot: b.batch.add(input) });
+          b.added.push({ size: step.size, tag: t, slot: b.batch[0](input) });
           input.fill(0x20);
         }
       }

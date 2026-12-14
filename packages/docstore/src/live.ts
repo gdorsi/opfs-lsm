@@ -16,18 +16,9 @@ function call(callback: () => void): void {
   try {
     callback();
   } catch (err) {
-    console.error("docstore watch: a callback threw", err);
+    console.error("docstore watch", err);
   }
 }
-
-/** What one kind of watcher does with a result and with the changes after it. */
-type Follower<R> = {
-  read(snap: Reads): Promise<R>;
-  /** Keep a result that was read, and hand it to the callback unless it holds it. */
-  settle(result: R): void;
-  /** Take the changes of one record, each newer than the result. False when only a read can tell what they did to it. */
-  apply(changes: readonly Change[]): boolean;
-};
 
 /**
  * The life of one watcher. It listens before its first read, and a result
@@ -37,7 +28,14 @@ type Follower<R> = {
  * events are held, then tested against the new result: writes faster than
  * reads become one more read, not a queue of them.
  */
-function watcher<R>(source: Source, follower: Follower<R>, error: OnError, afterReads?: boolean): () => void {
+function watcher<R>(
+  [, view, follow]: Source,
+  readResult: (snap: Reads) => Promise<R>,
+  settle: (result: R) => void,
+  apply: (changes: readonly Change[]) => boolean,
+  error: OnError,
+  afterReads?: boolean,
+): () => void {
   let on = true;
   let off = () => {};
   /** The seq of the snapshot the result was read from. */
@@ -52,7 +50,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
     off();
     if (err === undefined) return;
     if (error) call(() => error(err));
-    else if (!(err instanceof ClosedError)) console.error("docstore watch: ended with no error callback", err);
+    else if (!(err instanceof ClosedError)) console.error("docstore watch", err);
   };
 
   const take = (event: NonNullable<typeof held>[number]) => {
@@ -61,7 +59,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
     if (event.kind === "gap") stale = true;
     else if (event.seq > seq) {
       try {
-        stale = !follower.apply(event.changes);
+        stale = !apply(event.changes);
       } catch {
         // The catalog moved under a change, or its document cannot be read: a read says, and ends the watch if it fails too.
         stale = true;
@@ -78,10 +76,10 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
     held = [];
     try {
       // A count waits for the reads in flight, and a watch stopped meanwhile leaves it with no read.
-      const found = await source.view(async (snap) => on && { seq: snap.seq, result: await follower.read(snap) }, afterReads);
+      const found = await view(async (snap) => (on ? ([snap.seq, await readResult(snap)] as const) : undefined), afterReads);
       if (!on || !found) return;
-      seq = found.seq;
-      follower.settle(found.result);
+      seq = found[0];
+      settle(found[1]);
     } catch (err) {
       return end(err);
     }
@@ -92,7 +90,7 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
   };
 
   try {
-    off = source.follow((event) => {
+    off = follow((event) => {
       if (event.kind === "closed") end(closedError(event.reason));
       else if (held) held.push(event);
       else {
@@ -110,8 +108,9 @@ function watcher<R>(source: Source, follower: Follower<R>, error: OnError, after
 
 /** Whether the document had an entry in the plan's ranges before the change. True when the change cannot tell. */
 function wasInRanges(plan: Ranges, change: Change): boolean {
-  if (!keyOnly(plan.index?.info)) return true;
-  return change.before(plan.index!.name).some((entry) => entryInRanges(plan, entry.values));
+  const index = plan[1];
+  if (!keyOnly(index?.[1])) return true;
+  return change.before(index![0]).some((entry) => entryInRanges(plan, entry.values));
 }
 
 /** Whether two JSON values are equal, whatever the order of their keys. */
@@ -123,34 +122,32 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 export function watchDocs(source: Source, q: Compiled, next: (docs: JsonDoc[]) => void, error: OnError): () => void {
-  const { plan, matches } = q;
+  const [spec, plan, matches] = q;
   /** The documents the callback holds, in order and by id. */
   let told: JsonDoc[] | undefined;
   let byId = new Map<string, JsonDoc>();
   return watcher(
     source,
-    {
-      read: (snap) => readDocs(snap, q),
-      settle(docs) {
-        // A document equal to the one the callback holds is handed out as that object, so a keyed list redraws only the rows that changed.
-        const rows = docs.map((doc) => {
-          const old = byId.get(doc.id);
-          return old !== undefined && sameJson(old, doc) ? old : doc;
-        });
-        if (told?.length === rows.length && rows.every((row, i) => row === told![i])) return;
-        told = rows;
-        byId = new Map(rows.map((row) => [row.id, row]));
-        call(() => next(rows));
-      },
-      apply: (changes) =>
-        !changes.some((change) => {
-          if (plan.kind !== "ranges") return plan.kind === "ids" && plan.ids.includes(change.id);
-          if (change.doc !== undefined && matches(change.doc)) return true;
-          // A result that starts at the first match holds every match up to its end, so a document outside it that stops
-          // matching leaves it as it is. Past an offset, a document that leaves the matches before the result shifts it.
-          return q.spec.offset ? wasInRanges(plan, change) : byId.has(change.id);
-        }),
+    (snap) => readDocs(snap, q),
+    (docs) => {
+      // A document equal to the one the callback holds is handed out as that object, so a keyed list redraws only the rows that changed.
+      const rows = docs.map((doc) => {
+        const old = byId.get(doc.id);
+        return old !== undefined && sameJson(old, doc) ? old : doc;
+      });
+      if (told?.length === rows.length && rows.every((row, i) => row === told![i])) return;
+      told = rows;
+      byId = new Map(rows.map((row) => [row.id, row]));
+      call(() => next(rows));
     },
+    (changes) =>
+      !changes.some((change) => {
+        if (!plan || plan[0] === 0) return !!plan && plan[1].includes(change.id);
+        if (change.doc !== undefined && matches(change.doc)) return true;
+        // A result that starts at the first match holds every match up to its end, so a document outside it that stops
+        // matching leaves it as it is. Past an offset, a document that leaves the matches before the result shifts it.
+        return spec[3] ? wasInRanges(plan, change) : byId.has(change.id);
+      }),
     error,
   );
 }
@@ -163,30 +160,29 @@ export function watchCount(source: Source, plan: ReadPlan, matches: Matcher, nex
     told = n;
     call(() => next(n));
   };
+  const hits = (c: Change) => c.doc !== undefined && matches(c.doc);
   // On an exact plan over a sorted index whose entries are their key, a document is counted iff its one entry lies in
   // the ranges, and a change says the entry before it: the count moves with no read.
-  const patch = plan.kind === "ranges" && plan.exact && plan.index?.info.kind === "sorted" && keyOnly(plan.index.info);
+  const patch = !!plan && plan[0] === 1 && plan[6] && plan[1]?.[1].kind === "sorted" && keyOnly(plan[1][1]);
   return watcher(
     source,
-    {
-      read: (snap) => readCount(snap, plan, matches),
-      settle(count) {
-        n = count;
-        tell();
-      },
-      apply(changes) {
-        if (plan.kind !== "ranges") return plan.kind === "none" || !changes.some((change) => plan.ids.includes(change.id));
-        // A change can move the count when its document passes the `where` now, or was in the ranges before.
-        if (!patch) return !changes.some((change) => (change.doc !== undefined && matches(change.doc)) || wasInRanges(plan, change));
-        // A record that writes one document twice says the entry before it of neither write.
-        if (changes.length > 1 && new Set(changes.map((change) => change.id)).size < changes.length) return false;
-        for (const change of changes) {
-          if (change.doc !== undefined && matches(change.doc)) n++;
-          if (wasInRanges(plan, change)) n--;
-        }
-        tell();
-        return true;
-      },
+    (snap) => readCount(snap, plan, matches),
+    (count) => {
+      n = count;
+      tell();
+    },
+    (changes) => {
+      if (!plan || plan[0] === 0) return !plan || !changes.some((change) => plan[1].includes(change.id));
+      // A change can move the count when its document passes the `where` now, or was in the ranges before.
+      if (!patch) return !changes.some((change) => hits(change) || wasInRanges(plan, change));
+      // A record that writes one document twice says the entry before it of neither write.
+      if (changes.length > 1 && new Set(changes.map((change) => change.id)).size < changes.length) return false;
+      for (const change of changes) {
+        if (hits(change)) n++;
+        if (wasInRanges(plan, change)) n--;
+      }
+      tell();
+      return true;
     },
     error,
     true,

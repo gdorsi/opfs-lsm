@@ -1,6 +1,6 @@
 import { CorruptDatabaseError, type Decode, type Entry, type Range, type ViewSnapshot } from "@opfs-lsm/kv";
 import { readableTarget, type BoundCollection } from "./catalog.js";
-import { JsonBatch, decodeDoc } from "./derive.js";
+import { decodeDoc, jsonBatch } from "./derive.js";
 import { intAtLeast } from "./errors.js";
 import { compareBytes, decodeEntries, encodeCursor, entryRowKey, idOf, keyId, parseId, scanPlan, withUtf8, type ScanPlan, type ScanTarget } from "./keys.js";
 import type { Cursor, EntryPageOf, IdPage, IndexInfo, IndexQuery, JsonDoc, Page, QueryInput } from "./schema.js";
@@ -42,7 +42,7 @@ function trimPage<H>(hits: H[], keyOf: (hit: H) => Uint8Array, limit: number | u
 
 const nothing = () => undefined;
 
-type Merge = ScanPlan & { readonly reverse: boolean; readonly offset: number; readonly want: number | undefined };
+type Merge = readonly [ranges: ScanPlan["ranges"], repeats: boolean, reverse: boolean, offset: number, want: number | undefined];
 
 /**
  * Hands `each` the entries of every range in the order of the bytes after
@@ -52,7 +52,7 @@ type Merge = ScanPlan & { readonly reverse: boolean; readonly offset: number; re
  * going back. The iterators hold the snapshot's readers until the last one
  * is returned.
  */
-async function merge(snap: ViewSnapshot, { ranges, repeats, reverse, offset, want }: Merge, each: (entry: Entry) => void): Promise<number> {
+async function merge(snap: ViewSnapshot, [ranges, repeats, reverse, offset, want]: Merge, each: (entry: Entry) => void): Promise<number> {
   const cap = want === undefined ? {} : { limit: offset + want };
   const iters = ranges.map(({ range }) => snap.range({ ...range, ...cap })[Symbol.asyncIterator]());
   const heads: (Entry | undefined)[] = [];
@@ -93,7 +93,37 @@ async function mergeEntries<V>(snap: ViewSnapshot, plan: Merge, value: Decode<V>
 }
 
 /** What a read plans: its target, the page size, and either the one range to scan or the ranges to merge. */
-type Scan = Merge & { readonly target: ScanTarget; readonly limit: number | undefined; readonly range: Range | undefined };
+type Scan = readonly [
+  ranges: ScanPlan["ranges"],
+  repeats: boolean,
+  reverse: boolean,
+  offset: number,
+  want: number | undefined,
+  target: ScanTarget,
+  limit: number | undefined,
+  range: Range | undefined,
+];
+
+/** The entries of the query, each with `value` of its bytes. */
+function scan<V>(snap: ViewSnapshot, plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
+  return plan[7] ? snap.rangeValues(plan[7], value) : mergeEntries(snap, plan as unknown as Merge, value);
+}
+
+/** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
+function planOf(coll: BoundCollection, q: QueryInput, peek: number): Scan {
+  const limit = q.limit === undefined ? undefined : intAtLeast(q.limit, 1, "limit");
+  const target = q.index === undefined ? coll.rows : readableTarget(coll, q.index);
+  const offset = q.offset === undefined ? 0 : intAtLeast(q.offset, 0, "offset");
+  const { ranges, repeats } = scanPlan(target, q);
+  const want = limit && limit + peek;
+  const range: Range | undefined = ranges.length === 1 ? { ...ranges[0]!.range, ...(want && { limit: want }), ...(offset && { offset }) } : undefined;
+  return [ranges, repeats, q.reverse === true, offset, want, target, limit, range];
+}
+
+function present<T>(coll: BoundCollection, doc: unknown): T {
+  if (!doc) throw new CorruptDatabaseError(`missing doc in "${coll.name}"`);
+  return doc as T;
+}
 
 /**
  * The one implementation of every read. `coll` comes from the catalog that
@@ -122,47 +152,43 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   async getMany(ids: readonly string[]): Promise<(T | undefined)[]> {
     const keys = ids.map((id) => withUtf8(this.coll.rows.prefix, parseId(id)));
     if (keys.length === 1) return (await this.snap.getMany(keys, decodeDoc)) as unknown as (T | undefined)[];
-    const batch = new JsonBatch();
-    const slots = await this.snap.getMany(keys, batch.add);
-    return slots.map(batch.done()) as unknown as (T | undefined)[];
+    const [add, done] = jsonBatch();
+    return (await this.snap.getMany(keys, add)).map(done()) as unknown as (T | undefined)[];
   }
 
   async query(q: IndexQuery<T, Ix>): Promise<Page<T>> {
-    const plan = this.plan(q, 1);
-    const { target, limit, range } = plan;
+    const plan = planOf(this.coll, q as QueryInput, 1);
+    const [, , , , , target, limit, range] = plan;
     // The entry past `limit` only says a next page exists, so its document is not read or parsed.
-    let left = limit ?? Number.POSITIVE_INFINITY;
-    const batch = new JsonBatch();
+    let left = limit ?? Infinity;
+    const [add, done] = jsonBatch();
+    let slots: (number | undefined)[];
+    let next: { next?: Cursor };
     if (target.kind === "rows") {
-      const page = await this.snap.rangeValues(range!, (bytes) => (left-- > 0 ? batch.add(bytes) : undefined));
-      const next = trimPage(page, (h) => h.key, limit);
-      const doc = batch.done();
+      const page = await this.snap.rangeValues(range!, (bytes) => (left-- > 0 ? add(bytes) : undefined));
+      next = trimPage(page, (h) => h.key, limit);
+      const doc = done();
       return { docs: page.map((h) => doc(h.value) as unknown as T), ...next };
     }
     const rowOf = (h: Entry) => entryRowKey(target, h.key, h.value);
     if (!range) {
-      const page = await mergeEntries(this.snap, plan, (bytes) => bytes);
-      const next = trimPage(page, (h) => h.key, limit);
-      const slots = await this.snap.getMany(page.map(rowOf), batch.add);
-      const doc = batch.done();
-      return { docs: slots.map((slot) => this.present(doc(slot))), ...next };
+      const page = await mergeEntries(this.snap, plan as unknown as Merge, (bytes) => bytes);
+      next = trimPage(page, (h) => h.key, limit);
+      slots = await this.snap.getMany(page.map(rowOf), add);
+    } else {
+      const hits = await this.snap.rangeJoin(range, (h) => (left-- > 0 ? rowOf(h) : undefined), add);
+      next = trimPage(hits, (h) => h.entry.key, limit);
+      slots = hits.map((h) => h.joined);
     }
-    const hits = await this.snap.rangeJoin(range, (h) => (left-- > 0 ? rowOf(h) : undefined), batch.add);
-    const next = trimPage(hits, (h) => h.entry.key, limit);
-    const doc = batch.done();
-    return { docs: hits.map(({ joined }) => this.present(doc(joined))), ...next };
-  }
-
-  private present(doc: unknown): T {
-    if (!doc) throw new CorruptDatabaseError(`an index entry of "${this.coll.name}" points at a missing document`);
-    return doc as T;
+    const doc = done();
+    return { docs: slots.map((slot) => present<T>(this.coll, doc(slot))), ...next };
   }
 
   async queryIds(q: IndexQuery<T, Ix>): Promise<IdPage> {
-    const plan = this.plan(q, 1);
-    const { target, limit } = plan;
+    const plan = planOf(this.coll, q as QueryInput, 1);
+    const [, , , , , target, limit] = plan;
     const unique = target.kind !== "rows" && target.unique;
-    const page = await this.scan(plan, unique ? idOf : nothing);
+    const page = await scan(this.snap, plan, unique ? idOf : nothing);
     const next = trimPage(page, (h) => h.key, limit);
     return { ids: page.map((h) => (unique ? (h.value as string) : keyId(target, h.key))), ...next };
   }
@@ -170,17 +196,17 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   async queryEntries<I extends (keyof Ix & string) | undefined = undefined>(
     q: IndexQuery<T, Ix> & { readonly index?: I | undefined },
   ): Promise<EntryPageOf<T, Ix, I>> {
-    const plan = this.plan(q, 1);
-    const { target, limit, range } = plan;
+    const plan = planOf(this.coll, q as QueryInput, 1);
+    const [, , , , , target, limit, range] = plan;
     // As in `query`, the entry past `limit` is not decoded.
-    let left = limit ?? Number.POSITIVE_INFINITY;
-    const fields = target.kind !== "rows" && target.include ? new JsonBatch<Record<string, unknown>>() : undefined;
+    let left = limit ?? Infinity;
+    const fields = target.kind !== "rows" && target.include ? jsonBatch<Record<string, unknown>>() : undefined;
     // Included fields are parsed in a batch, a unique entry holds its id, and any other entry has no value to read.
-    const decode: Decode<unknown> = fields ? fields.add : target.kind !== "rows" && target.unique ? idOf : nothing;
-    const page = await this.scan(plan, (bytes) => (left-- > 0 ? decode(bytes) : undefined));
+    const decode: Decode<unknown> = fields ? fields[0] : target.kind !== "rows" && target.unique ? idOf : nothing;
+    const page = await scan(this.snap, plan, (bytes) => (left-- > 0 ? decode(bytes) : undefined));
     const next = trimPage(page, (h) => h.key, limit);
     if (fields) {
-      const value = fields.done();
+      const value = fields[1]();
       for (const h of page) h.value = value(h.value as number | undefined);
     }
     // One range shares its `eq` values. A merge holds entries of several combinations, each decoded whole.
@@ -189,32 +215,15 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
   }
 
   async count(q: IndexQuery<T, Ix>): Promise<number> {
-    const plan = this.plan(q, 0);
-    const { range, limit, offset } = plan;
+    const plan = planOf(this.coll, q as QueryInput, 0);
+    const [ranges, repeats, , offset, , , limit, range] = plan;
     if (range) return this.snap.count(range);
-    if (plan.repeats) return merge(this.snap, plan, () => {});
+    if (repeats) return merge(this.snap, plan as unknown as Merge, () => {});
     // Each range counts at most what the page can hold, and the ranges share no document.
     const cap = limit === undefined ? {} : { limit: offset + limit };
-    const counts = await Promise.all(plan.ranges.map((r) => this.snap.count({ ...r.range, ...cap })));
+    const counts = await Promise.all(ranges.map((r) => this.snap.count({ ...r.range, ...cap })));
     const left = Math.max(0, counts.reduce((a, b) => a + b, 0) - offset);
     return limit === undefined ? left : Math.min(left, limit);
-  }
-
-  /** The entries of the query, each with `value` of its bytes. */
-  private scan<V>(plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
-    return plan.range ? this.snap.rangeValues(plan.range, value) : mergeEntries(this.snap, plan, value);
-  }
-
-  /** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
-  private plan(q: IndexQuery<T, Ix>, peek: number) {
-    const input = q as QueryInput;
-    const limit = input.limit === undefined ? undefined : intAtLeast(input.limit, 1, "limit");
-    const target = input.index === undefined ? this.coll.rows : readableTarget(this.coll, input.index);
-    const offset = input.offset === undefined ? 0 : intAtLeast(input.offset, 0, "offset");
-    const { ranges, repeats } = scanPlan(target, input);
-    const want = limit && limit + peek;
-    const range: Range | undefined = ranges.length === 1 ? { ...ranges[0]!.range, ...(want && { limit: want }), ...(offset && { offset }) } : undefined;
-    return { target, limit, offset, want, ranges, repeats, reverse: input.reverse === true, range };
   }
 }
 

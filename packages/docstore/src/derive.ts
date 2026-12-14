@@ -2,7 +2,7 @@ import { CorruptDatabaseError, type Entry } from "@opfs-lsm/kv";
 import { LIMITS, ROW_OVERHEAD } from "@opfs-lsm/kv/internal";
 import { encodeTuple } from "@opfs-lsm/kv/tuple";
 import type { BoundCollection, BoundIndex, Path } from "./catalog.js";
-import { DocStoreError } from "./errors.js";
+import { badDoc, DocStoreError } from "./errors.js";
 import { EMPTY, bytesEqual, fromUtf8, keyString, parseId, textValue, utf8, type DocId } from "./keys.js";
 import type { JsonDoc, Scalar } from "./schema.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
@@ -40,7 +40,7 @@ function encodeDocs(values: readonly unknown[], prepare?: (value: unknown) => un
   for (const value of values) {
     const text = JSON.stringify(prepare ? prepare(value) : value) as string | undefined;
     // The JSON of an object, and only of an object, starts with "{".
-    if (text?.charCodeAt(0) !== 0x7b) throw new DocStoreError("document", "a document must be a JSON object");
+    if (text?.charCodeAt(0) !== 0x7b) badDoc("document must be JSON object");
     texts.push(text);
     length += text.length + 1;
     if (length < CHUNK) continue;
@@ -90,7 +90,7 @@ export function docEncoder(name: string, validator: StandardSchemaV1 | undefined
     if (result instanceof Promise) {
       // The write fails here, so a rejection of the Promise would reach nobody.
       result.catch(() => {});
-      throw new DocStoreError("invalid", `"${name}": the validator is async`);
+      throw new DocStoreError("invalid", `"${name}": async validator`);
     }
     if (!result.issues) return result.value;
     const id = isObject(value) ? value["id"] : undefined;
@@ -114,57 +114,57 @@ let spare: Uint8Array | undefined;
  * bytes, so it can be a kv `Decode`, and returns the value's slot. `done`
  * parses what is left and gives the value of a slot.
  */
-export class JsonBatch<V extends Record<string, unknown> = StoredDoc> {
-  private readonly out: V[] = [];
-  private buf: Uint8Array | undefined;
-  private length = 0;
-  private pending = 0;
+export function jsonBatch<V extends Record<string, unknown> = StoredDoc>(): readonly [
+  add: (bytes: Uint8Array) => number,
+  done: () => (slot: number | undefined) => V | undefined,
+] {
+  const out: V[] = [];
+  let buf: Uint8Array | undefined;
+  let length = 0;
+  let pending = 0;
 
-  readonly add = (bytes: Uint8Array): number => {
-    if (this.length + bytes.length + 2 > CHUNK) this.flush();
-    if (bytes.length + 2 > CHUNK) return this.out.push(decodeDoc(bytes) as unknown as V) - 1;
-    if (!this.buf) {
-      this.buf = spare ?? new Uint8Array(CHUNK);
-      spare = undefined;
+  function flush(): void {
+    if (pending === 0) return;
+    if (pending === 1) {
+      out.push(decodeDoc(buf!.subarray(1, length)) as unknown as V);
+    } else {
+      buf![length] = 0x5d;
+      const values = JSON.parse(fromUtf8.decode(buf!.subarray(0, length + 1))) as V[];
+      // A value that is not one JSON document would shift the others into its slot.
+      if (values.length !== pending) throw new CorruptDatabaseError("bad JSON doc");
+      for (const v of values) out.push(v);
     }
-    this.buf[this.length] = this.pending === 0 ? 0x5b : 0x2c;
-    this.buf.set(bytes, this.length + 1);
-    this.length += bytes.length + 1;
-    return this.out.length + this.pending++;
-  };
-
-  done(): (slot: number | undefined) => V | undefined {
-    this.flush();
-    if (this.buf) spare = this.buf;
-    this.buf = undefined;
-    const out = this.out;
-    return (slot) => (slot === undefined ? undefined : out[slot]);
+    length = pending = 0;
   }
 
-  private flush(): void {
-    if (this.pending === 0) return;
-    if (this.pending === 1) {
-      this.out.push(decodeDoc(this.buf!.subarray(1, this.length)) as unknown as V);
-      this.length = 0;
-      this.pending = 0;
-      return;
-    }
-    this.buf![this.length] = 0x5d;
-    const values = JSON.parse(fromUtf8.decode(this.buf!.subarray(0, this.length + 1))) as V[];
-    // A value that is not one JSON document would shift the others into its slot.
-    if (values.length !== this.pending) throw new CorruptDatabaseError("a stored value is not one JSON document");
-    for (const v of values) this.out.push(v);
-    this.length = 0;
-    this.pending = 0;
-  }
+  return [
+    (bytes: Uint8Array): number => {
+      if (length + bytes.length + 2 > CHUNK) flush();
+      if (bytes.length + 2 > CHUNK) return out.push(decodeDoc(bytes) as unknown as V) - 1;
+      if (!buf) {
+        buf = spare ?? new Uint8Array(CHUNK);
+        spare = undefined;
+      }
+      buf[length] = pending === 0 ? 0x5b : 0x2c;
+      buf.set(bytes, length + 1);
+      length += bytes.length + 1;
+      return out.length + pending++;
+    },
+    (): ((slot: number | undefined) => V | undefined) => {
+      flush();
+      if (buf) spare = buf;
+      buf = undefined;
+      return (slot) => (slot === undefined ? undefined : out[slot]);
+    },
+  ];
 }
 
 /** `decodeDoc` of each value, batched when there are several. */
 export function decodeDocs(values: readonly (Uint8Array | undefined)[]): (StoredDoc | undefined)[] {
   if (values.length === 1) return [values[0] && decodeDoc(values[0])];
-  const batch = new JsonBatch();
-  const slots = values.map((v) => v && batch.add(v));
-  return slots.map(batch.done());
+  const [add, done] = jsonBatch();
+  const slots = values.map((v) => v && add(v));
+  return slots.map(done());
 }
 
 export function isObject(v: unknown): v is Record<string, unknown> {
@@ -172,10 +172,10 @@ export function isObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** Why `v` cannot be one value of a key, or undefined if it can. Numbers from `JSON.parse` are finite. */
-function unindexable(v: unknown): Unindexable["why"] | undefined {
+function unindexable(v: unknown): string | undefined {
   if (v === null || typeof v === "boolean" || typeof v === "number") return undefined;
-  if (typeof v === "string") return v.isWellFormed() ? undefined : "lone-surrogate";
-  return "not-scalar";
+  if (typeof v === "string") return v.isWellFormed() ? undefined : "surrogate";
+  return "scalar";
 }
 
 const MAX_ENTRIES_PER_INDEX = 1_000;
@@ -185,13 +185,7 @@ const MAX_ENTRIES_PER_INDEX = 1_000;
  * so without a bound one large field could pass kv's batch limit and leave an
  * index building for good.
  */
-const MAX_FIELDS_BYTES = 1024 * 1024;
-
-/** Why one document cannot be in one index. A missing path is not here: an index reads it as null, or does not hold the document. */
-type Unindexable = {
-  readonly path: string;
-  readonly why: "not-scalar" | "lone-surrogate" | "text-not-string" | "key-too-long" | "too-many-entries" | "fields-too-large";
-};
+const MAX_FIELDS_BYTES = 1 << 20;
 
 export const NONE: readonly Entry[] = [];
 
@@ -225,13 +219,10 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
   for (const ix of coll.maintained) {
     if (ix === skip) continue;
     const entries = indexEntries(ix, id, doc, side);
-    if (!("why" in entries)) {
+    if (typeof entries !== "string") {
       for (const e of entries) out.push(e);
     } else if (side === "next") {
-      throw new DocStoreError(
-        "document",
-        `index "${ix.name}" of "${coll.name}" cannot hold the value at "${entries.path}" (${entries.why})`,
-      );
+      badDoc(`"${coll.name}.${ix.name}": ${entries}`);
     }
   }
   return out;
@@ -244,14 +235,14 @@ export function entriesOf(coll: BoundCollection, id: Uint8Array, doc: StoredDoc,
  * at its array field. Whether a document is in an index is decided before
  * its values are checked, so it does not depend on the order of `by`.
  */
-export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc): readonly Entry[] | Unindexable;
-export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | Unindexable;
-export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | Unindexable {
+export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc): readonly Entry[] | string;
+export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side): readonly StoredEntry[] | string;
+export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, side: Side = "next"): readonly StoredEntry[] | string {
   const { target, paths } = ix;
   const multi = target.kind === "multi";
   const values: Scalar[] = [];
   let firsts: readonly Scalar[] | undefined;
-  let bad: Unindexable | undefined;
+  let bad: string | undefined;
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i]!;
     let v = readPath(doc, path);
@@ -259,18 +250,18 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
       if (target.unique || (multi && i === 0)) return NONE;
       v = null;
     }
-    let why: Unindexable["why"] | undefined;
+    let why: string | undefined;
     if (i === 0 && multi && Array.isArray(v)) {
       if (v.length === 0) return NONE;
       for (const e of v) why ??= unindexable(e);
       firsts = [...new Set(v as Scalar[])];
-      if (firsts.length > MAX_ENTRIES_PER_INDEX) why ??= "too-many-entries";
+      if (firsts.length > MAX_ENTRIES_PER_INDEX) why ??= "entries";
       values.push(null);
     } else {
       why = unindexable(v);
       values.push(v as Scalar);
     }
-    if (why) bad ??= { path: path.join("."), why };
+    if (why) bad ??= `${path.join(".")} (${why})`;
   }
   if (bad) return bad;
 
@@ -278,7 +269,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
   let tail: Uint8Array | undefined = id;
   if (ix.text) {
     const text = readPath(doc, ix.text) ?? null;
-    if (text !== null && typeof text !== "string") return { path: ix.text.join("."), why: "text-not-string" };
+    if (text !== null && typeof text !== "string") return `${ix.text.join(".")} (text)`;
     value = textValue(text ?? "");
   } else if (target.unique) tail = undefined;
   else value = target.include ? fieldsValue(doc, target.include, side) : EMPTY;
@@ -286,7 +277,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
   const n = firsts?.length ?? 1;
   // A UTF-16 unit is at most 3 UTF-8 bytes, so only long text is encoded to be counted.
   if (target.include && value.length * 3 * n > MAX_FIELDS_BYTES && bytesOf(value).length * n > MAX_FIELDS_BYTES) {
-    return { path: target.include.join(","), why: "fields-too-large" };
+    return `${ix.name} (fields)`;
   }
 
   const prefix = target.prefix;
@@ -294,7 +285,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
   for (const first of firsts ?? [values[0]!]) {
     values[0] = first;
     const key = encodeTuple(values, prefix, tail);
-    if (key.length > LIMITS.keyBytes) return { path: paths.map((p) => p.join(".")).join(","), why: "key-too-long" };
+    if (key.length > LIMITS.keyBytes) return `${ix.name} (key)`;
     out.push({ key, value });
   }
   return out;
@@ -359,12 +350,12 @@ export function readPath(doc: unknown, path: Path): unknown {
 }
 
 /** A unique key and the id of the row about to write it. */
-export type Claim = { readonly key: Uint8Array; readonly id: Uint8Array };
+export type Claim = readonly [key: Uint8Array, id: Uint8Array];
 
 /**
  * The first claim that would leave two rows holding one unique value, as the
  * ids of the claimant and of the holder, or undefined when every key is
- * free. `owners[i]` is the stored value of `claims[i].key`: the id of the row
+ * free. `owners[i]` is the stored value of `claims[i][0]`: the id of the row
  * that holds the key. It stands in the way unless `released` says the
  * transaction removes that key. Two claims of one key clash too.
  */
@@ -376,7 +367,7 @@ export function uniqueConflict(
   // One claim has no other to clash with: no string for its key.
   const taken = claims.length > 1 ? new Map<string, Uint8Array>() : undefined;
   for (let i = 0; i < claims.length; i++) {
-    const { key, id } = claims[i]!;
+    const [key, id] = claims[i]!;
     const owner = owners[i];
     if (owner && !bytesEqual(owner, id) && !released?.(key)) return [id, owner];
     if (!taken) continue;

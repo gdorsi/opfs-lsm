@@ -1,7 +1,6 @@
 import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
-import { declaredIndex, parseCatalog, type BoundCollection, type BoundIndex } from "./catalog.js";
+import { declaredIndex, parseCatalog, type BoundCollection } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
-import { badQuery } from "./errors.js";
 import {
   CATALOG_KEY,
   bytesEqual,
@@ -16,7 +15,7 @@ import {
   utf8Bytes,
   type CollectionId,
 } from "./keys.js";
-import { keyOnly, type IndexEntry, type JsonDoc } from "./schema.js";
+import type { IndexEntry, JsonDoc } from "./schema.js";
 import type { StoreCore } from "./store.js";
 
 /** Why kv closed: "close" for the kv handle's `close()`, "destroyed" when its database was removed. */
@@ -43,7 +42,15 @@ export type FeedEvent<T extends JsonDoc = JsonDoc> =
   | { readonly kind: "append"; readonly seq: number; readonly changes: readonly Change<T>[] };
 
 /** One index's ops in a run, by document id. */
-type EntryOps = Map<string, { readonly removed: Uint8Array[]; readonly added: Uint8Array[] }>;
+type EntryOps = Map<string, readonly [removed: Uint8Array[], added: Uint8Array[]]>;
+
+type Run = readonly [
+  puts: Uint8Array[],
+  /** The record's other puts and dels: grouped by index prefix on demand. */
+  entries: Exclude<ChangeOp, { readonly type: "deleteRange" }>[],
+  doc: (slot: number) => StoredDoc,
+  before: (index: string, id: string, slot: number | undefined) => IndexEntry[],
+];
 
 /**
  * The ops of one kv record that one catalog describes: the rows, parsed
@@ -51,54 +58,41 @@ type EntryOps = Map<string, { readonly removed: Uint8Array[]; readonly added: Ui
  * document of an event or none, and the collection's index entries, grouped
  * by index on the first `before` that asks for one.
  */
-class Run {
-  readonly puts: Uint8Array[] = [];
-  /** The record's other puts and dels: `group` keeps an index's by its prefix. */
-  readonly entries: Exclude<ChangeOp, { readonly type: "deleteRange" }>[] = [];
-  private docs: (StoredDoc | undefined)[] | undefined;
-  private coll: BoundCollection | undefined;
-  private readonly byIndex = new Map<string, EntryOps>();
+function createRun(bound: () => BoundCollection): Run {
+  const puts: Uint8Array[] = [];
+  const entries: Exclude<ChangeOp, { readonly type: "deleteRange" }>[] = [];
+  let docs: (StoredDoc | undefined)[] | undefined;
+  let coll: BoundCollection | undefined;
+  const byIndex = new Map<string, EntryOps>();
+  const doc = (slot: number): StoredDoc => (docs ??= decodeDocs(puts))[slot]!;
 
-  constructor(private readonly bound: () => BoundCollection) {}
-
-  doc(slot: number): StoredDoc {
-    return (this.docs ??= decodeDocs(this.puts))[slot]!;
-  }
-
-  /** The document's entries in `index` before the change: what the write removed, and what it holds now that the write did not add. */
-  before(index: string, id: string, slot: number | undefined): IndexEntry[] {
-    const ix = this.ix(index);
-    let ops = this.byIndex.get(index);
-    if (!ops) this.byIndex.set(index, (ops = this.group(ix)));
+  const before = (index: string, id: string, slot: number | undefined): IndexEntry[] => {
+    // A building index is written like a ready one, so before reads it too.
+    const ix = declaredIndex((coll ??= bound()), index);
+    let ops = byIndex.get(index);
+    if (!ops) {
+      ops = new Map();
+      for (const op of entries) {
+        if (!hasPrefix(op.key, ix.target.prefix)) continue;
+        const oid = keyId(ix.target, op.key);
+        let mine = ops.get(oid);
+        if (!mine) ops.set(oid, (mine = [[], []]));
+        mine[op.type === "del" ? 0 : 1].push(op.key);
+      }
+      byIndex.set(index, ops);
+    }
     const mine = ops.get(id);
-    const keys = mine ? mine.removed.slice() : [];
+    const keys = mine ? mine[0].slice() : [];
     if (slot !== undefined) {
-      const now = indexEntries(ix, utf8Bytes(id), this.doc(slot));
-      const added = new Set(mine?.added.map(keyString));
+      const now = indexEntries(ix, utf8Bytes(id), doc(slot));
+      const added = new Set(mine?.[1].map(keyString));
       if (Array.isArray(now)) for (const e of now) if (!added.has(keyString(e.key))) keys.push(e.key);
     }
     keys.sort(compareBytes);
     return decodeEntries(ix.target, keys.map((key) => ({ key, value: undefined })), 0);
-  }
+  };
 
-  private ix(index: string): BoundIndex {
-    // A building index is written like a ready one, so before reads it too.
-    const ix = declaredIndex((this.coll ??= this.bound()), index);
-    if (!keyOnly(ix.target)) badQuery(`before cannot read "${index}"`);
-    return ix;
-  }
-
-  private group(ix: BoundIndex): EntryOps {
-    const out: EntryOps = new Map();
-    for (const op of this.entries) {
-      if (!hasPrefix(op.key, ix.target.prefix)) continue;
-      const id = keyId(ix.target, op.key);
-      let mine = out.get(id);
-      if (!mine) out.set(id, (mine = { removed: [], added: [] }));
-      (op.type === "del" ? mine.removed : mine.added).push(op.key);
-    }
-    return out;
-  }
+  return [puts, entries, doc, before];
 }
 
 export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
@@ -118,7 +112,7 @@ export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
     this.#run = run;
     Object.defineProperty(this, "doc", {
       enumerable: true,
-      get: () => (slot === undefined ? undefined : (run.doc(slot) as unknown as T)),
+      get: () => (slot === undefined ? undefined : (run[2](slot) as unknown as T)),
     });
   }
 
@@ -128,14 +122,10 @@ export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
    * not in the index. They come from the index entries the write removed and
    * added, and from `doc` for an index the write left alone, so nothing is
    * read. `index` is a sorted or multi index that is not unique and includes
-   * no field: a write can replace the value of any other entry in place, and
-   * the key of a unique entry does not name its document. Throws
-   * DocStoreError "query" for any other index, and "schema" or
-   * "index-failed" when the catalog of the change holds the index otherwise
-   * than this handle declares it, as a query does, but not while it builds.
+   * no field.
    */
   before(index: string): IndexEntry[] {
-    return this.#run.before(index, this.id, this.#slot);
+    return this.#run[3](index, this.id, this.#slot);
   }
 }
 
@@ -166,7 +156,7 @@ function collectionIdIn(bytes: Uint8Array | undefined, name: string): Collection
  * cannot tell what the documents were then, and sends a gap.
  */
 export function followCollection<T extends JsonDoc>(store: StoreCore, name: string, listener: (change: FeedEvent<T>) => void): () => void {
-  const kv = store.db;
+  const [kv, head, feeds, , , collectionIn] = store;
   let live = true;
   let held: ChangeEvent[] | undefined;
   let id: CollectionId | undefined;
@@ -179,7 +169,7 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
   let stale = false;
 
   /** Every record at or below this seq reached the listener, as an event or behind a gap. A new feed owes none before it. */
-  let shown = store.head;
+  let shown = head();
   /** Settles once the read in flight has landed and replayed what it held. */
   let reading: Promise<void> | undefined;
   /** A throw in `read` still surfaces, as an unhandled rejection: `reading` only says it settled. */
@@ -192,11 +182,11 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
   const emit = (change: FeedEvent<T>) => {
     if (!live) return;
     // The listener reads again, so it holds every record kv announced so far.
-    if (change.kind === "gap") shown = store.head;
+    if (change.kind === "gap") shown = head();
     try {
       listener(change);
     } catch (err) {
-      console.error("docstore changes() listener threw", err);
+      console.error("docstore changes", err);
     }
   };
 
@@ -208,7 +198,7 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
 
   const newRun = () => {
     const bytes = catalog;
-    return new Run(() => store.collectionIn(bytes, name));
+    return createRun(() => collectionIn(bytes, name));
   };
 
   const append = (seq: number, ops: readonly ChangeOp[]) => {
@@ -223,45 +213,35 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
       emit({ kind: "gap" });
     };
     for (const op of ops) {
-      switch (op.type) {
-        case "putLarge":
-          // `apply` loaded the documents of the collection it knew. A catalog this large, or a document of a
-          // collection that this record's own catalog write bound, is read again by the listener.
-          if (bytesEqual(op.key, CATALOG_KEY)) {
-            gap();
-            return resync();
-          }
-          if (prefix && hasPrefix(op.key, prefix)) gap();
-          else if (prefix) run.entries.push(op);
-          break;
-        case "put":
-        case "del":
-          if (prefix && hasPrefix(op.key, prefix)) {
-            const slot = op.type === "put" ? run.puts.push(op.value) - 1 : undefined;
-            changes.push(new Change<T>(idOf(op.key, prefix.length), slot, run));
-          } else if (bytesEqual(op.key, CATALOG_KEY)) {
-            // Copied: the bytes are a view of a memtable chunk.
-            const bytes = op.type === "put" ? op.value.slice() : undefined;
-            const next = collectionIdIn(bytes, name);
-            if (next === id) {
-              catalog = bytes;
-              run = newRun();
-              continue;
-            }
-            follow(next, bytes);
-            gap();
-          } else if (prefix) {
-            run.entries.push(op);
-          }
-          break;
-        case "deleteRange": {
-          const overCatalog = touches(op, CATALOG_KEY);
-          // A clear, or another layer's delete. The op says which rows are gone only by their seqs, which the feed does not keep.
-          if (overCatalog || (prefix && touches(op, prefix))) gap();
-          // Where the collection is now, the next catalog read says.
-          if (overCatalog) return resync();
-          break;
+      if (op.type === "deleteRange") {
+        const overCatalog = touches(op, CATALOG_KEY);
+        // A clear, or another layer's delete. The op says which rows are gone only by their seqs, which the feed does not keep.
+        if (overCatalog || (prefix && touches(op, prefix))) gap();
+        // Where the collection is now, the next catalog read says.
+        if (overCatalog) return resync();
+      } else if (prefix && hasPrefix(op.key, prefix)) {
+        if (op.type === "putLarge") gap();
+        else {
+          const slot = op.type === "put" ? run[0].push(op.value) - 1 : undefined;
+          changes.push(new Change<T>(idOf(op.key, prefix.length), slot, run));
         }
+      } else if (bytesEqual(op.key, CATALOG_KEY)) {
+        if (op.type === "putLarge") {
+          gap();
+          return resync();
+        }
+        // Copied: the bytes are a view of a memtable chunk.
+        const bytes = op.type === "put" ? op.value.slice() : undefined;
+        const next = collectionIdIn(bytes, name);
+        if (next === id) {
+          catalog = bytes;
+          run = newRun();
+          continue;
+        }
+        follow(next, bytes);
+        gap();
+      } else if (prefix) {
+        run[1].push(op);
       }
     }
     if (changes.length > 0) emit({ kind: "append", seq, changes });
@@ -309,7 +289,7 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
       case "closed":
         emit({ kind: "closed", reason: event.reason });
         live = false;
-        store.feeds.delete(behind);
+        feeds.delete(behind);
         return;
     }
   };
@@ -324,11 +304,11 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
     held = first;
     track(
       kv
-        .view(async (snap) => ({ seq: snap.seq, catalog: await snap.get(CATALOG_KEY) }))
+        .view(async (snap) => [snap.seq, await snap.get(CATALOG_KEY)] as const)
         .then(
-          (base) => {
-            shown = through = base.seq;
-            follow(collectionIdIn(base.catalog, name), base.catalog);
+          ([seq, cat]) => {
+            shown = through = seq;
+            follow(collectionIdIn(cat, name), cat);
             if (stale) emit({ kind: "gap" });
             stale = false;
             return held!;
@@ -336,7 +316,7 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
           (err: unknown) => {
             follow(undefined, undefined);
             if (err instanceof ClosedError) return held!;
-            console.error("docstore changes() could not read the catalog", err);
+            console.error("docstore catalog", err);
             stale = true;
             return held!.filter((event) => event.kind === "closed");
           },
@@ -357,11 +337,11 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
   };
 
   const off = kv.changes(deliver);
-  store.feeds.add(behind);
+  feeds.add(behind);
   resync();
   return () => {
     live = false;
-    store.feeds.delete(behind);
+    feeds.delete(behind);
     off();
   };
 }
