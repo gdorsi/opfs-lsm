@@ -2,4 +2,4 @@
 "@opfs-lsm/docstore": patch
 ---
 
-docstore changes only internally, and its error codes say more about what each covers.
+Internal cleanup with no behavior change. The `query` and `document` error codes now say what each covers.

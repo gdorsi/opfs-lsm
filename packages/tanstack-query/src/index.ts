@@ -158,7 +158,8 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   let listed: string | undefined;
   let listening = false;
 
-  // Drops the page lists of the scope before. `next` is what scopeId hashes, known before the hash is.
+  // Drops the page lists of the scope before. `next` names the new scope by its version and owner, before scopeId's
+  // hash resolves.
   function forget(next?: string) {
     listed = next;
     recorded.clear();

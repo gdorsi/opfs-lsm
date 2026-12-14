@@ -22,7 +22,8 @@ export type DocStoreErrorCode =
    * A bad or repeated id, a value that is no JSON object or that an index
    * cannot hold, a document too large to delete, a `modify` fn that changed
    * the id or a `modifyMany` fn that returned the wrong number of entries,
-   * or a batch used outside its synchronous body. Nothing is stored.
+   * or a batch used outside its synchronous body or writing one collection
+   * twice. Nothing is stored.
    */
   | "document"
   /**
