@@ -22,44 +22,63 @@ export const NO_PREFIX = new Uint8Array(0);
  * the key and the value once each.
  */
 export class BlockEntry {
-  /** The copy `key` made. Null once another record was compared with this one, see `waits`. */
-  private copied: Uint8Array | null | undefined = undefined;
+  /** The copy `key` made. Null once another record was compared with this one, see `#waits`. */
+  #copied: Uint8Array | null | undefined = undefined;
+  readonly #seqAt: number;
+  readonly #valAt: number;
+  readonly #valLen: number;
+  readonly #prefix: Uint8Array;
+  readonly #suffixAt: number;
+  readonly #suffixLength: number;
 
   constructor(
     readonly block: Uint8Array,
     readonly kind: "put" | "del",
     /** Where the record's u64 seq is in `block`. */
-    private readonly seqAt: number,
-    /** The value is `block[valueAt, valueAt + valueLength)`, empty for a delete. */
-    readonly valueAt: number,
-    readonly valueLength: number,
+    seqAt: number,
+    /** The value is `block[valAt, valAt + valLen)`, empty for a delete. */
+    valAt: number,
+    valLen: number,
     /** A view of `block`, shared by every record of it. */
-    private readonly prefix: Uint8Array,
-    private readonly suffixAt: number,
-    private readonly suffixLength: number,
+    prefix: Uint8Array,
+    suffixAt: number,
+    suffixLength: number,
     /** Set for a large put, whose value in `block` is the `at` of its reference. */
     readonly large?: LoadLarge,
-  ) {}
+  ) {
+    this.#seqAt = seqAt;
+    this.#valAt = valAt;
+    this.#valLen = valLen;
+    this.#prefix = prefix;
+    this.#suffixAt = suffixAt;
+    this.#suffixLength = suffixLength;
+  }
+
+  get value(): Uint8Array {
+    return this.block.subarray(this.#valAt, this.#valAt + this.#valLen);
+  }
 
   /** The WAL seq that wrote the entry. Read when asked: a scan needs it only under a range delete. */
   get seq(): Seq {
-    return seqIn(this.block, this.seqAt);
+    return seqIn(this.block, this.#seqAt);
   }
 
   /** A copy to hand out, as `copyOut` makes one, made once unless the app detached it. */
   get key(): Uint8Array {
-    let k = this.copied;
-    const { prefix, suffixLength } = this;
+    let k = this.#copied;
+    const prefix = this.#prefix;
+    const suffixLength = this.#suffixLength;
     // A pooled copy reads empty once the app transfers the buffer of another copy in its pool.
     if (!k || k.length !== prefix.length + suffixLength) {
-      const { block, suffixAt } = this;
+      const { block } = this;
+      const suffixAt = this.#suffixAt;
       const from = suffixAt - prefix.length;
       const to = suffixAt + suffixLength;
       // The record's own bytes always sit before its suffix, so one copy
       // puts the suffix in its place and leaves room for the prefix.
       k = to - from > ON_HEAP_BYTES ? copyOut(block.subarray(from, to)) : block.slice(from, to);
       if (prefix.length > 0) k.set(prefix);
-      this.copied = k;
+      this.#copied = k;
     }
     return k;
   }
@@ -69,23 +88,24 @@ export class BlockEntry {
    * keeps waiting is compared with every record that passes it, so from the
    * second on its key is worth a copy, which compares faster than two blocks.
    */
-  private waits(): boolean {
-    if (this.copied !== undefined) return true;
-    this.copied = null;
+  #waits(): boolean {
+    if (this.#copied !== undefined) return true;
+    this.#copied = null;
     return false;
   }
 
   /** `compareFrom(this.key, key, from)`, on the bytes in the block. */
   compareKey(key: Uint8Array, from: number): number {
-    const { block, prefix } = this;
-    const length = prefix.length + this.suffixLength;
+    const { block } = this;
+    const prefix = this.#prefix;
+    const length = prefix.length + this.#suffixLength;
     const n = Math.min(length, key.length);
     let i = from;
     for (const end = Math.min(prefix.length, n); i < end; i++) {
       const d = prefix[i]! - key[i]!;
       if (d !== 0) return d;
     }
-    const shift = this.suffixAt - prefix.length;
+    const shift = this.#suffixAt - prefix.length;
     for (; i < n; i++) {
       const d = block[shift + i]! - key[i]!;
       if (d !== 0) return d;
@@ -94,24 +114,24 @@ export class BlockEntry {
   }
 
   /** `compareFrom(this.key, other.key, from)`, with no copy of this key and none of the other's the first time it is asked. */
-  compareEntry(other: BlockEntry, from: number): number {
-    if (other.waits()) return this.compareKey(other.key, from);
-    const aPrefix = this.prefix.length;
-    const bPrefix = other.prefix.length;
-    const aLength = aPrefix + this.suffixLength;
-    const bLength = bPrefix + other.suffixLength;
+  static cmp(self: BlockEntry, other: BlockEntry, from: number): number {
+    if (other.#waits()) return self.compareKey(other.key, from);
+    const aPrefix = self.#prefix.length;
+    const bPrefix = other.#prefix.length;
+    const aLength = aPrefix + self.#suffixLength;
+    const bLength = bPrefix + other.#suffixLength;
     const n = Math.min(aLength, bLength);
     // Byte i of a key is `prefix[i]` inside the prefix and `block[shift + i]` past it.
-    const aShift = this.suffixAt - aPrefix;
-    const bShift = other.suffixAt - bPrefix;
+    const aShift = self.#suffixAt - aPrefix;
+    const bShift = other.#suffixAt - bPrefix;
     let i = from;
     for (const end = Math.min(aPrefix, bPrefix, n); i < end; i++) {
-      const d = this.prefix[i]! - other.prefix[i]!;
+      const d = self.#prefix[i]! - other.#prefix[i]!;
       if (d !== 0) return d;
     }
     // Where only the longer prefix still runs.
-    const a = aPrefix > bPrefix ? this.prefix : this.block;
-    const b = bPrefix > aPrefix ? other.prefix : other.block;
+    const a = aPrefix > bPrefix ? self.#prefix : self.block;
+    const b = bPrefix > aPrefix ? other.#prefix : other.block;
     const aAt = aPrefix > bPrefix ? 0 : aShift;
     const bAt = bPrefix > aPrefix ? 0 : bShift;
     for (const end = Math.min(Math.max(aPrefix, bPrefix), n); i < end; i++) {
@@ -119,7 +139,7 @@ export class BlockEntry {
       if (d !== 0) return d;
     }
     for (; i < n; i++) {
-      const d = this.block[aShift + i]! - other.block[bShift + i]!;
+      const d = self.block[aShift + i]! - other.block[bShift + i]!;
       if (d !== 0) return d;
     }
     return aLength - bLength;
@@ -136,14 +156,14 @@ export type LayerEntry =
 
 /** `compareFrom(a.key, b.key, from)`, without copying the key of a run's record. */
 export function compareEntries(a: LayerEntry, b: LayerEntry, from: number): number {
-  if (a.block) return b.block ? a.compareEntry(b, from) : a.compareKey(b.key, from);
+  if (a.block) return b.block ? BlockEntry.cmp(a, b, from) : a.compareKey(b.key, from);
   if (b.block) return -b.compareKey(a.key, from);
   return compareFrom(a.key, b.key, from);
 }
 
 /** A put's value, to read where it is. Not for a large put: a scan that hands out values loads those first (`withValues`). */
 export function valueOf(e: LayerEntry): Uint8Array {
-  return e.block ? e.block.subarray(e.valueAt, e.valueAt + e.valueLength) : e.value!;
+  return e.value!;
 }
 
 /** A put's key as a read hands it out: a copy, as `copyOut` makes one. */
@@ -261,12 +281,12 @@ export function filterCursor(cursor: LayerCursor, patterns: readonly Uint8Array[
  * bytes no earlier round asked for, whatever the cache evicted in between.
  */
 export class ReadSet {
-  private readonly held: HeldReads = new Map();
+  readonly #held: HeldReads = new Map();
 
   /** Runs a read against this set. `read` must be synchronous: a lookup after an await would not see the set. */
   attempt<T>(read: () => T): T {
     const outer = reading;
-    reading = this.held;
+    reading = this.#held;
     try {
       return read();
     } finally {
@@ -278,7 +298,7 @@ export class ReadSet {
   async settle<T>(read: () => Maybe<T>, first: Maybe<T> = this.attempt(read)): Promise<T> {
     for (let r = first; ; r = this.attempt(read)) {
       if (!(r instanceof Miss)) return r;
-      this.add(await r.ready);
+      this.#add(await r.ready);
     }
   }
 
@@ -286,14 +306,14 @@ export class ReadSet {
   keep(miss: Miss): Miss {
     return new Miss(
       miss.ready.then((fills) => {
-        this.add(fills);
+        this.#add(fills);
         return fills;
       }),
     );
   }
 
-  private add(fills: readonly Fill[]): void {
-    for (const [key, value] of fills) this.held.set(key, value);
+  #add(fills: readonly Fill[]): void {
+    for (const [key, value] of fills) this.#held.set(key, value);
   }
 }
 

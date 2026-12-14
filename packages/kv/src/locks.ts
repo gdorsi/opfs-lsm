@@ -4,10 +4,11 @@ export function withLock<T>(name: string, fn: () => Promise<T>, mode: LockMode):
   return navigator.locks.request(name, { mode }, fn) as unknown as Promise<T>;
 }
 
+const tag = (kind: string, name: string, extra?: string | number): string =>
+  extra === undefined ? `opfs-lsm-${kind}/${name}` : `opfs-lsm-${kind}/${name}/${extra}`;
+
 /** The BroadcastChannel where tabs share appends and new generations. */
-export function layersChannel(name: string): string {
-  return `opfs-lsm-layers/${name}`;
-}
+export const layersChannel = (name: string): string => tag("layers", name);
 
 /**
  * Held shared by `openDb` from before it touches either store until it
@@ -15,13 +16,9 @@ export function layersChannel(name: string): string {
  * holds it while open: `destroyDb` waits on the handles' IndexedDB
  * connections instead. Lock order everywhere: open, compaction, ingest.
  */
-export function openLock(name: string): string {
-  return `opfs-lsm-open/${name}`;
-}
+export const openLock = (name: string): string => tag("open", name);
 
-export function reclaimLock(name: string): string {
-  return `opfs-lsm-reclaim/${name}`;
-}
+export const reclaimLock = (name: string): string => tag("reclaim", name);
 
 /**
  * Run `fn` holding the reclaim lock shared. While any tab holds it, the
@@ -45,18 +42,14 @@ export async function unlessHeld(name: string, fn: () => Promise<void>): Promise
   });
 }
 
-export function compactLock(name: string): string {
-  return `opfs-lsm-compact/${name}`;
-}
+export const compactLock = (name: string): string => tag("compact", name);
 
 /**
  * A pin: held shared while a tab can read the state `state` of database
  * `name`, `<generation>.<ingestedThrough>`, so the host frees no large value
  * that state reaches (design.md, "Large values").
  */
-function pinLock(name: string, state: string): string {
-  return `opfs-lsm-pin/${name}/${state}`;
-}
+const pinLock = (name: string, state: string): string => tag("pin", name, state);
 
 /**
  * Ask for the pin of `state`, and return what lets go of it, before or
@@ -83,30 +76,22 @@ export async function pinsOf(name: string): Promise<string[]> {
 }
 
 /** Held by the one handle that answers the host's offers when storage is full, while it has a handler. */
-export function fullLock(name: string): string {
-  return `opfs-lsm-full/${name}`;
-}
+export const fullLock = (name: string): string => tag("full", name);
 
-export function ingestLock(name: string): string {
-  return `opfs-lsm-ingest/${name}`;
-}
+export const ingestLock = (name: string): string => tag("ingest", name);
 
 /**
  * Held shared by every host while a tab of it watches `name`. The host that
  * finds it free starts the reserve's session (docs/reserve.md).
  */
-export function watchLock(name: string): string {
-  return `opfs-lsm-watch/${name}`;
-}
+export const watchLock = (name: string): string => tag("watch", name);
 
 /**
  * Held shared by each host whose tabs ask for a reserve of `bytes`, while
  * they do. The browser lets go of a host's locks when it ends, so a size
  * whose lock no context holds is no live host's.
  */
-export function reserveLock(name: string, bytes: number): string {
-  return `opfs-lsm-reserve/${name}/${bytes}`;
-}
+export const reserveLock = (name: string, bytes: number): string => tag("reserve", name, bytes);
 
 /**
  * True when a context holds Web Lock `name` or asks for it. Unlike
@@ -138,6 +123,4 @@ export function runLock(dbName: string, path: string): string {
 }
 
 /** The BroadcastChannel where a read worker tells the hosts it let go of a run file of database `name`. */
-export function releasedChannel(name: string): string {
-  return `opfs-lsm-released/${name}`;
-}
+export const releasedChannel = (name: string): string => tag("released", name);

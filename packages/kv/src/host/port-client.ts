@@ -33,7 +33,7 @@ export function createPortIngestClient(open: Host | (() => Host)): IngestClient 
   let ended: Error | undefined;
   let port!: Port;
   let stopped = false;
-  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; msg: ClientToHost }>();
+  const pending = new Map<number, readonly [resolve: (v: unknown) => void, reject: (e: Error) => void, msg: ClientToHost]>();
   const watches = new Map<string, ClientToHost>();
 
   const listener = ((ev: MessageEvent<HostToClient>) => {
@@ -41,12 +41,12 @@ export function createPortIngestClient(open: Host | (() => Host)): IngestClient 
     const p = pending.get(msg.id);
     if (!p) return;
     pending.delete(msg.id);
-    if ("message" in msg) p.reject(errorOfCode(msg.code, msg.message));
-    else p.resolve(msg.value);
+    if ("message" in msg) p[1](errorOfCode(msg.code, msg.message));
+    else p[0](msg.value);
   });
   const end = (err: Error) => {
     ended = err;
-    for (const p of pending.values()) p.reject(err);
+    for (const p of pending.values()) p[1](err);
     pending.clear();
   };
   const fail = () => {
@@ -60,7 +60,7 @@ export function createPortIngestClient(open: Host | (() => Host)): IngestClient 
     port.start?.();
     for (const msg of watches.values()) port.postMessage(msg);
     // Only a restart finds calls pending.
-    for (const p of pending.values()) port.postMessage(p.msg);
+    for (const p of pending.values()) port.postMessage(p[2]);
   };
   const lifecycle = ((ev: PageTransitionEvent) => {
     if (!ev.persisted) return;
@@ -93,7 +93,7 @@ export function createPortIngestClient(open: Host | (() => Host)): IngestClient 
             if (ended) return reject(ended);
             const id = nextId++;
             const msg = { id, method, args } as ClientToHost;
-            pending.set(id, { resolve, reject, msg });
+            pending.set(id, [resolve, reject, msg]);
             port.postMessage(msg);
           })
       : (...args: unknown[]) => {

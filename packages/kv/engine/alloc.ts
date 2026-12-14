@@ -37,20 +37,31 @@ let end: usize = 0;
   return load<usize>(block, HEADER);
 }
 
-@inline function setNext(prev: usize, block: usize): void {
+function setNext(prev: usize, block: usize): void {
   if (prev) store<usize>(prev, block, HEADER);
   else list = block;
 }
 
-@inline function blockSize(payload: usize): usize {
+function blockSize(payload: usize): usize {
   return max((payload + HEADER + 7) & ~7, MIN_BLOCK);
 }
 
 /** Make the `size` bytes at `block` a free block, between `prev` and `next` on the list. */
-@inline function link(prev: usize, block: usize, size: usize, next: usize): void {
+function link(prev: usize, block: usize, size: usize, next: usize): void {
   store<usize>(block, size | FREE);
   store<usize>(block, next, HEADER);
   setNext(prev, block);
+}
+
+/** Claim `need` bytes at `block` from a `have`-byte span between `prev` and `next`, keeping any usable tail free. */
+function take(prev: usize, block: usize, have: usize, need: usize, next: usize): void {
+  if (have - need >= MIN_BLOCK) {
+    link(prev, block + need, have - need, next);
+    store<usize>(block, need);
+  } else {
+    setNext(prev, next);
+    store<usize>(block, have);
+  }
 }
 
 /** The last free block, or 0. */
@@ -89,14 +100,7 @@ export function tryAlloc(size: usize): usize {
     for (let b = list; b; b = nextOf(b)) {
       const have = sizeOf(b);
       if (have >= need) {
-        const next = nextOf(b);
-        if (have - need >= MIN_BLOCK) {
-          link(prev, b + need, have - need, next);
-          store<usize>(b, need);
-        } else {
-          setNext(prev, next);
-          store<usize>(b, have);
-        }
+        take(prev, b, have, need, nextOf(b));
         return b + HEADER;
       }
       prev = b;
@@ -126,17 +130,9 @@ export function tryRealloc(ptr: usize, size: usize): usize {
     if (room < need) grow(need - room);
   }
   if (after != end && isFree(after) && have + sizeOf(after) >= need) {
-    const total = have + sizeOf(after);
-    const next = nextOf(after);
     let prev: usize = 0;
     for (let b = list; b != after; b = nextOf(b)) prev = b;
-    if (total - need >= MIN_BLOCK) {
-      link(prev, block + need, total - need, next);
-      store<usize>(block, need);
-    } else {
-      setNext(prev, next);
-      store<usize>(block, total);
-    }
+    take(prev, block, have + sizeOf(after), need, nextOf(after));
     return ptr;
   }
   const moved = tryAlloc(size);

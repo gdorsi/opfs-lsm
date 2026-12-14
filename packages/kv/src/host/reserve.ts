@@ -65,7 +65,15 @@ export type ReserveEffect =
 type Moved = { readonly next: Reserve; readonly effect: ReserveEffect };
 
 const NONE: ReserveEffect = { kind: "none" };
+const REMOVE: ReserveEffect = { kind: "remove" };
+const RELEASE: ReserveEffect = { kind: "release" };
+const OFFER: ReserveEffect = { kind: "offer" };
+const FLUSH: ReserveEffect = { kind: "flush" };
 const UNKNOWN: Reserve = { kind: "unknown" };
+
+const mv = (next: Reserve, effect: ReserveEffect = NONE): Moved => ({ next, effect });
+const held = (bytes: number): Reserve => ({ kind: "held", bytes });
+const fill = (event: { readonly head: Seq; readonly target: number }): ReserveEffect => ({ kind: "fill", head: event.head, target: event.target });
 
 function offered(head: Seq): Reserve {
   return { kind: "released", ask: { kind: "offered", head } };
@@ -78,70 +86,58 @@ function offered(head: Seq): Reserve {
  * A pair with no row changes nothing, which makes a duplicate event harmless.
  */
 export function step(state: Reserve, event: ReserveEvent): Moved {
-  if (event.kind === "first-watch" && state.kind !== "unknown") return { next: UNKNOWN, effect: NONE };
+  if (event.kind === "first-watch" && state.kind !== "unknown") return mv(UNKNOWN);
   switch (state.kind) {
     case "unknown":
       switch (event.kind) {
         case "settle":
           // No tab wants a reserve: whatever an earlier session left goes, unseen.
-          if (event.target === 0) return { next: { kind: "held", bytes: 0 }, effect: { kind: "remove" } };
-          return { next: state, effect: { kind: "inspect", head: event.head, target: event.target } };
+          return event.target === 0 ? mv(held(0), REMOVE) : mv(state, { kind: "inspect", head: event.head, target: event.target });
         case "found":
-          if (event.bytes === event.target) return { next: { kind: "held", bytes: event.bytes }, effect: NONE };
-          return {
-            next: { kind: "held", bytes: event.bytes },
-            effect: { kind: "fill", head: event.head, target: event.target },
-          };
+          return mv(held(event.bytes), event.bytes === event.target ? NONE : fill(event));
         case "refused":
-          return { next: offered(event.head), effect: { kind: "release" } };
+          return mv(offered(event.head), RELEASE);
       }
       break;
     case "held":
       switch (event.kind) {
         case "settle":
-          if (state.bytes < event.target) {
-            return { next: state, effect: { kind: "fill", head: event.head, target: event.target } };
-          }
-          if (event.target === 0 && state.bytes > 0) return { next: { kind: "held", bytes: 0 }, effect: { kind: "remove" } };
+          if (state.bytes < event.target) return mv(state, fill(event));
+          if (event.target === 0 && state.bytes > 0) return mv(held(0), REMOVE);
           break;
         case "filled":
-          return { next: { kind: "held", bytes: event.bytes }, effect: NONE };
+          return mv(held(event.bytes));
         case "fill-refused":
           // A refused rewrite leaves the smaller file in place.
-          if (state.bytes === 0) return { next: offered(event.head), effect: { kind: "offer" } };
+          if (state.bytes === 0) return mv(offered(event.head), OFFER);
           break;
         case "refused":
-          return { next: offered(event.head), effect: { kind: state.bytes > 0 ? "release" : "offer" } };
+          return mv(offered(event.head), state.bytes > 0 ? RELEASE : OFFER);
       }
       break;
     case "released":
       if (state.ask.kind === "offered") {
-        switch (event.kind) {
-          case "pull":
-            if (event.id === state.ask.pull) break;
-            return { next: { kind: "released", ask: { ...state.ask, pull: event.id } }, effect: { kind: "offer" } };
-          case "done":
-            return {
-              next: { kind: "released", ask: { kind: "after", seq: event.head } },
-              effect: event.head > state.ask.head || event.head > event.ingestedThrough ? { kind: "flush" } : NONE,
-            };
+        if (event.kind === "pull" && event.id !== state.ask.pull) return mv({ kind: "released", ask: { ...state.ask, pull: event.id } }, OFFER);
+        if (event.kind === "done") {
+          return mv(
+            { kind: "released", ask: { kind: "after", seq: event.head } },
+            event.head > state.ask.head || event.head > event.ingestedThrough ? FLUSH : NONE,
+          );
         }
         break;
       }
       switch (event.kind) {
         case "settle":
-          if (event.ingestedThrough >= state.ask.seq) {
-            return { next: state, effect: { kind: "fill", head: event.head, target: event.target } };
-          }
+          if (event.ingestedThrough >= state.ask.seq) return mv(state, fill(event));
           break;
         case "filled":
-          return { next: { kind: "held", bytes: event.bytes }, effect: NONE };
+          return mv(held(event.bytes));
         case "fill-refused":
-          return { next: offered(event.head), effect: { kind: "offer" } };
+          return mv(offered(event.head), OFFER);
       }
       break;
   }
-  return { next: state, effect: NONE };
+  return mv(state);
 }
 
 async function removeQuietly(fs: AsyncFs, path: string): Promise<void> {
@@ -173,8 +169,8 @@ export async function fillReserve(fs: AsyncFs, target: number): Promise<"ok" | "
   try {
     writer = await fs.create(RESERVE_PATH);
     const chunk = new Uint8Array(Math.min(target, FILL_CHUNK_BYTES));
-    for (let left = target; left > 0; left -= chunk.byteLength) {
-      await writer.write(left < chunk.byteLength ? chunk.subarray(0, left) : chunk);
+    for (let left = target; left > 0; left -= chunk.length) {
+      await writer.write(left < chunk.length ? chunk.subarray(0, left) : chunk);
     }
     await writer.finish();
     return "ok";

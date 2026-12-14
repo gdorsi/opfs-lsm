@@ -9,12 +9,12 @@ import {
   type DbName,
 } from "./check.js";
 import {
-  ClosedError,
   CommitError,
-  ConstraintError,
-  CorruptDatabaseError,
   StorageFullError,
   StorageUnavailableError,
+  closed as throwClosed,
+  constraint,
+  corrupt,
   isQuota,
   unavailable,
 } from "./errors.js";
@@ -37,9 +37,9 @@ import { openWorkerReadFs, preloadReadWorker } from "./opfs/worker-reads.js";
 import { loadGeneration, manifestNumbers, runsOfCopy, type GenerationMeta } from "./store/generation.js";
 import { NO_MARKS, type Marks } from "./store/marks.js";
 import { countOf, keysReader, pointGet, runLevels, withValues, type Decode, type RunLevel } from "./store/read.js";
-import { DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
+import { ADMIT_PROBATION, DEFAULT_CACHE_BYTES, PageCache } from "./store/page-cache.js";
 import { SstReader } from "./store/sst-reader.js";
-import { ViewSnapshotImpl, rangeScan, scanStep, type ViewSnapshot } from "./view.js";
+import { rangeScan, scanStep, viewSnapshot, type ViewSnapshot } from "./view.js";
 import type { ChangeEvent, ChangeListener } from "./changes.js";
 
 /** Public open options. */
@@ -285,12 +285,25 @@ type DbInternals = {
   flush(waitForCompaction: boolean): Promise<{ generation: number }>;
 };
 
-const internals = new WeakMap<Db, DbInternals>();
+type DbInternalsTuple = readonly [
+  name: DbName,
+  wal: TabWal,
+  fs: ReadFs,
+  ingestClient: IngestClient,
+  cache: PageCache,
+  mem: Memtable,
+  flush: (waitForCompaction: boolean) => Promise<{ generation: number }>,
+];
+
+const internals = new WeakMap<Db, DbInternalsTuple>();
 
 /** Throws for a Db this package did not open. */
 export function dbInternals(db: Db): DbInternals {
   const own = internals.get(db);
-  if (own) return own;
+  if (own) {
+    const [name, wal, fs, ingestClient, cache, mem, flush] = own;
+    return { name, wal, fs, ingestClient, cache, mem, flush };
+  }
   throw new Error("db was not opened by @opfs-lsm/kv");
 }
 
@@ -303,7 +316,7 @@ export function onOpfs(ingestOf: (name: DbName) => IngestClient): () => (name: D
   return () => {
     // Before the open lock: a page that is not a secure context has no Web Locks either.
     // A page with SharedWorker also has Worker, which `openDb` starts where SharedWorker is missing.
-    if (typeof Worker === "undefined" || !hasOpfs()) throw new StorageUnavailableError("openDb needs a Worker and navigator.storage.getDirectory");
+    if (typeof Worker === "undefined" || !hasOpfs()) throw new StorageUnavailableError("Worker/OPFS unavailable");
     // `opfs-lsm/` names no database, so its lookup runs while the lock is requested.
     const parent = openParent();
     parent.catch(() => undefined);
@@ -378,7 +391,7 @@ export async function openOn(
   } catch (cause) {
     // What is left raw is a browser API that is there and refused: OPFS, the SharedWorker or IndexedDB.
     if (!(cause instanceof DOMException)) throw cause;
-    throw isQuota(cause) ? new StorageFullError("the origin's storage is full", { cause }) : unavailable("the browser's storage", cause);
+    throw isQuota(cause) ? new StorageFullError("storage is full", { cause }) : unavailable("the browser's storage", cause);
   }
 }
 
@@ -398,7 +411,7 @@ async function openStores(
   try {
     const wal = await openTabWal(
       name,
-      () => (heldDb ? heldDb.closeWith("destroyed") : tabFs.quiesce?.()),
+      () => (heldDb ? heldDb[3]("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -419,16 +432,16 @@ async function openStores(
       options.rowPostMs ?? ROW_POST_MS,
     );
     heldDb = opened;
-    await opened.boot(recovering, head);
+    await opened[1](recovering, head);
     // The host takes the smallest limit across tabs, so this tab's soft cap counts as one.
-    opened.watch({
+    opened[2]({
       maxWalBytes: Math.min(options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES, caps.soft),
       compactionMemoryBytes: compactionMemoryOf(options.compactionMemoryBytes),
       reserveBytes,
     });
-    return opened.db;
+    return opened[0];
   } catch (err) {
-    if (heldDb) await heldDb.db.close();
+    if (heldDb) await heldDb[0].close();
     else {
       ingest.close();
       heldWal?.close();
@@ -457,7 +470,7 @@ function collectBatch(
   // A build that catches a check error still rejects the whole batch.
   let failure: { readonly error: unknown } | undefined;
   const live = () => {
-    if (!open) throw new ConstraintError("tx used after its callback returned");
+    if (!open) constraint("tx closed");
   };
   const add = (op: BatchOp) => {
     live();
@@ -483,9 +496,7 @@ function collectBatch(
   } finally {
     open = false;
   }
-  if (typeof (ret as { then?: unknown } | undefined)?.then === "function") {
-    throw new ConstraintError("callback must not return a thenable");
-  }
+  if (typeof (ret as { then?: unknown } | undefined)?.then === "function") constraint("sync callback required");
   if (failure) throw failure.error;
   return batch;
 }
@@ -562,18 +573,18 @@ type Retry = "behind" | "gone";
 function finished<T>(step: T | Retry): step is T {
   return step !== "behind" && step !== "gone";
 }
-const GENERATION_GONE = "the recorded generation's runs are missing";
+const GENERATION_GONE = "generation runs missing";
 
 let handles = 0;
 
 type CloseReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
 
-type OpenedDb = {
-  readonly db: Db;
-  boot(recovering: Promise<boolean>, head: HeadStart): Promise<void>;
-  watch(policy: WatchPolicy): void;
-  closeWith(reason: CloseReason): Promise<void>;
-};
+type OpenedDb = readonly [
+  db: Db,
+  boot: (recovering: Promise<boolean>, head: HeadStart) => Promise<void>,
+  watch: (policy: WatchPolicy) => void,
+  closeWith: (reason: CloseReason) => Promise<void>,
+];
 
 /**
  * Reads come from this tab's memtable over the installed SST generation and
@@ -602,7 +613,7 @@ function createDb(
    * a read of another database started inside this one's attempt shares
    * its `ReadSet`, and seqs repeat across databases.
    */
-  const largeOf: LargeOf = (seq, at) => () => cache.lookup(`${handle}.${seq}.${at}`, "probation", () => wal.large(seq, at));
+  const largeOf: LargeOf = (seq, at) => () => cache.lookup(`${handle}.${seq}.${at}`, ADMIT_PROBATION, () => wal.large(seq, at));
   const mem = new Memtable(largeOf);
   let installed: Layers = {
     generation: GENERATION_NONE,
@@ -672,7 +683,7 @@ function createDb(
   }
 
   function ensureOpen(): void {
-    if (closed) throw new ClosedError("database is closed");
+    if (closed) throwClosed();
   }
 
   /** The one place a record joins the memtable. */
@@ -924,7 +935,7 @@ function createDb(
         const step = await attempt();
         if (finished(step)) return step;
         if (step === "gone") {
-          if (++gone >= GENERATION_RETRIES) throw new CorruptDatabaseError(GENERATION_GONE);
+          if (++gone >= GENERATION_RETRIES) corrupt(GENERATION_GONE);
           // After a power loss the files can be gone for good: the host's `reconcile` records a
           // generation that pairs with the WAL (design.md, "Recovery"), and changes nothing while
           // IndexedDB names another generation than the one found broken.
@@ -1294,22 +1305,21 @@ function createDb(
       return holding(layers, () => countOf(step));
     },
     range: (range) =>
-      rangeScan({
-        start: () => {
+      rangeScan(
+        () => {
           ensureOpen();
           const layers = installed;
           const step = withValues(scanStep(mem, layers.levels, marks(), range));
           retain(layers);
-          return { step, release: () => release(layers) };
+          return [step, () => release(layers)];
         },
-        check: ensureOpen,
-        failed: ensureOpen,
-      }),
+        ensureOpen,
+      ),
     async view(body) {
       ensureOpen();
       const layers = installed;
       retain(layers);
-      const snap = new ViewSnapshotImpl(
+      const snap = viewSnapshot(
         mem.appliedThrough,
         mem.pin(),
         layers.levels,
@@ -1344,6 +1354,6 @@ function createDb(
     close: () => closeWith("close"),
   };
 
-  internals.set(db, { name, wal, fs, ingestClient, cache, mem, flush });
-  return { db, boot, watch, closeWith };
+  internals.set(db, [name, wal, fs, ingestClient, cache, mem, flush]);
+  return [db, boot, watch, closeWith];
 }

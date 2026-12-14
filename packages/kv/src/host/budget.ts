@@ -1,11 +1,8 @@
-import { ConstraintError } from "../errors.js";
+import { constraint } from "../errors.js";
 import { TARGET_RUN_BYTES } from "../store/levels.js";
 
-const KiB = 1024;
-const MiB = 1024 * KiB;
-
 /** What a tab asks for unless a test sets `compactionMemoryBytes`. */
-export const DEFAULT_COMPACTION_MEMORY_BYTES = 32 * MiB;
+export const DEFAULT_COMPACTION_MEMORY_BYTES = 32 << 20;
 
 /** A test's `compactionMemoryBytes`, or the default unless it is positive. The tab normalizes it once, before it tells the host. */
 export function compactionMemoryOf(asked: number | undefined): number {
@@ -18,12 +15,12 @@ export function compactionMemoryOf(asked: number | undefined): number {
  * and to compact before a delete frees a byte: the flush run and the
  * compaction outputs are written before their inputs go.
  */
-const DEFAULT_RESERVE_BYTES = 24 * MiB;
+const DEFAULT_RESERVE_BYTES = 24 << 20;
 
 /** A test's `reserveBytes`, or the default. `ConstraintError` unless it is an integer of at least 0. */
 export function reserveOf(asked: number | undefined): number {
   const bytes = asked ?? DEFAULT_RESERVE_BYTES;
-  if (!Number.isSafeInteger(bytes) || bytes < 0) throw new ConstraintError("reserveBytes must be an integer of at least 0");
+  if (!Number.isSafeInteger(bytes) || bytes < 0) constraint("invalid reserveBytes");
   return bytes;
 }
 
@@ -34,7 +31,7 @@ export function reserveOf(asked: number | undefined): number {
  * 256 KiB in 25-39 ms). Lower limits mean more ingests and L0 compactions
  * for little more open time saved.
  */
-export const DEFAULT_MAX_WAL_BYTES = MiB;
+export const DEFAULT_MAX_WAL_BYTES = 1 << 20;
 
 /**
  * A database with no row from any tab for this long is flushed, when at
@@ -56,7 +53,7 @@ export const IDLE_FLUSH_DUE_MS = 5000;
  * Below this a step would merge fewer than 18 sources, and a stop at one
  * less would hold writes after 17 flush runs.
  */
-export const MIN_COMPACTION_MEMORY_BYTES = 8 * MiB;
+export const MIN_COMPACTION_MEMORY_BYTES = 8 << 20;
 
 /** What the host holds to keep its working set under the app's budget. */
 export type HostBudget = {
@@ -88,7 +85,7 @@ export type HostBudget = {
 };
 
 /** The wasm module's memory when idle. */
-const MODULE_BYTES = 1 * MiB;
+const MODULE_BYTES = 1 << 20;
 /**
  * The footprint of a run of F op bytes in a flush, rounded up. About 5.4F is
  * wasm memory (measured: a 1.75 MiB run of 116-byte ops peaks at 9.4 MiB, module
@@ -99,19 +96,19 @@ const MODULE_BYTES = 1 * MiB;
  */
 const FLUSH_COST = 10;
 /** The block buffers and slots a merge session keeps per source, besides the source's window. */
-const SOURCE_BYTES = 16 * KiB;
-const MIN_CHUNK_BYTES = 64 * KiB;
-const MAX_CHUNK_BYTES = 256 * KiB;
-const CHUNK_STEP = 32 * KiB;
+const SOURCE_BYTES = 16 << 10;
+const MIN_CHUNK_BYTES = 64 << 10;
+const MAX_CHUNK_BYTES = 256 << 10;
+const CHUNK_STEP = 32 << 10;
 /** Usually a run's whole footer and bloom, so one read opens it. */
-const TAIL_BYTES = 128 * KiB;
+const TAIL_BYTES = 128 << 10;
 /**
  * The most sources a step reads. A step reads all of L1 with random keys, so
  * it should take many L0 runs. The sweep that chose this went no higher, so
  * a larger budget buys no more.
  */
 const MAX_SOURCES = 49;
-const YIELD_BYTES = 1 * MiB;
+const YIELD_BYTES = 1 << 20;
 
 /**
  * Every figure the host derives from `compactionMemoryBytes` (B), the memory

@@ -31,25 +31,18 @@ function fill(): void {
   }
   // Appending zeros is linear, so its effect on a register is the XOR of its
   // effect on each set bit.
-  for (let k: usize = 0; k < 4; k++) {
-    const table = TABLES + ((8 + k) << 10);
-    store<u32>(table, 0);
-    for (let b: u32 = 1; b < 256; b++) {
-      const low = b & (0 - b);
-      let v: u32;
-      if (b == low) {
-        v = 1 << ((<u32>k << 3) + ctz(b));
-        for (let n: usize = 0; n < LANE; n++) v = (v >> 8) ^ t(0, v & 0xff);
-      } else {
-        v = load<u32>(table + (<usize>low << 2)) ^ load<u32>(table + (<usize>(b ^ low) << 2));
-      }
-      store<u32>(table + (<usize>b << 2), v);
+  for (let k: u32 = 0; k < 4; k++) {
+    const table = TABLES + ((8 + <usize>k) << 10);
+    for (let bit: u32 = 1; bit < 256; bit <<= 1) {
+      let v = bit << (k << 3);
+      for (let n: usize = 0; n < LANE; n++) v = (v >> 8) ^ t(0, v & 0xff);
+      for (let j: u32 = 0; j < bit; j++) store<u32>(table + (<usize>(bit | j) << 2), v ^ load<u32>(table + (<usize>j << 2)));
     }
   }
   ready = true;
 }
 
-@inline function step8(c: u32, p: usize): u32 {
+function step8(c: u32, p: usize): u32 {
   const lo = load<u32>(p) ^ c;
   const hi = load<u32>(p, 4);
   return (
@@ -65,7 +58,7 @@ function fill(): void {
 }
 
 /** `r` after `LANE` zero bytes. */
-@inline function shift(r: u32): u32 {
+function shift(r: u32): u32 {
   return t(8, r & 0xff) ^ t(9, (r >> 8) & 0xff) ^ t(10, (r >> 16) & 0xff) ^ t(11, r >> 24);
 }
 

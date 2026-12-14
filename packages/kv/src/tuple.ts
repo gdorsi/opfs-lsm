@@ -1,6 +1,6 @@
 import { ON_HEAP_BYTES, pooledCopier } from "./bytes.js";
 import type { KeyBounds } from "./db.js";
-import { CorruptDatabaseError } from "./errors.js";
+import { corrupt as throwCorrupt } from "./errors.js";
 
 export type TupleValue = null | boolean | number | string;
 
@@ -12,15 +12,21 @@ const TAG_FALSE = 0x02;
 const TAG_TRUE = 0x03;
 const TAG_NUMBER = 0x04;
 const TAG_STRING = 0x05;
-const utf8 = new TextEncoder();
+const utf8 = /* @__PURE__ */ new TextEncoder();
 // `ignoreBOM` keeps a leading U+FEFF, which is part of the string. `fatal` rejects bytes no string encodes to.
-const fromUtf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
-const f64 = new DataView(new ArrayBuffer(8));
+const fromUtf8 = /* @__PURE__ */ new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
+const f64Buf = /* @__PURE__ */ new Uint8Array(8);
+const f64 = /* @__PURE__ */ new DataView(f64Buf.buffer);
 
 // One buffer for every key under construction. A key is built synchronously
 // from the first write to `take`, so nothing else can interleave.
-let buf = new Uint8Array(256);
+let buf = /* @__PURE__ */ new Uint8Array(256);
 let len = 0;
+
+function flipF64(mask: number): void {
+  f64.setUint32(0, f64.getUint32(0) ^ (mask | 0x80000000));
+  f64.setUint32(4, f64.getUint32(4) ^ mask);
+}
 
 function room(n: number): void {
   if (len + n <= buf.length) return;
@@ -63,7 +69,7 @@ function writeAscii(s: string): boolean {
 /** Encodes straight into `buf` (a UTF-16 unit is at most 3 UTF-8 bytes), then makes room for the escapes, which are rare. */
 function writeEscaped(s: string): void {
   if (writeAscii(s)) return;
-  if (!s.isWellFormed()) throw new RangeError("a tuple string must not hold a lone surrogate");
+  if (!s.isWellFormed()) throw new RangeError("lone surrogate");
   room(s.length * 3);
   const start = len;
   len += utf8.encodeInto(s, buf.subarray(len)).written;
@@ -83,28 +89,25 @@ function writeEscaped(s: string): void {
 function writeValue(v: TupleValue): void {
   room(9);
   if (v === null) buf[len++] = TAG_NULL;
-  else if (v === false) buf[len++] = TAG_FALSE;
-  else if (v === true) buf[len++] = TAG_TRUE;
+  else if (typeof v === "boolean") buf[len++] = v ? TAG_TRUE : TAG_FALSE;
   else if (typeof v === "number") {
-    if (!Number.isFinite(v)) throw new RangeError("a tuple number must be finite");
+    if (!Number.isFinite(v)) throw new RangeError("non-finite number");
     buf[len++] = TAG_NUMBER;
-    f64.setFloat64(0, v === 0 ? 0 : v);
-    const negative = f64.getUint8(0) >= 0x80;
-    for (let i = 0; i < 8; i++) {
-      const b = f64.getUint8(i);
-      buf[len++] = negative ? ~b & 0xff : i === 0 ? b ^ 0x80 : b;
-    }
+    f64.setFloat64(0, v || 0);
+    flipF64(f64.getInt32(0) >> 31);
+    buf.set(f64Buf, len);
+    len += 8;
   } else if (typeof v === "string") {
     buf[len++] = TAG_STRING;
     writeEscaped(v);
     room(1);
     buf[len++] = 0x00;
   } else {
-    throw new TypeError("a tuple value must be null, a boolean, a number or a string");
+    throw new TypeError("invalid tuple value");
   }
 }
 
-const copyLong = pooledCopier();
+const copyLong = /* @__PURE__ */ pooledCopier();
 
 /** A key of up to `ON_HEAP_BYTES` sits on the JS heap. A longer one comes from a pool. */
 function take(): Uint8Array {
@@ -119,7 +122,7 @@ function take(): Uint8Array {
  * `byteLength`, and `slice()` it before you post or transfer it.
  */
 export function encodeTuple(values: readonly TupleValue[], prefix?: Uint8Array, tail?: Uint8Array): Uint8Array {
-  if (tail !== undefined && tail[0] === 0xff) throw new RangeError("a tuple tail must not start with byte FF");
+  if (tail !== undefined && tail[0] === 0xff) throw new RangeError("tail starts with 0xFF");
   len = 0;
   if (prefix) write(prefix);
   for (const v of values) writeValue(v);
@@ -152,7 +155,7 @@ export function tupleBounds(prefix: Uint8Array): TupleBounds {
 }
 
 function corrupt(at: number): never {
-  throw new CorruptDatabaseError(`key has no tuple field at byte ${at}`);
+  throwCorrupt(`bad tuple at ${at}`);
 }
 
 function fieldEnd(key: Uint8Array, at: number): number {
@@ -208,60 +211,42 @@ export function asciiAt(bytes: Uint8Array, from: number, to: number): string | u
 }
 
 function valueAt(key: Uint8Array, at: number, end: number): TupleValue {
-  switch (key[at]) {
-    case TAG_NULL:
-      return null;
-    case TAG_FALSE:
-      return false;
-    case TAG_TRUE:
-      return true;
-    case TAG_NUMBER: {
-      const negative = key[at + 1]! < 0x80;
-      for (let i = 0; i < 8; i++) {
-        const b = key[at + 1 + i]!;
-        f64.setUint8(i, negative ? ~b & 0xff : i === 0 ? b ^ 0x80 : b);
-      }
-      const v = f64.getFloat64(0);
-      // `encodeTuple` writes neither a number that is not finite nor -0.
-      return Number.isFinite(v) && !Object.is(v, -0) ? v : corrupt(at);
+  const tag = key[at]!;
+  if (tag <= TAG_TRUE) return tag === TAG_NULL ? null : tag === TAG_TRUE;
+  if (tag === TAG_NUMBER) {
+    f64Buf.set(key.subarray(at + 1, at + 9));
+    flipF64(~f64.getInt32(0) >> 31);
+    const v = f64.getFloat64(0);
+    // `encodeTuple` writes neither a number that is not finite nor -0.
+    return Number.isFinite(v) && !Object.is(v, -0) ? v : corrupt(at);
+  }
+  const ascii = asciiAt(key, at + 1, end - 1);
+  if (ascii !== undefined) return ascii;
+  let body = key.subarray(at + 1, end - 1);
+  if (body.includes(0)) {
+    const out = new Uint8Array(body.length);
+    let n = 0;
+    for (let i = 0; i < body.length; i++) {
+      out[n++] = body[i]!;
+      if (body[i] === 0) i++;
     }
-    default: {
-      const ascii = asciiAt(key, at + 1, end - 1);
-      if (ascii !== undefined) return ascii;
-      let body = key.subarray(at + 1, end - 1);
-      if (body.includes(0)) {
-        const out = new Uint8Array(body.length);
-        let n = 0;
-        for (let i = 0; i < body.length; i++) {
-          out[n++] = body[i]!;
-          if (body[i] === 0) i++;
-        }
-        body = out.subarray(0, n);
-      }
-      try {
-        return fromUtf8.decode(body);
-      } catch {
-        return corrupt(at);
-      }
-    }
+    body = out.subarray(0, n);
+  }
+  try {
+    return fromUtf8.decode(body);
+  } catch {
+    return corrupt(at);
   }
 }
 
-/**
- * Decodes `count` fields starting at byte `from`, or every field up to the
- * end of `key` when `count` is not given, and pushes them onto `values`.
- * `end` is where the last field stops, so a tail is `key.subarray(end)`. A
- * tail can start with any byte but FF, a tag included, so a key with a tail
- * needs its `count`. Throws `CorruptDatabaseError` for bytes `encodeTuple`
- * does not write.
- */
 export function decodeTuple(key: Uint8Array, count?: number, from = 0, values: TupleValue[] = []): { values: TupleValue[]; end: number } {
-  const stop = count === undefined ? 0 : values.length + count;
+  const stop = count === undefined ? Infinity : values.length + count;
   let at = from;
-  while (count === undefined ? at < key.length : values.length < stop) {
+  while (values.length < stop && at < key.length) {
     const end = fieldEnd(key, at);
     values.push(valueAt(key, at, end));
     at = end;
   }
+  if (stop < Infinity && values.length < stop) corrupt(at);
   return { values, end: at };
 }

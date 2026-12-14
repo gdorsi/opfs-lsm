@@ -7,13 +7,13 @@ import type { Cursor, EntryPage, IdPage, JsonDoc, Page, QueryInput, Scalar } fro
 import type { Matcher, QuerySpec } from "./where.js";
 
 /** A query ready to run: what its description gives once. */
-export type Compiled = {
-  readonly spec: QuerySpec;
-  readonly plan: ReadPlan;
+export type Compiled = readonly [
+  spec: QuerySpec,
+  plan: ReadPlan,
   /** The whole `where`, which an exact plan makes true for every document it reads. */
-  readonly matches: Matcher;
-  readonly compare: (a: unknown, b: unknown) => number;
-};
+  matches: Matcher,
+  compare: (a: unknown, b: unknown) => number,
+];
 
 /** What a run reads of a collection snapshot. */
 export type Reads = {
@@ -37,17 +37,18 @@ const matching = (docs: readonly (JsonDoc | undefined)[], matches: Matcher) => d
  * `plan.or`.
  */
 async function resolve(snap: Reads, plan: Ranges): Promise<readonly [Ranges, QueryInput[]]> {
+  const [, index, planEq, , , , , or] = plan;
   const eq: Scalar[][] = [];
-  let n = plan.eq.reduce((product, slot) => product * (slot?.length ?? 1), 1);
-  for (const slot of plan.eq) {
+  let n = planEq.reduce((product, slot) => product * (slot?.length ?? 1), 1);
+  for (const slot of planEq) {
     // Only the values of an open field are added to.
     const values = (slot ?? []) as Scalar[];
     // The least value of the field after the last one found, under the values of the fields before it.
-    for (let q: QueryInput = { index: plan.index!.name, eq, limit: 1 }; !slot; q = { ...q, gt: values.at(-1) }) {
+    for (let q: QueryInput = { index: index![0], eq, limit: 1 }; !slot; q = { ...q, gt: values.at(-1) }) {
       const [entry] = (await snap.queryEntries(q)).entries;
       if (!entry) break;
       const v = entry.values[eq.length]!;
-      if (!queryable(v) || n * values.push(v) > MAX_RANGES) return [plan.or!, rangesOf(plan.or!)];
+      if (!queryable(v) || n * values.push(v) > MAX_RANGES) return [or!, rangesOf(or!)];
     }
     if (!slot) n *= values.length;
     eq.push(values);
@@ -56,17 +57,17 @@ async function resolve(snap: Reads, plan: Ranges): Promise<readonly [Ranges, Que
 }
 
 /** The documents of the query, in its order, from `offset` and up to `limit`. */
-export async function readDocs(snap: Reads, { spec, plan, matches, compare }: Compiled): Promise<JsonDoc[]> {
-  const { offset = 0, limit } = spec;
-  if (plan.kind === "none") return [];
+export async function readDocs(snap: Reads, [spec, plan, matches, compare]: Compiled): Promise<JsonDoc[]> {
+  const [, , limit, offset = 0] = spec;
+  if (!plan) return [];
   // No plan but `none` has a limit of 0.
   const end = limit && offset + limit;
-  let ids = plan.kind === "ids" ? plan.ids : undefined;
+  let ids = plan[0] === 0 ? plan[1] : undefined;
   let docs: JsonDoc[] = [];
-  if (plan.kind === "ranges") {
+  if (plan[0] === 1) {
     const [run, ranges] = await resolve(snap, plan);
-    const { exact, ordered } = run;
-    let { or } = run;
+    const [, , , , , ordered, exact] = run;
+    let or = run[7];
     if (exact && ordered) return window(snap, ranges, offset, limit);
     // A read in order stops at the window's end, so it reads in pages. The first holds four windows: while the
     // documents are not in memory, a second page costs more than they do.
@@ -102,9 +103,9 @@ export async function readDocs(snap: Reads, { spec, plan, matches, compare }: Co
 
 /** How many documents pass the `where` of the plan. An exact plan counts index entries and reads no document. */
 export async function readCount(snap: Reads, plan: ReadPlan, matches: Matcher): Promise<number> {
-  if (plan.kind === "none") return 0;
-  if (plan.kind === "ids") return matching(await snap.getMany(plan.ids), matches).length;
-  const [{ exact }, ranges] = await resolve(snap, plan);
+  if (!plan) return 0;
+  if (plan[0] === 0) return matching(await snap.getMany(plan[1]), matches).length;
+  const [[, , , , , , exact], ranges] = await resolve(snap, plan);
   let n = 0;
   for (const range of ranges) {
     if (exact) n += await snap.count(range);

@@ -365,7 +365,7 @@ function listsReferencesInSource(): boolean {
   return (
     /this\.writer\.push\(key, keyLen, winner\.value\.ptr, valueLen, winner\.seq, winner\.tag, this\.out\)/.test(read("../../engine/merge.ts")) &&
     /push\(key: usize[^)]*tag: u8, out: Bytes\): i32 \{[\s\S]*?store<u32>\(r, tag, 20\);[\s\S]*?if \(tag == TAG_LARGE\) \{\s*this\.refs\.pushU64\(seq\);\s*this\.refs\.pushU32\(load<u32>\(value\)\);\s*\}/.test(writer) &&
-    /end\.refs\.swap\(this\.refs\);/.test(writer) &&
+    /this\.refs\.moveTo\(end\.refs\);/.test(writer) &&
     /out\.push\(<u8>load<u32>\(r, 20\)\);/.test(writer) &&
     // The oracle encodes the entries it gathered for the output run, and lists the large ones among them.
     /refs: entryRefs\(sorted\)/.test(read("../../tests/oracle/sst-ref.ts"))

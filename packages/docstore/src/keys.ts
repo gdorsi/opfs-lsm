@@ -18,7 +18,7 @@
 import type { ChangeOp, Range } from "@opfs-lsm/kv";
 import { asciiAt, LIMITS, skipTuple, stringPrefixBounds } from "@opfs-lsm/kv/internal";
 import { decodeTuple, encodeTuple, tupleBounds } from "@opfs-lsm/kv/tuple";
-import { badQuery, DocStoreError } from "./errors.js";
+import { badDoc, badQuery, DocStoreError } from "./errors.js";
 import type { Cursor, IndexInfo, QueryInput, Scalar } from "./schema.js";
 
 export const ROOT = 0x64;
@@ -38,9 +38,9 @@ export const fromUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** Why `id` is no document id, or undefined. Every string in a key must be well formed: TextEncoder writes each lone surrogate as U+FFFD, so two strings holding one could share a key. */
 function idProblem(id: unknown): string | undefined {
-  if (typeof id !== "string" || id === "") return "a document id must be a non-empty string";
-  if (!id.isWellFormed()) return "a document id must not hold a lone surrogate";
-  if (id.length * 3 > MAX_ID_BYTES && utf8.encode(id).length > MAX_ID_BYTES) return `a document id must be at most ${MAX_ID_BYTES} UTF-8 bytes`;
+  if (typeof id !== "string" || id === "") return "id must be non-empty string";
+  if (!id.isWellFormed()) return "id has lone surrogate";
+  if (id.length * 3 > MAX_ID_BYTES && utf8.encode(id).length > MAX_ID_BYTES) return `id > ${MAX_ID_BYTES} bytes`;
   return undefined;
 }
 
@@ -48,7 +48,7 @@ export const isDocId = (id: unknown): id is DocId => idProblem(id) === undefined
 
 export function parseId(id: unknown): DocId {
   const problem = idProblem(id);
-  if (problem !== undefined) throw new DocStoreError("document", problem);
+  if (problem !== undefined) badDoc(problem);
   return id as DocId;
 }
 
@@ -136,11 +136,7 @@ function past(key: Uint8Array): Uint8Array {
 }
 
 export function bytesEqual(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
-  if (a === b) return true;
-  if (a === undefined || b === undefined) return false;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+  return a === b || (!!a && !!b && a.length === b.length && hasPrefix(a, b));
 }
 
 export function hasPrefix(key: Uint8Array, prefix: Uint8Array): boolean {
@@ -173,7 +169,7 @@ export function checkQueryValue(value: unknown): Scalar {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "string" && value.isWellFormed()) return value;
   if (Number.isFinite(value)) return value === 0 ? 0 : (value as number);
-  return badQuery(`${String(value)} is not an index value: use null, a boolean, a finite number or a well-formed string`);
+  return badQuery(`invalid index value: ${String(value)}`);
 }
 
 const NON_WORD = /[^\p{L}\p{M}\p{N}]+/u;
@@ -196,16 +192,6 @@ export const textOf = (text: string): string => wordsOf(text).join(" ");
 
 export function textValue(text: string): Uint8Array {
   return utf8Bytes(textOf(text));
-}
-
-/**
- * kv keeps an entry iff its value contains every pattern: every typed word
- * occurs inside a word of the text. A match with no words is no filter. A
- * list holds words `wordsOf` already made: making them again could change them.
- */
-function matchPatterns(match: string | readonly string[]): Uint8Array[] | undefined {
-  const words = typeof match === "string" ? wordsOf(match) : match;
-  return words.length === 0 ? undefined : words.map(utf8Bytes);
 }
 
 /** An index as declared, and where its entries and rows are. */
@@ -240,43 +226,42 @@ export function scanPlan(target: ScanTarget, q: QueryInput): ScanPlan {
   if (lt !== undefined && lte !== undefined) badQuery("lt and lte together");
   const bounded = gt !== undefined || gte !== undefined || lt !== undefined || lte !== undefined;
   if (startsWith !== undefined && (bounded || typeof startsWith !== "string" || !startsWith.isWellFormed())) {
-    badQuery("startsWith takes a well-formed string and no other bound");
+    badQuery("invalid startsWith");
   }
   const eq = q.eq ?? [];
   const rows = target.kind === "rows";
   const arity = rows ? 1 : target.by.length;
-  if (!Array.isArray(eq) || eq.length > arity) badQuery(`eq takes at most ${arity} values`);
-  if (eq.length === arity && (bounded || startsWith !== undefined)) {
-    badQuery("eq fixes every component, so no bound can follow");
-  }
-  if (q.match !== undefined && target.kind !== "text") badQuery("match needs a text index");
+  if (!Array.isArray(eq) || eq.length > arity) badQuery(`eq > ${arity}`);
+  if (eq.length === arity && (bounded || startsWith !== undefined)) badQuery("bound after full eq");
+  if (q.match !== undefined && target.kind !== "text") badQuery("match needs text index");
 
   const lists = eq.some(Array.isArray);
   // There, two entries equal after `eq` are two documents.
-  if (lists && (rows || target.unique)) badQuery("a unique index and the rows take no list in eq");
+  if (lists && (rows || target.unique)) badQuery("list eq not allowed");
   let heads: Uint8Array[];
   let repeats = false;
   if (!lists) heads = [rows ? target.prefix : encodeTuple(eq.map(checkQueryValue), target.prefix)];
   else {
     const slots = eq.map(slotValues);
-    if (slots.reduce((n, s) => n * s.length, 1) > MAX_RANGES) badQuery(`eq takes at most ${MAX_RANGES} combinations`);
+    if (slots.reduce((n, s) => n * s.length, 1) > MAX_RANGES) badQuery(`eq > ${MAX_RANGES} ranges`);
     heads = slots.reduce((hs, s) => hs.flatMap((h) => s.map((b) => concat(h, b))), [target.prefix]);
     repeats = target.kind === "multi" && slots[0]!.length > 1;
   }
-  const bounds = heads.map((head) => (rows ? rowBounds(head, q, eq) : indexBounds(head, q)));
+  const bounds = heads.map((head) => keyBounds(head, q, rows, eq));
   // An empty list reads nothing, and its bound is still checked.
-  if (heads.length === 0) indexBounds(target.prefix, q);
+  if (heads.length === 0) keyBounds(target.prefix, q, false, eq);
 
   // The cursor is one result: every range resumes after the bytes it holds past its own `eq` prefix.
   let tail: Uint8Array | undefined;
   if (q.after !== undefined) {
     const k = decodeCursor(q.after);
     const at = bounds.findIndex(([lower, upper]) => compareBytes(k, lower) >= 0 && compareBytes(k, upper) < 0);
-    if (at < 0) throw new DocStoreError("cursor", "the cursor is outside this query's range");
+    if (at < 0) throw new DocStoreError("cursor", "cursor out of range");
     tail = k.subarray(heads[at]!.length);
   }
   const reverse = q.reverse === true;
-  const valueContains = q.match !== undefined ? matchPatterns(q.match) : undefined;
+  const words = q.match === undefined ? [] : typeof q.match === "string" ? wordsOf(q.match) : q.match;
+  const valueContains = words.length ? words.map(utf8Bytes) : undefined;
   const ranges: { range: Range; skip: number }[] = [];
   heads.forEach((head, i) => {
     let [start, endExclusive] = bounds[i]!;
@@ -293,37 +278,27 @@ export function scanPlan(target: ScanTarget, q: QueryInput): ScanPlan {
   return { ranges, repeats };
 }
 
-/** `p` is the prefix and the tuple of the components `eq` fixes. */
-function indexBounds(p: Uint8Array, q: QueryInput): [Uint8Array, Uint8Array] {
-  const at = (v: unknown) => encodeTuple([checkQueryValue(v)], p);
-  const endOf = (k: Uint8Array) => tupleBounds(k).endExclusive;
-  if (q.startsWith !== undefined) {
-    const { start, endExclusive } = stringPrefixBounds(p, q.startsWith);
-    return [start, endExclusive];
-  }
-  const lower = q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? endOf(at(q.gt)) : p;
-  const upper = q.lte !== undefined ? endOf(at(q.lte)) : q.lt !== undefined ? at(q.lt) : endOf(p);
-  return [lower, upper];
-}
-
 /** A row key can be as long as a key can be, and no stored key continues one that is. */
 const rowEnd = (k: Uint8Array) => (k.length === LIMITS.keyBytes ? past(k) : after(k));
 
-/** The id is raw UTF-8 with no terminator, so the keys equal to `x` end at `x ++ 00`. */
-function rowBounds(prefix: Uint8Array, q: QueryInput, eq: readonly unknown[]): [Uint8Array, Uint8Array] {
-  const at = (v: unknown) =>
-    typeof v === "string" && v.isWellFormed() ? withUtf8(prefix, v) : badQuery("an id bound must be a well-formed string");
-  if (eq.length === 1) {
+/** `[lower, upper)` for one `eq` prefix `p`, on rows (`rows = true`) or an index. */
+function keyBounds(p: Uint8Array, q: QueryInput, rows: boolean, eq: readonly unknown[]): [Uint8Array, Uint8Array] {
+  const at = rows
+    ? (v: unknown) => (typeof v === "string" && v.isWellFormed() ? withUtf8(p, v) : badQuery("invalid id bound"))
+    : (v: unknown) => encodeTuple([checkQueryValue(v)], p);
+  const endOf = rows ? rowEnd : (k: Uint8Array) => tupleBounds(k).endExclusive;
+  if (rows && eq.length === 1) {
     const k = at(eq[0]);
     return [k, rowEnd(k)];
   }
   if (q.startsWith !== undefined) {
-    const { start, endExclusive } = tupleBounds(withUtf8(prefix, q.startsWith as string));
+    const { start, endExclusive } = rows ? tupleBounds(withUtf8(p, q.startsWith as string)) : stringPrefixBounds(p, q.startsWith);
     return [start, endExclusive];
   }
-  const lower = q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? rowEnd(at(q.gt)) : prefix;
-  const upper = q.lte !== undefined ? rowEnd(at(q.lte)) : q.lt !== undefined ? at(q.lt) : tupleBounds(prefix).endExclusive;
-  return [lower, upper];
+  return [
+    q.gte !== undefined ? at(q.gte) : q.gt !== undefined ? endOf(at(q.gt)) : p,
+    q.lte !== undefined ? endOf(at(q.lte)) : q.lt !== undefined ? at(q.lt) : tupleBounds(p).endExclusive,
+  ];
 }
 
 /** Where the id starts in an entry's key. A unique entry's id is its value. */
@@ -364,13 +339,13 @@ export function decodeEntries(
 
 /** base64url of the key after the root byte, so it names the collection id and index id it came from. */
 export function encodeCursor(key: Uint8Array): Cursor {
-  return btoa(keyString(key.subarray(1))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") as Cursor;
+  return btoa(keyString(key.subarray(1))).replace(/[+/=]/g, (c) => (c === "+" ? "-" : c === "/" ? "_" : "")) as Cursor;
 }
 
 function decodeCursor(cursor: Cursor): Uint8Array {
   let s: string;
   try {
-    if (typeof cursor !== "string" || !/^[A-Za-z0-9_-]*$/.test(cursor)) throw new Error();
+    if (typeof cursor !== "string" || !/^[A-Za-z0-9_-]*$/.test(cursor)) throw 0;
     s = atob(cursor.replace(/-/g, "+").replace(/_/g, "/"));
   } catch {
     throw new DocStoreError("cursor", "not a cursor");

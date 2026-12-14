@@ -1,16 +1,19 @@
 import { compareBytes, copyIn } from "./bytes.js";
-import { ConstraintError } from "./errors.js";
+import { constraint } from "./errors.js";
 import { asSeq, type Seq } from "./seq.js";
 
 /** A value longer than this is stored apart from its record (design.md, "Large values"). */
-const LARGE_VALUE_BYTES = 1024 * 1024;
+const LARGE_VALUE_BYTES = 1 << 20;
+const KEY_BYTES = 8 << 10;
+const BATCH_BYTES = 8 << 20;
+const LARGE_BYTES = 64 << 20;
 
 export const LIMITS = {
-  keyBytes: 8 * 1024,
+  keyBytes: KEY_BYTES,
   /** Keys, values up to `LARGE_VALUE_BYTES`, range bounds, and `ROW_OVERHEAD` per op. */
-  batchBytes: 8 * 1024 * 1024,
+  batchBytes: BATCH_BYTES,
   /** The values over `LARGE_VALUE_BYTES` of one batch, together: the most one value holds. */
-  largeBytes: 64 * 1024 * 1024,
+  largeBytes: LARGE_BYTES,
 } as const;
 
 /**
@@ -69,11 +72,7 @@ export type BatchOp =
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function checkDbName(name: string): DbName {
-  if (typeof name !== "string" || !NAME_RE.test(name)) {
-    throw new ConstraintError(
-      `database name must match ${NAME_RE}: got ${JSON.stringify(name)}`,
-    );
-  }
+  if (typeof name !== "string" || !NAME_RE.test(name)) constraint(`invalid db name: ${String(name)}`);
   return name as DbName;
 }
 
@@ -84,21 +83,14 @@ export function checkDbName(name: string): DbName {
  * for a small array.
  */
 export function assertBuffer(bytes: Uint8Array, label: string): void {
-  if (!ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1) {
-    throw new ConstraintError(`${label} must be a Uint8Array`);
-  }
-  if (bytes.byteLength > 0) return;
-  const buf = bytes.buffer as ArrayBuffer & { detached?: boolean };
-  if (buf.detached === true) {
-    throw new ConstraintError(`${label} buffer is detached`);
-  }
+  if (!ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1) constraint(`${label} must be a Uint8Array`);
+  if (bytes.length > 0) return;
+  if ((bytes.buffer as ArrayBuffer & { detached?: boolean }).detached === true) constraint(`${label} buffer is detached`);
 }
 
-function assertKey(bytes: Uint8Array, max = LIMITS.keyBytes): void {
+function assertKey(bytes: Uint8Array, max = KEY_BYTES): void {
   assertBuffer(bytes, "key");
-  if (bytes.byteLength > max) {
-    throw new ConstraintError(`key longer than ${max} bytes`);
-  }
+  if (bytes.length > max) constraint(`key longer than ${max} bytes`);
 }
 
 export function checkKey(bytes: Uint8Array): CheckedKey {
@@ -108,7 +100,7 @@ export function checkKey(bytes: Uint8Array): CheckedKey {
 
 /** A range bound is not a stored key, so it may be one byte longer: `key ++ FF` then bounds every key that continues the longest key. */
 export function checkBound(bytes: Uint8Array): CheckedKey {
-  assertKey(bytes, LIMITS.keyBytes + 1);
+  assertKey(bytes, KEY_BYTES + 1);
   return new Uint8Array(bytes) as CheckedKey;
 }
 
@@ -128,14 +120,9 @@ export function checkValue(bytes: Uint8Array): CheckedValue {
  * large put its key. A missing key counts 0, and its check throws.
  */
 function opBytes(op: BatchOp | CheckedOp): number {
-  switch (op.type) {
-    case "put":
-      return (op.key?.byteLength ?? 0) + (op.value?.byteLength ?? 0);
-    case "deleteRange":
-      return (op.start?.byteLength ?? 0) + (op.endExclusive?.byteLength ?? 0);
-    default:
-      return op.key?.byteLength ?? 0;
-  }
+  return op.type === "deleteRange"
+    ? (op.start?.length ?? 0) + (op.endExclusive?.length ?? 0)
+    : (op.key?.length ?? 0) + (op.type === "put" ? (op.value?.length ?? 0) : 0);
 }
 
 /**
@@ -152,7 +139,7 @@ const FLUSH_MIN_OP_BYTES = 32;
  * of the value it replaced be freed, so a database that writes nothing but
  * large values must still flush.
  */
-export const FLUSH_LARGE_BYTES = LARGE_VALUE_BYTES / 8;
+export const FLUSH_LARGE_BYTES = 128 << 10;
 
 /** What a record's ops count toward the ingest trigger and a flush chunk: their key and value bytes, `FLUSH_LARGE_BYTES` for a large put, and at least `FLUSH_MIN_OP_BYTES` times the op count. */
 export function flushBytes(ops: readonly CheckedOp[]): number {
@@ -164,12 +151,8 @@ export function flushBytes(ops: readonly CheckedOp[]): number {
 function checkDeleteRange(op: Extract<BatchOp, { type: "deleteRange" }>): CheckedOp {
   const start = checkBound(op.start ?? new Uint8Array(0));
   const end = op.endExclusive && checkBound(op.endExclusive);
-  if (end && compareBytes(start, end) >= 0) {
-    throw new ConstraintError("deleteRange needs start below endExclusive");
-  }
-  if (op.through !== undefined && !(Number.isSafeInteger(op.through) && op.through >= 0)) {
-    throw new ConstraintError(`deleteRange through must be a safe integer >= 0: got ${op.through}`);
-  }
+  if (end && compareBytes(start, end) >= 0) constraint("start >= endExclusive");
+  if (op.through !== undefined && !(Number.isSafeInteger(op.through) && op.through >= 0)) constraint(`invalid through: ${op.through}`);
   return { type: "deleteRange", start, ...(end ? { endExclusive: end } : {}), through: asSeq(op.through ?? Number.MAX_SAFE_INTEGER) };
 }
 
@@ -185,20 +168,14 @@ export class CheckedBatch {
   #largeBytes = 0;
 
   add(op: BatchOp): void {
-    if (op.type === "put" && op.value == null) {
-      throw new ConstraintError("put requires a value");
-    }
-    const large = op.type === "put" && op.value.byteLength > LARGE_VALUE_BYTES ? op.value.byteLength : 0;
+    if (op.type === "put" && op.value == null) constraint("put requires a value");
+    const large = op.type === "put" && op.value.length > LARGE_VALUE_BYTES ? op.value.length : 0;
     // Counted before the copies below, so an oversized value is never copied.
     this.#bytes += ROW_OVERHEAD + opBytes(op) - large;
     this.#largeBytes += large;
-    const tooLarge = this.#largeBytes > LIMITS.largeBytes;
-    if (tooLarge || this.#bytes > LIMITS.batchBytes) {
-      throw new ConstraintError(
-        tooLarge
-          ? `batch holds over ${LIMITS.largeBytes} bytes of large values`
-          : `batch larger than ${LIMITS.batchBytes} bytes, counting ${ROW_OVERHEAD} bytes per op`,
-      );
+    const tooLarge = this.#largeBytes > LARGE_BYTES;
+    if (tooLarge || this.#bytes > BATCH_BYTES) {
+      constraint(tooLarge ? `batch holds over ${LARGE_BYTES} bytes of large values` : `batch over ${BATCH_BYTES} bytes`);
     }
     switch (op.type) {
       case "put": {

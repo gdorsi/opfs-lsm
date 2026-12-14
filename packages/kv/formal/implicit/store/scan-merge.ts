@@ -25,14 +25,14 @@
  *       skip. Then every assignment over 3 sources x 3 keys with the first
  *       and last sources real cold runs (records compared in place).
  */
-import { compareBytes } from "../../../src/bytes.js";
-import { BlockEntry, compareEntries, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type ScanBounds } from "../../../src/store/cursor.js";
+import { compareBytes, viewOf } from "../../../src/bytes.js";
+import { compareEntries, Miss, untilHit, valueOf, type LayerCursor, type LayerEntry, type ScanBounds } from "../../../src/store/cursor.js";
 import { NO_MARKS } from "../../../src/store/marks.js";
 import { liveStep } from "../../../src/store/read.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../../../src/store/page-cache.js";
 import { asSeq } from "../../../src/seq.js";
-import type { SstEntry } from "../../../src/store/sst.js";
-import { encodeSstRef } from "../../../tests/oracle/sst-ref.js";
+import { blockBytes, decodeIndex, RecordWalker, type SstEntry } from "../../../src/store/sst.js";
+import { encodeSstRef, sstRunEnd } from "../../../tests/oracle/sst-ref.js";
 import { readerOfBytes } from "../../../tests/runs.js";
 
 const hex = (k: Uint8Array) => `[${[...k].map((b) => b.toString(16).padStart(2, "0")).join(" ")}]`;
@@ -49,39 +49,48 @@ function shared(a: Uint8Array, b: Uint8Array): number {
   return i;
 }
 
-async function drainCursor(c: LayerCursor): Promise<LayerEntry[]> {
-  const out: LayerEntry[] = [];
-  for (;;) {
-    const e = await untilHit(() => c.peek());
-    if (!e) return out;
-    out.push(e);
-    c.next();
-  }
-}
+type Sample = { readonly key: Uint8Array; readonly prefixLen: number; readonly fresh: () => LayerEntry };
 
-/** Run records of `keys` in blocks of about `target` bytes, read back in place from a cold run. */
-async function blockEntries(keys: readonly Uint8Array[], target: number): Promise<LayerEntry[]> {
+/** Run records of `keys` in blocks of about `target` bytes, with a fresh uncompared BlockEntry factory for each record. */
+function blockSamples(keys: readonly Uint8Array[], target: number): Sample[] {
   const entries: SstEntry[] = keys.map((key, i) => ({ kind: i % 3 === 2 ? "del" : "put", key, value: Uint8Array.of(i), seq: asSeq(i + 1) }) as SstEntry);
-  return drainCursor(readerOfBytes(encodeSstRef(entries, target), new PageCache(DEFAULT_CACHE_BYTES)).cursor());
-}
-
-/** The same record, compared by nothing yet. */
-function copyOf(e: LayerEntry): LayerEntry {
-  if (!e.block) return e;
-  const r = e as unknown as { seqAt: number; prefix: Uint8Array; suffixAt: number; suffixLength: number };
-  return new BlockEntry(e.block, e.kind, r.seqAt, e.valueAt, e.valueLength, r.prefix, r.suffixAt, r.suffixLength);
+  const body = encodeSstRef(entries, target);
+  const index = decodeIndex(sstRunEnd(body).index, body.length);
+  const view = viewOf(body);
+  const out: Sample[] = [];
+  for (let b = 0; b < index.sepEnd.length; b++) {
+    const start = index.blockStart[b]!;
+    const bb = blockBytes(body, view, start, index.blockStart[b + 1]! - start);
+    const w = new RecordWalker(bb);
+    const prefixLen = w.prefixLen;
+    for (let i = 0; i < w.count; i++) {
+      w.next();
+      const key = w.inPlace().key;
+      const rec = i;
+      out.push({
+        key,
+        prefixLen,
+        fresh: () => {
+          const rw = new RecordWalker(bb);
+          for (let j = 0; j <= rec; j++) rw.next();
+          return rw.inPlace();
+        },
+      });
+    }
+  }
+  return out;
 }
 
 /** `b` as a merge may hold it: never compared, compared once (the next compare copies its key), or with its key copied. */
-const STATES: ((b: LayerEntry, a: LayerEntry) => LayerEntry)[] = [
-  (b) => copyOf(b),
+const STATES: ((b: Sample, a: Sample) => LayerEntry)[] = [
+  (b) => b.fresh(),
   (b, a) => {
-    const c = copyOf(b);
-    compareEntries(copyOf(a), c, 0);
+    const c = b.fresh();
+    compareEntries(a.fresh(), c, 0);
     return c;
   },
   (b) => {
-    const c = copyOf(b);
+    const c = b.fresh();
     void c.key;
     return c;
   },
@@ -96,13 +105,16 @@ async function sm1(): Promise<number> {
   const long = [Uint8Array.of(9, 9, 9, 9, 9, 9), Uint8Array.of(9, 9, 9, 9, 9, 9, 0), Uint8Array.of(9, 9, 9, 9, 9, 9, 1), Uint8Array.of(9, 9, 9, 9, 9, 10)];
   const keys = [...short, ...long].sort(compareBytes);
   // The same keys from runs whose blocks hold one key (prefix = the key), a few, or all of them, and as memtable rows.
-  const all: LayerEntry[] = [
-    ...(await blockEntries(keys, 1)),
-    ...(await blockEntries(keys, 40)),
-    ...(await blockEntries(keys, 32 * 1024)),
-    ...keys.map((key) => ({ key: key.slice(), seq: asSeq(1), kind: "put" as const, value: key })),
+  const all: Sample[] = [
+    ...blockSamples(keys, 1),
+    ...blockSamples(keys, 40),
+    ...blockSamples(keys, 32 * 1024),
+    ...keys.map((key) => {
+      const row: LayerEntry = { key: key.slice(), seq: asSeq(1), kind: "put", value: key };
+      return { key: row.key, prefixLen: -1, fresh: () => row };
+    }),
   ];
-  const prefixes = new Set(all.map((e) => (e.block ? (e as unknown as { prefix: Uint8Array }).prefix.length : -1)));
+  const prefixes = new Set(all.map((e) => e.prefixLen));
   if (prefixes.size < 4) fail(`SM1 BlockCompare: model too weak, block prefixes of only ${[...prefixes].join(", ")} bytes`);
   let n = 0;
   for (const a0 of all) {
@@ -111,7 +123,7 @@ async function sm1(): Promise<number> {
       const upTo = shared(a0.key, b0.key);
       for (const [si, state] of STATES.entries()) {
         for (let from = 0; from <= upTo; from++) {
-          const a = copyOf(a0);
+          const a = a0.fresh();
           const b = state(b0, a0);
           n++;
           const got = sign(compareEntries(a, b, from));

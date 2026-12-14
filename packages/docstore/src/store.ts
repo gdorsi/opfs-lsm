@@ -20,9 +20,9 @@ import {
   type IndexState,
   type StoredCatalog,
 } from "./catalog.js";
-import { CollectionImpl, type Collection } from "./collection.js";
+import { createCollection, deletePlanner, modifyPlanner, putPlanner, type Collection } from "./collection.js";
 import { decodeDoc, deletable, docEncoder, entriesOf, indexEntries, uniqueConflict, type Claim } from "./derive.js";
-import { DocStoreError, badSchema } from "./errors.js";
+import { badDoc, badSchema } from "./errors.js";
 import { CATALOG_KEY, EMPTY, after, bytesEqual, idOf, touches } from "./keys.js";
 import type { CollectionName, DocOf, IndexesOf, InputOf, Schema } from "./schema.js";
 
@@ -58,29 +58,28 @@ export type DocStoreOptions = Schema & KvSource;
  */
 export async function openDocStore<S extends DocStoreOptions>(options: S): Promise<DocStore<S>> {
   const { db, version: _version, collections: _collections, drop: _drop, ...open } = options;
-  if (!db === !open.name) badSchema("openDocStore takes a name or a db");
+  if (!db === !open.name) badSchema("need name or db");
   const declared = normalizeSchema(options);
   const kv = db ?? (await openDb(open as OpenOptions));
   try {
     // A plain read first: the readwrite transaction runs only when the catalog has to change.
     const read = await kv.get(CATALOG_KEY);
-    let known: { bytes: Uint8Array; catalog: StoredCatalog } | undefined;
+    let known: readonly [Uint8Array, StoredCatalog] | undefined;
     try {
       const readCatalog = read && parseCatalog(read);
-      if (readCatalog && !reconcile(readCatalog, declared)) known = { bytes: read!, catalog: readCatalog };
+      if (readCatalog && !reconcile(readCatalog, declared)) known = [read!, readCatalog];
     } catch {
       // The read can lag another tab's catalog write: the transaction, at the head, throws for good.
     }
-    const { bytes, catalog } =
+    const [bytes, catalog] =
       known ??
-      (await kv.update([CATALOG_KEY], ([stored], tx) => {
+      (await kv.update([CATALOG_KEY], ([stored], tx): readonly [Uint8Array, StoredCatalog] => {
         const current = stored && parseCatalog(stored);
         const next = reconcile(current, declared);
-        if (!next) return { bytes: stored!, catalog: current! };
-        return { bytes: storeEdit(tx, next), catalog: next.catalog };
+        return next ? [storeEdit(tx, next), next.catalog] : [stored!, current!];
       }));
     const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared));
-    await store.startBackfills();
+    await DocStoreImpl.start(store);
     return store;
   } catch (err) {
     if (!db) await kv.close();
@@ -99,42 +98,44 @@ export interface BatchWrites<In, T> {
   deleteMany(ids: readonly string[]): void;
 }
 
-export type WritePlan<R> = {
+export type WritePlan<R> = readonly [
   /** Point keys the body reads, after CATALOG_KEY, which the store puts first. */
-  readonly keys: readonly Uint8Array[];
+  keys: readonly Uint8Array[],
   /** Runs inside kv's `update` with the values of `keys`, and reads any other key with `tx.read`. */
-  readonly apply: (values: readonly (Uint8Array | undefined)[], tx: UpdateTx) => R;
-};
+  apply: (values: readonly (Uint8Array | undefined)[], tx: UpdateTx) => R,
+];
 
 /** What the body of an `update` returns to plan again, after the stored catalog or a row it read changed. The body writes nothing else into `tx`, except a catalog it recreates. */
 const RETRY: unique symbol = Symbol("retry");
 
-export interface StoreCore {
-  readonly db: Db;
+type FeedWait = (name: string, seq: number) => Promise<unknown> | undefined;
+
+export type StoreCore = readonly [
+  db: Db,
   /** The seq of the last record kv announced. A write that resolved is at or below it. */
-  readonly head: number;
+  head: () => number,
   /** Per change feed: the read to wait for while its feed of collection `name` has not shown the record at `seq`. */
-  readonly feeds: Set<(name: string, seq: number) => Promise<unknown> | undefined>;
+  feeds: Set<FeedWait>,
   /** The collection in the catalog that `snap` holds. A promise only when the catalog has to be read. */
-  collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection>;
+  collectionAt: (snap: ViewSnapshot, name: string) => BoundCollection | Promise<BoundCollection>,
   /** The collection in this handle's latest catalog, or undefined when it has none. */
-  collectionNow(name: string): BoundCollection | undefined;
+  collectionNow: (name: string) => BoundCollection | undefined,
   /** The collection in catalog `bytes`, which a record or a snapshot holds. */
-  collectionIn(bytes: Uint8Array | undefined, name: string): BoundCollection;
+  collectionIn: (bytes: Uint8Array | undefined, name: string) => BoundCollection,
   /** One kv `update`, planned against this handle's catalog and planned again whenever the stored catalog differs. */
-  write<R>(name: string, planner: Planner<R>): Promise<R>;
-  clear(name: string): Promise<void>;
-}
+  write: <R>(name: string, planner: Planner<R>) => Promise<R>,
+  clear: (name: string) => Promise<void>,
+];
 
 export type Planner<R> = (coll: BoundCollection) => WritePlan<R>;
 
 const BACKFILL_ROWS = 500;
 const BACKFILL_OPS = 8_000;
-const BACKFILL_BYTES = 4 * 1024 * 1024;
+const BACKFILL_BYTES = 4 << 20;
 
 function collectionOf(bound: BoundCatalog, name: string): BoundCollection {
   const coll = bound.collections.get(name);
-  if (!coll) badSchema(`the stored catalog has no collection "${name}"`);
+  if (!coll) badSchema(`no collection "${name}"`);
   return coll;
 }
 
@@ -148,71 +149,96 @@ function storeEdit(tx: BatchTx, edit: Edit): Uint8Array {
 }
 
 /** The collection and an index while it is building, named as `settleIndex` names it. */
-function building(bound: BoundCatalog, { lineage, collection, index }: IndexRef): { readonly coll: BoundCollection; readonly ix: BoundIndex } | undefined {
+function building(bound: BoundCatalog, { lineage, collection, index }: IndexRef): readonly [BoundCollection, BoundIndex] | undefined {
   if (bound.catalog.lineage !== lineage) return undefined;
   for (const coll of bound.collections.values()) {
     if (coll.id !== collection) continue;
     const ix = coll.maintained.find((p) => p.id === index);
-    return ix?.building ? { coll, ix } : undefined;
+    return ix?.building ? [coll, ix] : undefined;
   }
   return undefined;
 }
 
 /** Resolves when the background backfills of `store` have finished. */
 export async function whenIdle<S extends Schema>(store: DocStore<S>): Promise<void> {
-  const { jobs } = store as DocStoreImpl<S>;
+  const jobs = DocStoreImpl.jobs(store as DocStoreImpl<S>);
   while (jobs.size > 0) await Promise.all(jobs);
 }
 
-class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
+class DocStoreImpl<S extends Schema> implements DocStore<S> {
   /** The backfills this handle runs, which `whenIdle` waits for. */
-  readonly jobs = new Set<Promise<void>>();
-  readonly feeds: StoreCore["feeds"] = new Set();
-  head = 0;
+  readonly #jobs = new Set<Promise<void>>();
+  readonly #feeds = new Set<FeedWait>();
+  #head = 0;
   /**
-   * The kv seq whose state has `bound` as its catalog, or NaN when none is
+   * The kv seq whose state has `#bound` as its catalog, or NaN when none is
    * known, as at open, whose catalog read has no seq. A handle reads one
    * state at each seq, so a snapshot at this seq needs no catalog read. kv
    * can read a record before it announces it, so a snapshot past this seq
    * reads its own catalog.
    */
-  private syncedAt = NaN;
-  /** Counts the calls of `move`, so a read can tell that none ran while it waited. */
-  private moves = 0;
+  #syncedAt = NaN;
+  /** Counts the calls of `#move`, so a read can tell that none ran while it waited. */
+  #moves = 0;
+  readonly #ownsDb: boolean;
+  readonly #declared: DeclaredSchema;
+  #bound: BoundCatalog;
+  readonly #core: StoreCore;
+
+  static jobs(store: DocStoreImpl<Schema>): Set<Promise<void>> {
+    return store.#jobs;
+  }
+
+  static start(store: DocStoreImpl<Schema>): Promise<unknown> {
+    return store.#startBackfills();
+  }
 
   constructor(
     readonly db: Db,
     /** `openDocStore` opened `db`, so `close` closes it. */
-    private readonly ownsDb: boolean,
-    private readonly declared: DeclaredSchema,
-    private bound: BoundCatalog,
+    ownsDb: boolean,
+    declared: DeclaredSchema,
+    bound: BoundCatalog,
   ) {
+    this.#ownsDb = ownsDb;
+    this.#declared = declared;
+    this.#bound = bound;
+    this.#core = [
+      db,
+      () => this.#head,
+      this.#feeds,
+      (snap, name) => (snap.seq === this.#syncedAt ? collectionOf(this.#bound, name) : this.#readCatalog(snap, name)),
+      (name) => this.#bound.collections.get(name),
+      (bytes, name) => collectionOf(this.#boundIn(bytes), name),
+      async <R>(name: string, planner: Planner<R>) => (await this.#writeAll([[name, planner]]))[0] as R,
+      (name) => this.#editCatalog((c) => clearCollection(c, name)).then(() => this.#shown(name)),
+    ];
     // The listener lets the store go once nothing else holds it, and kv drops the listener when it closes.
     const store = new WeakRef(this);
     const off = db.changes((event) => {
       const live = store.deref();
-      if (live) live.follow(event);
+      if (live) live.#follow(event);
       else off();
     });
   }
 
-  /** The one place `bound` and `syncedAt` change, so they always change together. */
-  private move(bound: BoundCatalog, syncedAt: number): void {
-    this.bound = bound;
-    this.syncedAt = syncedAt;
-    this.moves++;
+  /** The one place `#bound` and `#syncedAt` change, so they always change together. */
+  #move(bound: BoundCatalog, syncedAt: number): void {
+    this.#bound = bound;
+    this.#syncedAt = syncedAt;
+    this.#moves++;
   }
 
   /** Move along the records kv announces. */
-  private follow(event: ChangeEvent): void {
+  #follow(event: ChangeEvent): void {
     // The catalog may have changed in records that kv never announced.
-    if (event.kind === "gap") this.move(this.bound, NaN);
+    if (event.kind === "gap") this.#move(this.#bound, NaN);
     if (event.kind !== "append") return;
-    this.head = event.seq;
-    // A read ahead of the feed bound a state that already holds a record at or below `syncedAt`.
-    if (event.seq <= this.syncedAt) return;
+    this.#head = event.seq;
+    // A read ahead of the feed bound a state that already holds a record at or below `#syncedAt`.
+    if (event.seq <= this.#syncedAt) return;
     // A record with no catalog op has the catalog of the seq before it.
-    let next = event.seq === this.syncedAt + 1 ? this.bound : undefined;
+    let next = event.seq === this.#syncedAt + 1 ? this.#bound : undefined;
     for (const op of event.ops) {
       if (op.type === "deleteRange") {
         if (touches(op, CATALOG_KEY)) next = undefined;
@@ -225,37 +251,37 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         continue;
       }
       try {
-        next = this.boundIn(op.type === "put" ? op.value : undefined);
+        next = this.#boundIn(op.type === "put" ? op.value : undefined);
       } catch {
         // A catalog this library cannot read: the read that meets it throws.
         next = undefined;
       }
     }
-    this.move(next ?? this.bound, next ? event.seq : NaN);
+    this.#move(next ?? this.#bound, next ? event.seq : NaN);
   }
 
-  collection<C extends CollectionName<S>>(name: C): CollectionImpl<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
-    const encode = docEncoder(name, this.declared.validators.get(name));
-    return new CollectionImpl(this, name, this.declared.collections.get(name) ?? new Map(), encode);
+  collection<C extends CollectionName<S>>(name: C): Collection<DocOf<S, C>, IndexesOf<S, C>, InputOf<S, C>> {
+    const encode = docEncoder(name, this.#declared.validators.get(name));
+    return createCollection(this.#core, name, this.#declared.collections.get(name) ?? new Map(), encode);
   }
 
   async batch(body: (batch: WriteBatch<S>) => void): Promise<void> {
     const writes = new Map<string, Planner<unknown>>();
     let open = true;
     const add = (name: string, planner: Planner<unknown>) => {
-      if (!open) throw new DocStoreError("document", "a batch takes writes only while its body runs");
-      if (writes.has(name)) throw new DocStoreError("document", `a batch writes "${name}" twice`);
+      if (!open) badDoc("a batch takes writes only while its body runs");
+      if (writes.has(name)) badDoc(`duplicate batch "${name}"`);
       writes.set(name, planner);
     };
     let ret: unknown;
     try {
       ret = body({
         collection: (name) => {
-          const coll = this.collection(name);
+          const encode = docEncoder(name, this.#declared.validators.get(name));
           return {
-            putMany: (docs) => add(name, coll.putPlanner(docs)),
-            modifyMany: (ids, fn) => add(name, coll.modifyPlanner(ids, fn)),
-            deleteMany: (ids) => add(name, coll.deletePlanner(ids)),
+            putMany: (docs) => add(name, putPlanner(encode, docs)),
+            modifyMany: (ids, fn) => add(name, modifyPlanner(encode, ids, fn)),
+            deleteMany: (ids) => add(name, deletePlanner(ids)),
           };
         },
       });
@@ -265,45 +291,29 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
     if (typeof (ret as PromiseLike<unknown> | undefined)?.then === "function") {
       // The batch fails here, so a rejection of the body's promise would reach nobody.
       Promise.resolve(ret).catch(() => {});
-      throw new DocStoreError("document", "a batch body must run synchronously");
+      badDoc("async batch body");
     }
     if (writes.size === 0) await this.db.batch(() => {});
-    else await this.writeAll([...writes]);
+    else await this.#writeAll([...writes]);
   }
 
   async close(): Promise<void> {
-    if (this.ownsDb) await this.db.close();
+    if (this.#ownsDb) await this.db.close();
   }
 
-  collectionNow(name: string): BoundCollection | undefined {
-    return this.bound.collections.get(name);
-  }
-
-  collectionAt(snap: ViewSnapshot, name: string): BoundCollection | Promise<BoundCollection> {
-    return snap.seq === this.syncedAt ? collectionOf(this.bound, name) : this.readCatalog(snap, name);
-  }
-
-  collectionIn(bytes: Uint8Array | undefined, name: string): BoundCollection {
-    return collectionOf(this.boundIn(bytes), name);
-  }
-
-  private async readCatalog(snap: ViewSnapshot, name: string): Promise<BoundCollection> {
-    const moves = this.moves;
+  async #readCatalog(snap: ViewSnapshot, name: string): Promise<BoundCollection> {
+    const moves = this.#moves;
     // Read where it is stored: the catalog is nearly always the one already bound.
-    const [read] = await snap.getMany([CATALOG_KEY], (bytes) => this.boundIn(bytes));
-    const bound = read ?? this.boundIn(undefined);
+    const [read] = await snap.getMany([CATALOG_KEY], (bytes) => this.#boundIn(bytes));
+    const bound = read ?? this.#boundIn(undefined);
     // The store stood still since the snapshot was taken, so it holds no catalog newer than this one.
-    if (moves === this.moves) this.move(bound, snap.seq);
+    if (moves === this.#moves) this.#move(bound, snap.seq);
     return collectionOf(bound, name);
   }
 
-  async write<R>(name: string, planner: Planner<R>): Promise<R> {
-    return (await this.writeAll([[name, planner]]))[0] as R;
-  }
-
-  private async writeAll(writes: readonly (readonly [name: string, planner: Planner<unknown>])[]): Promise<unknown[]> {
+  async #writeAll(writes: readonly (readonly [name: string, planner: Planner<unknown>])[]): Promise<unknown[]> {
     for (let synced = false; ; ) {
-      const bound = this.bound;
+      const bound = this.#bound;
       let plans: WritePlan<unknown>[];
       try {
         plans = writes.map(([name, planner]) => planner(collectionOf(bound, name)));
@@ -312,24 +322,24 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         if (synced) throw err;
         await this.db.sync();
         // A catalog write that a flush folded reaches the feed as a gap, which does not say what it wrote.
-        this.adopt(await this.db.get(CATALOG_KEY));
+        this.#adopt(await this.db.get(CATALOG_KEY));
         synced = true;
         continue;
       }
-      const out = await this.db.update([CATALOG_KEY, ...plans.flatMap((p) => p.keys)], ([catalog, ...values], tx) => {
+      const out = await this.db.update([CATALOG_KEY, ...plans.flatMap((p) => p[0])], ([catalog, ...values], tx) => {
         if (!catalog) {
-          storeEdit(tx, initialCatalog(this.declared));
+          storeEdit(tx, initialCatalog(this.#declared));
           return RETRY;
         }
         if (!sameCatalog(catalog, bound.bytes)) {
-          this.adopt(catalog);
+          this.#adopt(catalog);
           return RETRY;
         }
         let at = 0;
-        return plans.map((p) => p.apply(values.slice(at, (at += p.keys.length)), tx));
+        return plans.map((p) => p[1](values.slice(at, (at += p[0].length)), tx));
       });
       if (out === RETRY) continue;
-      for (const [name] of writes) await this.shown(name);
+      for (const [name] of writes) await this.#shown(name);
       return out;
     }
   }
@@ -340,64 +350,55 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
    * meanwhile holds the events behind the read, so this waits for the reads
    * that hold those records, and for no later one.
    */
-  private async shown(name: string): Promise<void> {
-    const head = this.head;
-    for (const feed of this.feeds) for (let read, last; (read = feed(name, head)) !== last; ) await (last = read);
-  }
-
-  /**
-   * The range delete goes in the batch that writes the catalog, so no write
-   * commits against the old catalog after it, and a backfill of the
-   * collection retries, then finds its index ready.
-   */
-  clear(name: string): Promise<void> {
-    return this.editCatalog((c) => clearCollection(c, name)).then(() => this.shown(name));
+  async #shown(name: string): Promise<void> {
+    const head = this.#head;
+    for (const feed of this.#feeds) for (let read, last; (read = feed(name, head)) !== last; ) await (last = read);
   }
 
   /**
    * Apply a transition in one `update([CATALOG_KEY])`. Transitions return
-   * undefined once applied, so a repeat writes nothing. `bound` holds the
+   * undefined once applied, so a repeat writes nothing. `#bound` holds the
    * result once this resolves: kv announces a write before it resolves it
-   * (the contract on kv's `ChangeEvent`), and `follow` binds it.
+   * (the contract on kv's `ChangeEvent`), and `#follow` binds it.
    */
-  private async editCatalog(edit: (c: StoredCatalog) => Edit | undefined): Promise<void> {
+  async #editCatalog(edit: (c: StoredCatalog) => Edit | undefined): Promise<void> {
     await this.db.update([CATALOG_KEY], ([stored], tx) => {
-      const next = edit(this.adopt(stored).catalog);
+      const next = edit(this.#adopt(stored).catalog);
       if (next) storeEdit(tx, next);
     });
   }
 
   /**
-   * The catalog `bytes` bound, or `bound` itself when it is the same catalog. Leaves `bound` alone. A new catalog
-   * binds a copy: `bytes` can be a view of a memtable chunk or a read buffer, which `bound` would keep alive.
+   * The catalog `bytes` bound, or `#bound` itself when it is the same catalog. Leaves `#bound` alone. A new catalog
+   * binds a copy: `bytes` can be a view of a memtable chunk or a read buffer, which `#bound` would keep alive.
    */
-  private boundIn(bytes: Uint8Array | undefined): BoundCatalog {
-    if (!bytes) return bind(EMPTY, initialCatalog(this.declared).catalog, this.declared);
-    return sameCatalog(bytes, this.bound.bytes) ? this.bound : bind(bytes.slice(), parseCatalog(bytes), this.declared);
+  #boundIn(bytes: Uint8Array | undefined): BoundCatalog {
+    if (!bytes) return bind(EMPTY, initialCatalog(this.#declared).catalog, this.#declared);
+    return sameCatalog(bytes, this.#bound.bytes) ? this.#bound : bind(bytes.slice(), parseCatalog(bytes), this.#declared);
   }
 
   /** Bind `bytes`, which a write read at the head of the log. kv does not say at which seq. */
-  private adopt(bytes: Uint8Array | undefined): BoundCatalog {
-    const bound = this.boundIn(bytes);
-    if (bound !== this.bound) this.move(bound, NaN);
+  #adopt(bytes: Uint8Array | undefined): BoundCatalog {
+    const bound = this.#boundIn(bytes);
+    if (bound !== this.#bound) this.#move(bound, NaN);
     return bound;
   }
 
   /** Start a backfill for every building index. Resolves once the declared ones are ready. */
-  startBackfills(): Promise<unknown> {
+  #startBackfills(): Promise<unknown> {
     const waited: Promise<void>[] = [];
-    const { lineage } = this.bound.catalog;
-    for (const coll of this.bound.collections.values()) {
+    const { lineage } = this.#bound.catalog;
+    for (const coll of this.#bound.collections.values()) {
       for (const ix of coll.maintained) {
         if (!ix.building) continue;
         const ref: IndexRef = { lineage, collection: coll.id, index: ix.id };
         // Start on the next task: kv's first scan copies every memtable row in its
         // bounds at once, which would otherwise run inside `openDocStore`'s call.
         const job: Promise<void> = new Promise((r) => setTimeout(r))
-          .then(() => this.backfill(ref))
-          .finally(() => this.jobs.delete(job));
+          .then(() => this.#backfill(ref))
+          .finally(() => this.#jobs.delete(job));
         job.catch(() => undefined);
-        this.jobs.add(job);
+        this.#jobs.add(job);
         if (coll.declared.get(ix.name) === ix) waited.push(job);
       }
     }
@@ -418,13 +419,13 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
    * Progress is not stored, because storing it in the catalog would make
    * every concurrent writer retry once per chunk.
    */
-  private async backfill(ref: IndexRef): Promise<void> {
+  async #backfill(ref: IndexRef): Promise<void> {
     let from: Uint8Array | undefined;
     for (;;) {
-      const bound = this.bound;
+      const bound = this.#bound;
       const now = building(bound, ref);
       if (!now) return;
-      const { coll, ix } = now;
+      const [coll, ix] = now;
       const rowPrefix = coll.rows.prefix;
       const rows: Entry[] = [];
       const ids: Uint8Array[] = [];
@@ -455,7 +456,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
         if (ops >= BACKFILL_OPS) break;
       }
       if (rows.length === 0) {
-        await this.editCatalog((c) => settleIndex(c, ref, { kind: "ready" }));
+        await this.#editCatalog((c) => settleIndex(c, ref, { kind: "ready" }));
         return;
       }
 
@@ -466,14 +467,14 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       for (let i = 0; i < (bad < 0 ? rows.length : bad); i++) {
         for (const e of derived[i]!) {
           puts.push(e);
-          if (ix.target.unique) claims.push({ key: e.key, id: ids[i]! });
+          if (ix.target.unique) claims.push([e.key, ids[i]!]);
         }
       }
       const out = await this.db.update(
-        [CATALOG_KEY, ...rows.map((r) => r.key), ...claims.map((c) => c.key)],
+        [CATALOG_KEY, ...rows.map((r) => r.key), ...claims.map((c) => c[0])],
         ([catalog, ...values], tx): Extract<IndexState, { kind: "failed" }> | typeof RETRY | undefined => {
           if (!sameCatalog(catalog, bound.bytes)) {
-            this.adopt(catalog);
+            this.#adopt(catalog);
             return RETRY;
           }
           if (rows.some((r, i) => !bytesEqual(values[i], r.value))) return RETRY;
@@ -486,7 +487,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S>, StoreCore {
       );
       if (out === RETRY) continue;
       if (out) {
-        await this.editCatalog((c) => settleIndex(c, ref, out));
+        await this.#editCatalog((c) => settleIndex(c, ref, out));
         return;
       }
       from = rows.at(-1)!.key;

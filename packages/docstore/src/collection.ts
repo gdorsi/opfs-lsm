@@ -2,7 +2,7 @@ import type { Entry } from "@opfs-lsm/kv";
 import type { BoundCollection } from "./catalog.js";
 import { followCollection, type CollectionChange, type FeedEvent } from "./changes.js";
 import { decodeDocs, deletable, diffEntries, entriesOf, NONE, uniqueConflict, type Claim, type EncodedDoc, type StoredEntry } from "./derive.js";
-import { DocStoreError } from "./errors.js";
+import { DocStoreError, badDoc } from "./errors.js";
 import { bytesEqual, concat, idOf, indexIdOf, keyString, parseId, utf8Bytes, withUtf8, type DocId } from "./keys.js";
 import { QueryImpl, type Query, type Source, type Where } from "./query.js";
 import type { EntryPageOf, Field, IdPage, IndexInfo, IndexQuery, JsonDoc, Page } from "./schema.js";
@@ -123,14 +123,18 @@ type Slot = EncodedDoc | null | undefined;
 type ChangeRows = (
   rows: readonly (Uint8Array | undefined)[],
   idbs: readonly Uint8Array[],
-) => {
-  readonly next: readonly Slot[];
+) => readonly [
+  next: readonly Slot[],
   /** The entries of each stored row, from a write that parsed the rows itself. */
-  readonly before?: readonly (readonly StoredEntry[])[];
-};
+  before?: readonly (readonly StoredEntry[])[],
+];
 
 /** What each row became, and how many of the rows existed. */
-type Written = { readonly next: readonly Slot[]; readonly existed: number };
+type Written = readonly [next: readonly Slot[], existed: number];
+
+const noDupes = (ids: readonly string[]) => {
+  if (new Set(ids).size !== ids.length) badDoc("duplicate id");
+};
 
 /**
  * The one transaction that writes rows. It reads the rows `ids`, takes from
@@ -169,7 +173,7 @@ function planRows(
   const asked = new Map<Entry, number>();
   if (typeof change === "function") changeOf = change;
   else {
-    const given = { next: change };
+    const given: readonly [readonly Slot[]] = [change];
     changeOf = () => given;
     if (indexed) after = change.map((d, i) => (d ? entriesOf(coll, idbs[i]!, d.doc, "next") : NONE));
     for (const entries of after ?? []) {
@@ -177,10 +181,10 @@ function planRows(
     }
   }
 
-  return {
-    keys: blind ? [] : asked.size > 0 ? [...rowKeys, ...Array.from(asked.keys(), (e) => e.key)] : rowKeys,
-    apply: (rows, tx) => {
-      const { next, before } = changeOf(rows, idbs);
+  return [
+    blind ? [] : asked.size > 0 ? [...rowKeys, ...Array.from(asked.keys(), (e) => e.key)] : rowKeys,
+    (rows, tx) => {
+      const [next, before] = changeOf(rows, idbs);
       const changed: number[] = [];
       let existed = 0;
       for (let i = 0; i < next.length; i++) {
@@ -206,27 +210,27 @@ function planRows(
           const old = olds?.[c];
           const was = before ? before[i]! : old ? entriesOf(coll, id, old, "stored") : NONE;
           const now = !doc ? NONE : after ? after[i]! : entriesOf(coll, id, doc.doc, "next");
-          if (!deletable(rowKeys[i]!, now)) throw new DocStoreError("document", `"${ids[i]}" would be too large to delete`);
+          if (!deletable(rowKeys[i]!, now)) badDoc(`"${ids[i]}" too large to delete`);
           const diff = diffEntries(was, now);
           for (const key of diff.remove) {
-            if (uniqueOf(key)?.building) ifOwned.push({ key, id });
+            if (uniqueOf(key)?.building) ifOwned.push([key, id]);
             else removes.push(key);
           }
           for (const e of diff.write) {
             writes.push(e);
             if (!uniqueOf(e.key)) continue;
-            claims.push({ key: e.key, id });
+            claims.push([e.key, id]);
             if (after) owners.push(rows[asked.get(e)!]);
           }
         }
         // What only the stored rows decide is read here.
         const late = after ? ifOwned : [...claims, ...ifOwned];
         if (late.length > 0) {
-          const read = tx.read(late.map((c) => c.key));
+          const read = tx.read(late.map((c) => c[0]));
           const from = read.length - ifOwned.length;
           for (let j = 0; j < from; j++) owners.push(read[j]);
           ifOwned.forEach((k, j) => {
-            if (bytesEqual(read[from + j], k.id)) removes.push(k.key);
+            if (bytesEqual(read[from + j], k[1])) removes.push(k[0]);
           });
         }
         if (claims.length > 0) {
@@ -235,7 +239,7 @@ function planRows(
           const clash = uniqueConflict(claims, owners, (key) => (released ??= new Set(removes.map(keyString))).has(keyString(key)));
           if (clash) {
             const ids = [idOf(clash[0]), idOf(clash[1])];
-            throw new DocStoreError("unique", `"${ids[0]}" and "${ids[1]}" would share a unique value`, ids);
+            throw new DocStoreError("unique", `"${ids[0]}" and "${ids[1]}" share unique value`, ids);
           }
         }
       }
@@ -247,182 +251,131 @@ function planRows(
       }
       for (const k of removes) tx.delete(k);
       for (const e of writes) tx.put(e.key, e.value);
-      return { next, existed };
+      return [next, existed];
     },
-  };
+  ];
 }
 
-export class CollectionImpl<T extends JsonDoc, Ix, In> implements Collection<T, Ix, In> {
-  /** What a query takes of this handle. A query is built and run over stored documents, whatever `T` is. */
-  private readonly source: Source;
+export function putPlanner(encode: (docs: readonly unknown[]) => EncodedDoc[], docs: readonly unknown[]): Planner<Written> {
+  const encoded = encode(docs);
+  const ids = encoded.map((e) => e.id);
+  noDupes(ids);
+  return (coll) => planRows(coll, ids, encoded, coll.maintained.length === 0);
+}
 
-  constructor(
-    private readonly store: StoreCore,
-    readonly name: string,
-    readonly indexes: ReadonlyMap<string, IndexInfo>,
-    private readonly encode: (docs: readonly unknown[]) => EncodedDoc[],
-  ) {
-    /** The reads of queries in flight. */
-    const reads = new Set<Promise<unknown>>();
-    /** Every watcher of this handle shares one `changes` listener, so an event's documents are parsed once. */
-    const watchers = new Set<(event: FeedEvent) => void>();
-    let unfollow: (() => void) | undefined;
-    this.source = {
-      // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
-      get indexes() {
-        return store.collectionNow(name)?.ready ?? indexes;
-      },
-      follow: (listener) => {
-        unfollow ??= followCollection<JsonDoc>(store, name, (event) => {
-          for (const watcher of watchers) watcher(event);
-        });
-        watchers.add(listener);
-        return () => {
-          watchers.delete(listener);
-          if (watchers.size > 0) return;
-          unfollow!();
-          unfollow = undefined;
-        };
-      },
-      // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
-      // reads in flight, not for later ones: watchers that keep reading would hold it back for good.
-      view: async (body, afterReads) => {
-        if (afterReads) {
-          await 0;
-          await Promise.allSettled([...reads]);
-        }
-        const read: Promise<never> = this.view(body as never);
-        const done = () => reads.delete(read);
-        reads.add(read);
-        read.then(done, done);
-        return read;
-      },
-    };
-  }
-
-  get(id: string): Promise<T | undefined> {
-    return this.view((snap) => snap.get(id));
-  }
-
-  getMany(ids: readonly string[]): Promise<(T | undefined)[]> {
-    return this.view((snap) => snap.getMany(ids));
-  }
-
-  put(doc: In): Promise<void> {
-    return this.putMany([doc]);
-  }
-
-  async putMany(docs: readonly In[]): Promise<void> {
-    await this.store.write(this.name, this.putPlanner(docs));
-  }
-
-  putPlanner(docs: readonly In[]): Planner<Written> {
-    const encoded = this.encode(docs);
-    const ids = encoded.map((e) => e.id);
-    if (new Set(ids).size !== ids.length) throw new DocStoreError("document", "putMany got one id twice");
-    return (coll) => planRows(coll, ids, encoded, coll.maintained.length === 0);
-  }
-
-  async modify(id: string, fn: (doc: T) => In): Promise<T | undefined> {
-    const { next } = await this.store.write(this.name, this.modifyPlanner([id], ([doc]) => [doc === undefined ? undefined : fn(doc)]));
-    const [slot] = next;
-    return slot ? (slot.doc as unknown as T) : undefined;
-  }
-
-  async modifyMany(
-    ids: readonly string[],
-    fn: (docs: readonly (T | undefined)[]) => readonly (In | null | undefined)[],
-  ): Promise<void> {
-    await this.store.write(this.name, this.modifyPlanner(ids, fn));
-  }
-
-  modifyPlanner(
-    ids: readonly string[],
-    fn: (docs: readonly (T | undefined)[]) => readonly (In | null | undefined)[],
-  ): Planner<Written> {
-    const docIds = ids.map(parseId);
-    if (new Set(docIds).size !== docIds.length) throw new DocStoreError("document", "modifyMany got one id twice");
-    return (coll) =>
-      planRows(coll, docIds, (rows, idbs) => {
-        const docs = decodeDocs(rows);
-        // Before `fn`, which may change the objects it is given.
-        const before = docs.map((doc, i) => (doc ? entriesOf(coll, idbs[i]!, doc, "stored") : NONE));
-        const out = fn(docs as unknown as (T | undefined)[]);
-        if (!Array.isArray(out) || out.length !== docIds.length) {
-          throw new DocStoreError("document", `fn must return one entry for each of the ${docIds.length} ids`);
-        }
-        const encoded = this.encode(out.filter((d) => d !== undefined && d !== null));
-        let k = 0;
-        const next = out.map((d, i): Slot => {
-          if (d === undefined || d === null) return d;
-          const doc = encoded[k++]!;
-          if (doc.id !== docIds[i]) {
-            throw new DocStoreError("document", `fn returned a document with id "${doc.id}" for "${docIds[i]}"`);
-          }
-          return doc;
-        });
-        return { next, before };
+export function modifyPlanner<T, In>(
+  encode: (docs: readonly unknown[]) => EncodedDoc[],
+  ids: readonly string[],
+  fn: (docs: readonly (T | undefined)[]) => readonly (In | null | undefined)[],
+): Planner<Written> {
+  const docIds = ids.map(parseId);
+  noDupes(docIds);
+  return (coll) =>
+    planRows(coll, docIds, (rows, idbs) => {
+      const docs = decodeDocs(rows);
+      // Before `fn`, which may change the objects it is given.
+      const before = docs.map((doc, i) => (doc ? entriesOf(coll, idbs[i]!, doc, "stored") : NONE));
+      const out = fn(docs as unknown as (T | undefined)[]);
+      if (!Array.isArray(out) || out.length !== docIds.length) badDoc("bad fn result");
+      const encoded = encode(out.filter((d) => d !== undefined && d !== null));
+      let k = 0;
+      const next = out.map((d, i): Slot => {
+        if (d === undefined || d === null) return d;
+        const doc = encoded[k++]!;
+        if (doc.id !== docIds[i]) badDoc(`id mismatch "${doc.id}"`);
+        return doc;
       });
-  }
-
-  async delete(id: string): Promise<boolean> {
-    return (await this.deleteMany([id])) > 0;
-  }
-
-  async deleteMany(ids: readonly string[]): Promise<number> {
-    return (await this.store.write(this.name, this.deletePlanner(ids))).existed;
-  }
-
-  deletePlanner(ids: readonly string[]): Planner<Written> {
-    const distinct = [...new Set(ids.map(parseId))];
-    const gone = distinct.map(() => null);
-    return (coll) => planRows(coll, distinct, gone);
-  }
-
-  clear(): Promise<void> {
-    return this.store.clear(this.name);
-  }
-
-  private all(): Query<T> {
-    return new QueryImpl(this.source) as unknown as Query<T>;
-  }
-
-  where(where: Where<T>): Query<T> {
-    return this.all().where(where);
-  }
-
-  orderBy(field: Field<T>, dir?: Dir): Query<T> {
-    return this.all().orderBy(field, dir);
-  }
-
-  query(q: IndexQuery<T, Ix>): Promise<Page<T>> {
-    return this.view((snap) => snap.query(q));
-  }
-
-  queryIds(q: IndexQuery<T, Ix>): Promise<IdPage> {
-    return this.view((snap) => snap.queryIds(q));
-  }
-
-  queryEntries<I extends (keyof Ix & string) | undefined = undefined>(
-    q: IndexQuery<T, Ix> & { readonly index?: I | undefined },
-  ): Promise<EntryPageOf<T, Ix, I>> {
-    return this.view((snap) => snap.queryEntries(q));
-  }
-
-  count(q: IndexQuery<T, Ix>): Promise<number> {
-    return this.view((snap) => snap.count(q));
-  }
-
-  view<R>(body: (snap: CollectionSnapshot<T, Ix>) => Promise<R>): Promise<R> {
-    return this.store.db.view((snap) => {
-      const coll = this.store.collectionAt(snap, this.name);
-      return coll instanceof Promise
-        ? coll.then((c) => body(new SnapshotReader<T, Ix>(snap, c)))
-        : body(new SnapshotReader<T, Ix>(snap, coll));
+      return [next, before];
     });
-  }
+}
 
-  changes(listener: (change: CollectionChange<T>) => void): () => void {
-    return followCollection(this.store, this.name, listener);
-  }
+export function deletePlanner(ids: readonly string[]): Planner<Written> {
+  const distinct = [...new Set(ids.map(parseId))];
+  const gone = distinct.map(() => null);
+  return (coll) => planRows(coll, distinct, gone);
+}
+
+export function createCollection<T extends JsonDoc, Ix, In>(
+  store: StoreCore,
+  name: string,
+  indexes: ReadonlyMap<string, IndexInfo>,
+  encode: (docs: readonly unknown[]) => EncodedDoc[],
+): Collection<T, Ix, In> {
+  const [db, , , collectionAt, collectionNow, , write, clear] = store;
+  /** The reads of queries in flight. */
+  const reads = new Set<Promise<unknown>>();
+  /** Every watcher of this handle shares one `changes` listener, so an event's documents are parsed once. */
+  const watchers = new Set<(event: FeedEvent) => void>();
+  let unfollow: (() => void) | undefined;
+
+  const view = <R>(body: (snap: CollectionSnapshot<T, Ix>) => Promise<R>): Promise<R> =>
+    db.view((snap) => {
+      const coll = collectionAt(snap, name);
+      const run = (c: BoundCollection) => body(new SnapshotReader<T, Ix>(snap, c));
+      return coll instanceof Promise ? coll.then(run) : run(coll);
+    });
+
+  /** What a query takes of this handle. A query is built and run over stored documents, whatever `T` is. */
+  const source: Source = [
+    // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
+    () => collectionNow(name)?.ready ?? indexes,
+    // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
+    // reads in flight, not for later ones: watchers that keep reading would hold it back for good.
+    async (body, afterReads) => {
+      if (afterReads) {
+        await 0;
+        await Promise.allSettled([...reads]);
+      }
+      const read: Promise<never> = view(body as never);
+      const done = () => reads.delete(read);
+      reads.add(read);
+      read.then(done, done);
+      return read;
+    },
+    (listener) => {
+      unfollow ??= followCollection<JsonDoc>(store, name, (event) => {
+        for (const watcher of watchers) watcher(event);
+      });
+      watchers.add(listener);
+      return () => {
+        watchers.delete(listener);
+        if (watchers.size > 0) return;
+        unfollow!();
+        unfollow = undefined;
+      };
+    },
+  ];
+
+  const all = () => new QueryImpl(source) as unknown as Query<T>;
+  const putMany = async (docs: readonly In[]): Promise<void> => {
+    await write(name, putPlanner(encode, docs));
+  };
+  const deleteMany = async (ids: readonly string[]): Promise<number> => (await write(name, deletePlanner(ids)))[1];
+
+  return {
+    name,
+    indexes,
+    get: (id) => view((snap) => snap.get(id)),
+    getMany: (ids) => view((snap) => snap.getMany(ids)),
+    put: (doc) => putMany([doc]),
+    putMany,
+    async modify(id, fn) {
+      const [[slot]] = await write(name, modifyPlanner<T, In>(encode, [id], ([doc]) => [doc === undefined ? undefined : fn(doc)]));
+      return slot ? (slot.doc as unknown as T) : undefined;
+    },
+    async modifyMany(ids, fn) {
+      await write(name, modifyPlanner(encode, ids, fn));
+    },
+    delete: async (id) => (await deleteMany([id])) > 0,
+    deleteMany,
+    clear: () => clear(name),
+    where: (where) => all().where(where),
+    orderBy: (field, dir) => all().orderBy(field, dir),
+    query: (q) => view((snap) => snap.query(q)),
+    queryIds: (q) => view((snap) => snap.queryIds(q)),
+    queryEntries: (q) => view((snap) => snap.queryEntries(q)),
+    count: (q) => view((snap) => snap.count(q)),
+    view,
+    changes: (listener) => followCollection(store, name, listener),
+  };
 }

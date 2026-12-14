@@ -2,6 +2,10 @@ import { afterEach, expect, it } from "vitest";
 import { dbInternals } from "../../src/db.js";
 import { compareBytes } from "../../src/bytes.js";
 import type { Db, Range } from "../../src/index.js";
+import { watchMemtables, type Memtable, type MemtableSnapshot } from "../../src/store/memtable.js";
+
+const memStates = new WeakMap<Memtable, () => MemtableSnapshot>();
+watchMemtables((mem, read) => memStates.set(mem, read));
 import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
 import { compactHost } from "../compact-host.js";
 
@@ -83,7 +87,7 @@ async function run(seed: number): Promise<void> {
   opened.push(d);
   const follower = await openHarnessDb({ ...options, ingest: createLocalIngestClient(host) });
   opened.push(follower);
-  const firstsOf = () => (dbInternals(d).mem as unknown as { firsts: Uint8Array[] }).firsts;
+  const firstsOf = () => memStates.get(dbInternals(d).mem)!()[1];
 
   const model: State = { vals: new Array<string | undefined>(N).fill(undefined), seqs: new Array<number>(N).fill(0) };
   const snapshot = (): State => ({ vals: model.vals.slice(), seqs: model.seqs.slice() });

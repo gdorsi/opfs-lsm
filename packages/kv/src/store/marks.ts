@@ -1,6 +1,6 @@
-import { compareBytes } from "../bytes.js";
-import { asSeq, SEQ_ZERO, type Seq } from "../seq.js";
-import type { BlockEntry, ScanBounds } from "./cursor.js";
+import { compareBytes, viewOf } from "../bytes.js";
+import { SEQ_ZERO, type Seq } from "../seq.js";
+import { seqIn, type BlockEntry, type ScanBounds } from "./cursor.js";
 import type { KeyRange } from "./sst.js";
 
 /**
@@ -108,15 +108,15 @@ export function retireMarks(marks: Marks, runs: readonly RunMarkInfo[]): Marks {
 
 export function encodeMarks(marks: Marks): Uint8Array {
   let size = 4;
-  for (const m of marks) size += 4 + m.start.byteLength + 1 + (m.endExclusive ? 4 + m.endExclusive.byteLength : 0) + 16;
+  for (const m of marks) size += 21 + m.start.length + (m.endExclusive ? 4 + m.endExclusive.length : 0);
   const out = new Uint8Array(size);
   const view = new DataView(out.buffer);
   view.setUint32(0, marks.length, true);
   let o = 4;
   const bytes = (b: Uint8Array): void => {
-    view.setUint32(o, b.byteLength, true);
+    view.setUint32(o, b.length, true);
     out.set(b, o + 4);
-    o += 4 + b.byteLength;
+    o += 4 + b.length;
   };
   for (const m of marks) {
     bytes(m.start);
@@ -131,7 +131,7 @@ export function encodeMarks(marks: Marks): Uint8Array {
 
 /** The marks block at `offset` of `bytes`, which a manifest's CRC covers, so its fields are trusted. */
 export function decodeMarks(bytes: Uint8Array, offset: number): { readonly marks: Marks; readonly end: number } {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = viewOf(bytes);
   let o = offset;
   const take = (n: number): number => (o += n) - n;
   const key = (): Uint8Array => {
@@ -139,13 +139,12 @@ export function decodeMarks(bytes: Uint8Array, offset: number): { readonly marks
     const at = take(len);
     return bytes.slice(at, at + len);
   };
-  const u64 = (): Seq => asSeq(Number(view.getBigUint64(take(8), true)));
   const marks: Mark[] = [];
   for (let n = view.getUint32(take(4), true); n > 0; n--) {
     const start = key();
     const endExclusive = bytes[take(1)] ? key() : undefined;
-    const through = u64();
-    const at = u64();
+    const through = seqIn(bytes, take(8));
+    const at = seqIn(bytes, take(8));
     marks.push(endExclusive ? { start, endExclusive, through, at } : { start, through, at });
   }
   return { marks, end: o };

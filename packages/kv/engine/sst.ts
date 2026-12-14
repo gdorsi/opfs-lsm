@@ -60,12 +60,7 @@ export const OUT_OF_ORDER: i32 = -13;
 }
 
 @inline function varintLen(v: usize): usize {
-  let n: usize = 1;
-  while (v >= 0x80) {
-    v >>= 7;
-    n += 1;
-  }
-  return n;
+  return (<u32>38 - clz(<u32>v | 1)) / 7;
 }
 
 function writeVarint(out: Bytes, v: usize): void {
@@ -104,17 +99,14 @@ export class RunEnd {
   /** A reference per large put of the run, in key order. */
   refs: Bytes = new Bytes();
 
-  /** Write the run head (abi.md, "Wire formats") at `at`. */
-  storeHead(at: usize): void {
-    store<u32>(at, <u32>this.entries);
-    store<u32>(at, <u32>this.size, 4);
-    store<u32>(at, <u32>this.firstKey.len, 8);
-    store<u32>(at, <u32>this.lastKey.len, 12);
-    store<u32>(at, <u32>(this.refs.len / REF), 16);
-  }
-
-  /** Append what follows a run head: the two keys, the references, then the index. */
-  appendRest(out: Bytes): void {
+  /** Write the run head at `out`'s start and append the keys, references, and index. */
+  writeOut(out: Bytes): void {
+    const at0 = out.ptr;
+    store<u32>(at0, <u32>this.entries);
+    store<u32>(at0, <u32>this.size, 4);
+    store<u32>(at0, <u32>this.firstKey.len, 8);
+    store<u32>(at0, <u32>this.lastKey.len, 12);
+    store<u32>(at0, <u32>(this.refs.len / REF), 16);
     out.append(this.firstKey.ptr, this.firstKey.len);
     out.append(this.lastKey.ptr, this.lastKey.len);
     out.append(this.refs.ptr, this.refs.len);
@@ -240,7 +232,7 @@ export class Writer {
   }
 
   /** Add the CRC of the last `n` bytes of `out`, which it just appended, to the run's. */
-  @inline private sum(out: Bytes, n: usize): void {
+  private sum(out: Bytes, n: usize): void {
     this.crc = crcUpdate(this.crc, out.ptr + out.len - n, n);
     this.sent += n;
   }
@@ -268,17 +260,12 @@ export class Writer {
     end.entries = this.entries;
     end.size = this.sent + 12;
     end.blocks = this.blocks;
-    end.firstKey.swap(this.firstKey);
-    end.lastKey.swap(this.lastKey);
-    end.lens.swap(this.lens);
-    end.seps.swap(this.seps);
-    end.refs.swap(this.refs);
-    this.firstKey.clear();
-    this.lastKey.clear();
+    this.firstKey.moveTo(end.firstKey);
+    this.lastKey.moveTo(end.lastKey);
+    this.lens.moveTo(end.lens);
+    this.seps.moveTo(end.seps);
+    this.refs.moveTo(end.refs);
     this.hashes.clear();
-    this.lens.clear();
-    this.seps.clear();
-    this.refs.clear();
     this.crc = ~0;
     this.sent = 0;
     this.blocks = 0;
@@ -364,7 +351,7 @@ export class Writer {
   return input + e + 13;
 }
 
-@inline function before(input: usize, a: u32, b: u32): bool {
+function before(input: usize, a: u32, b: u32): bool {
   return compareBytes(keyAt(input, a), keyLenAt(input, a), keyAt(input, b), keyLenAt(input, b)) < 0;
 }
 
@@ -462,8 +449,7 @@ export function encodeSst(input: usize, len: usize, out: Bytes): i32 {
   }
   const end = new RunEnd();
   writer.finish(out, end);
-  end.storeHead(out.ptr);
-  end.appendRest(out);
+  end.writeOut(out);
   end.free();
   writer.free();
   order.free();

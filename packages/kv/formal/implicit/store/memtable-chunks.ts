@@ -29,7 +29,7 @@ import { compareBytes } from "../../../src/bytes.js";
 import { ROW_OVERHEAD, type ResolvedOp } from "../../../src/check.js";
 import { lowerBoundKeys, type ScanBounds } from "../../../src/store/cursor.js";
 import { throughAt } from "../../../src/store/marks.js";
-import { Memtable, type MemRange, type MemRow } from "../../../src/store/memtable.js";
+import { Memtable, watchMemtables, type MemRange, type MemRow } from "../../../src/store/memtable.js";
 import { asSeq } from "../../../src/seq.js";
 import { noLarge } from "../../../tests/runs.js";
 
@@ -76,7 +76,12 @@ function mt1(): number {
 const row = (key: Uint8Array): MemRow => ({ key, seq: asSeq(1), kind: "put", value: key });
 
 type Internals = { chunks: MemRow[][]; firsts: Uint8Array[]; owned: boolean[]; live: number };
-const internals = (m: Memtable) => m as unknown as Internals;
+const snapshots = new WeakMap<Memtable, () => readonly [MemRow[][], Uint8Array[], boolean[]]>();
+watchMemtables((m, snap) => snapshots.set(m, snap));
+const internals = (m: Memtable): Internals => {
+  const [chunks, firsts, owned] = snapshots.get(m)!();
+  return { chunks, firsts, owned, live: m.bytes };
+};
 
 function drain(r: MemRange, reverse: boolean): Uint8Array[] {
   const c = r.cursor(reverse);
@@ -109,9 +114,9 @@ function mt2(): { layouts: number; scans: number } {
       layouts++;
       const m = new Memtable(noLarge);
       const inner = internals(m);
-      inner.chunks = chunks;
-      inner.firsts = firsts;
-      inner.owned = chunks.map(() => true);
+      inner.chunks.splice(0, inner.chunks.length, ...chunks);
+      inner.firsts.splice(0, inner.firsts.length, ...firsts);
+      inner.owned.splice(0, inner.owned.length, ...chunks.map(() => true));
       const shown = () => `firsts ${firsts.map(hex).join(" ")}, chunks ${chunks.map((c) => `{${c.map((r) => hex(r.key)).join(" ")}}`).join(" ")}`;
       for (const q of keys) {
         const got = m.get(q) !== undefined;

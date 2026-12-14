@@ -82,79 +82,85 @@ export type DeclaredSchema = {
 /** The deepest dot path the types of `by` accept. */
 const MAX_SEGMENTS = 4;
 
-function checkField(field: unknown, where: string): string {
+function hasBad(arr: readonly unknown[], bad: (v: unknown) => boolean): boolean {
+  for (let i = 0; i < arr.length; i++) if (bad(arr[i])) return true;
+  return false;
+}
+
+const indexWhere = (coll: string, index: string) => `index "${index}" of "${coll}"`;
+
+function checkField(field: unknown, fail: (m: string) => never): string {
   const segments = typeof field === "string" ? field.split(".") : [];
   if (typeof field !== "string" || segments.includes("") || segments.length > MAX_SEGMENTS || field.includes(ARRAY_MARK)) {
-    badSchema(
-      `${where}: ${JSON.stringify(field)} is not a field such as "a.b" of up to ${MAX_SEGMENTS} segments, and only the first field of by can end in ${ARRAY_MARK}`,
-    );
+    fail(`bad field ${JSON.stringify(field)}`);
   }
   return field;
 }
 
-function checkInclude(include: unknown, where: string): readonly string[] {
+function checkInclude(include: unknown, fail: (m: string) => never): readonly string[] {
   if (
     !Array.isArray(include) ||
     include.length === 0 ||
     include.length > MAX_INCLUDE ||
     new Set(include).size !== include.length ||
-    // A copy, so a hole is checked as undefined: `some` skips it.
-    [...include].some((f) => typeof f !== "string" || f === "" || f.includes(".") || f.includes(ARRAY_MARK))
+    hasBad(include, (f) => typeof f !== "string" || f === "" || f.includes(".") || f.includes(ARRAY_MARK))
   ) {
-    badSchema(`${where}: include takes 1 to ${MAX_INCLUDE} different top-level fields`);
+    fail("bad include");
   }
   return [...include];
 }
 
 /** The catalog keeps names as object keys, so a declared name `Object.prototype` holds, such as `toString`, is refused. A drop may still name one, which an older version could store. */
 function checkName(name: string, what: string): void {
-  if (!NAME.test(name) || name in Object.prototype) badSchema(`${what}: the name must match ${NAME} and not name an Object.prototype member`);
+  if (!NAME.test(name) || name in Object.prototype) badSchema(`${what}: bad name`);
 }
 
 export function normalizeSchema(decl: Schema): DeclaredSchema {
-  if (!Number.isInteger(decl.version) || decl.version < 1) badSchema("version must be an integer >= 1");
+  if (!Number.isInteger(decl.version) || decl.version < 1) badSchema("version >= 1 required");
   // A literal `__proto__` key sets the prototype instead of declaring a collection.
   const proto: unknown = isObject(decl.collections) && Object.getPrototypeOf(decl.collections);
-  if (proto !== Object.prototype && proto !== null) badSchema("collections must be a plain object: a __proto__ key is not a collection name");
+  if (proto !== Object.prototype && proto !== null) badSchema("collections must be a plain object");
   const collections = new Map<string, Map<string, IndexInfo>>();
   const validators = new Map<string, StandardSchemaV1>();
   for (const [name, coll] of Object.entries(decl.collections)) {
-    checkName(name, `collection "${name}"`);
+    checkName(name, name);
     const indexes: unknown = coll?.indexes;
-    if (!isObject(indexes)) badSchema(`collection "${name}" was not made by collection()`);
+    if (!isObject(indexes)) badSchema(`"${name}" not made by collection()`);
     const specs = new Map<string, IndexInfo>();
     for (const [index, d] of Object.entries(indexes)) {
-      const where = `index "${index}" of "${name}"`;
+      const where = indexWhere(name, index);
+      const fail: (m: string) => never = (m) => badSchema(`${where}: ${m}`);
       checkName(index, where);
-      if (!isObject(d)) badSchema(`${where} must be an object`);
+      if (!isObject(d)) fail("object required");
       for (const key of Object.keys(d)) {
-        if (!OPTIONS.includes(key)) badSchema(`${where}: unknown option "${key}", expected ${OPTIONS.join(", ")}`);
+        if (!OPTIONS.includes(key)) fail(`unknown "${key}" (${OPTIONS.join(", ")})`);
       }
-      if (d["by"] === undefined) badSchema(`${where}: by is required`);
+      if (d["by"] === undefined) fail("by is required");
       const by: unknown[] = Array.isArray(d["by"]) ? [...d["by"]] : [d["by"]];
-      if (by.length === 0 || by.length > MAX_FIELDS) badSchema(`${where}: by takes 1 to ${MAX_FIELDS} fields`);
+      if (by.length === 0 || by.length > MAX_FIELDS) fail(`1..${MAX_FIELDS} fields`);
       const first = by[0];
       const multi = typeof first === "string" && first.endsWith(ARRAY_MARK);
-      const paths = by.map((f, i) => checkField(multi && i === 0 ? withoutArrayMark(first) : f, where));
-      if (new Set(paths).size !== paths.length) badSchema(`${where}: by repeats a field`);
+      const paths = by.map((f, i) => checkField(multi && i === 0 ? withoutArrayMark(first) : f, fail));
+      if (new Set(paths).size !== paths.length) fail("duplicate field");
       const { unique = false, text, include } = d;
-      if (typeof unique !== "boolean") badSchema(`${where}: unique is a boolean`);
-      const fields = paths.map((p, i) => (multi && i === 0 ? p + ARRAY_MARK : p));
+      if (typeof unique !== "boolean") fail("unique must be boolean");
+      if (multi) paths[0] += ARRAY_MARK;
       if (text === undefined) {
         // A unique entry's value is its id, so it has no room for fields.
-        if (unique && include !== undefined) badSchema(`${where}: a unique index cannot include fields`);
-        specs.set(index, { kind: multi ? "multi" : "sorted", by: fields, unique, ...(include === undefined ? {} : { include: checkInclude(include, where) }) });
+        if (unique && include !== undefined) fail("unique cannot include");
+        specs.set(index, { kind: multi ? "multi" : "sorted", by: paths, unique, ...(include !== undefined && { include: checkInclude(include, fail) }) });
       } else {
-        if (unique || multi || include !== undefined) badSchema(`${where}: a text index cannot be unique, start with an array field or include fields`);
-        specs.set(index, { kind: "text", by: fields, unique, text: checkField(text, where) });
+        if (unique || multi || include !== undefined) fail("invalid text options");
+        specs.set(index, { kind: "text", by: paths, unique, text: checkField(text, fail) });
       }
     }
     collections.set(name, specs);
     if (coll.validator) validators.set(name, coll.validator);
   }
-  const drop: unknown = decl.drop === undefined ? [] : decl.drop;
-  if (!Array.isArray(drop) || [...drop].some((name) => typeof name !== "string" || !NAME.test(name))) badSchema(`drop must be an array of collection names matching ${NAME}`);
-  for (const name of drop) if (collections.has(name)) badSchema(`"${name}" is both declared and dropped`);
+  const drop: unknown = decl.drop ?? [];
+  if (!Array.isArray(drop) || hasBad(drop, (name) => typeof name !== "string" || !NAME.test(name) || collections.has(name))) {
+    badSchema("invalid drop");
+  }
   return { version: decl.version, collections, validators, drop: new Set(drop) };
 }
 
@@ -175,7 +181,7 @@ const REV_BYTES = 8;
 /** A catalog of another format is a "schema" error: this library cannot read it. Only `encodeCatalog` writes one, so its shape is trusted. */
 export function parseCatalog(bytes: Uint8Array): StoredCatalog {
   const c = JSON.parse(fromUtf8.decode(bytes.subarray(REV_BYTES))) as StoredCatalog;
-  if (c.format !== FORMAT) badSchema(`the stored catalog has format ${String(c.format)}; this library reads format ${FORMAT}`);
+  if (c.format !== FORMAT) badSchema(`catalog format ${String(c.format)} != ${FORMAT}`);
   return c;
 }
 
@@ -211,16 +217,12 @@ export function reconcile(stored: StoredCatalog | undefined, declared: DeclaredS
   if (declared.version > stored.version) return upgrade(stored, declared);
   for (const [name, specs] of declared.collections) {
     const indexes = stored.collections[name]?.indexes;
-    const same =
-      indexes !== undefined &&
-      Object.keys(indexes).length === specs.size &&
-      [...specs].every(([index, spec]) => indexes[index] !== undefined && sameSpec(indexes[index].spec, spec));
-    if (!same) {
-      badSchema(`version ${declared.version} is stored with a different "${name}"; bump the version to change it`);
+    if (!indexes || Object.keys(indexes).length !== specs.size || [...specs].some(([k, s]) => !indexes[k] || !sameSpec(indexes[k].spec, s))) {
+      badSchema(`v${declared.version} "${name}" changed; bump version`);
     }
   }
   for (const name of declared.drop) {
-    if (Object.hasOwn(stored.collections, name)) badSchema(`version ${declared.version} is stored with "${name}"; bump the version to drop it`);
+    if (Object.hasOwn(stored.collections, name)) badSchema(`v${declared.version} drops "${name}"; bump version`);
   }
   return undefined;
 }
@@ -271,15 +273,17 @@ export type IndexRef = { readonly lineage: string; readonly collection: Collecti
  */
 export function settleIndex(c: StoredCatalog, { lineage, collection, index }: IndexRef, state: Exclude<IndexState, { kind: "building" }>): Edit | undefined {
   if (c.lineage !== lineage) return undefined;
-  const found = Object.entries(c.collections).find(([, coll]) => coll.id === collection);
-  const entry = found && Object.entries(found[1].indexes).find(([, i]) => i.id === index);
-  if (!entry || entry[1].state.kind !== "building") return undefined;
-  const [collName, coll] = found;
-  const [name, was] = entry;
-  return {
-    catalog: { ...c, collections: { ...c.collections, [collName]: { ...coll, indexes: { ...coll.indexes, [name]: { ...was, state } } } } },
-    drop: state.kind === "failed" ? [indexPrefix(collection, index)] : [],
-  };
+  for (const [collName, coll] of Object.entries(c.collections)) {
+    if (coll.id !== collection) continue;
+    for (const [name, was] of Object.entries(coll.indexes)) {
+      if (was.id !== index || was.state.kind !== "building") continue;
+      return {
+        catalog: { ...c, collections: { ...c.collections, [collName]: { ...coll, indexes: { ...coll.indexes, [name]: { ...was, state } } } } },
+        drop: state.kind === "failed" ? [indexPrefix(collection, index)] : [],
+      };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -289,7 +293,7 @@ export function settleIndex(c: StoredCatalog, { lineage, collection, index }: In
  */
 export function clearCollection(c: StoredCatalog, collection: string): Edit {
   const coll = c.collections[collection];
-  if (!coll) badSchema(`the catalog has no collection "${collection}"`);
+  if (!coll) badSchema(`no collection "${collection}"`);
   const indexes: Record<string, StoredIndex> = {};
   for (const [name, i] of Object.entries(coll.indexes)) {
     indexes[name] = i.state.kind === "failed" ? i : { ...i, state: { kind: "ready" } };
@@ -338,24 +342,18 @@ export type BoundCatalog = {
 
 export function readableTarget(coll: BoundCollection, index: string): ScanTarget {
   const ix = declaredIndex(coll, index);
-  if (ix.building) badSchema(`a newer schema is building index "${index}" of "${coll.name}"`);
+  if (ix.building) badSchema(`${indexWhere(coll.name, index)} is building`);
   return ix.target;
 }
 
 /** Declared `index`, ready or building. Throws why writes do not maintain it under the declared spec. */
 export function declaredIndex(coll: BoundCollection, index: string): BoundIndex {
   const r = coll.declared.get(index);
-  if (r === undefined) badSchema(`"${coll.name}" has no index "${index}" in this schema`);
+  const where = indexWhere(coll.name, index);
+  if (r === undefined) badSchema(`no ${where}`);
   if (!("kind" in r)) return r;
-  const where = `index "${index}" of "${coll.name}"`;
-  switch (r.kind) {
-    case "missing":
-      return badSchema(`the stored catalog has no ${where}`);
-    case "spec-changed":
-      return badSchema(`a newer schema redefined ${where}`);
-    case "failed":
-      throw new DocStoreError("index-failed", `${where} cannot hold the stored data (${r.reason})`, r.ids);
-  }
+  if (r.kind === "failed") throw new DocStoreError("index-failed", `${where} failed (${r.reason})`, r.ids);
+  return badSchema(`${where}: ${r.kind}`);
 }
 
 /** Compile `catalog` for a handle that declared `declared`. A collection's `declared` map holds an index when its stored spec equals the declared one and it is ready or building. `readableTarget` refuses a building one. */
@@ -368,7 +366,16 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
     const rows = rowPrefix(id);
     const maintained = new Map<string, BoundIndex>();
     for (const [index, i] of Object.entries(stored.indexes)) {
-      if (i.state.kind !== "failed") maintained.set(index, compile(id, rows, index, i));
+      if (i.state.kind === "failed") continue;
+      const { spec } = i;
+      maintained.set(index, {
+        name: index,
+        id: i.id,
+        building: i.state.kind === "building",
+        target: { ...spec, prefix: indexPrefix(id, i.id), rowPrefix: rows },
+        paths: spec.by.map((f) => withoutArrayMark(f).split(".")),
+        text: spec.text?.split("."),
+      });
     }
     const byName = new Map<string, BoundIndex | Unreadable>();
     const ready = new Map<string, IndexInfo>();
@@ -384,11 +391,4 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
     collections.set(name, { name, id, rows: { kind: "rows", prefix: rows }, maintained: [...maintained.values()], declared: byName, ready });
   }
   return { bytes, catalog, collections };
-}
-
-function compile(collection: CollectionId, rows: Uint8Array, name: string, i: StoredIndex): BoundIndex {
-  const { spec } = i;
-  const paths = spec.by.map((f) => withoutArrayMark(f).split("."));
-  const target = { ...spec, prefix: indexPrefix(collection, i.id), rowPrefix: rows };
-  return { name, id: i.id, building: i.state.kind === "building", target, paths, text: spec.text?.split(".") };
 }

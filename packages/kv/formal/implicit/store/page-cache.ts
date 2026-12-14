@@ -23,15 +23,12 @@
  */
 import fc from "fast-check";
 import { ReadSet, Miss, type CacheKey } from "../../../src/store/cursor.js";
-import { metaKey, pageKey, PageCache, type Admit } from "../../../src/store/page-cache.js";
+import { ADMIT_MAIN, ADMIT_META, ADMIT_PROBATION, metaKey, pageKey, PageCache, watchPageCaches, type Admit, type CacheState } from "../../../src/store/page-cache.js";
 
-type Entry = { value: unknown; bytes: number; queue: Admit; hit: boolean };
-type Inner = {
-  entries: Map<number, Entry>;
-  loading: Map<number, Promise<unknown>>;
-  queues: Record<Admit, Set<number>>;
-  queueBytes: Record<Admit, number>;
-};
+const cacheStates = new WeakMap<PageCache, CacheState>();
+watchPageCaches((cache, state) => cacheStates.set(cache, state));
+
+const QUEUES: readonly Admit[] = [ADMIT_PROBATION, ADMIT_MAIN, ADMIT_META];
 
 type Step =
   | { t: "lookup"; run: number; page: number; admit: Admit; size: number; held: boolean }
@@ -41,19 +38,19 @@ type Step =
 class Violation extends Error {}
 
 function accounting(cache: PageCache): void {
-  const c = cache as unknown as Inner;
+  const [entries, , queues, queueBytes] = cacheStates.get(cache)!;
   let sum = 0;
-  const per: Record<Admit, number> = { probation: 0, main: 0, meta: 0 };
-  for (const [key, e] of c.entries) {
+  const per: [number, number, number] = [0, 0, 0];
+  for (const [key, e] of entries) {
     sum += e.bytes;
     per[e.queue] += e.bytes;
-    for (const q of ["probation", "main", "meta"] as const) {
-      if (c.queues[q].has(key) !== (q === e.queue)) throw new Violation(`PC1: key ${key} names queue ${e.queue}, queue ${q} ${c.queues[q].has(key) ? "holds" : "lacks"} it`);
+    for (const q of QUEUES) {
+      if (queues[q].has(key) !== (q === e.queue)) throw new Violation(`PC1: key ${key} names queue ${e.queue}, queue ${q} ${queues[q].has(key) ? "holds" : "lacks"} it`);
     }
   }
-  for (const q of ["probation", "main", "meta"] as const) {
-    for (const key of c.queues[q]) if (!c.entries.has(key)) throw new Violation(`PC1: queue ${q} holds key ${key} with no entry`);
-    if (c.queueBytes[q] !== per[q]) throw new Violation(`PC1: queue ${q} counts ${c.queueBytes[q]} bytes, its entries hold ${per[q]}`);
+  for (const q of QUEUES) {
+    for (const key of queues[q]) if (!entries.has(key)) throw new Violation(`PC1: queue ${q} holds key ${key} with no entry`);
+    if (queueBytes[q] !== per[q]) throw new Violation(`PC1: queue ${q} counts ${queueBytes[q]} bytes, its entries hold ${per[q]}`);
   }
   if (sum > cache.budget) throw new Violation(`PC1: entries hold ${sum}, over the budget ${cache.budget}`);
 }
@@ -107,11 +104,11 @@ async function run(budget: number, steps: readonly Step[]): Promise<void> {
       dropEpoch.set(runId, epoch);
       // The drop forgets the loads in flight: a later lookup starts a new one.
       for (const p of pending) if (runOf(p.key) === runId) inFlight.set(p.key, 0);
-      const c = cache as unknown as Inner;
-      for (const key of c.entries.keys()) if (runOf(key) === runId) throw new Violation(`PC2: key ${key} still resident after its run was dropped`);
+      const [entries] = cacheStates.get(cache)!;
+      for (const key of entries.keys()) if (runOf(key) === runId) throw new Violation(`PC2: key ${key} still resident after its run was dropped`);
     }
     accounting(cache);
-    for (const [key, e] of (cache as unknown as Inner).entries) {
+    for (const [key, e] of cacheStates.get(cache)![0]) {
       const { id } = e.value as { key: number; id: number };
       if (startedAt.get(id)! < (dropEpoch.get(runOf(key)) ?? 0)) throw new Violation(`PC2: key ${key} holds load ${id}, started before its run was dropped`);
     }
@@ -131,7 +128,7 @@ const stepArb = (budget: number): fc.Arbitrary<Step> =>
         t: fc.constant("lookup" as const),
         run: fc.nat(2),
         page: fc.nat(4),
-        admit: fc.constantFrom<Admit>("probation", "main", "meta"),
+        admit: fc.constantFrom<Admit>(ADMIT_PROBATION, ADMIT_MAIN, ADMIT_META),
         size: fc.oneof(fc.integer({ min: 0, max: Math.max(1, budget) }), fc.constant(Math.ceil(budget * 1.2) + 1)),
         held: fc.boolean(),
       }),

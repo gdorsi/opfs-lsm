@@ -108,30 +108,30 @@ function sourceSync(): string[] {
   need("db.ts", /if \(missing !== undefined\) return \(await load\(missing, true\)\) \? "behind" : "gone";/, "write loads a missing generation as ahead, then tries again");
   need("db.ts", /=== "gap"\) \{\s*void sync\(\)\.catch\(\(\) => undefined\);\s*break;/, "a BroadcastChannel row past a gap syncs");
   need("db.ts", /=== "gap" && ops\.length && !closed\) await sync\(\);/, "a landing past a gap waits for a sync");
-  need("store/memtable.ts", /const jumped = through > this\.applied;[\s\S]*?if \(jumped\) this\.applied = through;\s*this\.rebuild\(jumped \? \[\] : this\.chunks\.flat\(\)\.filter\(\(row\) => row\.seq > through\)\);/, "advanceTo drops the rows at or below through, every row when it jumps");
+  need("store/memtable.ts", /const jumped = through > this\.#applied;[\s\S]*?if \(jumped\) this\.#applied = through;\s*this\.#rebuild\(jumped \? \[\] : this\.#chunks\.flat\(\)\.filter\(\(row\) => row\.seq > through\)\);/, "advanceTo drops the rows at or below through, every row when it jumps");
   need(
     "store/memtable.ts",
-    /if \(this\.held\[0\] && this\.held\[0\]\.at <= through\) this\.held = this\.held\.filter\(\(m\) => m\.at > through\);/,
+    /if \(this\.#held\[0\] && this\.#held\[0\]\.at <= through\) this\.#held = this\.#held\.filter\(\(m\) => m\.at > through\);/,
     "advanceTo drops the range deletes at or below through, as the model drops a tombstone row",
   );
   need(
     "store/memtable.ts",
-    /case "deleteRange": \{[^}]*?if \(op\.through > 0\) \{\s*this\.removeCovered\(op\.start, op\.endExclusive, op\.through\);\s*this\.held = \[\.\.\.this\.held, \{ \.\.\.op, at: record\.seq \}\];/,
+    /case "deleteRange": \{[^}]*?if \(op\.through > 0\) \{\s*this\.#removeCovered\(op\.start, op\.endExclusive, op\.through\);\s*this\.#held = \[\.\.\.this\.#held, \{ \.\.\.op, at: record\.seq \}\];/,
     "apply of a range delete removes the rows it covers and holds it at its record's seq, as the model's tombstone row",
   );
-  need("store/memtable.ts", /if \(record\.seq <= this\.applied\) return "already";\s*if \(record\.seq !== nextSeq\(this\.applied\)\) return "gap";/, "apply takes only the next seq");
+  need("store/memtable.ts", /if \(record\.seq <= this\.#applied\) return "already";\s*if \(record\.seq !== nextSeq\(this\.#applied\)\) return "gap";/, "apply takes only the next seq");
   // The model's puts carry no bytes. A large put is a put to it: the row it leaves is a put of the record's seq, whose
   // value the handle's loader reads by that seq and the op's place, and the event announces the op as it was applied.
   need(
     "store/memtable.ts",
-    /case "putLarge":\s*this\.put\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.largeOf\(record\.seq, op\.at\) \}\);/,
+    /case "putLarge":\s*this\.#put\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.#largeOf\(record\.seq, op\.at\) \}\);/,
     "apply turns a large put into a put row of the record's seq that loads its value by the record's seq and the op's at",
   );
   need("db.ts", /unannounced\.push\(\{ kind: "append", seq: record\.seq, ops: record\.ops \}\);/, "an append event carries the ops the memtable applied, a large put among them");
   need("turns.ts", /running \? \(queued \?\?= running\.then\(start, start\)\) : start\(\)/, "a sync called while one runs waits for the one pass queued after it");
   need(
     "idb/wal.ts",
-    /if \(through > existing\) \{\s*tx\.objectStore\(WAL_STORE\)\.delete\(IDBKeyRange\.upperBound\(existing\)\);\s*meta\.put\(through, META_INGESTED\);\s*if \(generation >= prevGen\) \{\s*meta\.put\(generation, META_GENERATION\);/,
+    /if \(through > existing\) \{\s*storeOf\(tx\)\.delete\(IDBKeyRange\.upperBound\(existing\)\);\s*meta\.put\(through, META_INGESTED\);\s*if \(generation >= prevGen\) \{\s*meta\.put\(generation, META_GENERATION\);/,
     "advanceIngested records ingestedThrough and the generation in one transaction",
   );
   return out;

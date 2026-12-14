@@ -1,8 +1,8 @@
 import type { DbName } from "../check.js";
 import { ClosedError, StorageUnavailableError } from "../errors.js";
 import type { OpenFile, ReadFs } from "./async-fs.js";
-import { BrowserReadFs } from "./browser-fs.js";
-import type { FromReader, ToReader } from "./read-protocol.js";
+import { readFolder } from "./browser-fs.js";
+import type { DoneReply, FromReader, OpenedReply, ReadReply, ToReader } from "./read-protocol.js";
 
 /**
  * Run files, read through the page's read worker (read-worker.ts), one
@@ -16,8 +16,8 @@ type Reply = [resolve: (m: FromReader) => void, reject: (e: unknown) => void];
 /** A message that has an answer. */
 type Asked = Extract<ToReader, { id: number }>;
 /** The answer to each kind of message. */
-type AnswerTo = { open: "opened"; read: "read"; quiesce: "done" };
-type Answer<K extends Asked["kind"]> = Extract<FromReader, { kind: AnswerTo[K] }>;
+type AnswerMap = { open: OpenedReply; read: ReadReply; quiesce: DoneReply };
+type Answer<K extends Asked["kind"]> = AnswerMap[K];
 type Reader = ReturnType<typeof startReader>;
 
 /** Microtask turns with no new read or close before a batch is sent. Callers that woke on the same promise reach their read a turn or two apart. */
@@ -154,7 +154,7 @@ export function openWorkerReadFs(name: DbName, parent: Promise<FileSystemDirecto
   hold(0);
   const root = parent.then((lsm) => lsm.getDirectoryHandle(name, { create: true }));
   root.catch(() => undefined);
-  return Object.assign(new BrowserReadFs(root), {
+  return Object.assign(readFolder(root), {
     async open(path: string): Promise<OpenFile | undefined> {
       const file = nextId++;
       opened = true;

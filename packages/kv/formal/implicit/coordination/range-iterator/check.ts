@@ -151,7 +151,16 @@ type Outcome = { readonly log: string[]; readonly problems: string[] };
 
 async function run(script: Script, actions: readonly Action[], real: boolean): Promise<Outcome> {
   const w = world(script);
-  const it = real ? rangeScan(w.host) : generatorScan(w.host);
+  const it = real
+    ? rangeScan(
+        () => {
+          const s = w.host.start();
+          return [s.step, s.release];
+        },
+        w.host.check,
+        w.host.failed,
+      )
+    : generatorScan(w.host);
   const problems: string[] = [];
   let calls = 0;
   let firstNext = false;

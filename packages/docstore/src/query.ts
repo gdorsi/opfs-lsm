@@ -71,77 +71,80 @@ export interface Query<T extends JsonDoc> {
 }
 
 /** What a query takes of its collection. */
-export type Source = {
-  readonly indexes: ReadonlyMap<string, IndexInfo>;
+export type Source = readonly [
+  indexes: () => ReadonlyMap<string, IndexInfo>,
   /** A read of one snapshot. With `afterReads`, it starts after the reads asked with it and the reads in flight then, not later ones. */
-  view<R>(body: (snap: Reads) => Promise<R>, afterReads?: boolean): Promise<R>;
+  view: <R>(body: (snap: Reads) => Promise<R>, afterReads?: boolean) => Promise<R>,
   /** `changes`, through one listener for every watcher of the collection handle. */
-  follow(listener: (event: FeedEvent) => void): () => void;
-};
+  follow: (listener: (event: FeedEvent) => void) => () => void,
+];
 
 const NO_ORDER = orderKey([]);
 
 /** The one implementation, over stored documents: the interface above carries the types an app sees. */
 export class QueryImpl implements Query<JsonDoc> {
-  constructor(
-    private readonly source: Source,
-    private readonly spec: QuerySpec = { where: [], order: [] },
-  ) {}
+  readonly #source: Source;
+  readonly #spec: QuerySpec;
 
-  private with(change: Partial<QuerySpec>): QueryImpl {
-    return new QueryImpl(this.source, { ...this.spec, ...change });
+  constructor(source: Source, spec: QuerySpec = [[], []]) {
+    this.#source = source;
+    this.#spec = spec;
   }
 
   where(where: object): QueryImpl {
-    return this.with({ where: [...this.spec.where, ...parseWhere(where)] });
+    const [w, o, l, f] = this.#spec;
+    return new QueryImpl(this.#source, [[...w, ...parseWhere(where)], o, l, f]);
   }
 
   orderBy(field: string, dir: Dir = "asc"): QueryImpl {
-    if (typeof field !== "string" || (dir !== "asc" && dir !== "desc")) badQuery('orderBy takes a field, then "asc" or "desc"');
-    return this.with({ order: [...this.spec.order, [field, dir]] });
+    if (typeof field !== "string" || (dir !== "asc" && dir !== "desc")) badQuery("bad orderBy");
+    const [w, o, l, f] = this.#spec;
+    return new QueryImpl(this.#source, [w, [...o, [field, dir]], l, f]);
   }
 
   limit(n: number): QueryImpl {
-    return this.with({ limit: intAtLeast(n, 0, "limit") });
+    const [w, o, , f] = this.#spec;
+    return new QueryImpl(this.#source, [w, o, intAtLeast(n, 0, "limit"), f]);
   }
 
   offset(n: number): QueryImpl {
-    return this.with({ offset: intAtLeast(n, 0, "offset") });
+    const [w, o, l] = this.#spec;
+    return new QueryImpl(this.#source, [w, o, l, intAtLeast(n, 0, "offset")]);
   }
 
-  private compiled(): Compiled {
-    const order = orderKey(this.spec.order);
-    return { spec: this.spec, plan: planQuery(this.spec, order, this.source.indexes, false), matches: matcher(this.spec.where), compare: comparator(order) };
+  #compiled(): Compiled {
+    const order = orderKey(this.#spec[1]);
+    return [this.#spec, planQuery(this.#spec, order, this.#source[0](), false), matcher(this.#spec[0]), comparator(order)];
   }
 
-  private countPlan(): ReadPlan {
-    return planQuery(this.spec, NO_ORDER, this.source.indexes, true);
+  #countPlan(): ReadPlan {
+    return planQuery(this.#spec, NO_ORDER, this.#source[0](), true);
   }
 
   docs(): Promise<JsonDoc[]> {
-    const q = this.compiled();
-    return this.source.view((snap) => readDocs(snap, q));
+    const q = this.#compiled();
+    return this.#source[1]((snap) => readDocs(snap, q));
   }
 
   async first(): Promise<JsonDoc | undefined> {
-    return (await this.limit(Math.min(this.spec.limit ?? 1, 1)).docs())[0];
+    return (await this.limit(Math.min(this.#spec[2] ?? 1, 1)).docs())[0];
   }
 
   count(): Promise<number> {
-    const plan = this.countPlan();
-    const matches = matcher(this.spec.where);
-    return this.source.view((snap) => readCount(snap, plan, matches), true);
+    const plan = this.#countPlan();
+    const matches = matcher(this.#spec[0]);
+    return this.#source[1]((snap) => readCount(snap, plan, matches), true);
   }
 
   watch(next: (docs: JsonDoc[]) => void, error?: (err: unknown) => void): () => void {
-    return watchDocs(this.source, this.compiled(), next, error);
+    return watchDocs(this.#source, this.#compiled(), next, error);
   }
 
   watchCount(next: (n: number) => void, error?: (err: unknown) => void): () => void {
-    return watchCount(this.source, this.countPlan(), matcher(this.spec.where), next, error);
+    return watchCount(this.#source, this.#countPlan(), matcher(this.#spec[0]), next, error);
   }
 
   explain(): { docs: Plan; count: Plan } {
-    return { docs: summarize(this.compiled().plan), count: summarize(this.countPlan()) };
+    return { docs: summarize(this.#compiled()[1]), count: summarize(this.#countPlan()) };
   }
 }

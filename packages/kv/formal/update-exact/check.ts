@@ -462,14 +462,14 @@ function sourceSync(): string[] {
   need("idb/wal.ts", /throw new CommitError\(`corrupt wal op \$\{type\}`\);\s*\}\s*\}\s*return rowValid\(validAt, seq\) \? ops : \[\];/, "decodeOps parses the whole row, then gives its ops by rowValid");
   count("idb/wal.ts", /decodeOps\(/g, 3, "the tail read and the flush read decode a row with decodeOps");
   count("db.ts", /decodeOps\(/g, 1, "a BroadcastChannel row is decoded with decodeOps");
-  need("idb/wal.ts", /const row: WalRow = \{ seq, ops: rowValid\(entries\[0\]!\.validAt, seq\) \? ops : \[\], record \};\s*for \(const entry of entries\) entry\.resolve\(row\);/, "a group commit gives the writer its row with the ops rowValid gives it");
+  need("idb/wal.ts", /const row: WalRow = \{ seq, ops: rowValid\(entries\[0\]!\[2\], seq\) \? ops : \[\], record \};\s*for \(const entry of entries\) entry\[3\]\(row\);/, "a group commit gives the writer its row with the ops rowValid gives it");
   need("db.ts", /const row = await wal\.append\(ops, large, validAt\);\s*await landed\(row\);/, "the writer lands the row its append resolved with");
   // A group commit packs the batches of its puts into shared rows. The model's rows each hold one write: it holds for an
   // update row, which shares its row with no append, and a row of puts reads nothing (BLIND), so packing its batches
   // removes states between them and adds none.
   need(
     "idb/wal.ts",
-    /const alone = entry\.validAt !== undefined \|\| entry\.large\.length > 0;\s*if \(alone \|\| size > room \|\|[^\n]*\{\s*rows\.push\(\(row = \[\]\)\);\s*room = alone \? 0 : PACK_BYTES;\s*\}\s*row\.push\(entry\);\s*room -= size;/,
+    /const alone = entry\[2\] !== undefined \|\| entry\[1\]\.length > 0;\s*if \(alone \|\| size > room \|\|[^\n]*\{\s*rows\.push\(\(row = \[\]\)\);\s*room = alone \? 0 : PACK_BYTES;\s*\}\s*row\.push\(entry\);\s*room -= size;/,
     "an append with a header or a large value starts a row that takes no other",
   );
   need(
@@ -510,10 +510,10 @@ function sourceSync(): string[] {
   );
   need(
     "idb/wal.ts",
-    /const add = records\.add\(record\);\s*(?:\/\/[^\n]*\n\s*)*if \(first\.large\.length\) add\.onsuccess = \(\) => first\.large\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/,
+    /const add = records\.add\(record\);\s*(?:\/\/[^\n]*\n\s*)*if \(first\[1\]\.length\) add\.onsuccess = \(\) => first\[1\]\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/,
     "a group commit adds a row's large values in its transaction, under the seq the row took",
   );
-  need("idb/wal.ts", /addRows\(group\);\s*if \(!group\.entries\.some\(\(entry\) => entry\.large\.length\)\) tx\.commit\(\);/, "a group with a large value does not ask for the commit before its values are added");
+  need("idb/wal.ts", /addRows\(group\);\s*if \(!group\[1\]\.some\(\(entry\) => entry\[1\]\.length\)\) tx\.commit\(\);/, "a group with a large value does not ask for the commit before its values are added");
   return out;
 }
 

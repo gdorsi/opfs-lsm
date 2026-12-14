@@ -54,10 +54,14 @@ export function badSchema(message: string): never {
   throw new DocStoreError("schema", message);
 }
 
+export function badDoc(message: string): never {
+  throw new DocStoreError("document", message);
+}
+
 /** `v`, when it is an integer of at least `min`. Else a "query" error naming it `name`. */
 export function intAtLeast(v: unknown, min: number, name: string): number {
   if (Number.isInteger(v) && (v as number) >= min) return v as number;
-  return badQuery(`${name} must be an integer of at least ${min}`);
+  return badQuery(`${name} >= ${min} required`);
 }
 
 /** What a read or a watch fails with once kv closed for `reason`. */

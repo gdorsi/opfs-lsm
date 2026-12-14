@@ -3,7 +3,10 @@ import { compareBytes } from "../src/bytes.js";
 import { asSeq } from "../src/seq.js";
 import type { CheckedKey, CheckedOp, CheckedValue } from "../src/check.js";
 import { resolveOps } from "../src/idb/wal.js";
-import { Memtable, type MemRange, type MemRow, type MemRows, type WalRecord } from "../src/store/memtable.js";
+import { Memtable, watchMemtables, type MemRange, type MemRow, type MemRows, type MemtableSnapshot, type WalRecord } from "../src/store/memtable.js";
+
+const memStates = new WeakMap<Memtable, () => MemtableSnapshot>();
+watchMemtables((mem, read) => memStates.set(mem, read));
 import { noLarge } from "./runs.js";
 
 const enc = new TextEncoder();
@@ -218,17 +221,20 @@ describe("Memtable", () => {
     const fill: CheckedOp[] = [];
     for (let k = 0; k < 5000; k++) fill.push({ type: "put", key: keyOf(k), value: enc.encode("v") as CheckedValue });
     mem.apply(record(1, fill));
-    const inside = mem as unknown as { chunks: unknown[]; firsts: CheckedKey[] };
-    expect(inside.chunks.length).toBeGreaterThan(2);
+    const inside = () => {
+      const [chunks, firsts] = memStates.get(mem)!();
+      return { chunks, firsts: firsts as CheckedKey[] };
+    };
+    expect(inside().chunks.length).toBeGreaterThan(2);
     const before = mem.range();
     const want = rowsOf(before);
     // From the second chunk to the end: every chunk but the first is emptied.
-    mem.apply(record(2, [{ type: "deleteRange", start: inside.firsts[1]!, through: asSeq(1) }]));
-    expect(inside.chunks.length).toBe(1);
+    mem.apply(record(2, [{ type: "deleteRange", start: inside().firsts[1]!, through: asSeq(1) }]));
+    expect(inside().chunks.length).toBe(1);
     expect(rowsOf(mem.range()).length).toBeGreaterThan(0);
     // The first chunk stays, empty, since its first key is the empty key.
     mem.apply(record(3, [{ type: "deleteRange", start: new Uint8Array(0) as CheckedKey, through: asSeq(2) }]));
-    expect(inside.chunks.length).toBe(1);
+    expect(inside().chunks.length).toBe(1);
     expect(rowsOf(mem.range())).toEqual([]);
     expect(rowsOf(before)).toEqual(want);
     mem.apply(record(4, [{ type: "put", key: keyOf(4000), value: enc.encode("w") as CheckedValue }]));
@@ -241,10 +247,10 @@ describe("Memtable", () => {
     const fill: CheckedOp[] = [];
     for (let k = 0; k < 3000; k++) fill.push({ type: "put", key: keyOf(k), value: enc.encode("v") as CheckedValue });
     mem.apply(record(1, fill));
-    const inside = mem as unknown as { firsts: Uint8Array[]; owned: boolean[] };
-    const range = mem.range({ endExclusive: inside.firsts[1]! });
+    const [, firsts, owned] = memStates.get(mem)!();
+    const range = mem.range({ endExclusive: firsts[1]! });
     expect(rowsOf(range).length).toBeGreaterThan(0);
-    expect(inside.owned[0]).toBe(false);
-    expect(inside.owned[1]).toBe(true);
+    expect(owned[0]).toBe(false);
+    expect(owned[1]).toBe(true);
   });
 });

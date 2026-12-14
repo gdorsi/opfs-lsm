@@ -9,7 +9,7 @@ import { openMerge, type MergeCore, type MergeInput, type MergeSpec } from "../s
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import type { LargeOf, MemRow } from "../src/store/memtable.js";
 import type { ScanStep } from "../src/store/read.js";
-import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
+import { ADMIT_META, DEFAULT_CACHE_BYTES, PageCache, watchPageCaches, type CacheState } from "../src/store/page-cache.js";
 import { TAG_LARGE, type EncodedRun, type RecordWalker, type RunEnd, type SstEntry } from "../src/store/sst.js";
 import { indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader, type RunFile } from "../src/store/sst-reader.js";
@@ -19,10 +19,13 @@ export function bytesFile(buf: Uint8Array): RunFile {
   return { size: buf.byteLength, read: async (offset, length) => buf.subarray(offset, offset + length) };
 }
 
+const cacheStates = new WeakMap<PageCache, CacheState>();
+watchPageCaches((cache, state) => cacheStates.set(cache, state));
+
 /** What a cache holds now: resident bytes, the Bloom filters among them, and the loads in flight. */
 export function cacheUsage(cache: PageCache) {
-  const q = cache["queueBytes"];
-  return { budget: cache.budget, resident: q.probation + q.main + q.meta, metadata: q.meta, inFlight: cache["loading"].size };
+  const [, loading, , q] = cacheStates.get(cache)!;
+  return { budget: cache.budget, resident: q[0] + q[1] + q[2], metadata: q[ADMIT_META], inFlight: loading.size };
 }
 
 /** The index of a manifest entry whose file no test reads: no blocks. */

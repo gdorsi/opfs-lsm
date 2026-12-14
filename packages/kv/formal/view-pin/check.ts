@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { compareBytes } from "../../src/bytes.js";
 import type { CheckedKey, CheckedValue, ResolvedOp, ResolvedSeq } from "../../src/check.js";
 import { asSeq, type Seq } from "../../src/seq.js";
-import { Memtable, type LargeOf, type MemRange, type MemRow, type MemRows } from "../../src/store/memtable.js";
+import { Memtable, watchMemtables, type LargeOf, type MemRange, type MemRow, type MemRows, type MemtableSnapshot } from "../../src/store/memtable.js";
 import type { Mark, Marks } from "../../src/store/marks.js";
 import { noLarge } from "../../tests/runs.js";
 
@@ -149,7 +149,7 @@ type Taken = {
 
 function take(mem: Memtable, by: By): Taken {
   // Read from the chunks themselves: a range would share them and hide a range that does not.
-  const want = (inside(mem).chunks as MemRow[][]).flat();
+  const want = stateOf(mem).chunks.flat();
   if (by === "range") return { range: { range: mem.range() }, want };
   if (by !== "pin" && by !== "once") return { range: { range: mem.range(BOUNDS[by]), bounds: BOUNDS[by] }, want };
   return { pin: { rows: mem.pin(), marks: mem.marks, wantMarks: [...mem.marks] }, want };
@@ -245,7 +245,7 @@ function explore(Table: Table, by: By, layout: Layout): { found: string; sequenc
 function viewPinsInSource(): boolean {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const db = fs.readFileSync(path.resolve(here, "../../src/db.ts"), "utf8");
-  return /new ViewSnapshotImpl\([^)]*mem\.pin\(\),\s*layers\.levels,\s*marks\(\)/s.test(db);
+  return /viewSnapshot\([^)]*mem\.pin\(\),\s*layers\.levels,\s*marks\(\)/s.test(db);
 }
 
 if (!viewPinsInSource()) {
@@ -253,9 +253,12 @@ if (!viewPinsInSource()) {
   process.exit(1);
 }
 
-/** The fields a broken pin reaches into, as a wrong pin would. */
-type Inside = { chunks: unknown; firsts: unknown; owned: boolean[]; put(row: MemRow): void };
-const inside = (o: object) => o as unknown as Inside;
+const memStates = new WeakMap<Memtable, () => MemtableSnapshot>();
+watchMemtables((mem, read) => memStates.set(mem, read));
+const stateOf = (m: Memtable) => {
+  const [chunks, firsts, owned] = memStates.get(m)!();
+  return { chunks, firsts, owned };
+};
 
 const broken: [string, By, Layout, Table][] = [
   [
@@ -263,13 +266,19 @@ const broken: [string, By, Layout, Table][] = [
     "pin",
     "one",
     class extends Memtable {
+      #mut: ReturnType<Memtable["marks"]["slice"]> | undefined;
+      override get marks() {
+        return this.#mut ?? super.marks;
+      }
       override apply(record: Parameters<Memtable["apply"]>[0]) {
-        const self = this as unknown as { held: unknown[] };
-        const before = self.held;
+        const before = this.marks;
         const out = super.apply(record);
-        if (self.held !== before && before.length > 0) {
-          before.push(...self.held.slice(before.length));
-          self.held = before;
+        const now = super.marks;
+        if (now !== before && before.length > 0) {
+          this.#mut = before as ReturnType<Memtable["marks"]["slice"]>;
+          this.#mut.push(...now.slice(before.length));
+        } else {
+          this.#mut = undefined;
         }
         return out;
       }
@@ -281,9 +290,22 @@ const broken: [string, By, Layout, Table][] = [
     "one",
     class extends Memtable {
       override pin(): MemRows {
-        const pin = super.pin();
-        inside(pin).chunks = inside(this).chunks;
-        return pin;
+        const { chunks, firsts } = stateOf(this);
+        const copyFirsts = firsts.slice();
+        // Shares the live outer `chunks` array with the table.
+        return {
+          get: (k) => {
+            for (const rows of chunks) {
+              const hit = rows.find((r) => compareBytes(r.key, k) === 0);
+              if (hit) return hit;
+            }
+            return undefined;
+          },
+          range: (b) => {
+            void copyFirsts;
+            return this.range(b);
+          },
+        };
       }
     },
   ],
@@ -294,8 +316,16 @@ const broken: [string, By, Layout, Table][] = [
     class extends Memtable {
       override pin(): MemRows {
         const pin = super.pin();
-        inside(pin).firsts = inside(this).firsts;
-        return pin;
+        const { chunks, firsts } = stateOf(this);
+        const savedChunks = chunks.slice();
+        return {
+          get: (k) => {
+            let idx = 0;
+            for (let i = 1; i < firsts.length; i++) if (compareBytes(firsts[i]!, k) <= 0) idx = i;
+            return savedChunks[idx]?.find((r) => compareBytes(r.key, k) === 0);
+          },
+          range: (b) => pin.range(b),
+        };
       }
     },
   ],
@@ -306,7 +336,7 @@ const broken: [string, By, Layout, Table][] = [
     class extends Memtable {
       override pin(): MemRows {
         const pin = super.pin();
-        inside(this).owned.fill(true);
+        stateOf(this).owned.fill(true);
         return pin;
       }
     },
@@ -316,7 +346,13 @@ const broken: [string, By, Layout, Table][] = [
     "range",
     "one",
     class extends Memtable {
-      protected override share(): void {}
+      override range(bounds?: Parameters<Memtable["range"]>[0]): MemRange {
+        const { owned } = stateOf(this);
+        const before = owned.slice();
+        const r = super.range(bounds);
+        owned.splice(0, owned.length, ...before);
+        return r;
+      }
     },
   ],
   [
@@ -324,8 +360,12 @@ const broken: [string, By, Layout, Table][] = [
     "high",
     "one",
     class extends Memtable {
-      protected override share(c: number, d: number): void {
-        if (c === 0 && d === (inside(this).chunks as unknown[]).length - 1) super.share(c, d);
+      override range(bounds?: Parameters<Memtable["range"]>[0]): MemRange {
+        const { owned } = stateOf(this);
+        const before = owned.slice();
+        const r = super.range(bounds);
+        if (bounds?.start || bounds?.endExclusive) owned.splice(0, owned.length, ...before);
+        return r;
       }
     },
   ],
@@ -338,7 +378,7 @@ const broken: [string, By, Layout, Table][] = [
         const op = record.ops[0];
         if (op?.type !== "deleteRange" || record.seq <= this.appliedThrough) return super.apply(record);
         // Writes the shared chunks themselves, then applies the record to what is left.
-        for (const rows of inside(this).chunks as MemRow[][]) {
+        for (const rows of stateOf(this).chunks) {
           for (let i = rows.length - 1; i >= 0; i--) {
             const k = rows[i]!.key;
             if (compareBytes(k, op.start) >= 0 && (!op.endExclusive || compareBytes(k, op.endExclusive) < 0) && rows[i]!.seq <= op.through) rows.splice(i, 1);
@@ -354,15 +394,16 @@ const broken: [string, By, Layout, Table][] = [
     "three",
     class extends Memtable {
       override apply(record: Parameters<Memtable["apply"]>[0]): ReturnType<Memtable["apply"]> {
-        const self = inside(this);
-        const firsts = (self.firsts as Uint8Array[]).slice();
-        const owned = self.owned.slice();
+        const before = stateOf(this);
+        const firsts = before.firsts.slice();
+        const owned = before.owned.slice();
         const out = super.apply(record);
-        const now = self.firsts as Uint8Array[];
+        const now = stateOf(this);
         // The flags as they were, at the index of each chunk the delete dropped: the owned array never splices.
-        if (now.length < firsts.length) {
+        if (now.firsts.length < firsts.length) {
           let j = 0;
-          self.owned = firsts.map((first, i) => (now[j] === first ? self.owned[j++]! : owned[i]!));
+          const next = firsts.map((first, i) => (now.firsts[j] === first ? now.owned[j++]! : owned[i]!));
+          now.owned.splice(0, now.owned.length, ...next);
         }
         return out;
       }
@@ -377,9 +418,14 @@ const broken: [string, By, Layout, Table][] = [
         const op = record.ops[0];
         if (op?.type !== "deleteRange" || record.seq <= this.appliedThrough) return super.apply(record);
         const inRange = (k: Uint8Array) => compareBytes(k, op.start) >= 0 && (!op.endExclusive || compareBytes(k, op.endExclusive) < 0);
-        const spared = (inside(this).chunks as MemRow[][]).flat().filter((row) => row.seq === op.through && inRange(row.key));
+        const spared = stateOf(this).chunks.flat().filter((row) => row.seq === op.through && inRange(row.key));
         const out = super.apply(record);
-        for (const row of spared) inside(this).put(row);
+        const { chunks } = stateOf(this);
+        for (const row of spared) {
+          const rows = chunks[0]!;
+          const idx = rows.findIndex((r) => compareBytes(r.key, row.key) >= 0);
+          rows.splice(idx < 0 ? rows.length : idx, 0, row);
+        }
         return out;
       }
     },
