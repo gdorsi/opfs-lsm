@@ -198,7 +198,6 @@ export function encodeRunIn(engine: FlatEngine, entries: readonly SstEntry[]): E
  * throws: the host takes turns (`inMergeSlot`).
  */
 export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
-  named = nameStatus;
   const { ex } = engine;
   let listBytes = 4;
   let inputBytes = 0;
@@ -321,19 +320,8 @@ function readEnd(bytes: Uint8Array, view: DataView, keys: number): RunEnd {
   return { ...end, range: { smallest: bytes.slice(keys, keys + firstLen), largest: bytes.slice(keys + firstLen, at) } };
 }
 
-/**
- * Names a status. Set where the host first asks for the module: its
- * operations decode whole runs and drive sessions, so the bundle of a tab,
- * whose one call fails only on a bad block, leaves the names out.
- */
-let named: ((op: string, code: number) => Error) | undefined;
-
 function statusError(op: string, code: number, inputBytes: number): Error {
   if (code === OUT_OF_MEMORY) return new EngineOutOfMemoryError(op, inputBytes);
-  return named?.(op, code) ?? new CorruptDatabaseError(`${op}: corrupt (status ${code})`);
-}
-
-function nameStatus(op: string, code: number): Error {
   const bug = HOST_BUGS[code];
   if (bug) return new Error(`${op}: ${bug} (status ${code})`);
   return new CorruptDatabaseError(`${op}: ${STATUS_NAMES[-code] || "corrupt"} (status ${code})`);
@@ -395,11 +383,11 @@ export function importEngineWith(imports: () => WebAssembly.Imports): void {
 }
 
 /**
- * Start loading the wasm engine, so `openDb` does not wait for it. Every call
- * shares one load per context, and `openDb` reuses it. Rejects with
- * `StorageUnavailableError` when it does not load, and the next call tries
- * again. A dropped promise reports no unhandled rejection: `openDb` rejects
- * in its place.
+ * Load the wasm engine. The host worker starts the load at boot, so its first
+ * flush or compaction does not wait for it. Every call shares one load per
+ * context. Rejects with `StorageUnavailableError` when it does not load, and
+ * the next call tries again. A dropped promise reports no unhandled
+ * rejection: the operation that needs the engine rejects in its place.
  */
 export function preloadEngine(): Promise<void> {
   if (!initOnce) {
@@ -414,7 +402,6 @@ export function preloadEngine(): Promise<void> {
 
 /** The loaded engine. */
 async function loaded(): Promise<FlatEngine> {
-  named = nameStatus;
   await preloadEngine();
   return engine!;
 }
