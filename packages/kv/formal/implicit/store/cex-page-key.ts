@@ -12,14 +12,14 @@
  *   npx tsx formal/implicit/store/cex-page-key.ts
  */
 import { Miss } from "../../../src/store/cursor.js";
-import { DEFAULT_CACHE_BYTES, pageKey, PageCache } from "../../../src/store/page-cache.js";
+import { ADMIT_MAIN, DEFAULT_CACHE_BYTES, pageKey, PageCache } from "../../../src/store/page-cache.js";
 
 const run = 2 ** 29;
 const cache = new PageCache(DEFAULT_CACHE_BYTES);
 const block = (page: number) => async () => ({ value: `bytes of block ${page}`, bytes: 1 });
-const first = cache.lookup(pageKey(run, 0), "main", block(0));
+const first = cache.lookup(pageKey(run, 0), ADMIT_MAIN, block(0));
 if (first instanceof Miss) await first.ready;
-const second = cache.lookup(pageKey(run, 1), "main", block(1));
+const second = cache.lookup(pageKey(run, 1), ADMIT_MAIN, block(1));
 if (second instanceof Miss) {
   console.log("block 1 missed and loads its own bytes: no collision");
   process.exit(0);

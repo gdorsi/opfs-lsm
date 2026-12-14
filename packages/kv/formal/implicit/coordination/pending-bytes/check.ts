@@ -61,21 +61,21 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const host = fs.readFileSync(path.resolve(here, "../../../../src/host/engine-host.ts"), "utf8");
 const guards: readonly [string, RegExp][] = [
-  ["a fold reads the head, then `heard`", /const \{ head \} = await walMetaOrDestroyed\(\);[\s\S]{0,200}const heard = watched\?\.pendingBytes \?\? 0;/],
-  ["a chunk subtracts its folded bytes and resets the trigger", /watch\.pendingBytes = Math\.max\(0, watch\.pendingBytes - chunk\.foldedBytes\);\s*watch\.triggerAt = watch\.maxWalBytes;/],
+  ["a fold reads the head, then `heard`", /const \{ head \} = await walMetaOrDestroyed\(\);[\s\S]{0,200}const heard = wid \? pendingBytes : 0;/],
+  ["a chunk subtracts its folded bytes and resets the trigger", /pendingBytes = Math\.max\(0, pendingBytes - chunk\.foldedBytes\);\s*triggerAt = maxWalBytes;/],
   ["a fold ends at an empty chunk or the head it read", /if \(chunk\.kind === "empty" \|\| chunk\.ingestedThrough >= head\)/],
-  ["a fold that folded nothing subtracts what it heard", /if \(foldedBytes === 0 && watched\) watched\.pendingBytes = Math\.max\(0, watched\.pendingBytes - heard\);/],
-  ["a row adds the bytes the host counts for its record, keeps its range deletes, and may start an ingest", /const records = msg\.rows\.map\(\(row\) => \(\{ seq: row\.seq, ops: decodeOps\(row\.record, row\.seq\) \}\)\);\s*for \(const \{ ops \} of records\) watch\.pendingBytes \+= flushBytes\(ops\);\s*watch\.heardMarks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(watch\);/],
-  ["the idle trigger", /idle && watch\.triggerAt === watch\.maxWalBytes \? watch\.maxWalBytes \/ IDLE_FLUSH_SHARE : watch\.triggerAt/],
-  ["one ingest at a time, past the trigger with the hidden runs", /if \(watch\.state !== "idle" \|\| watch\.pendingBytes \+ hidden < trigger \|\| watching !== watch\) return;\s*watch\.state = "ingesting";\s*watch\.heardMarks = \[\];/],
-  ["the idle firing runs the quiet pass when it starts no ingest", /maybeIngest\(watch, true\);[^\n]*\n[^\n]*\n\s*if \(watch\.state === "idle"\) settleQuiet\(watch\)/],
-  ["the quiet pass counts the runs the heard range deletes hide, against the manifest it read", /const meta = await walMeta\(\);\s*if \(!meta\) return;\s*if \(watch\.heardMarks\.length > 0\) \{\s*maybeIngest\(watch, true, await hiddenBytes\(watch, meta\)\);/],
-  ["after its reads, it counts nothing under a raised trigger, keeps the heard range deletes, and counts those past the manifest", /if \(!base \|\| watch\.triggerAt !== watch\.maxWalBytes\) return 0;\s*const waiting = watch\.heardMarks\.filter\(\(m\) => m\.at > base\.through\);/],
-  ["a failed ingest drops the range deletes it heard", /watch\.triggerAt = watch\.pendingBytes \+ watch\.maxWalBytes;\s*watch\.heardMarks = \[\];/],
-  ["a failed ingest raises the trigger", /watch\.triggerAt = watch\.pendingBytes \+ watch\.maxWalBytes;/],
-  ["an ingest checks again when it ends", /watch\.state = "idle";\s*\}\s*maybeIngest\(watch\);/],
-  ["an open measures the WAL and keeps its range deletes", /watch\.pendingBytes = Math\.max\(watch\.pendingBytes, bytes\);\s*watch\.heardMarks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(watch\);/],
-  ["the watch measure caps at the limit", /measureUningested\(wal, watch\.maxWalBytes\)/],
+  ["a fold that folded nothing subtracts what it heard", /if \(foldedBytes === 0 && wid && watchId === wid\) pendingBytes = Math\.max\(0, pendingBytes - heard\);/],
+  ["a row adds the bytes the host counts for its record, keeps its range deletes, and may start an ingest", /const records = msg\.rows\.map\(\(row\) => \(\{ seq: row\.seq, ops: decodeOps\(row\.record, row\.seq\) \}\)\);\s*for \(const \{ ops \} of records\) pendingBytes \+= flushBytes\(ops\);\s*heardMarks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(wid\);/],
+  ["the idle trigger", /idle && triggerAt === maxWalBytes \? maxWalBytes \/ IDLE_FLUSH_SHARE : triggerAt/],
+  ["one ingest at a time, past the trigger with the hidden runs", /if \(watchId !== wid \|\| ingesting\) return;[\s\S]{0,160}if \(pendingBytes \+ hidden < trigger\) return;\s*ingesting = true;\s*heardMarks = \[\];/],
+  ["the idle firing runs the quiet pass when it starts no ingest", /maybeIngest\(wid, true\);[^\n]*\n[^\n]*\n\s*if \(watchId === wid && !ingesting\) settleQuiet\(wid\)/],
+  ["the quiet pass counts the runs the heard range deletes hide, against the manifest it read", /const meta = await walMeta\(\);\s*if \(!meta \|\| watchId !== wid\) return;\s*if \(heardMarks\.length > 0\) \{\s*maybeIngest\(wid, true, await hiddenBytes\(wid, meta\)\);/],
+  ["after its reads, it counts nothing under a raised trigger, keeps the heard range deletes, and counts those past the manifest", /if \(!base \|\| watchId !== wid \|\| triggerAt !== maxWalBytes\) return 0;\s*const waiting = heardMarks\.filter\(\(m\) => m\.at > base\.through\);/],
+  ["a failed ingest drops the range deletes it heard", /triggerAt = pendingBytes \+ maxWalBytes;\s*heardMarks = \[\];/],
+  ["a failed ingest raises the trigger", /triggerAt = pendingBytes \+ maxWalBytes;/],
+  ["an ingest checks again when it ends", /if \(watchId === wid\) ingesting = false;\s*\}\s*if \(watchId === wid\) \{\s*maybeIngest\(wid\);/],
+  ["an open measures the WAL and keeps its range deletes", /pendingBytes = Math\.max\(pendingBytes, bytes\);\s*heardMarks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(wid\);/],
+  ["the watch measure caps at the limit", /measureUningested\(wal, maxWalBytes\)/],
 ];
 let drift = 0;
 for (const [what, re] of guards) {

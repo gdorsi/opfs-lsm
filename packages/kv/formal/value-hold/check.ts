@@ -100,7 +100,7 @@ function sourceSync(): string[] {
   );
   need(
     "db.ts",
-    /const layers = installed;\s*retain\(layers\);\s*const snap = new ViewSnapshotImpl\(\s*mem\.appliedThrough,\s*mem\.pin\(\),/,
+    /const layers = installed;\s*retain\(layers\);\s*const snap = viewSnapshot\(\s*mem\.appliedThrough,\s*mem\.pin\(\),/,
     "a view retains the installed layers, with their pin, and the rows of its turn",
   );
   need("host/values.ts", /for \(const key of keys\) if \(key\[0\] <= ingestedThrough && !listed\.has\(valueId\(key\)\)\) unreferenced\.set\(valueId\(key\), key\);/, "a value is referenced past ingestedThrough or by the recorded manifest");
@@ -112,7 +112,7 @@ function sourceSync(): string[] {
   );
   need(
     "idb/wal.ts",
-    /const same = recorded === generation && through === ingestedThrough;\s*if \(same\) for \(const key of keys\) tx\.objectStore\(WAL_STORE\)\.delete\(/,
+    /const same = recorded === generation && through === ingestedThrough;\s*if \(same\) for \(const key of keys\) storeOf\(tx\)\.delete\(/,
     "the delete reads the recorded state again in its own transaction",
   );
   need("host/compact.ts", /if \(plan\.kind === "drop"\) return \{ inputs, outputs: \[\] \};/, "a compaction drops the runs a delete covers whole");

@@ -102,6 +102,10 @@ class Slot {
     return 0;
   }
 
+  reserve(): bool {
+    return this.key.tryCapacity(64) && this.value.tryCapacity(256);
+  }
+
   free(): void {
     this.key.free();
     this.value.free();
@@ -321,6 +325,14 @@ class Reader {
     return 0;
   }
 
+  private setAsk(offset: usize, len: usize, at: usize): i32 {
+    this.ask = ASKED;
+    this.askOffset = offset;
+    this.askLen = len;
+    this.askAt = at;
+    return 0;
+  }
+
   /** Ask for the run's last `tailBytes`, which hold its footer. */
   private askTail(): i32 {
     const size = this.size();
@@ -328,11 +340,7 @@ class Reader {
     this.chunkPos = 0;
     this.chunkLen = 0;
     if (len > this.chunk.len && !this.chunk.tryResize(len)) return OUT_OF_MEMORY;
-    this.ask = ASKED;
-    this.askOffset = size - len;
-    this.askLen = len;
-    this.askAt = 0;
-    return 0;
+    return this.setAsk(size - len, len, 0);
   }
 
   private takeMeta(at: usize, len: usize): i32 {
@@ -349,11 +357,7 @@ class Reader {
       if (metaLen > this.chunk.len && !this.chunk.tryResize(metaLen)) return OUT_OF_MEMORY;
       memory.copy(this.chunk.ptr + metaLen - len, this.chunk.ptr + at, len);
       this.read = META_REST;
-      this.ask = ASKED;
-      this.askOffset = layout.dataLen;
-      this.askLen = tailAt - layout.dataLen;
-      this.askAt = 0;
-      return 0;
+      return this.setAsk(layout.dataLen, tailAt - layout.dataLen, 0);
     }
     memory.copy(this.chunk.ptr, this.chunk.ptr + at, len);
     const parsed = this.parseMeta(len);
@@ -414,13 +418,10 @@ class Reader {
       n += 1;
     }
     if (this.chunkLen + len > chunk.len && !chunk.tryResize(this.chunkLen + len)) return OUT_OF_MEMORY;
-    this.ask = ASKED;
-    this.askOffset = this.nextOffset;
-    this.askLen = len;
-    this.askAt = this.chunkLen;
+    const offset = this.nextOffset;
     this.requested = n;
-    this.nextOffset += len;
-    return 0;
+    this.nextOffset = offset + len;
+    return this.setAsk(offset, len, this.chunkLen);
   }
 
   /**
@@ -601,12 +602,7 @@ export class MergeSession {
       reader.chunkBytes = chunkBytes;
       reader.tailBytes = max(tailBytes, FOOTER_BYTES);
       reader.read = runs ? TAIL : READ_DONE;
-      const ok =
-        reader.chunk.tryResize(reader.chunkBytes) &&
-        source.cur.key.tryCapacity(64) &&
-        source.cur.value.tryCapacity(256) &&
-        source.look.key.tryCapacity(64) &&
-        source.look.value.tryCapacity(256);
+      const ok = reader.chunk.tryResize(reader.chunkBytes) && source.cur.reserve() && source.look.reserve();
       if (!ok) return OUT_OF_MEMORY;
       const taken = reader.take(list + o + 4, runs);
       if (taken < 0) return <i32>taken;
@@ -818,7 +814,7 @@ export class MergeSession {
     }
   }
 
-  @inline private before(a: u32, b: u32): bool {
+  private before(a: u32, b: u32): bool {
     const x = this.source(a).cur.key;
     const y = this.source(b).cur.key;
     const order = compareBytes(x.ptr, x.len, y.ptr, y.len);

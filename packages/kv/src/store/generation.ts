@@ -1,9 +1,14 @@
+import { viewOf } from "../bytes.js";
 import type { FolderFs } from "../opfs/async-fs.js";
-import { CorruptDatabaseError } from "../errors.js";
-import { asGeneration, asSeq, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
+import { corrupt, CorruptDatabaseError } from "../errors.js";
+import { asGeneration, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
+import { seqIn } from "./cursor.js";
 import { decodeMarks, encodeMarks, NO_MARKS, type Marks } from "./marks.js";
 import { REF_BYTES, type RunEnd } from "./sst.js";
+
+const utf8Enc = /* @__PURE__ */ new TextEncoder();
+const utf8Dec = /* @__PURE__ */ new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** Magic ASCII "OLGN". */
 const GEN_MAGIC = 0x4f4c474e;
@@ -56,58 +61,56 @@ const HEAD_BYTES_AT = 24;
 
 /** The manifest file of `meta`: its head, then each run's block index and its references, in run order. */
 export function encodeGeneration(meta: GenerationMeta): Uint8Array {
-  const enc = new TextEncoder();
-  const paths = meta.runs.map((r) => enc.encode(r.path));
+  const paths = meta.runs.map((r) => utf8Enc.encode(r.path));
   const marks = encodeMarks(meta.marks);
-  let head = 4 + 4 + 8 + 8 + 4 + marks.byteLength + 4 + 4;
+  let head = 36 + marks.length;
   let indexes = 0;
   meta.runs.forEach((r, i) => {
-    head += 2 + paths[i]!.byteLength + 4 + 1 + 8 + 4 + 4;
-    if (r.range) head += 8 + r.range.smallest.byteLength + r.range.largest.byteLength;
-    indexes += r.index.byteLength + r.refs.byteLength;
+    head += 23 + paths[i]!.length;
+    if (r.range) head += 8 + r.range.smallest.length + r.range.largest.length;
+    indexes += r.index.length + r.refs.length;
   });
   const out = new Uint8Array(head + indexes);
   const view = new DataView(out.buffer);
   let at = head;
   let o = 0;
-  view.setUint32(o, GEN_MAGIC, true);
-  o += 4;
-  view.setUint32(o, GEN_VERSION, true);
-  o += 4;
-  view.setBigUint64(o, BigInt(meta.generation), true);
-  o += 8;
-  view.setBigUint64(o, BigInt(meta.through), true);
-  o += 8;
-  view.setUint32(o, head, true);
-  o += 4;
-  out.set(marks, o);
-  o += marks.byteLength;
-  view.setUint32(o, paths.length, true);
-  o += 4;
+  const u32 = (v: number) => {
+    view.setUint32(o, v, true);
+    o += 4;
+  };
+  const u64 = (v: number) => {
+    view.setBigUint64(o, BigInt(v), true);
+    o += 8;
+  };
+  const put = (b: Uint8Array) => {
+    out.set(b, o);
+    o += b.length;
+  };
+  u32(GEN_MAGIC);
+  u32(GEN_VERSION);
+  u64(meta.generation);
+  u64(meta.through);
+  u32(head);
+  put(marks);
+  u32(paths.length);
   meta.runs.forEach((r, i) => {
     const p = paths[i]!;
-    view.setUint16(o, p.byteLength, true);
+    view.setUint16(o, p.length, true);
     o += 2;
-    out.set(p, o);
-    o += p.byteLength;
-    view.setUint32(o, r.bytes, true);
-    o += 4;
+    put(p);
+    u32(r.bytes);
     out[o++] = r.range ? 1 : 0;
     for (const key of r.range ? [r.range.smallest, r.range.largest] : []) {
-      view.setUint32(o, key.byteLength, true);
-      o += 4;
-      out.set(key, o);
-      o += key.byteLength;
+      u32(key.length);
+      put(key);
     }
-    view.setBigUint64(o, BigInt(r.marksThrough), true);
-    o += 8;
-    view.setUint32(o, r.index.byteLength, true);
-    view.setUint32(o + 4, r.refs.byteLength / REF_BYTES, true);
-    o += 8;
+    u64(r.marksThrough);
+    u32(r.index.length);
+    u32(r.refs.length / REF_BYTES);
     out.set(r.index, at);
-    at += r.index.byteLength;
+    at += r.index.length;
     out.set(r.refs, at);
-    at += r.refs.byteLength;
+    at += r.refs.length;
   });
   view.setUint32(o, crc32(out.subarray(0, o)), true);
   return out;
@@ -119,7 +122,7 @@ export function encodeGeneration(meta: GenerationMeta): Uint8Array {
  * of runs, not of blocks.
  */
 export function manifestHead(file: Uint8Array): Uint8Array {
-  return file.slice(0, new DataView(file.buffer, file.byteOffset).getUint32(HEAD_BYTES_AT, true));
+  return file.slice(0, viewOf(file).getUint32(HEAD_BYTES_AT, true));
 }
 
 /** A run as the manifest head names it: all of `RunMeta` but the block index and the references. */
@@ -135,57 +138,41 @@ function decode<R>(
   run: (head: RunHead, indexAt: number, indexEnd: number, refsEnd: number) => R,
   whole: boolean,
 ): Omit<GenerationMeta, "runs"> & { runs: R[] } {
-  if (buf.byteLength < 40) {
-    throw new CorruptDatabaseError("generation too short");
-  }
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (view.getUint32(0, true) !== GEN_MAGIC) {
-    throw new CorruptDatabaseError("bad generation magic");
-  }
-  if (view.getUint32(4, true) !== GEN_VERSION) {
-    throw new CorruptDatabaseError("bad generation version");
-  }
-  const generation = asGeneration(Number(view.getBigUint64(8, true)));
-  const through = asSeq(Number(view.getBigUint64(16, true)));
+  if (buf.length < 40) corrupt("generation too short");
+  const view = viewOf(buf);
+  if (view.getUint32(0, true) !== GEN_MAGIC) corrupt("bad generation magic");
+  if (view.getUint32(4, true) !== GEN_VERSION) corrupt("bad generation version");
+  const generation = asGeneration(seqIn(buf, 8));
+  const through = seqIn(buf, 16);
   let indexAt = view.getUint32(HEAD_BYTES_AT, true);
-  if (indexAt < 40 || indexAt > buf.byteLength) throw new CorruptDatabaseError("generation truncated");
+  if (indexAt < 40 || indexAt > buf.length) corrupt("generation truncated");
   const crcOff = indexAt - 4;
-  if (crc32(buf.subarray(0, crcOff)) !== view.getUint32(crcOff, true)) {
-    throw new CorruptDatabaseError("generation crc mismatch");
-  }
+  if (crc32(buf.subarray(0, crcOff)) !== view.getUint32(crcOff, true)) corrupt("generation crc mismatch");
   const { marks, end } = decodeMarks(buf, HEAD_BYTES_AT + 4);
   let o = end;
-  const dec = new TextDecoder("utf-8", { ignoreBOM: true });
   const runs: R[] = [];
   // Past the CRC only bytes our encoder wrote reach here, so the reads trust them.
   const take = (n: number): number => (o += n) - n;
+  const u32 = (): number => view.getUint32(take(4), true);
   /** A `u32` length and that many bytes, copied. */
   const span = (): Uint8Array => {
-    const len = view.getUint32(take(4), true);
+    const len = u32();
     const at = take(len);
     return buf.slice(at, at + len);
   };
-  const runCount = view.getUint32(take(4), true);
-  for (let i = 0; i < runCount; i++) {
+  for (let i = u32(); i > 0; i--) {
     const len = view.getUint16(take(2), true);
     const at = take(len);
-    const path = dec.decode(buf.subarray(at, at + len));
+    const path = utf8Dec.decode(buf.subarray(at, at + len));
     const level = /^l(\d+)\//.exec(path)![1]!;
-    const bytes = view.getUint32(take(4), true);
+    const bytes = u32();
     const range = buf[take(1)] === 1 ? { smallest: span(), largest: span() } : undefined;
-    const marksThrough = asSeq(Number(view.getBigUint64(take(8), true)));
+    const marksThrough = seqIn(buf, take(8));
     const head = { path, level: Number(level), bytes, marksThrough };
-    runs.push(
-      run(
-        range ? { ...head, range } : head,
-        indexAt,
-        (indexAt += view.getUint32(take(4), true)),
-        (indexAt += REF_BYTES * view.getUint32(take(4), true)),
-      ),
-    );
+    runs.push(run(range ? { ...head, range } : head, indexAt, (indexAt += u32()), (indexAt += REF_BYTES * u32())));
   }
   // The file's length is outside the CRC: a whole file ends where its last run's references do.
-  if (whole && indexAt !== buf.byteLength) throw new CorruptDatabaseError("generation trailing");
+  if (whole && indexAt !== buf.length) corrupt("generation trailing");
   return { generation, runs, through, marks };
 }
 
@@ -256,23 +243,21 @@ export async function loadGeneration(
   generation: Generation,
 ): Promise<GenerationMeta | undefined> {
   if (generation === GENERATION_NONE) return EMPTY_MANIFEST;
-  const buf = await fs.read(manifestPath(generation), 0, Number.POSITIVE_INFINITY);
-  return buf?.byteLength ? decodeGeneration(buf) : undefined;
+  const buf = await fs.read(manifestPath(generation), 0, Infinity);
+  return buf?.length ? decodeGeneration(buf) : undefined;
 }
 
 /** `loadGeneration` of a recorded generation, which nothing may remove: a manifest that is gone throws. */
 export async function loadRecorded(fs: FolderFs, recorded: Generation): Promise<GenerationMeta> {
-  const meta = await loadGeneration(fs, recorded);
-  if (!meta) throw new CorruptDatabaseError(`manifest ${recorded} is gone`);
-  return meta;
+  return (await loadGeneration(fs, recorded)) ?? corrupt(`manifest ${recorded} is gone`);
 }
 
 /** The key `[seq, at]` of every large value the runs refer to (`RunEnd.refs`). */
 export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): [seq: number, at: number][] {
   const out: [number, number][] = [];
   for (const { refs } of runs) {
-    const view = new DataView(refs.buffer, refs.byteOffset, refs.byteLength);
-    for (let o = 0; o < refs.byteLength; o += REF_BYTES) out.push([Number(view.getBigUint64(o, true)), view.getUint32(o + 8, true)]);
+    const view = viewOf(refs);
+    for (let o = 0; o < refs.length; o += REF_BYTES) out.push([seqIn(refs, o), view.getUint32(o + 8, true)]);
   }
   return out;
 }
@@ -285,7 +270,7 @@ export function refsOf(runs: readonly Pick<RunMeta, "refs">[]): [seq: number, at
 export async function isIntact(fs: FolderFs, meta: GenerationMeta): Promise<boolean> {
   for (const run of meta.runs) {
     const head = await fs.read(run.path, 0, 1);
-    if (!head?.byteLength) return false;
+    if (!head?.length) return false;
   }
   return true;
 }

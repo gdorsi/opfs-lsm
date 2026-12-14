@@ -26,15 +26,15 @@ const scope = globalThis as unknown as {
 const post = scope.postMessage.bind(scope);
 const exit = scope.close.bind(scope);
 
-type Open = {
+type Open = [
   /** The read fs the file is open for. */
-  readonly fs: number;
-  readonly handle: FileHandle;
-  sync: SyncHandle | undefined;
-  file: Promise<File> | undefined;
+  fs: number,
+  handle: FileHandle,
+  sync: SyncHandle | undefined,
+  file: Promise<File> | undefined,
   /** Lets go of the run lock. Settles once the hosts were told it is free. */
-  readonly release: () => Promise<void>;
-};
+  release: () => Promise<void>,
+];
 
 /** Files by number. A promise while the file opens, undefined when it is gone. */
 const files = new Map<number, Promise<Open | undefined>>();
@@ -58,7 +58,7 @@ function track(task: Promise<unknown> | undefined): void {
 
 function lsm(): Promise<FileSystemDirectoryHandle> {
   if (!top) {
-    const found = (top = Promise.resolve().then(async () => (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm")));
+    const found = (top = (async () => (await navigator.storage.getDirectory()).getDirectoryHandle("opfs-lsm"))());
     // Not made yet: the next open looks it up.
     found.catch(() => top === found && (top = undefined));
   }
@@ -99,9 +99,9 @@ function released(db: string): void {
  * `removeUnlessOpen` either removes first (the file is gone) or sees it.
  */
 async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | undefined> {
-  const parts = m.path.split("/");
-  const name = parts.pop()!;
-  const handle = folder(m.fs, [m.db, ...parts].join("/")).then((dir) => dir.getFileHandle(name) as Promise<FileHandle>);
+  const slash = m.path.lastIndexOf("/");
+  const dirPath = slash < 0 ? m.db : `${m.db}/${m.path.slice(0, slash)}`;
+  const handle = folder(m.fs, dirPath).then((dir) => dir.getFileHandle(m.path.slice(slash + 1)) as Promise<FileHandle>);
   handle.catch(() => undefined);
   let free!: () => void;
   const held = new Promise<void>((r) => (free = r));
@@ -112,44 +112,50 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
       // The request settles once the lock is gone.
       told = navigator.locks.request(runLock(m.db, m.path), { mode: "shared" }, () => (granted(), held)).then(() => released(m.db), failed);
     });
-    const f: Open = { fs: m.fs, handle: await handle, sync: undefined, file: undefined, release };
-    if (syncReads && m.sync) f.sync = await f.handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
-    const size = f.sync ? f.sync.getSize() : (await (f.file = f.handle.getFile())).size;
-    post({ kind: "opened", id: m.id, size });
+    const h = await handle;
+    const sync = syncReads && m.sync ? await h.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined) : undefined;
+    const f: Open = [m.fs, h, sync, undefined, release];
+    const size = sync ? sync.getSize() : (await (f[3] = h.getFile())).size;
+    post({ id: m.id, size });
     return f;
   } catch (err) {
     // The tab sends no close for a file that did not open.
     files.delete(m.id);
     void release();
-    post({ kind: "opened", id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
+    post({ id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
     return undefined;
   }
 }
 
-type Read = { readonly answer: number; readonly offset: number; readonly length: number };
+type Read = { readonly i: number; readonly offset: number; readonly length: number };
 
 async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]): Promise<void> {
   if (!f) throw new DOMException("file is not open", "InvalidStateError");
-  if (f.sync) {
+  const sync = f[2];
+  if (sync) {
     for (const r of reads) {
       try {
         const buf = new Uint8Array(r.length);
-        answers[r.answer] = buf.subarray(0, f.sync.read(buf, { at: r.offset }));
+        answers[r.i] = buf.subarray(0, sync.read(buf, { at: r.offset }));
       } catch (err) {
-        answers[r.answer] = err;
+        answers[r.i] = err;
       }
     }
     return;
   }
-  const file = await (f.file ??= f.handle.getFile());
+  const file = await (f[3] ??= f[1].getFile());
   await Promise.all(
     spans(reads.sort((a, b) => a.offset - b.offset)).map(({ ranges, from, to }) =>
       file
         .slice(from, to)
         .arrayBuffer()
         .then(
-          (span) => ranges.forEach((r) => (answers[r.answer] = new Uint8Array(span.slice(r.offset - from, r.offset - from + r.length)))),
-          (err: unknown) => ranges.forEach((r) => (answers[r.answer] = err)),
+          (span) => {
+            for (const r of ranges) answers[r.i] = new Uint8Array(span.slice(r.offset - from, r.offset - from + r.length));
+          },
+          (err: unknown) => {
+            for (const r of ranges) answers[r.i] = err;
+          },
         ),
     ),
   );
@@ -158,7 +164,7 @@ async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]):
 async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<void> {
   const byFile = new Map<number, Read[]>();
   for (let i = 0; i < at.length; i += 3) {
-    const r = { answer: i / 3, offset: at[i + 1]!, length: at[i + 2]! };
+    const r = { i: i / 3, offset: at[i + 1]!, length: at[i + 2]! };
     const reads = byFile.get(at[i]!);
     if (reads) reads.push(r);
     else byFile.set(at[i]!, [r]);
@@ -168,10 +174,14 @@ async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<vo
     [...byFile].map(([file, reads]) =>
       Promise.resolve(files.get(file))
         .then((f) => readFile(f, reads, answers))
-        .catch((err: unknown) => reads.forEach((r) => (answers[r.answer] ??= err))),
+        .catch((err: unknown) => {
+          for (const r of reads) answers[r.i] ??= err;
+        }),
     ),
   );
-  post({ kind: "read", id, bytes: answers }, answers.flatMap((b) => (b instanceof Uint8Array ? [b.buffer as ArrayBuffer] : [])));
+  const transfer: Transferable[] = [];
+  for (const b of answers) if (b instanceof Uint8Array) transfer.push(b.buffer as ArrayBuffer);
+  post({ id, bytes: answers }, transfer);
 }
 
 /** The handle closes before the lock goes: a file with a handle open cannot be removed. */
@@ -180,8 +190,8 @@ function close(file: number): void {
   files.delete(file);
   track(
     opening.then((f) => {
-      f?.sync?.close();
-      return f?.release();
+      f?.[2]?.close();
+      return f?.[4]();
     }),
   );
 }
@@ -190,23 +200,29 @@ function quiesce({ id, fs }: Extract<ToReader, { kind: "quiesce" }>): Promise<vo
   return Promise.all(
     [...files.values()].map((opening) =>
       opening.then((f) => {
-        if (f?.fs !== fs) return;
-        f.sync?.close();
-        f.sync = undefined;
+        if (f?.[0] !== fs) return;
+        f[2]?.close();
+        f[2] = undefined;
       }),
     ),
-  ).then(() => post({ kind: "done", id }));
+  ).then(() => post({ id }));
 }
 
 scope.onmessage = ({ data: m }) => {
-  if (m.kind === "open") files.set(m.id, open(m));
-  else if (m.kind === "read") {
-    // Its reads look their files up first, so a read sent before a close runs before it.
-    track(read(m));
-    m.close.forEach(close);
-  } else if (m.kind === "quiesce") track(quiesce(m));
-  else {
-    for (const file of files.keys()) close(file);
-    void work.then(exit);
+  switch (m.kind) {
+    case "open":
+      files.set(m.id, open(m));
+      break;
+    case "read":
+      // Its reads look their files up first, so a read sent before a close runs before it.
+      track(read(m));
+      m.close.forEach(close);
+      break;
+    case "quiesce":
+      track(quiesce(m));
+      break;
+    default:
+      for (const file of files.keys()) close(file);
+      void work.then(exit);
   }
 };

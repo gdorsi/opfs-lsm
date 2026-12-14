@@ -77,9 +77,21 @@ export function codeOfError(err: unknown): ErrorCode | undefined {
   return undefined;
 }
 
+export function corrupt(message: string): never {
+  throw new CorruptDatabaseError(message);
+}
+
+export function constraint(message: string): never {
+  throw new ConstraintError(message);
+}
+
+export function closed(message = "database is closed"): never {
+  throw new ClosedError(message);
+}
+
 /** Whether `err` is an object named `name`, as a DOMException is. */
 export function hasErrorName(err: unknown, name: string): boolean {
-  return typeof err === "object" && err !== null && "name" in err && err.name === name;
+  return (err as { readonly name?: unknown } | null | undefined)?.name === name;
 }
 
 /** Whether the browser refused a write for lack of space. */

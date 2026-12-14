@@ -5,12 +5,13 @@
  */
 import { REF_BYTES, TAG_DEL, TAG_LARGE, TAG_PUT, type EncodedRun, type RunEnd, type SstEntry } from "./sst.js";
 import { encodeMarks, type Marks } from "./marks.js";
+import { viewOf } from "../bytes.js";
 import { CorruptDatabaseError, unavailable } from "../errors.js";
 
 /** The module could not allocate the memory an operation needed. */
 export class EngineOutOfMemoryError extends Error {
   constructor(op: string, inputBytes: number) {
-    super(`wasm engine out of memory in ${op}: input ${inputBytes} bytes`);
+    super(`wasm OOM ${op} (${inputBytes} bytes)`);
     this.name = "EngineOutOfMemoryError";
   }
 }
@@ -18,25 +19,10 @@ export class EngineOutOfMemoryError extends Error {
 const OUT_OF_MEMORY = -10;
 const SESSION_OPEN = -12;
 /** What each status of the module means, by `-code`. An empty entry is not a corruption status: 0, out of memory, a host bug. */
-const STATUS_NAMES = [
-  "",
-  "too short",
-  "bad magic",
-  "bad version",
-  "crc mismatch",
-  "truncated",
-  "bad tag",
-  "trailing garbage",
-  "count mismatch",
-  "bad block",
-  "",
-  "",
-  "",
-  "keys out of order",
-];
+const STATUS_NAMES = ",too short,bad magic,bad version,crc mismatch,truncated,bad tag,trailing garbage,count mismatch,bad block,,,,keys out of order".split(",");
 /** The host broke the session protocol: a bug, not corrupt data. */
 const HOST_BUGS: Record<number, string> = {
-  [SESSION_OPEN]: "a session is open",
+  [SESSION_OPEN]: "session is open",
   [-14]: "no session",
   [-15]: "a demand was not fed",
 };
@@ -127,70 +113,47 @@ export interface MergeCore {
  * One engine module behind typed calls. Everything crosses as flat bytes;
  * this file is the only place that packs and unpacks them. Results are
  * copied out of wasm memory once, so they stay valid after later calls.
+ * Tuple `[ex, sessionOpen]` stays opaque outside this module.
  */
-export type FlatEngine = {
-  readonly ex: EngineExports;
-  /** Write `len` bytes through `fill`, run `op`, return a copy of the result. */
-  call(name: string, len: number, fill: (into: Uint8Array) => void, op: (ptr: number) => number): Uint8Array;
-  /** The module's memory. It only grows. */
-  memoryBytes(): number;
-  /** Whether a merge session is open, from its `openMergeIn` to its `close`. */
-  sessionOpen: boolean;
-};
+export type FlatEngine = [ex: EngineExports, sessionOpen: boolean];
 
 const TWO_32 = 0x1_0000_0000;
 
+const mem = (ex: EngineExports, ptr: number, len: number): Uint8Array => new Uint8Array(ex.memory.buffer, ptr, len);
+
 export function flatEngine(instance: { readonly exports: WebAssembly.Exports }): FlatEngine {
-  const ex = instance.exports as unknown as EngineExports;
-
-  function call(
-    name: string,
-    len: number,
-    fill: (into: Uint8Array) => void,
-    op: (ptr: number) => number,
-  ): Uint8Array {
-    const ptr = ex.input_ptr(len) >>> 0;
-    if (ptr === 0 && len > 0) throw new EngineOutOfMemoryError(name, len);
-    fill(new Uint8Array(ex.memory.buffer, ptr, len));
-    const code = op(ptr);
-    if (code < 0) throw statusError(name, code, len);
-    const at = ex.result_ptr() >>> 0;
-    return new Uint8Array(ex.memory.buffer).slice(at, at + ex.result_len());
-  }
-
-  return { ex, call, memoryBytes: () => ex.memory.buffer.byteLength, sessionOpen: false };
+  return [instance.exports as unknown as EngineExports, false];
 }
 
 /** `entries` as one run, encoded by `engine`: in any key order, and of the entries of one key the last is kept. */
-export function encodeRunIn(engine: FlatEngine, entries: readonly SstEntry[]): EncodedRun {
+export function encodeRunIn([ex]: FlatEngine, entries: readonly SstEntry[]): EncodedRun {
   let size = 0;
   for (const e of entries) {
-    size += 1 + 8 + 4 + e.key.byteLength + (e.kind === "put" ? 4 + e.value.byteLength : 0);
+    size += 13 + e.key.length + (e.kind === "put" ? 4 + e.value.length : 0);
   }
-  const out = engine.call(
-    "encode_sst",
-    size,
-    (into) => {
-      const view = new DataView(into.buffer, into.byteOffset, into.byteLength);
-      let o = 0;
-      for (const e of entries) {
-        const seq = e.seq;
-        view.setUint8(o, e.kind === "del" ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT);
-        view.setUint32(o + 1, seq % TWO_32, true);
-        view.setUint32(o + 5, Math.floor(seq / TWO_32), true);
-        view.setUint32(o + 9, e.key.byteLength, true);
-        into.set(e.key, o + 13);
-        o += 13 + e.key.byteLength;
-        if (e.kind === "put") {
-          view.setUint32(o, e.value.byteLength, true);
-          into.set(e.value, o + 4);
-          o += 4 + e.value.byteLength;
-        }
-      }
-    },
-    (ptr) => engine.ex.encode_sst(ptr, size),
-  );
-  return readRun(out);
+  const ptr = ex.input_ptr(size) >>> 0;
+  if (ptr === 0 && size > 0) throw new EngineOutOfMemoryError("encode_sst", size);
+  const into = mem(ex, ptr, size);
+  const view = viewOf(into);
+  let o = 0;
+  for (const e of entries) {
+    const seq = e.seq;
+    into[o] = e.kind === "del" ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT;
+    view.setUint32(o + 1, seq % TWO_32, true);
+    view.setUint32(o + 5, Math.floor(seq / TWO_32), true);
+    view.setUint32(o + 9, e.key.length, true);
+    into.set(e.key, o + 13);
+    o += 13 + e.key.length;
+    if (e.kind === "put") {
+      view.setUint32(o, e.value.length, true);
+      into.set(e.value, o + 4);
+      o += 4 + e.value.length;
+    }
+  }
+  const code = ex.encode_sst(ptr, size);
+  if (code < 0) throw statusError("encode_sst", code, size);
+  const at = ex.result_ptr() >>> 0;
+  return readRun(new Uint8Array(ex.memory.buffer).slice(at, at + ex.result_len()));
 }
 
 /**
@@ -198,23 +161,23 @@ export function encodeRunIn(engine: FlatEngine, entries: readonly SstEntry[]): E
  * throws: the host takes turns (`inMergeSlot`).
  */
 export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
-  const { ex } = engine;
+  const ex = engine[0];
   let listBytes = 4;
   let inputBytes = 0;
   for (const runs of spec.sources) {
     listBytes += 4;
     for (const run of runs) {
-      listBytes += 8 + run.index.byteLength;
+      listBytes += 8 + run.index.length;
       inputBytes += run.size;
     }
   }
   const marks = encodeMarks(spec.marks);
-  const len = listBytes + marks.byteLength;
+  const len = listBytes + marks.length;
   // Addresses are u32 and come back as i32: past 2 GiB they read negative.
   const ptr = ex.input_ptr(len) >>> 0;
   if (ptr === 0) throw new EngineOutOfMemoryError("merge_open", len);
-  const input = new Uint8Array(ex.memory.buffer, ptr, len);
-  const list = new DataView(ex.memory.buffer, ptr, len);
+  const input = mem(ex, ptr, len);
+  const list = viewOf(input);
   let o = 0;
   const put = (v: number) => {
     list.setUint32(o, v, true);
@@ -225,9 +188,9 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
     put(runs.length);
     for (const run of runs) {
       put(run.size);
-      put(run.index.byteLength);
+      put(run.index.length);
       input.set(run.index, o);
-      o += run.index.byteLength;
+      o += run.index.length;
     }
   }
   input.set(marks, o);
@@ -241,7 +204,7 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
     spec.yieldBytes,
   );
   if (opened < 0) throw statusError("merge_open", opened, inputBytes);
-  engine.sessionOpen = true;
+  engine[1] = true;
   // The module holds one session and `merge_close` drops whichever is
   // open, so a closed handle must not reach a session opened after it.
   let closed = false;
@@ -253,12 +216,12 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
       live();
       const code = ex.merge_pump();
       if (code < 0) throw statusError("merge_pump", code, inputBytes);
-      const result = new Uint8Array(ex.memory.buffer, ex.result_ptr() >>> 0, ex.result_len());
-      const view = new DataView(result.buffer, result.byteOffset, result.byteLength);
+      const result = mem(ex, ex.result_ptr() >>> 0, ex.result_len());
+      const view = viewOf(result);
       switch (code) {
         case NEED: {
           const demands: Demand[] = [];
-          for (let o = 0; o < result.byteLength; o += DEMAND_BYTES) {
+          for (let o = 0; o < result.length; o += DEMAND_BYTES) {
             demands.push({
               source: view.getUint32(o, true),
               run: view.getUint32(o + 4, true),
@@ -281,14 +244,14 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
     },
     feed(source, bytes) {
       live();
-      const at = ex.merge_feed(source, bytes.byteLength) >>> 0;
-      if (at === 0) throw new Error(`merge_feed: source ${source} has no unfed demand of ${bytes.byteLength} bytes`);
-      new Uint8Array(ex.memory.buffer, at, bytes.byteLength).set(bytes);
+      const at = ex.merge_feed(source, bytes.length) >>> 0;
+      if (at === 0) throw new Error(`no unfed demand ${source}/${bytes.length}`);
+      mem(ex, at, bytes.length).set(bytes);
     },
     close() {
       if (closed) return;
       closed = true;
-      engine.sessionOpen = false;
+      engine[1] = false;
       ex.merge_close();
     },
   };
@@ -299,7 +262,7 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
  * keys, the references and the index are copies, so the manifest does not keep `bytes` alive.
  */
 function readRun(bytes: Uint8Array): EncodedRun {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = viewOf(bytes);
   const keys = RUN_HEAD_BYTES + view.getUint32(4, true);
   return { body: bytes.subarray(RUN_HEAD_BYTES, keys), end: readEnd(bytes, view, keys) };
 }
@@ -315,16 +278,19 @@ function readEnd(bytes: Uint8Array, view: DataView, keys: number): RunEnd {
   const firstLen = view.getUint32(8, true);
   const at = keys + firstLen + view.getUint32(12, true);
   const indexAt = at + REF_BYTES * view.getUint32(16, true);
-  const end = { bytes: size, index: bytes.slice(indexAt), refs: bytes.slice(at, indexAt) };
-  if (entries === 0) return end;
-  return { ...end, range: { smallest: bytes.slice(keys, keys + firstLen), largest: bytes.slice(keys + firstLen, at) } };
+  return {
+    bytes: size,
+    index: bytes.slice(indexAt),
+    refs: bytes.slice(at, indexAt),
+    ...(entries ? { range: { smallest: bytes.slice(keys, keys + firstLen), largest: bytes.slice(keys + firstLen, at) } } : {}),
+  };
 }
 
 function statusError(op: string, code: number, inputBytes: number): Error {
   if (code === OUT_OF_MEMORY) return new EngineOutOfMemoryError(op, inputBytes);
   const bug = HOST_BUGS[code];
-  if (bug) return new Error(`${op}: ${bug} (status ${code})`);
-  return new CorruptDatabaseError(`${op}: ${STATUS_NAMES[-code] || "corrupt"} (status ${code})`);
+  if (bug) return new Error(`${op}: ${bug} (${code})`);
+  return new CorruptDatabaseError(`${op}: ${STATUS_NAMES[-code] || "corrupt"} (${code})`);
 }
 
 let engine: FlatEngine | undefined;
@@ -345,9 +311,11 @@ export function watchEngine(next: EngineWatcher): void {
   watcher = next;
 }
 
+const memBytes = (e: FlatEngine | undefined): number => e?.[0].memory.buffer.byteLength ?? 0;
+
 /** Every swap goes through here, so a watcher hears the memory a dropped instance reached. */
 function setEngine(next: FlatEngine | undefined): void {
-  if (engine) watcher?.dropped(engine.memoryBytes());
+  if (engine) watcher?.dropped(memBytes(engine));
   engine = next;
 }
 
@@ -440,7 +408,7 @@ function restartEngine(): boolean {
 
 /** The current instance's memory, zero before it loads. */
 export function engineMemoryBytes(): number {
-  return engine?.memoryBytes() ?? 0;
+  return memBytes(engine);
 }
 
 /**
@@ -452,7 +420,7 @@ export function engineMemoryBytes(): number {
  * are copies.
  */
 export function recycleEngine(maxBytes: number): boolean {
-  if (!engine || engine.sessionOpen || engine.memoryBytes() <= maxBytes || !restartEngine()) return false;
+  if (!engine || engine[1] || memBytes(engine) <= maxBytes || !restartEngine()) return false;
   watcher?.recycled();
   return true;
 }

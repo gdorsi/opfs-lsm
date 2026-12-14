@@ -79,7 +79,7 @@ export function storageFullResponder(name: DbName, bus: BroadcastChannel | undef
         if (!free || closed) return;
         if (!warned) {
           warned = true;
-          console.warn(`opfs-lsm: ${name} is full, add onStorageFull to free space`);
+          console.warn(`opfs-lsm: refused a write to ${name}, no onStorageFull handler`);
         }
         post({ kind: "full-done" });
       }

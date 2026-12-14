@@ -50,13 +50,16 @@ for (const b of patterns) {
 /** The bytes `encodeRunIn` hands the engine, caught before the engine runs. */
 function encodedSeq(seq: number): Uint8Array {
   let input: Uint8Array | undefined;
-  const engine = {
-    call(_name: string, len: number, fill: (into: Uint8Array) => void) {
-      input = new Uint8Array(len);
-      fill(input);
+  const mem = new WebAssembly.Memory({ initial: 1 });
+  const ex = {
+    memory: mem,
+    input_ptr: () => 8,
+    encode_sst: (p: number, len: number) => {
+      input = new Uint8Array(mem.buffer, p, len).slice();
       throw new Error("captured");
     },
-  } as unknown as FlatEngine;
+  };
+  const engine = [ex, false] as unknown as FlatEngine;
   try {
     encodeRunIn(engine, [{ kind: "del", key: Uint8Array.of(1), seq: asSeq(seq) }]);
   } catch (err) {

@@ -28,9 +28,13 @@ export class Bytes {
     return this.tryCapacity(max(max(this.cap << 1, need), 8));
   }
 
+  private growOrTrap(extra: usize): void {
+    if (!this.tryReserve(extra)) unreachable();
+  }
+
   /** `tryReserve` that traps when memory cannot grow. */
   @inline reserve(extra: usize): void {
-    if (this.len + extra > this.cap && !this.tryReserve(extra)) unreachable();
+    if (this.len + extra > this.cap) this.growOrTrap(extra);
   }
 
   /** Make it `len` bytes long with exactly the room that takes. New bytes are not zeroed: every caller writes them before reading. */
@@ -50,25 +54,25 @@ export class Bytes {
     this.len += n;
   }
 
-  @inline push(b: u8): void {
+  push(b: u8): void {
     this.reserve(1);
     store<u8>(this.ptr + this.len, b);
     this.len += 1;
   }
 
-  @inline pushU16(v: u16): void {
+  pushU16(v: u16): void {
     this.reserve(2);
     store<u16>(this.ptr + this.len, v);
     this.len += 2;
   }
 
-  @inline pushU32(v: u32): void {
+  pushU32(v: u32): void {
     this.reserve(4);
     store<u32>(this.ptr + this.len, v);
     this.len += 4;
   }
 
-  @inline pushU64(v: u64): void {
+  pushU64(v: u64): void {
     this.reserve(8);
     store<u64>(this.ptr + this.len, v);
     this.len += 8;
@@ -88,17 +92,16 @@ export class Bytes {
     return this.len >> 2;
   }
 
-  /** Swap the bytes of two buffers, so each keeps a capacity it can reuse. */
-  swap(other: Bytes): void {
-    const ptr = this.ptr;
-    const len = this.len;
-    const cap = this.cap;
-    this.ptr = other.ptr;
-    this.len = other.len;
-    this.cap = other.cap;
-    other.ptr = ptr;
-    other.len = len;
-    other.cap = cap;
+  /** Move this buffer's bytes to `dst`, keeping `dst`'s capacity as an empty buffer for reuse. */
+  moveTo(dst: Bytes): void {
+    const ptr = dst.ptr;
+    const cap = dst.cap;
+    dst.ptr = this.ptr;
+    dst.len = this.len;
+    dst.cap = this.cap;
+    this.ptr = ptr;
+    this.len = 0;
+    this.cap = cap;
   }
 
   free(): void {
@@ -114,7 +117,10 @@ export function compareBytes(a: usize, an: usize, b: usize, bn: usize): i32 {
   while (i + 8 <= n) {
     const x = load<u64>(a + i);
     const y = load<u64>(b + i);
-    if (x != y) return bswap<u64>(x) < bswap<u64>(y) ? -1 : 1;
+    if (x != y) {
+      const s = ctz<u64>(x ^ y) & ~7;
+      return ((x >> s) & 0xff) < ((y >> s) & 0xff) ? -1 : 1;
+    }
     i += 8;
   }
   while (i < n) {

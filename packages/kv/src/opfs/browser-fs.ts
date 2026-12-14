@@ -2,10 +2,110 @@ import type { AsyncFs, FileWrites, FileWriter, FolderFs, OpenFile, RemovableFold
 import { checkDbName, type DbName } from "../check.js";
 import { hasErrorName, StorageUnavailableError, unavailable } from "../errors.js";
 import { runLock } from "../locks.js";
-import { coalesceReads } from "./coalesce-reads.js";
+
+type Root = FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>;
+type DirCache = Map<string, Promise<FileSystemDirectoryHandle>>;
 
 function splitPath(path: string): string[] {
   return path ? path.split("/") : [];
+}
+
+async function resolveDir(root: Root, dirs: DirCache, segments: readonly string[], create = false): Promise<FileSystemDirectoryHandle> {
+  if (segments.length === 0) return root;
+  const key = segments.join("/");
+  const known = dirs.get(key);
+  if (known) {
+    try {
+      return await known;
+    } catch (err) {
+      if (!create) throw err;
+    }
+  }
+  const found = resolveDir(root, dirs, segments.slice(0, -1), create).then((parent) =>
+    parent.getDirectoryHandle(segments[segments.length - 1]!, { create }),
+  );
+  dirs.set(key, found);
+  found.catch(() => {
+    if (dirs.get(key) === found) dirs.delete(key);
+  });
+  return found;
+}
+
+async function entryOf(root: Root, dirs: DirCache, path: string, create = false): Promise<[FileSystemDirectoryHandle, string]> {
+  const parts = splitPath(path);
+  const name = parts.pop()!;
+  return [await resolveDir(root, dirs, parts, create), name];
+}
+
+async function fileOf(root: Root, dirs: DirCache, path: string, create = false): Promise<FileSystemFileHandle> {
+  const [dir, name] = await entryOf(root, dirs, path, create);
+  return dir.getFileHandle(name, { create });
+}
+
+async function readAt(root: Root, dirs: DirCache, path: string, offset: number, length: number): Promise<Uint8Array | undefined> {
+  try {
+    const file = await (await fileOf(root, dirs, path)).getFile();
+    return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+  } catch (err) {
+    if (hasErrorName(err, "NotFoundError")) return undefined;
+    throw err;
+  }
+}
+
+async function listDir(root: Root, dirs: DirCache, path: string): Promise<readonly string[]> {
+  try {
+    const handle = await resolveDir(root, dirs, splitPath(path));
+    const names: string[] = [];
+    const iter = (handle as FileSystemDirectoryHandle & { entries(): AsyncIterableIterator<[string, FileSystemHandle]> }).entries();
+    for await (const [name] of iter) names.push(name);
+    return names;
+  } catch (err) {
+    if (hasErrorName(err, "NotFoundError") || err instanceof StorageUnavailableError) return [];
+    throw err;
+  }
+}
+
+/** Lightweight read-only folder adapter for tabs (no `create` path). */
+export function readFolder(root: Root): FolderFs {
+  const dirs: DirCache = new Map();
+  const dir = (segments: readonly string[]): Promise<FileSystemDirectoryHandle> => {
+    if (segments.length === 0) return Promise.resolve(root);
+    const key = segments.join("/");
+    let found = dirs.get(key);
+    if (!found) {
+      found = dir(segments.slice(0, -1)).then((parent) => parent.getDirectoryHandle(segments[segments.length - 1]!));
+      dirs.set(key, found);
+      found.catch(() => {
+        if (dirs.get(key) === found) dirs.delete(key);
+      });
+    }
+    return found;
+  };
+  return {
+    async read(path, offset, length) {
+      try {
+        const parts = splitPath(path);
+        const name = parts.pop()!;
+        const file = await (await (await dir(parts)).getFileHandle(name)).getFile();
+        return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+      } catch (err) {
+        if (hasErrorName(err, "NotFoundError")) return undefined;
+        throw err;
+      }
+    },
+    async list(path) {
+      try {
+        const handle = await dir(splitPath(path));
+        const names: string[] = [];
+        const iter = (handle as FileSystemDirectoryHandle & { entries(): AsyncIterableIterator<[string, FileSystemHandle]> }).entries();
+        for await (const [name] of iter) names.push(name);
+        return names;
+      } catch (err) {
+        if (hasErrorName(err, "NotFoundError") || err instanceof StorageUnavailableError) return [];
+        throw err;
+      }
+    },
+  };
 }
 
 /**
@@ -13,87 +113,17 @@ function splitPath(path: string): string[] {
  * tab opens run files through its read worker (worker-reads.ts), the host
  * through `BrowserFs.open`.
  */
-export class BrowserReadFs implements FolderFs {
+class BrowserReadFs implements FolderFs {
+  readonly _dirs: DirCache = new Map();
   /** `root` can be a lookup still running: every call waits for it. */
-  constructor(protected readonly root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>) {}
+  constructor(protected readonly root: Root) {}
 
-  /**
-   * Directory handles by path. Only `destroyDb` removes a directory, after
-   * every handle on the database closed, and no host keeps a BrowserFs past
-   * one operation, so a handle stays good as long as it is used. A lookup
-   * costs a trip to the browser process.
-   */
-  private readonly dirs = new Map<string, Promise<FileSystemDirectoryHandle>>();
-
-  protected async dir(segments: readonly string[], create: boolean): Promise<FileSystemDirectoryHandle> {
-    if (segments.length === 0) return this.root;
-    const key = segments.join("/");
-    const known = this.dirs.get(key);
-    if (known) {
-      try {
-        return await known;
-      } catch (err) {
-        // That lookup may have been one that does not create.
-        if (!create) throw err;
-      }
-    }
-    const found = this.dir(segments.slice(0, -1), create).then((parent) =>
-      parent.getDirectoryHandle(segments[segments.length - 1]!, { create }),
-    );
-    this.dirs.set(key, found);
-    found.catch(() => {
-      if (this.dirs.get(key) === found) this.dirs.delete(key);
-    });
-    return found;
+  read(path: string, offset: number, length: number): Promise<Uint8Array | undefined> {
+    return readAt(this.root, this._dirs, path, offset, length);
   }
 
-  /** The directory of the file at `path`, and the file's name in it. */
-  protected async entry(path: string, create: boolean): Promise<[FileSystemDirectoryHandle, string]> {
-    const parts = splitPath(path);
-    const name = parts.pop()!;
-    return [await this.dir(parts, create), name];
-  }
-
-  protected async fileHandle(path: string, create: boolean): Promise<FileSystemFileHandle> {
-    const [dir, name] = await this.entry(path, create);
-    return dir.getFileHandle(name, { create });
-  }
-
-  async read(
-    path: string,
-    offset: number,
-    length: number,
-  ): Promise<Uint8Array | undefined> {
-    try {
-      const handle = await this.fileHandle(path, false);
-      const file = await handle.getFile();
-      return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
-    } catch (err) {
-      if (hasErrorName(err, "NotFoundError")) return undefined;
-      throw err;
-    }
-  }
-
-  async list(dir: string): Promise<readonly string[]> {
-    try {
-      const parts = splitPath(dir);
-      const handle = await this.dir(parts, false);
-      const names: string[] = [];
-      // FileSystemDirectoryHandle is async-iterable as [name, handle] in browsers.
-      const iter = (
-        handle as FileSystemDirectoryHandle & {
-          entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
-        }
-      ).entries();
-      for await (const [name] of iter) {
-        names.push(name);
-      }
-      return names;
-    } catch (err) {
-      // A folder where the browser refuses OPFS (`opfsRoot`) holds no file.
-      if (hasErrorName(err, "NotFoundError") || err instanceof StorageUnavailableError) return [];
-      throw err;
-    }
+  list(dir: string): Promise<readonly string[]> {
+    return listDir(this.root, this._dirs, dir);
   }
 }
 
@@ -117,14 +147,16 @@ type SyncAccess = {
  * file where `writes` says so.
  */
 export class BrowserFs extends BrowserReadFs implements AsyncFs {
+  readonly #dbName: DbName;
   readonly #writes: FileWrites;
 
   constructor(
     root: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle>,
-    private readonly dbName: DbName,
+    dbName: DbName,
     writes: FileWrites,
   ) {
     super(root);
+    this.#dbName = dbName;
     this.#writes = writes;
   }
 
@@ -138,11 +170,11 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
     const held = new Promise<void>((r) => (release = r));
     // Looked up while the lock is requested. `getFile` below is the
     // existence check, and it runs once the lock is held.
-    const handle = this.fileHandle(path, false);
+    const handle = fileOf(this.root, this._dirs, path);
     handle.catch(() => undefined);
     await new Promise<void>((granted, failed) => {
       navigator.locks
-        .request(runLock(this.dbName, path), { mode: "shared" }, () => {
+        .request(runLock(this.#dbName, path), { mode: "shared" }, () => {
           granted();
           return held;
         })
@@ -156,12 +188,12 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
       if (hasErrorName(err, "NotFoundError")) return undefined;
       throw err;
     }
-    return { size: file.size, read: coalesceReads((offset, length) => file.slice(offset, offset + length).arrayBuffer()), close: release };
+    return { size: file.size, read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()), close: release };
   }
 
   async removeUnlessOpen(path: string): Promise<boolean> {
     return await navigator.locks.request(
-      runLock(this.dbName, path),
+      runLock(this.#dbName, path),
       { mode: "exclusive", ifAvailable: true },
       async (lock) => {
         if (!lock) return false;
@@ -172,7 +204,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
   }
 
   async remove(path: string): Promise<void> {
-    const [dir, name] = await this.entry(path, false);
+    const [dir, name] = await entryOf(this.root, this._dirs, path);
     await dir.removeEntry(name);
   }
 
@@ -182,7 +214,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
 
   /** Default createWritable: new staged version, no keepExistingData. */
   async #writable(path: string): Promise<FileWriter> {
-    const writable = await (await this.fileHandle(path, true)).createWritable();
+    const writable = await (await fileOf(this.root, this._dirs, path, true)).createWritable();
     return {
       write: (bytes) => writable.write(bytes as Uint8Array<ArrayBuffer>),
       finish: () => writable.close(),
@@ -198,7 +230,7 @@ export class BrowserFs extends BrowserReadFs implements AsyncFs {
    * and removes it: the host writes a refused file again at once.
    */
   async #stage(path: string): Promise<FileWriter> {
-    const [dir, name] = await this.entry(path, true);
+    const [dir, name] = await entryOf(this.root, this._dirs, path, true);
     const swap = `${name}.crswap`;
     const handle = (await dir.getFileHandle(swap, { create: true })) as StagedHandle;
     let access: SyncAccess | undefined;

@@ -22,11 +22,14 @@ export function metaKey(runId: number): CacheKey {
 export type Sized<T> = { readonly value: T; readonly bytes: number };
 
 /**
- * Which queue a new entry enters. Point gets admit to `main`; scans to
- * `probation`, so one pass over the data cannot flush what gets reuse.
- * `meta` holds Bloom filters, evicted only when no page can be.
+ * Which queue a new entry enters. Point gets admit to `ADMIT_MAIN`; scans to
+ * `ADMIT_PROBATION`, so one pass over the data cannot flush what gets reuse.
+ * `ADMIT_META` holds Bloom filters, evicted only when no page can be.
  */
-export type Admit = "probation" | "main" | "meta";
+export const ADMIT_PROBATION = 0;
+export const ADMIT_MAIN = 1;
+export const ADMIT_META = 2;
+export type Admit = typeof ADMIT_PROBATION | typeof ADMIT_MAIN | typeof ADMIT_META;
 
 type Entry = {
   readonly value: unknown;
@@ -38,8 +41,22 @@ type Entry = {
 
 let runs = 0;
 
-export const DEFAULT_CACHE_BYTES = 256 * 1024 * 1024;
+export const DEFAULT_CACHE_BYTES = 256 << 20;
 const PROBATION_SHARE = 0.1;
+
+export type CacheState = readonly [
+  entries: Map<CacheKey, Entry>,
+  loading: Map<CacheKey, Promise<readonly Fill[]>>,
+  queues: readonly [Set<CacheKey>, Set<CacheKey>, Set<CacheKey>],
+  queueBytes: [number, number, number],
+];
+
+let cacheWatcher: ((cache: PageCache, state: CacheState) => void) | undefined;
+
+/** Tests and formal checks only, so app bundles keep no inspection table. */
+export function watchPageCaches(next: (cache: PageCache, state: CacheState) => void): void {
+  cacheWatcher = next;
+}
 
 /**
  * The bytes of run files a tab holds, under one byte budget. S3-FIFO-lite:
@@ -51,17 +68,15 @@ const PROBATION_SHARE = 0.1;
  * to the operation, which holds it in its `ReadSet` and finds it there.
  */
 export class PageCache {
-  private readonly entries = new Map<CacheKey, Entry>();
-  private readonly loading = new Map<CacheKey, Promise<readonly Fill[]>>();
+  readonly #entries = new Map<CacheKey, Entry>();
+  readonly #loading = new Map<CacheKey, Promise<readonly Fill[]>>();
   // Sets iterate in insertion order, so each is a FIFO with O(1) removal.
-  private readonly queues: Record<Admit, Set<CacheKey>> = {
-    probation: new Set(),
-    main: new Set(),
-    meta: new Set(),
-  };
-  private readonly queueBytes: Record<Admit, number> = { probation: 0, main: 0, meta: 0 };
+  readonly #queues: readonly [Set<CacheKey>, Set<CacheKey>, Set<CacheKey>] = [new Set(), new Set(), new Set()];
+  readonly #queueBytes: [number, number, number] = [0, 0, 0];
 
-  constructor(readonly budget: number) {}
+  constructor(readonly budget: number) {
+    cacheWatcher?.(this, [this.#entries, this.#loading, this.#queues, this.#queueBytes]);
+  }
 
   /**
    * A fresh run id. No other run has it, in this cache or another, so a
@@ -79,29 +94,29 @@ export class PageCache {
     const held = heldReads();
     const kept = held?.get(key);
     if (kept !== undefined) return kept as T;
-    const e = this.entries.get(key);
+    const e = this.#entries.get(key);
     if (e) {
       e.hit = true;
       held?.set(key, e.value);
       return e.value as T;
     }
-    let p = this.loading.get(key);
+    let p = this.#loading.get(key);
     if (!p) {
       const started: Promise<readonly Fill[]> = load().then(
         (s) => {
-          if (this.loading.get(key) === started) {
-            this.loading.delete(key);
+          if (this.#loading.get(key) === started) {
+            this.#loading.delete(key);
             this.#insert(key, s, admit);
           }
           return [[key, s.value]];
         },
         (err: unknown) => {
-          if (this.loading.get(key) === started) this.loading.delete(key);
+          if (this.#loading.get(key) === started) this.#loading.delete(key);
           throw err;
         },
       );
       p = started;
-      this.loading.set(key, p);
+      this.#loading.set(key, p);
     }
     return new Miss(p);
   }
@@ -110,8 +125,8 @@ export class PageCache {
   dropRun(runId: number): void {
     const from = runId * SLOTS;
     const inRun = (key: CacheKey) => typeof key === "number" && key >= from && key < from + SLOTS;
-    for (const key of this.loading.keys()) if (inRun(key)) this.loading.delete(key);
-    for (const [key, e] of this.entries) if (inRun(key)) this.#remove(key, e);
+    for (const key of this.#loading.keys()) if (inRun(key)) this.#loading.delete(key);
+    for (const [key, e] of this.#entries) if (inRun(key)) this.#remove(key, e);
   }
 
   /**
@@ -120,19 +135,19 @@ export class PageCache {
    */
   #insert(key: CacheKey, s: Sized<unknown>, admit: Admit): void {
     if (s.bytes > this.budget) return;
-    const q = this.queueBytes;
+    const q = this.#queueBytes;
     q[admit] += s.bytes;
-    while (q.meta + q.main + q.probation > this.budget && (this.#evictPage() || this.#evictFrom("meta"))) {}
-    this.entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
-    this.queues[admit].add(key);
+    while (q[0] + q[1] + q[2] > this.budget && (this.#evictPage() || this.#evictFrom(ADMIT_META))) {}
+    this.#entries.set(key, { value: s.value, bytes: s.bytes, queue: admit, hit: false });
+    this.#queues[admit].add(key);
   }
 
   #evictPage(): boolean {
     const probationFirst =
-      this.queueBytes.probation > this.budget * PROBATION_SHARE || this.queues.main.size === 0;
+      this.#queueBytes[ADMIT_PROBATION] > this.budget * PROBATION_SHARE || this.#queues[ADMIT_MAIN].size === 0;
     return probationFirst
-      ? this.#evictFrom("probation") || this.#evictFrom("main")
-      : this.#evictFrom("main") || this.#evictFrom("probation");
+      ? this.#evictFrom(ADMIT_PROBATION) || this.#evictFrom(ADMIT_MAIN)
+      : this.#evictFrom(ADMIT_MAIN) || this.#evictFrom(ADMIT_PROBATION);
   }
 
   /**
@@ -141,34 +156,34 @@ export class PageCache {
    * cleared, so the walk ends.
    */
   #evictFrom(queue: Admit): boolean {
-    const q = this.queues[queue];
+    const q = this.#queues[queue];
     for (;;) {
       const key = q.values().next().value;
       if (key === undefined) return false;
-      const e = this.entries.get(key)!;
+      const e = this.#entries.get(key)!;
       if (!e.hit) {
         this.#remove(key, e);
         return true;
       }
       e.hit = false;
       this.#dequeue(key, e);
-      this.#enqueue(key, e, queue === "probation" ? "main" : queue);
+      this.#enqueue(key, e, queue === ADMIT_PROBATION ? ADMIT_MAIN : queue);
     }
   }
 
   #enqueue(key: CacheKey, e: Entry, queue: Admit): void {
     e.queue = queue;
-    this.queues[queue].add(key);
-    this.queueBytes[queue] += e.bytes;
+    this.#queues[queue].add(key);
+    this.#queueBytes[queue] += e.bytes;
   }
 
   #dequeue(key: CacheKey, e: Entry): void {
-    this.queues[e.queue].delete(key);
-    this.queueBytes[e.queue] -= e.bytes;
+    this.#queues[e.queue].delete(key);
+    this.#queueBytes[e.queue] -= e.bytes;
   }
 
   #remove(key: CacheKey, e: Entry): void {
     this.#dequeue(key, e);
-    this.entries.delete(key);
+    this.#entries.delete(key);
   }
 }

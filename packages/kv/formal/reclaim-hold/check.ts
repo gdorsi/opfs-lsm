@@ -105,17 +105,17 @@ function sourceSync(): string[] {
   need("db.ts", /if \(layers\) \{\s*release\(installed\);\s*installed = layers;/, "the old layers are released only once the new ones are installed");
   need(
     "db.ts",
-    /const layers = installed;\s*retain\(layers\);\s*const snap = new ViewSnapshotImpl\([\s\S]*?\} finally \{\s*snap\.close\(\);\s*release\(layers\);/,
+    /const layers = installed;\s*retain\(layers\);\s*const snap = viewSnapshot\([\s\S]*?\} finally \{\s*snap\.close\(\);\s*release\(layers\);/,
     "a view retains its layers until its callback ends",
   );
   need(
     "opfs/browser-fs.ts",
-    /\.request\(runLock\(this\.dbName, path\), \{ mode: "shared" \}, \(\) => \{\s*granted\(\);\s*return held;\s*\}\)[\s\S]*?let file: File;\s*try \{\s*file = await \(await handle\)\.getFile\(\);/,
+    /\.request\(runLock\(this\.#dbName, path\), \{ mode: "shared" \}, \(\) => \{\s*granted\(\);\s*return held;\s*\}\)[\s\S]*?let file: File;\s*try \{\s*file = await \(await handle\)\.getFile\(\);/,
     "open takes the shared run lock, then checks that the file exists",
   );
   need(
     "opfs/browser-fs.ts",
-    /async removeUnlessOpen\(path: string\): Promise<boolean> \{\s*return await navigator\.locks\.request\(\s*runLock\(this\.dbName, path\),\s*\{ mode: "exclusive", ifAvailable: true \},\s*async \(lock\) => \{\s*if \(!lock\) return false;/,
+    /async removeUnlessOpen\(path: string\): Promise<boolean> \{\s*return await navigator\.locks\.request\(\s*runLock\(this\.#dbName, path\),\s*\{ mode: "exclusive", ifAvailable: true \},\s*async \(lock\) => \{\s*if \(!lock\) return false;/,
     "a run goes only under its run lock taken exclusively, when available",
   );
   need("host/reclaim.ts", /if \(retained\.has\(path\)\) continue;\s*if \(!\(await fs\.removeUnlessOpen\(path\)/, "reclaimRuns removes a run only through removeUnlessOpen");

@@ -1,7 +1,7 @@
-/** Unsigned bytewise compare. Negative if a < b. */
-export function compareBytes(a: Uint8Array, b: Uint8Array): number {
+/** Unsigned bytewise compare starting at `from`. Negative if a < b. */
+export function compareBytes(a: Uint8Array, b: Uint8Array, from = 0): number {
   const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) {
+  for (let i = from; i < n; i++) {
     const d = a[i]! - b[i]!;
     if (d !== 0) return d;
   }
@@ -9,13 +9,11 @@ export function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 /** `compareBytes` of two keys whose first `from` bytes are equal. */
-export function compareFrom(a: Uint8Array, b: Uint8Array, from: number): number {
-  const n = Math.min(a.length, b.length);
-  for (let i = from; i < n; i++) {
-    const d = a[i]! - b[i]!;
-    if (d !== 0) return d;
-  }
-  return a.length - b.length;
+export const compareFrom: (a: Uint8Array, b: Uint8Array, from: number) => number = compareBytes;
+
+/** `DataView` over `bytes`'s exact slice. */
+export function viewOf(bytes: Uint8Array): DataView {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 /** How many leading bytes `a` and `b` share. */
@@ -59,10 +57,10 @@ export function pooledCopier(): (src: Uint8Array) => Uint8Array {
 }
 
 /** A copy of `src` to hand out. Its buffer may hold other copies: it starts at `byteOffset`. */
-export const copyOut = pooledCopier();
+export const copyOut = /* @__PURE__ */ pooledCopier();
 
 /** A copy of `src` to store. Its buffer may hold other stored keys and values. */
-export const copyIn = pooledCopier();
+export const copyIn = /* @__PURE__ */ pooledCopier();
 
 /** Smallest key strictly after every key that starts with `prefix`. */
 export function successor(prefix: Uint8Array): Uint8Array | undefined {

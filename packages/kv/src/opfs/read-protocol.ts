@@ -21,9 +21,7 @@ export type ToReader =
   /** Let go of every file, answer every message before this one, then exit. */
   | { readonly kind: "end" };
 
-export type FromReader =
-  /** The file's size, or -1 when the file is gone or the open failed, with why. */
-  | { readonly kind: "opened"; readonly id: number; readonly size: number; readonly error?: unknown }
-  /** The bytes of each read of the batch, or the error that read failed with: errors survive structured clone. */
-  | { readonly kind: "read"; readonly id: number; readonly bytes: readonly unknown[] }
-  | { readonly kind: "done"; readonly id: number };
+export type OpenedReply = { readonly id: number; readonly size: number; readonly error?: unknown };
+export type ReadReply = { readonly id: number; readonly bytes: readonly unknown[] };
+export type DoneReply = { readonly id: number };
+export type FromReader = OpenedReply | ReadReply | DoneReply;

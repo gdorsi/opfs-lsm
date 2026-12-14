@@ -113,8 +113,7 @@ export function merge_pump(): i32 {
     result.clear();
     result.reserve(RUN_HEAD);
     result.len = RUN_HEAD;
-    s.ended.storeHead(result.ptr);
-    s.ended.appendRest(result);
+    s.ended.writeOut(result);
     show(result.ptr, result.len);
   }
   return stop;

@@ -119,33 +119,40 @@ export function planCompaction(
   // The level furthest over its target goes first. If L0 always won, L1
   // would grow past its target and every L0 merge would rewrite all of it.
   const l0 = inLevel(0);
-  let best = { level: -1, score: 0 };
-  if (l0.length >= L0_RUNS_TO_COMPACT) best = { level: 0, score: l0.length / L0_RUNS_TO_COMPACT };
+  let bestLevel = -1;
+  let bestScore = 0;
+  if (l0.length >= L0_RUNS_TO_COMPACT) {
+    bestLevel = 0;
+    bestScore = l0.length / L0_RUNS_TO_COMPACT;
+  }
   const deepest = Math.max(0, ...runs.map((r) => r.level));
   for (let level = 1; level <= deepest; level++) {
     const score = bytesOf(inLevel(level)) / (L1_TARGET_BYTES * LEVEL_RATIO ** (level - 1));
-    if (score > 1 && score > best.score) best = { level, score };
+    if (score > 1 && score > bestScore) {
+      bestLevel = level;
+      bestScore = score;
+    }
   }
 
-  if (best.level < 0) {
+  if (bestLevel < 0) {
     // A run holds back a mark when the mark survives retiring against that run alone.
     const stale = runs.find((r) => retireMarks(marks, [r]).length > 0);
     if (!stale) return undefined;
     if (stale.level > 0) return plan([[stale]], stale.level);
-    best = { level: 0, score: 0 };
+    bestLevel = 0;
   }
-  if (best.level === 0) {
+  if (bestLevel === 0) {
     // The oldest ones, so the L0 runs left behind stay newer than L1.
     const taken = l0.slice(-(maxSources - 1));
     const range = span(taken);
     return plan([...taken.map((r) => [r]), inLevel(1).filter((r) => overlaps(r.range, range))], 1);
   }
-  const files = inLevel(best.level);
-  const next = inLevel(best.level + 1);
+  const files = inLevel(bestLevel);
+  const next = inLevel(bestLevel + 1);
   const cost = (r: RunMeta) =>
     bytesOf(next.filter((n) => overlaps(n.range, r.range))) / r.bytes;
   const pick = files.reduce((a, r) => (cost(r) < cost(a) ? r : a));
-  return plan([[pick], next.filter((n) => overlaps(n.range, pick.range))], best.level + 1);
+  return plan([[pick], next.filter((n) => overlaps(n.range, pick.range))], bestLevel + 1);
 }
 
 /**

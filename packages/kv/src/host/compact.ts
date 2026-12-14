@@ -123,7 +123,8 @@ export async function pumpMerge(
 ): Promise<MergedRun[]> {
   const outputs: MergedRun[] = [];
   const created: string[] = [];
-  let open: { readonly path: string; readonly writer: FileWriter } | undefined;
+  let outPath: string | undefined;
+  let outWriter: FileWriter | undefined;
   let writing: Promise<void> | undefined;
   // The bytes read ahead: `size` of them at `at` in `from`.
   let from: OpenFile | undefined;
@@ -152,22 +153,22 @@ export async function pumpMerge(
           break;
         }
         case "write":
-          if (!open) {
-            const path = name(outputs.length);
-            created.push(path);
-            open = { path, writer: await fs.create(path) };
+          if (!outWriter) {
+            outPath = name(outputs.length);
+            created.push(outPath);
+            outWriter = await fs.create(outPath);
           }
           await writing;
           // It throws at the next write or at the end of the run.
-          (writing = open.writer.write(stop.bytes)).catch(() => undefined);
+          (writing = outWriter.write(stop.bytes)).catch(() => undefined);
           if (!ahead()) await writing;
           break;
         case "run-end":
           // A run ends in its footer, so a write came first and opened the file.
           await writing;
-          await open!.writer.finish();
-          outputs.push({ path: open!.path, ...stop.end });
-          open = undefined;
+          await outWriter!.finish();
+          outputs.push({ path: outPath!, ...stop.end });
+          outWriter = undefined;
           break;
         case "yield":
           await new Promise((resolve) => setTimeout(resolve, 0));
@@ -177,7 +178,7 @@ export async function pumpMerge(
       }
     }
   } catch (err) {
-    await open?.writer.abort().catch(() => undefined);
+    await outWriter?.abort().catch(() => undefined);
     for (const path of created) await fs.remove(path).catch(() => undefined);
     throw err;
   }

@@ -1,5 +1,5 @@
 import { assertBuffer, checkBound, checkKey } from "./check.js";
-import { ClosedError, ConstraintError } from "./errors.js";
+import { closed, constraint } from "./errors.js";
 import type { Range } from "./db.js";
 import type { MemRows } from "./store/memtable.js";
 import { entryOf, keyOf, Miss, untilHit, valueOf, type Entry, type LayerEntry, type ScanBounds } from "./store/cursor.js";
@@ -70,11 +70,11 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
     patterns && patterns.length > 0
       ? matchingStep(rows, levels, patterns, marks, bounds, reverse)
       : liveStep([rows.cursor(reverse), ...levels.map((level) => level.cursor(bounds, reverse, marks))], marks, bounds, reverse);
-  const limit = range?.limit ?? Number.POSITIVE_INFINITY;
+  const limit = range?.limit ?? Infinity;
   let skip = range?.offset ?? 0;
   // A whole number or Infinity, which has no remainder to compare.
-  for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) throw new ConstraintError(`limit and offset must be integers >= 0: got ${n}`);
-  if (limit === Number.POSITIVE_INFINITY && skip === 0) return step;
+  for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) constraint(`invalid limit/offset: ${n}`);
+  if (limit === Infinity && skip === 0) return step;
   let n = 0;
   return () => {
     if (!(n < limit)) return undefined;
@@ -88,18 +88,7 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
   };
 }
 
-/** What a `range` iterator asks of the handle or view it reads. */
-type ScanHost = {
-  /**
-   * Runs at the first `next()`: checks the host is open, builds the scan, and
-   * takes the layers last, so nothing can throw while it holds them.
-   */
-  start(): { readonly step: ScanStep; readonly release: () => void };
-  /** Throws when the host closed. Runs before each entry is handed out. */
-  check(): void;
-  /** Runs when the scan threw. Throws `ClosedError` in its place when the handle closed. */
-  failed(): void;
-};
+type StartedScan = readonly [step: ScanStep, release: () => void];
 
 type Step = IteratorResult<Entry, undefined>;
 
@@ -114,16 +103,16 @@ const ASYNC_ITERATOR: object = Object.getPrototypeOf(Object.getPrototypeOf((asyn
  * failed read ends the scan and frees its layers once, and nothing is taken
  * before the first `next()`. `return()` ignores its argument.
  */
-export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefined> {
+export function rangeScan(start: () => StartedScan, check: () => void, failed: () => void = check): AsyncIterableIterator<Entry, undefined> {
   /** Set from the first `next()` until the scan ends. */
-  let scan: { readonly step: ScanStep; readonly release: () => void } | undefined;
+  let scan: StartedScan | undefined;
   let ended = false;
   /** The last call still waiting for bytes. A call made meanwhile runs after it. */
   let tail: Promise<unknown> | undefined;
 
   function finish(): Step {
     ended = true;
-    const release = scan?.release;
+    const release = scan?.[1];
     scan = undefined;
     release?.();
     return { value: undefined, done: true };
@@ -131,13 +120,13 @@ export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefine
 
   function fail(err: unknown): never {
     finish();
-    host.failed();
+    failed();
     throw err;
   }
 
   function emit(e: LayerEntry | undefined): Step {
     if (!e) return finish();
-    host.check();
+    check();
     return { value: entryOf(e), done: false };
   }
 
@@ -152,7 +141,7 @@ export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefine
   function advance(): Step | Promise<Step> {
     if (ended) return { value: undefined, done: true };
     try {
-      const { step } = (scan ??= host.start());
+      const [step] = (scan ??= start());
       const e = step();
       return e instanceof Miss ? afterMiss(step, e) : emit(e);
     } catch (err) {
@@ -194,90 +183,52 @@ export function rangeScan(host: ScanHost): AsyncIterableIterator<Entry, undefine
  * `hold` keeps those readers open and returns its release, so a `range`
  * iterator that outlives the view callback still reads open files.
  */
-export class ViewSnapshotImpl implements ViewSnapshot {
-  #closed = false;
-  readonly #rows: MemRows;
-  readonly #levels: readonly RunLevel[];
-  readonly #marks: Marks;
-  readonly #hold: () => () => void;
-  readonly #handleOpen: () => void;
+export function viewSnapshot(
+  seq: number,
+  rows: MemRows,
+  levels: readonly RunLevel[],
+  marks: Marks,
+  hold: () => () => void,
+  /** Throws `ClosedError` once the handle closed, so a read that fails after `destroyDb` says so. */
+  handleOpen: () => void,
+): ViewSnapshot & { close(): void } {
+  let isClosed = false;
 
-  constructor(
-    readonly seq: number,
-    rows: MemRows,
-    levels: readonly RunLevel[],
-    marks: Marks,
-    hold: () => () => void,
-    /** Throws `ClosedError` once the handle closed, so a read that fails after `destroyDb` says so. */
-    handleOpen: () => void,
-  ) {
-    this.#rows = rows;
-    this.#levels = levels;
-    this.#marks = marks;
-    this.#hold = hold;
-    this.#handleOpen = handleOpen;
-  }
+  const ensureOpen = (): void => {
+    if (isClosed) closed("view closed");
+  };
 
-  #ensureOpen(): void {
-    if (this.#closed) throw new ClosedError("view snapshot is closed");
-  }
-
-  /** Called once the view callback settles: later reads throw `ClosedError`. */
-  close(): void {
-    this.#closed = true;
-  }
-
-  async get(key: Uint8Array): Promise<Uint8Array | undefined> {
-    return (await this.getMany<Uint8Array>([key]))[0];
-  }
-
-  async getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
-    this.#ensureOpen();
-    try {
-      return await this.#read(keys.map(checkKey), decode);
-    } catch (err) {
-      this.#handleOpen();
-      throw err;
-    }
-  }
-
-  /** `getMany` past its checks: `keys` are checked and the caller answers for the snapshot being open. */
-  async #read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {
-    const mems = keys.map((k) => this.#rows.get(k));
-    const attempt = keysReader(mems, keys, this.#marks, decode);
-    const read = () => attempt(this.#levels);
-    const first = read();
+  async function read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {
+    const mems = keys.map((k) => rows.get(k));
+    const attempt = keysReader(mems, keys, marks, decode);
+    const tryRead = () => attempt(levels);
+    const first = tryRead();
     if (!(first instanceof Miss)) return first;
     // The view's callback can return while a page loads: hold the runs until the read settles.
-    const release = this.#hold();
+    const release = hold();
     try {
-      return await untilHit(read, first);
+      return await untilHit(tryRead, first);
     } finally {
       release();
     }
   }
 
-  /** What `read` makes of the scan of `range`. Holds the readers until it settles. */
-  async #withScan<R>(range: Range | undefined, read: (step: ScanStep) => Promise<R>): Promise<R> {
-    this.#ensureOpen();
-    const step = scanStep(this.#rows, this.#levels, this.#marks, range);
-    const release = this.#hold();
+  async function withScan<R>(range: Range | undefined, run: (step: ScanStep) => Promise<R>): Promise<R> {
+    ensureOpen();
+    const step = scanStep(rows, levels, marks, range);
+    const release = hold();
     try {
-      return await read(step);
+      return await run(step);
     } catch (err) {
-      this.#handleOpen();
+      handleOpen();
       throw err;
     } finally {
       release();
     }
   }
 
-  /**
-   * What `each` makes of every entry of `range`, in scan order and once each.
-   * Runs `after` once the scan ends, and holds the readers until it settles.
-   */
-  #scan<R>(range: Range, each: (e: LayerEntry) => R, after?: () => Promise<void>): Promise<R[]> {
-    return this.#withScan(range, async (bare) => {
+  function scan<R>(range: Range, each: (e: LayerEntry) => R, after?: () => Promise<void>): Promise<R[]> {
+    return withScan(range, async (bare) => {
       const step = withValues(bare);
       const out: R[] = [];
       for (;;) {
@@ -292,44 +243,55 @@ export class ViewSnapshotImpl implements ViewSnapshot {
     });
   }
 
-  rangeJoin<T>(range: Range, keyOf: (entry: Entry) => Uint8Array | undefined, decode?: Decode<T>): Promise<Joined<T>[]> {
-    const keys: Uint8Array[] = [];
-    const owners: { entry: Entry; joined: T | undefined }[] = [];
-    return this.#scan(
-      range,
-      (e) => {
-        const hit = { entry: entryOf(e), joined: undefined };
-        const key = keyOf(hit.entry);
-        if (key !== undefined) {
-          keys.push(checkKey(key));
-          owners.push(hit);
-        }
-        return hit;
-      },
-      async () => {
-        // One read for every key, so the pages they lack load together.
-        (await this.#read(keys, decode)).forEach((value, i) => (owners[i]!.joined = value));
-      },
-    );
+  async function getMany<T>(keys: readonly Uint8Array[], decode?: Decode<T>): Promise<(T | undefined)[]> {
+    ensureOpen();
+    try {
+      return await read(keys.map(checkKey), decode);
+    } catch (err) {
+      handleOpen();
+      throw err;
+    }
   }
 
-  rangeValues<T>(range: Range, decode: Decode<T>): Promise<{ key: Uint8Array; value: T }[]> {
-    return this.#scan(range, (e) => ({ key: keyOf(e), value: decode(valueOf(e)) }));
-  }
-
-  count(range?: Range): Promise<number> {
-    return this.#withScan(range, countOf);
-  }
-
-  range(range?: Range): AsyncIterable<Entry> {
-    return rangeScan({
-      start: () => {
-        this.#ensureOpen();
-        const step = withValues(scanStep(this.#rows, this.#levels, this.#marks, range));
-        return { step, release: this.#hold() };
-      },
-      check: () => this.#ensureOpen(),
-      failed: this.#handleOpen,
-    });
-  }
+  return {
+    seq,
+    close() {
+      isClosed = true;
+    },
+    async get(key) {
+      return (await getMany<Uint8Array>([key]))[0];
+    },
+    getMany,
+    rangeJoin<T>(range: Range, keyOf: (entry: Entry) => Uint8Array | undefined, decode?: Decode<T>): Promise<Joined<T>[]> {
+      const keys: Uint8Array[] = [];
+      const owners: { entry: Entry; joined: T | undefined }[] = [];
+      return scan(
+        range,
+        (e) => {
+          const hit = { entry: entryOf(e), joined: undefined };
+          const key = keyOf(hit.entry);
+          if (key !== undefined) {
+            keys.push(checkKey(key));
+            owners.push(hit);
+          }
+          return hit;
+        },
+        async () => {
+          // One read for every key, so the pages they lack load together.
+          (await read(keys, decode)).forEach((value, i) => (owners[i]!.joined = value));
+        },
+      );
+    },
+    rangeValues: (range, decode) => scan(range, (e) => ({ key: keyOf(e), value: decode(valueOf(e)) })),
+    count: (range) => withScan(range, countOf),
+    range: (range) =>
+      rangeScan(
+        () => {
+          ensureOpen();
+          return [withValues(scanStep(rows, levels, marks, range)), hold()];
+        },
+        ensureOpen,
+        handleOpen,
+      ),
+  };
 }
