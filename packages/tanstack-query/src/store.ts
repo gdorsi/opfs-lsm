@@ -19,7 +19,10 @@ export type QueryStoreOptions = {
 
 export const queryStore = ({ name = "qc", maxAgeMs = 7 * DAY_MS }: QueryStoreOptions = {}): QueryStore => ({ name, maxAgeMs });
 
-export type Hit = { text: string; storedAt: number };
+/** Whether a result stored at `storedAt` is still shown. */
+export const fresh = (storedAt: number, maxAgeMs: number, now = Date.now()) => now - storedAt <= maxAgeMs;
+
+type Hit = { text: string; storedAt: number };
 export type Conn = {
   db: IDBDatabase;
   /** The epoch this tab read. A write lands only while the stored epoch is still this one. */
@@ -96,7 +99,7 @@ export function read(conn: Conn, scope: string, slots: readonly string[]): Promi
 export const known = new Map<string, string>();
 export const knownKey = (name: string, scope: string, slot: string) => `${name}\0${scope}\0${slot}`;
 
-export type Preloaded = {
+type Preloaded = {
   scope: string;
   /** Per slot, until the persister or `restore` takes it. */
   hits: Map<string, { key: QueryKey; hit: Promise<Hit | undefined> }>;
@@ -107,7 +110,7 @@ export const preloaded = new Map<string, Preloaded>();
 export const dirKey = (name: string) => `${name}.dir`;
 export const pagesKey = (name: string) => `${name}.pages`;
 
-export type Pages = { scope: string; pages: Record<string, { at: number; keys: QueryKey[] }> };
+type Pages = { scope: string; pages: Record<string, { at: number; keys: QueryKey[] }> };
 
 /** localStorage may be off, full or hold something else. */
 export function readPages(name: string, scope: string): Pages {

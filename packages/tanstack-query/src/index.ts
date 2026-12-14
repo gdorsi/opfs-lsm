@@ -12,6 +12,7 @@ import {
 import {
   decode,
   dirKey,
+  fresh,
   known,
   knownKey,
   open,
@@ -200,8 +201,6 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     else addEventListener("load", settled, { once: true });
   }
 
-  const fresh = (storedAt: number) => Date.now() - storedAt <= maxAgeMs;
-
   /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
   async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
     const id = await scope.id;
@@ -211,7 +210,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     if (taken) early?.hits.delete(slot);
     const found = await safely(async (conn) => {
       const hit = taken ? await taken.hit : (await read(conn, id, [slot]))[0];
-      if (!hit || !fresh(hit.storedAt)) return undefined;
+      if (!hit || !fresh(hit.storedAt, maxAgeMs)) return undefined;
       return { hit, decoded: await decode(schema, hit.text) };
     }, undefined);
     if (!found) return undefined;
