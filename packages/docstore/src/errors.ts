@@ -4,9 +4,8 @@ import type { StandardIssue } from "./standard-schema.js";
 
 /**
  * Every error this package throws on purpose. Callers branch on `code`.
- * kv's own errors (ConstraintError over kv's batch limits, ClosedError,
- * CommitError, CorruptDatabaseError) pass through unchanged, and stored
- * bytes this package cannot read throw kv's CorruptDatabaseError too.
+ * kv's own errors pass through unchanged, and stored bytes this package
+ * cannot read throw kv's CorruptDatabaseError too.
  */
 export type DocStoreErrorCode =
   /** The schema or its options are malformed, or the stored catalog and this schema disagree in a way this handle cannot work with. */
@@ -15,10 +14,16 @@ export type DocStoreErrorCode =
   | "unique"
   /** A query on an index whose backfill met data it cannot hold. `ids` names the documents. */
   | "index-failed"
+  /** A malformed query or watch: a bad condition, bound, sort, limit or offset, or an index that cannot answer it. */
   | "query"
   /** `after` is not a cursor, is outside the query's range, or was made before its index was redefined. A `clear` leaves a cursor valid. */
   | "cursor"
-  /** A bad or repeated id, `modify` changed the id, or a value an index cannot hold. Nothing is stored. */
+  /**
+   * A bad or repeated id, a value that is no JSON object or that an index
+   * cannot hold, a document too large to delete, a `modify` fn that changed
+   * the id or a `modifyMany` fn that returned the wrong number of entries,
+   * or a batch used outside its synchronous body. Nothing is stored.
+   */
   | "document"
   /**
    * A validator rejected a document: `issues` says why, and `ids` names it if it had a string id.
