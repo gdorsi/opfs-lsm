@@ -566,11 +566,13 @@ const GENERATION_GONE = "the recorded generation's runs are missing";
 
 let handles = 0;
 
+type CloseReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
+
 type OpenedDb = {
   readonly db: Db;
   boot(recovering: Promise<boolean>, head: HeadStart): Promise<void>;
   watch(policy: WatchPolicy): void;
-  closeWith(reason: "close" | "destroyed"): Promise<void>;
+  closeWith(reason: CloseReason): Promise<void>;
 };
 
 /**
@@ -1240,7 +1242,7 @@ function createDb(
    * with `ClosedError`: the files may be gone. A later call returns the
    * first one's promise. Not on `Db`: only the open's WAL hook passes "destroyed".
    */
-  function closeWith(reason: "close" | "destroyed"): Promise<void> {
+  function closeWith(reason: CloseReason): Promise<void> {
     if (closed) return closed;
     closed = (async () => {
       // Before the connection closes: `destroyDb` removes the folder once every connection has.
