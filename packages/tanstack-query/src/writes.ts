@@ -12,6 +12,13 @@ export type Change = { scope: string; slot: string } & (
 );
 
 const isQuota = (error: unknown) => error instanceof DOMException && error.name === "QuotaExceededError";
+const rw = (conn: Conn, stores: string[]) => conn.db.transaction(stores, "readwrite", { durability: "relaxed" });
+const clearAll = (tx: IDBTransaction) => {
+  tx.objectStore("r").clear();
+  tx.objectStore("t").clear();
+  tx.commit?.();
+  return finished(tx);
+};
 
 /**
  * One readwrite transaction reads `epoch` and makes the changes only if it is still the one this tab read.
@@ -20,47 +27,49 @@ const isQuota = (error: unknown) => error instanceof DOMException && error.name 
 export async function apply(conn: Conn, changes: readonly Change[]): Promise<void> {
   const epoch = await conn.epoch;
   if (!epoch) return;
-  const tx = conn.db.transaction(["r", "t", "meta"], "readwrite");
-  const done = finished(tx);
+  const tx = rw(conn, ["r", "t", "meta"]);
   const current = tx.objectStore("meta").get("epoch");
   current.onsuccess = () => {
     if (current.result !== epoch) return;
-    for (const change of changes) make(tx, change);
+    const results = tx.objectStore("r");
+    const times = tx.objectStore("t");
+    let pending = 0;
+    const readThen = (key: IDBValidKey, onResult: (value: unknown) => void) => {
+      pending++;
+      const stored = results.get(key);
+      stored.onsuccess = () => {
+        onResult(stored.result);
+        if (--pending === 0) tx.commit?.();
+      };
+    };
+    for (const change of changes) {
+      const key = [change.scope, change.slot];
+      if (change.kind === "delete") {
+        const remove = () => {
+          results.delete(key);
+          times.delete(key);
+        };
+        if (change.only === undefined) remove();
+        else readThen(key, (value) => value === change.only && remove());
+      } else {
+        const keep = (same: boolean) => {
+          if (!same) results.put(change.text, key);
+          times.put(change.at, key);
+        };
+        if (change.text !== change.before) keep(false);
+        // Another tab may have stored another result since this one was read.
+        else readThen(key, (value) => keep(value === change.text));
+      }
+    }
+    if (pending === 0) tx.commit?.();
   };
   try {
-    await done;
+    await finished(tx);
   } catch (error) {
     // Storage full deletes every result, so the next ones have room.
     if (!isQuota(error)) throw error;
-    const clear = conn.db.transaction(["r", "t"], "readwrite");
-    clear.objectStore("r").clear();
-    clear.objectStore("t").clear();
-    await finished(clear);
+    await clearAll(rw(conn, ["r", "t"]));
   }
-}
-
-/** One change, in a transaction that found the epoch this tab read. */
-function make(tx: IDBTransaction, change: Change) {
-  const key = [change.scope, change.slot];
-  if (change.kind === "delete") {
-    const remove = () => {
-      tx.objectStore("r").delete(key);
-      tx.objectStore("t").delete(key);
-    };
-    if (change.only === undefined) return remove();
-    const stored = tx.objectStore("r").get(key);
-    stored.onsuccess = () => stored.result === change.only && remove();
-    return;
-  }
-  const results = tx.objectStore("r");
-  const keep = (same: boolean) => {
-    if (!same) results.put(change.text, key);
-    tx.objectStore("t").put(change.at, key);
-  };
-  if (change.text !== change.before) return keep(false);
-  // Another tab may have stored another result since this one was read.
-  const stored = results.get(key);
-  stored.onsuccess = () => keep(stored.result === change.text);
 }
 
 /** Deletes a result that cannot be decoded, unless it was written again since it was read as `text`. */
@@ -70,37 +79,44 @@ export const discard = (conn: Conn, scope: string, slot: string, text: string) =
 /** A new epoch and an empty store in one transaction: no write of a tab that read the old epoch lands after it. */
 export async function wipe(conn: Conn): Promise<void> {
   const next = crypto.randomUUID();
-  const tx = conn.db.transaction(["r", "t", "meta"], "readwrite");
+  const tx = rw(conn, ["r", "t", "meta"]);
   tx.objectStore("meta").put(next, "epoch");
-  tx.objectStore("r").clear();
-  tx.objectStore("t").clear();
-  await finished(tx);
+  await clearAll(tx);
   conn.epoch = Promise.resolve(next);
 }
 
 /**
- * Reads every `storedAt`, then deletes the results of other versions, the ones past `maxAgeMs`, and the oldest
- * above `maxResults`.
+ * Reads every `storedAt`, then deletes results of other versions in two key ranges, expired ones,
+ * and the oldest above `maxResults`.
  */
-export async function sweep(conn: Conn, versionPrefix: string, maxAgeMs: number, maxResults: number): Promise<void> {
+export async function sweep(conn: Conn, version: string, maxAgeMs: number, maxResults: number): Promise<void> {
   const times = conn.db.transaction("t").objectStore("t");
   const [keys, stored] = await Promise.all([request(times.getAllKeys()), request(times.getAll())]);
+  const prefix = `${version}.`;
   const now = Date.now();
-  const doomed: IDBValidKey[] = [];
-  const kept: { key: IDBValidKey; at: number }[] = [];
+  const doomed: (IDBValidKey | IDBKeyRange)[] = [];
+  const kept: [IDBValidKey, number][] = [];
+  let other = false;
   keys.forEach((key, i) => {
     const at: unknown = stored[i];
-    const mine = Array.isArray(key) && typeof key[0] === "string" && key[0].startsWith(versionPrefix);
-    if (mine && typeof at === "number" && fresh(at, maxAgeMs, now)) kept.push({ key, at });
+    if (!Array.isArray(key) || typeof key[0] !== "string" || !key[0].startsWith(prefix)) other = true;
+    else if (typeof at === "number" && fresh(at, maxAgeMs, now)) kept.push([key, at]);
     else doomed.push(key);
   });
-  kept.sort((a, b) => a.at - b.at);
-  for (const { key } of kept.slice(0, Math.max(0, kept.length - maxResults))) doomed.push(key);
-  if (doomed.length === 0) return;
-  const tx = conn.db.transaction(["r", "t"], "readwrite");
-  for (const key of doomed) {
-    tx.objectStore("r").delete(key);
-    tx.objectStore("t").delete(key);
+  if (kept.length > maxResults) {
+    kept.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < kept.length - maxResults; i++) doomed.push(kept[i]![0]);
   }
+  // Keys are `[<version>.<owner>, slot]`: ASCII `/` (47) immediately follows `.` (46).
+  if (other) doomed.push(IDBKeyRange.upperBound([prefix], true), IDBKeyRange.lowerBound([`${version}/`]));
+  if (doomed.length === 0) return;
+  const tx = rw(conn, ["r", "t"]);
+  const results = tx.objectStore("r");
+  const tStore = tx.objectStore("t");
+  for (const key of doomed) {
+    results.delete(key);
+    tStore.delete(key);
+  }
+  tx.commit?.();
   await finished(tx);
 }
