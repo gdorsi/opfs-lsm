@@ -92,7 +92,9 @@ export async function wipe(conn: Conn): Promise<void> {
 export async function sweep(conn: Conn, version: string, maxAgeMs: number, maxResults: number): Promise<void> {
   const times = conn.db.transaction("t").objectStore("t");
   const [keys, stored] = await Promise.all([request(times.getAllKeys()), request(times.getAll())]);
-  const prefix = `${version}.`;
+  // Scope strings are `JSON.stringify([version, owner])`: ASCII `-` (45) immediately follows `,` (44).
+  const head = `[${JSON.stringify(version)}`;
+  const prefix = `${head},`;
   const now = Date.now();
   const doomed: (IDBValidKey | IDBKeyRange)[] = [];
   const kept: [IDBValidKey, number][] = [];
@@ -107,8 +109,7 @@ export async function sweep(conn: Conn, version: string, maxAgeMs: number, maxRe
     kept.sort((a, b) => a[1] - b[1]);
     for (let i = 0; i < kept.length - maxResults; i++) doomed.push(kept[i]![0]);
   }
-  // Keys are `[<version>.<owner>, slot]`: ASCII `/` (47) immediately follows `.` (46).
-  if (other) doomed.push(IDBKeyRange.upperBound([prefix], true), IDBKeyRange.lowerBound([`${version}/`]));
+  if (other) doomed.push(IDBKeyRange.upperBound([prefix], true), IDBKeyRange.lowerBound([`${head}-`]));
   if (doomed.length === 0) return;
   const tx = rw(conn, ["r", "t"]);
   const results = tx.objectStore("r");

@@ -1,6 +1,6 @@
 /**
  * What `preload` and the persister share: the IndexedDB connection of a database name, the one read, and the
- * results read before the app asked for them. Nothing here computes a digest.
+ * results read before the app asked for them.
  */
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { QueryKey } from "@tanstack/query-core";

@@ -107,15 +107,15 @@ function sourceSync(): string[] {
   need("index.ts", /waiting\.set\(`\$\{job\.scope\}\\0\$\{job\.slot\}`, job\);/, "schedule keeps one waiting job per slot, the latest");
   need("index.ts", /flush = written\.then\(idle\)/, "a job starts after the one that runs has ended and the tab is idle");
   need("index.ts", /next\.generation === generation \? \(changeOf\(next\) \?\? \[\]\) : \[\]/, "a waiting job of an ended scope is dropped");
-  need("index.ts", /if \(!id \|\| scope\.generation !== generation\) return;\s*await schedule\(/, "change drops a request of an ended scope");
-  need("index.ts", /if \(!id \|\| scope\.generation !== generation\) return;\s*await safely\(\(conn\) => discardStored\(conn, id, slot, only\)\);/, "discard checks the generation, then deletes only the rejected text");
+  need("index.ts", /if \(scope\.generation !== generation\) return Promise\.resolve\(\);\s*return schedule\(/, "change drops a request of an ended scope");
+  need("index.ts", /if \(scope\.generation !== generation\) return;\s*void safely\(\(conn\) => discardStored\(conn, scope\.id, slot, only\)\);/, "discard checks the generation, then deletes only the rejected text");
   need("index.ts", /active = undefined;\s*generation\+\+;/, "end ends the scope and bumps the generation");
   need("index.ts", /channel\.onmessage = \(\) => \{\s*end\(\);[\s\S]*?conn\.epoch = readEpoch\(conn\.db\)/, "a clear message ends the scope and rereads the epoch");
   need("index.ts", /async clear\(\) \{\s*end\(\);[\s\S]*?await safely\(wipe\);\s*channel\?\.postMessage\("clear"\);/, "clear ends the scope, wipes, then posts the message");
   need("index.ts", /if \(request < \(lastAnswered\.get\(query\) \?\? 0\)\) return false;/, "an answer older than the last that arrived is not stored");
   need("index.ts", /const before = takeKnown\(scope, slot\);\s*if \(isLatest\(query, request\)\) void change\(scope, slot, \{ kind: "put", data, before \}\);/, "a delivered answer takes `known` as `before`");
-  need("index.ts", /if \(!state\.completed && scope\.ready\) known\.set\(knownKey\(name, scope\.ready, slot\), stored\.text\);/, "a stored result is known only while its refetch has not answered");
-  need("index.ts", /if \(!found\.decoded\) \{\s*takeKnown\(scope, slot\);\s*void discard\(scope, slot, found\.hit\.text\);/, "a stored result the schema rejects clears `known` and is discarded");
+  need("index.ts", /if \(!state\.completed\) known\.set\(knownKey\(name, scope\.id, slot\), stored\.text\);/, "a stored result is known only while its refetch has not answered");
+  need("index.ts", /if \(!found\.decoded\) \{\s*takeKnown\(scope, slot\);\s*discard\(scope, slot, found\.hit\.text\);/, "a stored result the schema rejects clears `known` and is discarded");
   return out;
 }
 

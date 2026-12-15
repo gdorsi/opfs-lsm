@@ -228,8 +228,6 @@ describe("the page list", () => {
     await cache.fetchCurrent(queryClient, { queryKey: ["current"], queryFn: () => ["d"] });
 
     await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a", 1], ["b"]]));
-    assert.equal(JSON.stringify(pagesOf(name)).includes("user-1"), false);
-    assert.equal(local(`${name}.dir`)?.includes("user-1"), false);
     assert.equal(local(`${name}.dir`), pagesOf(name).scope);
   });
 

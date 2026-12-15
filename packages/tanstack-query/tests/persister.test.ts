@@ -307,20 +307,16 @@ describe("a query with a scope", () => {
     assert.equal(readTxs, 1);
   });
 
-  test("does not re-hash when scope is set again to the same version and owner", async () => {
-    const { cache } = setup();
-    let digests = 0;
-    const digest = crypto.subtle.digest.bind(crypto.subtle);
-    mock.method(crypto.subtle, "digest", (...args: Parameters<typeof digest>) => {
-      digests++;
-      return digest(...args);
-    });
-
+  test("does not require crypto.subtle and skips redundant work when scope is set to the same values", async () => {
+    const { cache, name } = setup();
     cache.scope(scope);
+    const before = local(`${name}.dir`);
+    assert.ok(before);
+
     cache.scope({ version: scope.version, owner: [...scope.owner] });
     await cache.set(listKey, ["checkout"]);
 
-    assert.equal(digests, 2);
+    assert.equal(local(`${name}.dir`), before);
     assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
   });
 });
@@ -441,7 +437,7 @@ describe("the first scope of a page", () => {
 
   test("drops versions sorting both below and above the current version while keeping every owner of the current one", async () => {
     const earlier = setup();
-    for (const version of ["v-0", "v-1", "v-2", "v-3", "v-4", "v-5"]) {
+    for (const version of ["v-0", "v-1", "v-2", "v-2 ", "v-20", 'v-2","x', "v-3"]) {
       earlier.cache.scope({ version, owner: ["user-1"] });
       await visit(earlier.cache, [version], ["ver", version]);
     }
