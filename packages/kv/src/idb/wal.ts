@@ -13,6 +13,7 @@ import {
   asSeq,
   GENERATION_NONE,
   nextSeq,
+  SEQ_ZERO,
   prevSeq,
   type Generation,
   type Seq,
@@ -931,16 +932,23 @@ export async function adopt(wal: IdbWal, pairing: {
 
 /**
  * Record generation 0 in a WAL database that records none and holds no
- * record: what `adopt` writes there for the empty manifest. Writes nothing
- * and returns false unless `meta` still reads `expect`.
+ * record: what `adopt` writes there for the empty manifest. Every write of
+ * another `meta` key records a generation too, so such a database's `meta`
+ * reads all zeros, as the open read it. Writes nothing and returns false
+ * once it records one or holds one.
  */
-export function recordNew(wal: IdbWal, expect: WalMeta): Promise<boolean> {
-  return ifMetaIs(wal, expect, (tx) => {
-    const meta = storeOf(tx, META_STORE);
-    meta.put(expect.ingestedThrough, META_INGESTED);
+export async function recordNew(wal: IdbWal): Promise<boolean> {
+  const tx = wal.db.transaction(STORES, "readwrite");
+  const done = txDone(tx);
+  const meta = storeOf(tx, META_STORE);
+  const fresh = (await metaGenerationOpt(meta, META_GENERATION)) === undefined && (await headOf(tx, SEQ_ZERO)) === SEQ_ZERO;
+  if (fresh) {
+    meta.put(SEQ_ZERO, META_INGESTED);
     meta.put(GENERATION_NONE, META_GENERATION);
-    meta.put(expect.top, META_TOP);
-  });
+    meta.put(GENERATION_NONE, META_TOP);
+  }
+  await done;
+  return fresh;
 }
 
 /**
