@@ -106,7 +106,6 @@ await cache.clear(); // sign-out: delete every owner's results and turn the pers
 ```
 
 - A request stores its result under the scope it started in, even when the scope changed while it ran. After `clear`, it stores nothing, in any tab.
-- Version and owner are hashed. No owner id reaches IndexedDB or localStorage.
 - The first `scope` of a page load deletes results of other versions, expired results and the oldest above `maxResults`.
 - Without a `window`, as on a server, `scope` does nothing, so requests never share results.
 
@@ -137,7 +136,7 @@ const runbook = await cache.fetchCurrent(queryClient, runbookOptions(id)); // fe
 | IndexedDB `r` | The JSON text of each result, by `[scope, query hash]`. |
 | IndexedDB `t` | When each result was stored, by the same key. A refetch that returns the same text writes only this. |
 | IndexedDB `meta` | A random epoch. `clear` replaces it, and a write from a tab that read an older one lands nothing. |
-| localStorage `<name>.dir` | The current scope's hash, for `preload`. |
+| localStorage `<name>.dir` | The current scope, for `preload`. |
 | localStorage `<name>.pages` | The query keys each of the last 50 URLs used. |
 
 ## Testing

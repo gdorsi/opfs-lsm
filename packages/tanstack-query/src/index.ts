@@ -76,19 +76,20 @@ export type QueryPersister = {
 };
 
 type Scope = {
-  /** `<hash(version)>.<hash(owner)>`: the raw owner never reaches storage. Undefined when it cannot be hashed. */
-  id: Promise<string | undefined>;
-  ready: string | undefined;
+  /** `JSON.stringify([version, owner])`: separates versions and owners in IndexedDB and localStorage. */
+  id: string;
   generation: number;
 };
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
 /** Set the moment a request answers, so a stored result read after it is not taken for what the request replaces. */
-type Completion = { completed: boolean };
+type Completion = { completed?: boolean };
 /** What a request leaves: its data, stored as JSON, with the stored text it read as `before`, or no result. */
 type Outcome = { kind: "put"; data: unknown; before?: string | undefined } | { kind: "delete" };
 type Job = { generation: number; scope: string; slot: string; at: number; outcome: Outcome };
 
+const NEVER = new Promise<undefined>(() => {});
 const PAGES = 50;
+const onServer = () => typeof window === "undefined";
 const idle = () =>
   new Promise<void>((resolve) =>
     typeof requestIdleCallback === "function" ? requestIdleCallback(() => resolve(), { timeout: 1000 }) : setTimeout(resolve, 0),
@@ -97,30 +98,14 @@ const idle = () =>
 /** The change `job` makes in the store. None for data with no JSON text. */
 function changeOf({ scope, slot, at, outcome }: Job): Change | undefined {
   if (outcome.kind === "delete") return { kind: "delete", scope, slot };
-  let text: string | undefined;
   try {
-    text = JSON.stringify(outcome.data);
+    const text = JSON.stringify(outcome.data);
+    if (text !== undefined) return { kind: "put", scope, slot, at, text, before: outcome.before };
   } catch {}
-  return text === undefined ? undefined : { kind: "put", scope, slot, at, text, before: outcome.before };
-}
-
-// 32 hex characters: enough to tell versions and owners apart.
-async function hash(text: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return Array.from(bytes.subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function scopeId({ version, owner }: QueryPersisterScope): Promise<string | undefined> {
-  try {
-    return (await Promise.all([hash(version), hash(JSON.stringify(owner))])).join(".");
-  } catch {
-    return undefined;
-  }
+  return undefined;
 }
 
 // TanStack hands a persister the context it built for this queryFn.
-// oxlint-disable-next-line typescript/consistent-type-assertions -- see above
-const asRun = <T, K extends QueryKey, P>(queryFn: QueryFunction<T, K, P>) => queryFn as Run<T, K>;
 
 /**
  * Keeps the last result of a query in `store`, the one `preload` and `restore` get,
@@ -129,20 +114,18 @@ const asRun = <T, K extends QueryKey, P>(queryFn: QueryFunction<T, K, P>) => que
 export function createQueryPersister(store: QueryStore, options: QueryPersisterOptions = {}): QueryPersister {
   const { timeoutMs = 1000, maxResults = 1000 } = options;
   const { name, maxAgeMs } = store;
+  const dir = dirKey(name);
+  const pages = pagesKey(name);
 
   // A store that fails or never answers reads as nothing stored and drops the write.
-  async function safely<T>(operation: (conn: Conn) => Promise<T>, fallback: T): Promise<T> {
+  function safely<T>(operation: (conn: Conn) => Promise<T>): Promise<T | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        open(name).then(operation),
-        new Promise<T>((resolve) => (timer = setTimeout(() => resolve(fallback), timeoutMs))),
-      ]);
-    } catch {
-      return fallback;
-    } finally {
-      clearTimeout(timer);
-    }
+    return Promise.race([
+      open(name).then(operation),
+      new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), timeoutMs))),
+    ])
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timer));
   }
 
   let active: Scope | undefined;
@@ -158,8 +141,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   let listed: string | undefined;
   let listening = false;
 
-  // Drops the page lists of the scope before. `next` names the new scope by its version and owner, before scopeId's
-  // hash resolves.
+  // Drops the page lists of the scope before. `next` names the new scope.
   function forget(next?: string) {
     listed = next;
     recorded.clear();
@@ -167,32 +149,30 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   }
 
   function adopt(id: string | undefined) {
-    const early = preloaded.get(name);
-    if (early && early.scope !== id) preloaded.delete(name);
-    if (readLocal(dirKey(name)) === id) return;
-    writeLocal(dirKey(name), id);
-    writeLocal(pagesKey(name), id && JSON.stringify({ scope: id, pages: {} }));
+    if (preloaded.get(name)?.scope !== id) preloaded.delete(name);
+    if (readLocal(dir) === id) return;
+    writeLocal(dir, id);
+    writeLocal(pages, id && JSON.stringify({ scope: id, pages: {} }));
   }
 
   function flushPages() {
-    const scope = active?.ready;
+    const scope = active?.id;
     if (unwritten.size === 0 || !scope) return;
     const stored = readPages(name, scope);
+    const map = stored.pages;
     const now = Date.now();
     let changed = false;
     for (const url of unwritten) {
-      const list = [...(recorded.get(url)?.values() ?? [])];
-      const prior = stored.pages[url];
-      const newest = prior && Object.values(stored.pages).every((page) => page.at <= prior.at);
-      if (prior && newest && JSON.stringify(prior.keys) === JSON.stringify(list)) continue;
-      stored.pages[url] = { at: now, keys: list };
+      const list = [...recorded.get(url)!.values()];
+      const prior = map[url];
+      if (prior && Object.values(map).every((page) => page.at <= prior.at) && JSON.stringify(prior.keys) === JSON.stringify(list)) continue;
+      map[url] = { at: now, keys: list };
       changed = true;
     }
     unwritten.clear();
     if (!changed) return;
-    const urls = Object.entries(stored.pages).sort((a, b) => b[1].at - a[1].at);
-    stored.pages = Object.fromEntries(urls.slice(0, PAGES));
-    writeLocal(pagesKey(name), JSON.stringify(stored));
+    stored.pages = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, PAGES));
+    writeLocal(pages, JSON.stringify(stored));
   }
 
   function record(query: Query) {
@@ -206,30 +186,42 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     if (listening || typeof addEventListener !== "function") return;
     listening = true;
     addEventListener("pagehide", flushPages);
-    const settled = () => void idle().then(() => active?.id).then(flushPages);
+    const settled = () => void idle().then(flushPages);
     if (document.readyState === "complete") settled();
     else addEventListener("load", settled, { once: true });
   }
 
+  // Concurrent single-slot reads for the same scope share one readonly transaction in the next microtask.
+  const reading = new Map<string, [string[], ReturnType<typeof read>]>();
+  function readOne(conn: Conn, scope: string, slot: string) {
+    let batch = reading.get(scope);
+    if (!batch) {
+      const slots: string[] = [];
+      batch = [slots, Promise.resolve().then(() => (reading.delete(scope), read(conn, scope, slots)))];
+      reading.set(scope, batch);
+    }
+    const i = batch[0].push(slot) - 1;
+    return batch[1].then((hits) => hits[i]);
+  }
+
   /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
   async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
-    const id = await scope.id;
-    if (!id) return undefined;
+    const { id } = scope;
     const early = preloadedFirst ? preloaded.get(name) : undefined;
     const taken = early?.scope === id ? early.hits.get(slot) : undefined;
     if (taken) early?.hits.delete(slot);
     const found = await safely(async (conn) => {
-      const hit = taken ? await taken.hit : (await read(conn, id, [slot]))[0];
+      const hit = taken ? await taken.hit : await readOne(conn, id, slot);
       if (!hit || !fresh(hit.storedAt, maxAgeMs)) return undefined;
       return { hit, decoded: await decode(schema, hit.text) };
-    }, undefined);
+    });
     if (!found) return undefined;
     if (!found.decoded) {
       takeKnown(scope, slot);
-      void discard(scope, slot, found.hit.text);
+      discard(scope, slot, found.hit.text);
       return undefined;
     }
-    return { storedAt: found.hit.storedAt, text: found.hit.text, data: found.decoded.data };
+    return { ...found.hit, data: found.decoded.data };
   }
 
   // The changes waiting for the tab to be idle, the latest per result. They land in one transaction, once the one
@@ -245,31 +237,28 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       flush = undefined;
       const changes = [...waiting.values()].flatMap((next) => (next.generation === generation ? (changeOf(next) ?? []) : []));
       waiting.clear();
-      if (changes.length > 0) await safely((conn) => apply(conn, changes), undefined);
+      if (changes.length > 0) await safely((conn) => apply(conn, changes));
     });
     written = flush;
     return flush;
   }
 
   const takeKnown = (scope: Scope, slot: string) => {
-    if (!scope.ready) return undefined;
-    const key = knownKey(name, scope.ready, slot);
+    const key = knownKey(name, scope.id, slot);
     const text = known.get(key);
     known.delete(key);
     return text;
   };
 
-  async function change(scope: Scope, slot: string, outcome: Outcome) {
-    const id = await scope.id;
-    if (!id || scope.generation !== generation) return;
-    await schedule({ generation, scope: id, slot, at: Date.now(), outcome });
+  function change(scope: Scope, slot: string, outcome: Outcome): Promise<void> {
+    if (scope.generation !== generation) return Promise.resolve();
+    return schedule({ generation, scope: scope.id, slot, at: Date.now(), outcome });
   }
 
   // Deletes a result that cannot be decoded, unless a request replaced it since it was read.
-  async function discard(scope: Scope, slot: string, only: string) {
-    const id = await scope.id;
-    if (!id || scope.generation !== generation) return;
-    await safely((conn) => discardStored(conn, id, slot, only), undefined);
+  function discard(scope: Scope, slot: string, only: string) {
+    if (scope.generation !== generation) return;
+    void safely((conn) => discardStored(conn, scope.id, slot, only));
   }
 
   // Ends the scope and stops every running request from storing its result.
@@ -306,7 +295,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     context: QueryFunctionContext<K>,
     query: Query,
     scope: Scope,
-    state: Completion = { completed: false },
+    state: Completion = {},
   ): Promise<T> {
     const request = ++requests;
     let data: T;
@@ -342,20 +331,20 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
       return pending as Promise<T>;
     }
-    const state: Completion = { completed: false };
+    const state: Completion = {};
     const request = fetchAndKeep(slot, run, context, query, scope, state);
     if (query.state.data !== undefined) return request;
     // Only an answer beats the stored result. A failure waits for it, so the
     // page shows the stored result next to the error.
     const answered = request.then(
       () => undefined,
-      () => new Promise<undefined>(() => {}),
+      () => NEVER,
     );
     const stored = await Promise.race([load(scope, slot, schema, true), answered]);
     if (!stored) return request;
     request.catch(() => {});
     started.set(query, request);
-    if (!state.completed && scope.ready) known.set(knownKey(name, scope.ready, slot), stored.text);
+    if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
     // After the stored result is on the query: its update time is when it was
     // stored, and the query fetches the current one whatever its staleTime.
     notifyManager.schedule(() => {
@@ -372,7 +361,8 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     <S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>> =>
     (queryFn, context, query) => {
       if (slot === undefined) record(query);
-      return persistUnder(slot ?? query.queryHash, schema, asRun(queryFn), context, query);
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- TanStack hands a persister the context built for this queryFn
+      return persistUnder(slot ?? query.queryHash, schema, queryFn as Run<StandardSchemaV1.InferOutput<S>, typeof context.queryKey>, context, query);
     };
 
   // fetchCurrent's persister: never starts from the stored result.
@@ -381,7 +371,8 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     context: QueryFunctionContext<K>,
     query: Query,
   ): Promise<T> => {
-    const run = asRun(queryFn);
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- TanStack hands a persister the context built for this queryFn
+    const run = queryFn as Run<T, K>;
     return active ? fetchAndKeep(query.queryHash, run, context, query, active) : run(context);
   };
 
@@ -401,7 +392,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
     scope(scope) {
       // Server module state is shared by every request.
-      if (typeof window === "undefined") return;
+      if (onServer()) return;
       listen();
       if (!scope) {
         active = undefined;
@@ -409,27 +400,25 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
         adopt(undefined);
         return;
       }
-      const inputs = JSON.stringify([scope.version, scope.owner]);
-      if (inputs !== listed) forget(inputs);
-      const next: Scope = { ready: undefined, generation, id: scopeId(scope).then((id) => (next.ready = id)) };
-      active = next;
-      void next.id.then((id) => {
-        if (active !== next) return;
-        adopt(id);
-        if (swept || !id) return;
-        swept = true;
-        void idle().then(() => safely((conn) => sweep(conn, `${id.split(".")[0]}.`, maxAgeMs, maxResults), undefined));
-      });
+      const id = JSON.stringify([scope.version, scope.owner]);
+      if (active?.id === id) return;
+      if (id !== listed) forget(id);
+      active = { id, generation };
+      adopt(id);
+      if (swept) return;
+      swept = true;
+      const { version } = scope;
+      void idle().then(() => safely((conn) => sweep(conn, version, maxAgeMs, maxResults)));
     },
 
     async clear() {
       end();
-      if (typeof window === "undefined") return;
+      if (onServer()) return;
       listen();
       preloaded.delete(name);
-      writeLocal(dirKey(name), undefined);
-      writeLocal(pagesKey(name), undefined);
-      await safely(wipe, undefined);
+      writeLocal(dir, undefined);
+      writeLocal(pages, undefined);
+      await safely(wipe);
       channel?.postMessage("clear");
     },
 

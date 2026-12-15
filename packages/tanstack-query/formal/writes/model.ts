@@ -16,9 +16,8 @@
  * - `clear` (`clearStart`: `end()`, `wipe`: the transaction, `post`: the BroadcastChannel message) and, in every other
  *   tab, `recv` (`end()`) and `reread` (`conn.epoch = readEpoch(...)`). A message may come at any time after its post.
  * A readwrite transaction is one step: IndexedDB runs them one at a time, and each checks and changes in one go.
- * One step where only microtasks pass: `deliver` with `change` (`await scope.id`, a settled promise), `decode` with
- * `discard` up to its epoch, `fire` with its epoch, and a message with `end()`. A BroadcastChannel message is a task, so
- * it never comes between them.
+ * One step where only microtasks pass: `deliver` with `change`, `decode` with `discard` up to its epoch, `fire` with
+ * its epoch, and a message with `end()`. A BroadcastChannel message is a task, so it never comes between them.
  * Omitted: a failed request (it deletes the result); `sweep`; a full store; a scope with
  * another id (its jobs write other keys); `set` and `get`.
  *

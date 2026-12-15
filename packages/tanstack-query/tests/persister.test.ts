@@ -288,6 +288,37 @@ describe("a query with a scope", () => {
     mock.timers.setTime(now + DAY_MS + 1000);
     assert.equal(await cache.get(listKey, strings), undefined);
   });
+
+  test("coalesces concurrent reads into one readonly transaction", async () => {
+    const { cache } = setup();
+    cache.scope(scope);
+    await Promise.all([cache.set(["a"], ["1"]), cache.set(["b"], ["2"]), cache.set(["c"], ["3"])]);
+    await cache.get(["a"], strings);
+    let readTxs = 0;
+    const transaction = IDBDatabase.prototype.transaction;
+    mock.method(IDBDatabase.prototype, "transaction", function (this: IDBDatabase, stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (Array.isArray(stores) && stores.includes("r") && (!mode || mode === "readonly")) readTxs++;
+      return transaction.call(this, stores, mode, options);
+    });
+
+    const got = await Promise.all([cache.get(["a"], strings), cache.get(["b"], strings), cache.get(["c"], strings)]);
+
+    assert.deepEqual(got, [["1"], ["2"], ["3"]]);
+    assert.equal(readTxs, 1);
+  });
+
+  test("does not require crypto.subtle and skips redundant work when scope is set to the same values", async () => {
+    const { cache, name } = setup();
+    cache.scope(scope);
+    const before = local(`${name}.dir`);
+    assert.ok(before);
+
+    cache.scope({ version: scope.version, owner: [...scope.owner] });
+    await cache.set(listKey, ["checkout"]);
+
+    assert.equal(local(`${name}.dir`), before);
+    assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
+  });
 });
 
 describe("fetchCurrent", () => {
@@ -402,6 +433,24 @@ describe("the first scope of a page", () => {
       cache.scope({ ...scope, owner: [owner] });
       assert.equal((await cache.get(["page", owner], strings)) !== undefined, kept);
     }
+  });
+
+  test("drops versions sorting both below and above the current version while keeping every owner of the current one", async () => {
+    const earlier = setup();
+    for (const version of ["v-0", "v-1", "v-2", "v-2 ", "v-20", 'v-2","x', "v-3"]) {
+      earlier.cache.scope({ version, owner: ["user-1"] });
+      await visit(earlier.cache, [version], ["ver", version]);
+    }
+    earlier.cache.scope({ version: "v-2", owner: ["user-2"] });
+    await visit(earlier.cache, ["v-2-user-2"], ["ver", "v-2-other"]);
+
+    const { cache, keys } = setup({ name: await reloaded(earlier.name) });
+    cache.scope({ version: "v-2", owner: ["user-1"] });
+
+    await waitFor(async () => assert.equal((await keys()).length, 2));
+    assert.deepEqual(await cache.get(["ver", "v-2"], strings), ["v-2"]);
+    cache.scope({ version: "v-2", owner: ["user-2"] });
+    assert.deepEqual(await cache.get(["ver", "v-2-other"], strings), ["v-2-user-2"]);
   });
 });
 

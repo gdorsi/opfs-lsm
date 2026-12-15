@@ -14,7 +14,7 @@ export function preload(store: QueryStore, href?: string): void {
   const { name } = store;
   const scope = readLocal(dirKey(name));
   if (!scope) return;
-  const url = new URL(href ?? location.href, location.href);
+  const url = href ? new URL(href, location.href) : location;
   const keys = readPages(name, scope).pages[url.pathname + url.search]?.keys ?? [];
   let early = preloaded.get(name);
   if (early?.scope !== scope) preloaded.set(name, (early = { scope, hits: new Map() }));

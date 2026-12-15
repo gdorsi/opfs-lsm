@@ -1,6 +1,6 @@
 /**
  * What `preload` and the persister share: the IndexedDB connection of a database name, the one read, and the
- * results read before the app asked for them. Nothing here computes a digest.
+ * results read before the app asked for them.
  */
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { QueryKey } from "@tanstack/query-core";
@@ -115,11 +115,9 @@ type Pages = { scope: string; pages: Record<string, { at: number; keys: QueryKey
 /** localStorage may be off, full or hold something else. */
 export function readPages(name: string, scope: string): Pages {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(pagesKey(name)) ?? "null");
-    if (stored && typeof stored === "object" && "scope" in stored && stored.scope === scope && "pages" in stored) {
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- written by the persister's flushPages
-      return stored as Pages;
-    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- written by the persister's flushPages
+    const stored = JSON.parse(readLocal(pagesKey(name)) ?? "null") as Partial<Pages> | null;
+    if (stored?.scope === scope && stored.pages) return stored as Pages;
   } catch {}
   return { scope, pages: {} };
 }
