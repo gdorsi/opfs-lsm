@@ -140,7 +140,7 @@ export async function reconcileOpen(wal: IdbWal, fs: FolderFs, repair: () => Pro
     // The host reads the manifest and checks its runs and large values: the tab only asks.
     if (!((numbers[0] ?? GENERATION_NONE) > meta.generation)) return true;
   } else if (numbers.length === 0 && meta.head === SEQ_ZERO && !(await hasDestroyed(wal.dbName))) {
-    if (await recordNew(wal, meta)) return false;
+    if (await recordNew(wal)) return false;
   }
   await repair();
   return false;
