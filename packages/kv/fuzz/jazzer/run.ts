@@ -42,12 +42,20 @@ const fuzzDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(fuzzDir, ".build");
 mkdirSync(out, { recursive: true });
 
+/**
+ * The target, handed its input as a Uint8Array of its own. Jazzer passes a
+ * Node Buffer, whose `slice` is a view of Node's shared pool rather than a
+ * copy, so code that copies with `slice` would write into the input.
+ */
+const wrapped = (from: string) =>
+  `import { ${entry.fn} as target } from ${JSON.stringify(from)};\nexport const ${entry.fn} = (data) => target(new Uint8Array(data));\n`;
+
 async function decoderBundle(): Promise<string[]> {
   const bundle = join(out, "entries.cjs");
   // One CommonJS file, so Jazzer instruments every decoder line it loads.
   // CommonJS has no `import.meta`: the engine bridge finds the .wasm from its own source path.
   await build({
-    entryPoints: [join(fuzzDir, "jazzer/entries.ts")],
+    stdin: { contents: wrapped("./entries.ts"), resolveDir: join(fuzzDir, "jazzer"), loader: "ts" },
     bundle: true,
     platform: "node",
     format: "cjs",
@@ -63,7 +71,7 @@ async function engineModule(): Promise<string[]> {
   if (!process.env.KV_CHECKED_DIR) await ensureChecked();
   // Jazzer loads only .js, .mjs and .cjs targets; tsx loads the TypeScript behind this one.
   const shim = join(out, "engine-entries.mjs");
-  writeFileSync(shim, `export * from ${JSON.stringify(pathToFileURL(join(fuzzDir, "jazzer/engine-entries.ts")).href)};\n`);
+  writeFileSync(shim, wrapped(pathToFileURL(join(fuzzDir, "jazzer/engine-entries.ts")).href));
   return [shim, "--excludes", "*", "--sync"];
 }
 
