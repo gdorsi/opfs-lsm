@@ -6,7 +6,7 @@
  * calls a host must not make. A driver returns a transcript, one line per
  * stop, which two builds of the engine must agree on.
  */
-import type { EngineExports } from "../src/store/engine.js";
+import { DONE, NEED, type EngineExports } from "../src/store/engine.js";
 import { fixIndexCrc, fixSstCrc } from "./targets.js";
 
 /** Where a case builder takes its choices from. */
@@ -61,8 +61,6 @@ export function bytesSource(data: Uint8Array): Source {
   });
 }
 
-export const NEED = 1;
-export const DONE = 5;
 const TAG_PUT = 1;
 const TAG_DEL = 2;
 const TAG_LARGE = 3;

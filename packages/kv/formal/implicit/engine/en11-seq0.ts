@@ -14,6 +14,7 @@ import { encodeRunIn, openMergeIn, type MergeCore, type MergeSpec } from "../../
 import { asSeq } from "../../../src/seq.js";
 import type { EncodedRun } from "../../../src/store/sst.js";
 import { decodeSst } from "../../../tests/oracle/sst-ref.js";
+import { stopOf } from "../../../tests/oracle/stops.js";
 import { openMergeTs } from "../../../tests/oracle/merge-ts.js";
 import { shipped } from "./harness.ts";
 
@@ -34,7 +35,7 @@ function drain(core: MergeCore, input: EncodedRun): number {
   let written: Uint8Array[] = [];
   let entries = 0;
   for (;;) {
-    const stop = core.pump();
+    const stop = stopOf(core.pump());
     if (stop.kind === "need") for (const d of stop.demands) core.feed(d.source, input.body.subarray(d.offset, d.offset + d.length));
     if (stop.kind === "write") written.push(stop.bytes);
     if (stop.kind === "run-end") {

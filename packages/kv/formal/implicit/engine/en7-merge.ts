@@ -39,6 +39,7 @@ import { throughAt, type Mark, type Marks } from "../../../src/store/marks.js";
 import { decodeIndex, readFooter, type EncodedRun, type SstEntry } from "../../../src/store/sst.js";
 import { asSeq } from "../../../src/seq.js";
 import { decodeSst } from "../../../tests/oracle/sst-ref.js";
+import { stopOf } from "../../../tests/oracle/stops.js";
 import { checkSeparators, fail, shipped } from "./harness.ts";
 
 const engine = shipped();
@@ -92,7 +93,7 @@ function merge(name: string, sources: SstEntry[][][], marks: Marks, p: Params): 
   try {
     for (let pumps = 0; ; pumps++) {
       if (pumps > 1_000_000) fail("en7 a session does not finish", what());
-      const stop = core.pump();
+      const stop = stopOf(core.pump());
       if (stop.kind === "need") {
         for (const d of stop.demands) {
           const run = encoded[d.source]?.[d.run];

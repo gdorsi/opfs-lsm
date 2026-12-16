@@ -14,6 +14,7 @@
  */
 import { encodeRunIn, openMergeIn } from "../../../src/store/engine.js";
 import { asSeq } from "../../../src/seq.js";
+import { stopOf } from "../../../tests/oracle/stops.js";
 import { fail, shipped } from "./harness.ts";
 
 const engine = shipped();
@@ -34,7 +35,7 @@ for (const target of CLASSES) {
   try {
     const core = openMergeIn(engine, { sources: [[{ size: run.end.bytes, index: run.end.index }]], dropTombstones: false, marks: [], targetBytes: target, chunkBytes: 1 << 16, tailBytes: 1 << 16, yieldBytes: 1 << 30 });
     for (;;) {
-      const stop = core.pump();
+      const stop = stopOf(core.pump());
       if (stop.kind === "need") for (const d of stop.demands) core.feed(d.source, run.body.subarray(d.offset, d.offset + d.length));
       if (stop.kind === "run-end") runs++;
       if (stop.kind === "done") break;

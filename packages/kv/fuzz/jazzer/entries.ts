@@ -13,7 +13,7 @@ import { asSeq } from "../../src/seq.js";
 import { keyOf, valueOf, type BlockEntry } from "../../src/store/cursor.js";
 import { engineMemoryBytes, preloadEngine, readEngineWith } from "../../src/store/engine.js";
 import type { LargeOf } from "../../src/store/memtable.js";
-import { blockBytes, blockEntries, decodeIndex, reverseBlockEntries, type BlockBytes, type BlockIndex, type SstEntry } from "../../src/store/sst.js";
+import { blockBytes, blockEntries, decodeIndex, OFFSET_STRIDE, RecordWalker, reverseBlockEntries, type BlockBytes, type BlockIndex, type SstEntry } from "../../src/store/sst.js";
 import { encodeSstRef, sstBlockIndex } from "../../tests/oracle/sst-ref.js";
 import {
   checkDecodeSst,
@@ -120,8 +120,29 @@ function sameRows(a: readonly ScanRow[], b: readonly ScanRow[]): boolean {
   return true;
 }
 
+/**
+ * Whether the block's offset table points where a walk from its first record
+ * finds every `OFFSET_STRIDE`th one. A reverse scan and a bounded seek jump
+ * through the table, and a plain forward scan never reads it, so only then
+ * must the scans agree. A run's CRC rejects a block whose table is wrong.
+ */
+function tableMatches(block: BlockBytes): boolean {
+  try {
+    const w = new RecordWalker(block);
+    for (let i = 0; i < w.count; i++) {
+      if (i > 0 && i % OFFSET_STRIDE === 0 && w.sampleAt(i / OFFSET_STRIDE) !== w.o) return false;
+      w.next();
+    }
+    return true;
+  } catch (err) {
+    if (err instanceof CorruptDatabaseError) return false;
+    throw err;
+  }
+}
+
 function checkBlockScan(block: BlockBytes, lo: Uint8Array | undefined, hi: Uint8Array | undefined, patterns: readonly Uint8Array[]): void {
   const cap = block.end - block.start + 1;
+  const table = tableMatches(block);
   let all: ScanRow[] | undefined;
   try {
     all = drainBlock(blockEntries(block, lo, hi), cap);
@@ -132,13 +153,13 @@ function checkBlockScan(block: BlockBytes, lo: Uint8Array | undefined, hi: Uint8
     try {
       return fn();
     } catch (err) {
-      if (all === undefined && err instanceof CorruptDatabaseError) return undefined;
+      if ((all === undefined || !table) && err instanceof CorruptDatabaseError) return undefined;
       throw err;
     }
   };
   const fwd = run(() => drainBlock(blockEntries(block, lo, hi, patterns), cap));
   const rev = run(() => drainBlock(reverseBlockEntries(block, hi, lo, patterns), cap));
-  if (all === undefined) return;
+  if (all === undefined || !table) return;
   const want = all.filter((e) => e.kind === "put" && (e.large || containsAll(e.value, patterns)));
   if (!fwd || !sameRows(fwd, want)) throw new RuleBroken("blockEntries(patterns) disagreed with reference filter");
   if (!rev || !sameRows(rev, [...want].reverse())) throw new RuleBroken("reverseBlockEntries(patterns) disagreed with forward scan");

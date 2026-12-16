@@ -10,6 +10,7 @@ import { publishGeneration } from "../src/host/publish.js";
 import type { RunMeta } from "../src/store/generation.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { openMergeTs } from "./oracle/merge-ts.js";
+import { stopOf } from "./oracle/stops.js";
 import { SST_FOOTER_BYTES, type SstEntry } from "../src/store/sst.js";
 import { decodeSst, encodeRunRef, entryRecordSize, indexBlob, sstBlockIndex, sstKeyRange, sstRunEnd } from "./oracle/sst-ref.js";
 import { fixSstCrc } from "../fuzz/targets.js";
@@ -371,7 +372,7 @@ describe("a session's protocol, in both sessions", () => {
     for (const open of [openMergeTs, openWasm]) {
       const core = open(spec);
       try {
-        const stop = core.pump();
+        const stop = stopOf(core.pump());
         if (stop.kind !== "need") throw new Error(`expected need, got ${stop.kind}`);
         expect(stop.demands.map((d) => [d.source, d.run, d.offset, d.length])).toEqual([
           [0, 0, 0, a.byteLength],
@@ -386,7 +387,7 @@ describe("a session's protocol, in both sessions", () => {
         expect(() => core.pump()).not.toThrow(CorruptDatabaseError);
         core.feed(1, b);
         const stops: string[] = [];
-        for (let s = core.pump(); s.kind !== "done"; s = core.pump()) stops.push(s.kind);
+        for (let s = stopOf(core.pump()); s.kind !== "done"; s = stopOf(core.pump())) stops.push(s.kind);
         expect(stops).toEqual(["write", "run-end"]);
       } finally {
         core.close();
@@ -414,10 +415,10 @@ describe("a session's protocol, in both sessions", () => {
       expect(() => first.pump()).toThrow(/merge session closed/);
       expect(() => first.feed(0, a)).toThrow(/merge session closed/);
       // The module's one session is still the second handle's.
-      expect(second.pump().kind).toBe("need");
+      expect(stopOf(second.pump()).kind).toBe("need");
       second.feed(0, a);
       const stops: string[] = [];
-      for (let s = second.pump(); s.kind !== "done"; s = second.pump()) stops.push(s.kind);
+      for (let s = stopOf(second.pump()); s.kind !== "done"; s = stopOf(second.pump())) stops.push(s.kind);
       expect(stops).toEqual(["write", "run-end"]);
     } finally {
       second.close();

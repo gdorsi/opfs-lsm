@@ -27,11 +27,12 @@ const HOST_BUGS: Record<number, string> = {
   [-15]: "a demand was not fed",
 };
 
-const NEED = 1;
-const WRITE = 2;
-const RUN_END = 3;
-const YIELD = 4;
-const DEMAND_BYTES = 16;
+/** The stops of a merge session, as the module numbers them. */
+export const NEED = 1;
+export const WRITE = 2;
+export const RUN_END = 3;
+export const YIELD = 4;
+export const DONE = 5;
 const RUN_HEAD_BYTES = 20;
 
 export type EngineExports = {
@@ -82,20 +83,26 @@ export type MergeSpec = {
  */
 export type MergeInput = { readonly size: number; readonly index: Uint8Array };
 
-/** `length` bytes at `offset` of run `run` of source `source`. */
-export type Demand = { readonly source: number; readonly run: number; readonly offset: number; readonly length: number };
-
+/**
+ * A stop and what it carries. Never a view of wasm memory, so it outlives
+ * the next call.
+ */
 export type MergeStop =
-  /** Read each, `feed` it, then pump. */
-  | { readonly kind: "need"; readonly demands: readonly Demand[] }
-  /** The next bytes of the open output run. Never a view of wasm memory, so they outlive the next call. */
-  | { readonly kind: "write"; readonly bytes: Uint8Array }
+  /**
+   * The demands: four numbers each, `length` bytes at `offset` of run `run`
+   * of source `source`. Read each, `feed` it, then pump.
+   */
+  | readonly [stop: typeof NEED, demands: Uint32Array]
+  /** The next bytes of the open output run. */
+  | readonly [stop: typeof WRITE, bytes: Uint8Array]
   /** The open output run is complete: every byte of it was in a `write`. */
-  | { readonly kind: "run-end"; readonly end: RunEnd }
-  /** About `yieldBytes` of input were merged since the pump began. */
-  | { readonly kind: "yield" }
-  /** Every input was read and every run's CRC matched: the outputs may be installed. */
-  | { readonly kind: "done" };
+  | readonly [stop: typeof RUN_END, end: RunEnd]
+  /**
+   * YIELD: about `yieldBytes` of input were merged since the pump began.
+   * DONE: every input was read and every run's CRC matched, so the outputs
+   * may be installed.
+   */
+  | readonly [stop: typeof YIELD | typeof DONE];
 
 export interface MergeCore {
   /**
@@ -217,30 +224,16 @@ export function openMergeIn(engine: FlatEngine, spec: MergeSpec): MergeCore {
       const code = ex.merge_pump();
       if (code < 0) throw statusError("merge_pump", code, inputBytes);
       const result = mem(ex, ex.result_ptr() >>> 0, ex.result_len());
-      const view = viewOf(result);
-      switch (code) {
-        case NEED: {
-          const demands: Demand[] = [];
-          for (let o = 0; o < result.length; o += DEMAND_BYTES) {
-            demands.push({
-              source: view.getUint32(o, true),
-              run: view.getUint32(o + 4, true),
-              offset: view.getUint32(o + 8, true),
-              length: view.getUint32(o + 12, true),
-            });
-          }
-          return { kind: "need", demands };
-        }
-        case WRITE:
-          return { kind: "write", bytes: result.slice() };
-        case RUN_END:
-          return { kind: "run-end", end: readEnd(result, view, RUN_HEAD_BYTES) };
-        case YIELD:
-          return { kind: "yield" };
-        // DONE, stop 5: the engine has no other.
-        default:
-          return { kind: "done" };
-      }
+      // A demand is four u32s. A typed array reads the platform's byte order, little-endian as wasm's on every browser.
+      return (
+        code === NEED
+          ? [code, new Uint32Array(result.slice().buffer)]
+          : code === WRITE
+            ? [code, result.slice()]
+            : code === RUN_END
+              ? [code, readEnd(result, viewOf(result), RUN_HEAD_BYTES)]
+              : [code]
+      ) as MergeStop;
     },
     feed(source, bytes) {
       live();

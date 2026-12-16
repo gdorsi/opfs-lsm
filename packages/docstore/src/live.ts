@@ -3,6 +3,7 @@
  */
 import { ClosedError } from "@opfs-lsm/kv";
 import type { Change, FeedEvent } from "./changes.js";
+import { sameJson } from "./derive.js";
 import { closedError } from "./errors.js";
 import { entryInRanges, type Ranges, type ReadPlan } from "./plan.js";
 import type { Source } from "./query.js";
@@ -111,14 +112,6 @@ function wasInRanges(plan: Ranges, change: Change): boolean {
   const index = plan[1];
   if (!keyOnly(index?.[1])) return true;
   return change.before(index![0]).some((entry) => entryInRanges(plan, entry.values));
-}
-
-/** Whether two JSON values are equal, whatever the order of their keys. */
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
 export function watchDocs(source: Source, q: Compiled, next: (docs: JsonDoc[]) => void, error: OnError): () => void {
