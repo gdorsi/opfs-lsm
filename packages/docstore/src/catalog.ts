@@ -8,7 +8,7 @@
  * store.ts reads and writes the key; this module
  * decides what the bytes mean and what the next catalog is.
  */
-import { isObject } from "./derive.js";
+import { isObject, sameJson } from "./derive.js";
 import { badSchema, DocStoreError } from "./errors.js";
 import { collectionPrefix, fromUtf8, indexPrefix, rowPrefix, utf8, type CollectionId, type IndexId, type IndexTarget, type ScanTarget } from "./keys.js";
 import type { IndexInfo, Schema } from "./schema.js";
@@ -164,11 +164,8 @@ export function normalizeSchema(decl: Schema): DeclaredSchema {
   return { version: decl.version, collections, validators, drop: new Set(drop) };
 }
 
-const sameList = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((p, i) => p === b[i]);
-
-function sameSpec(a: IndexInfo, b: IndexInfo): boolean {
-  return a.kind === b.kind && sameList(a.by, b.by) && a.unique === b.unique && a.text === b.text && sameList(a.include, b.include);
-}
+/** `normalizeSchema` writes no undefined option and no empty `include`, and the catalog's JSON keeps every key, so two specs are equal iff their JSON is. */
+const sameSpec: (a: IndexInfo, b: IndexInfo) => boolean = sameJson;
 
 /**
  * The stored bytes are a revision, then the JSON. Each encoding draws a new
