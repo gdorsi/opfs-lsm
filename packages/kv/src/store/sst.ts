@@ -26,7 +26,7 @@ export const TAG_LARGE = 3;
  * `OFFSET_STRIDE - 1` records. `packages/kv/engine/sst.ts` uses the
  * same stride.
  */
-const OFFSET_STRIDE = 4;
+export const OFFSET_STRIDE = 4;
 
 /**
  * Bytes of a block's offset table: a u16 per sampled record. Only a
