@@ -1,5 +1,24 @@
 # @opfs-lsm/kv
 
+## 0.7.0
+
+### Minor Changes
+
+- 8651851: Remove `preloadEngine()`. Since `openDb` stopped loading the wasm engine on the main thread, `preloadEngine()` only compiled a copy the page never ran: the host worker loads its own at boot. Drop the call.
+- bc77527: Writes a tab issues in one turn now share WAL records: a commit group packs their batches into records of up to 63 KiB. A database written in a burst, as a Yjs document persisted at once, opens as fast as one written in a few batches. `put`, `delete` and `batch` resolve with the seq of the record that holds them, which the writes issued with them can share, and one `changes()` event carries the ops of the whole record. An `update`, and a batch with a value over 1 MiB, keep a record of their own.
+
+### Patch Changes
+
+- 50faa8e: kv no longer exports the `ChangeKind` type; use `ChangeEvent["kind"]`. docstore changes only internally.
+- a1a7163: `openDb` no longer loads the wasm engine on the main thread (only the host worker loads it), and `range({ valueContains })` scans SST blocks in place in TypeScript. Smaller bundle at import and after open.
+- 38cdb86: `openHarnessDb` and `openDbWith` from `@opfs-lsm/kv/testing` no longer take `writerId`. A handle never received its own BroadcastChannel messages, so the id told nothing apart. Drop the option from test opens.
+- d27cb9e: A host worker that fails to load, after a deploy removed its chunk, offline or under a Content-Security-Policy, no longer leaves calls pending forever. Its flushes and the repair an open needs reject with `StorageUnavailableError`, and writes past the memtable limit go on.
+- ee57751: Compaction reads the merge session's demands as one flat array instead of an object per demand, so the SharedWorker chunk is smaller. No behavior change.
+- d8aaa3e: A tab that opens a new database records its first generation with a smaller check, so the page chunk is smaller. No behavior change.
+- 8b94007: `@opfs-lsm/kv/testing` no longer exports `openDbWith`. Open with `openHarnessDb`, which takes the same options and keeps no reserve file unless given `reserveBytes`. To read through the fs without counting the tab's IO, as `openDbWith` did, pass `wrapFs: (fs) => fs`.
+- a69e290: In Firefox and Safari, a cold read of neighbouring keys is faster: the read worker reads the nearby blocks a tab asks for at once as one span of the file.
+- 4703859: Reduce bundle sizes of `@opfs-lsm/kv` (main thread, SharedWorker, ReadWorker, and wasm engine) and `@opfs-lsm/docstore` by optimizing cold wasm paths and key/varint helpers, converting internal classes and records to `#private` fields, closures, and compact tuples, and deduplicating hot and cold code paths.
+
 ## 0.6.0
 
 No changes in this release.
