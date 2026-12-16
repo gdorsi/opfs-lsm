@@ -1,6 +1,6 @@
 {
   "name": "@opfs-lsm/kv",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Browser KV: shared IDB WAL + OPFS LSM (SST ingest)",
   "keywords": [
     "opfs",
