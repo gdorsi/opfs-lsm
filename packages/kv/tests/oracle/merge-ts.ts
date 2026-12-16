@@ -2,7 +2,8 @@ import { compareBytes } from "../../src/bytes.js";
 import { CorruptDatabaseError } from "../../src/errors.js";
 import { crc32 } from "../../src/store/crc32.js";
 import { throughAt, type Marks } from "../../src/store/marks.js";
-import type { Demand, MergeCore, MergeInput, MergeSpec, MergeStop } from "../../src/store/engine.js";
+import type { MergeCore, MergeInput, MergeSpec, MergeStop } from "../../src/store/engine.js";
+import { mergeStop, type Demand, type Stop } from "./stops.js";
 import { decodeIndex, SST_FOOTER_BYTES, type RunEnd, type SstEntry } from "../../src/store/sst.js";
 import { decodeBlock, encodeRunRef, entryRecordSize, footerRef, type FooterRef } from "./sst-ref.js";
 
@@ -62,7 +63,7 @@ class Session implements MergeCore {
       case "closed":
         throw new Error("merge session closed");
       case "done":
-        return { kind: "done" };
+        return mergeStop({ kind: "done" });
       case "feeding":
         if (this.sources.some((s) => s.reader.waiting())) throw new Error("merge pump: a demand was not fed");
         break;
@@ -74,7 +75,7 @@ class Session implements MergeCore {
       const stop = this.run();
       if (stop.kind === "need") this.stage = { kind: "feeding" };
       if (stop.kind === "done") this.stage = { kind: "done" };
-      return stop;
+      return mergeStop(stop);
     } catch (error) {
       this.stage = { kind: "failed", error };
       throw error;
@@ -92,7 +93,7 @@ class Session implements MergeCore {
     this.finished = undefined;
   }
 
-  private run(): MergeStop {
+  private run(): Stop {
     this.pace.consumed = 0;
     for (;;) {
       const out = this.finished;

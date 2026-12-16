@@ -16,7 +16,8 @@
 import { pumpMerge } from "../../../src/host/compact.js";
 import type { OpenFile } from "../../../src/opfs/async-fs.js";
 import { MemoryFs } from "../../../src/opfs/memory-fs.js";
-import type { Demand, MergeCore, MergeStop } from "../../../src/store/engine.js";
+import type { MergeCore, MergeStop } from "../../../src/store/engine.js";
+import { mergeStop, type Demand } from "../../../tests/oracle/stops.js";
 
 const SIZE = 6;
 const content = (s: number) => Uint8Array.from({ length: SIZE }, (_, i) => 16 * (s + 1) + i);
@@ -46,9 +47,9 @@ function scripted(needs: readonly (readonly Demand[])[], fed: { source: number; 
     pump(): MergeStop {
       if (i < needs.length) {
         last = needs[i++]!;
-        return { kind: "need", demands: last };
+        return mergeStop({ kind: "need", demands: last });
       }
-      return { kind: "done" };
+      return mergeStop({ kind: "done" });
     },
     feed(source, bytes) {
       const want = last.find((d) => d.source === source)!;

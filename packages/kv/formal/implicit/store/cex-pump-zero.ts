@@ -15,7 +15,8 @@
  */
 import { pumpMerge } from "../../../src/host/compact.js";
 import { MemoryFs } from "../../../src/opfs/memory-fs.js";
-import type { Demand, MergeCore, MergeStop } from "../../../src/store/engine.js";
+import type { MergeCore, MergeStop } from "../../../src/store/engine.js";
+import { mergeStop, type Demand } from "../../../tests/oracle/stops.js";
 
 const fs = new MemoryFs();
 const w = await fs.create("in/0.sst");
@@ -26,7 +27,7 @@ const needs: Demand[][] = [[{ source: 0, run: 0, offset: 0, length: 2 }], [{ sou
 let i = 0;
 const core: MergeCore = {
   pump(): MergeStop {
-    return i < needs.length ? { kind: "need", demands: needs[i++]! } : { kind: "done" };
+    return mergeStop(i < needs.length ? { kind: "need", demands: needs[i++]! } : { kind: "done" });
   },
   feed() {},
   close() {},

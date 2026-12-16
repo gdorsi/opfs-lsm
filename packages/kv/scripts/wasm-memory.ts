@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { encodeRunIn, flatEngine, openMergeIn, type FlatEngine } from "../src/store/engine.js";
 import { NO_MARKS } from "../src/store/marks.js";
+import { stopOf } from "../tests/oracle/stops.js";
 import type { EncodedRun, SstEntry } from "../src/store/sst.js";
 
 const KiB = 1024;
@@ -98,7 +99,7 @@ export function memoryProbes(wasm: BufferSource) {
     const flushEntries = flushEvery ? sortedEntries(flushMiB * MiB, seq) : [];
     let needs = 0;
     for (;;) {
-      const stop = core.pump();
+      const stop = stopOf(core.pump());
       peak = Math.max(peak, bytes());
       if (stop.kind === "done") break;
       if (stop.kind !== "need") continue;

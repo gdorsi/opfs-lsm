@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { EngineExports } from "../src/store/engine.js";
+import { DONE, NEED, type EngineExports } from "../src/store/engine.js";
 import { checkedFile, openChecked, openShipped, takeCheckedReports, type CheckedEngine } from "../checked/engine-under-test.ts";
 import { fixIndexCrc } from "./targets.js";
 import {
   concat,
-  DONE,
   driveEncode,
   driveMerge,
   encodeCase,
@@ -15,7 +14,6 @@ import {
   indexFields,
   inflated,
   mergeCase,
-  NEED,
   pack,
   packIndex,
   randomEntries,

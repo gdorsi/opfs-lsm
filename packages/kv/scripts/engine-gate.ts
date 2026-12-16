@@ -36,6 +36,7 @@ import { buildChecked, ensureChecked } from "../checked/build.ts";
 import { checkedFile, openChecked, openShipped, SHIPPED } from "../checked/engine-under-test.ts";
 import { encodeRunIn, flatEngine, openMergeIn, type EngineExports } from "../src/store/engine.js";
 import { NO_MARKS } from "../src/store/marks.js";
+import { stopOf } from "../tests/oracle/stops.js";
 import type { SstEntry } from "../src/store/sst.js";
 import { driveEncode, driveMerge, encodeCase, mergeCase, xorshift, type Transcript } from "../fuzz/engine-drive.ts";
 import { memoryProbes } from "./wasm-memory.ts";
@@ -92,7 +93,7 @@ function workloads(): Record<string, (ex: EngineExports) => void> {
         tailBytes: 64 * KiB,
         yieldBytes: MiB,
       });
-      for (let stop = core.pump(); stop.kind !== "done"; stop = core.pump()) {
+      for (let stop = stopOf(core.pump()); stop.kind !== "done"; stop = stopOf(core.pump())) {
         if (stop.kind === "need") for (const d of stop.demands) core.feed(d.source, sources[d.source]!.body.subarray(d.offset, d.offset + d.length));
       }
       core.close();

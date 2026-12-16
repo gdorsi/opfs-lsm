@@ -3,7 +3,7 @@ import { raiseGeneration } from "../idb/wal.js";
 import type { AsyncFs, FileWriter, OpenFile } from "../opfs/async-fs.js";
 import { reconcile, type Trusted } from "../recover.js";
 import { nextGeneration, type Generation } from "../seq.js";
-import { openMerge, type Demand, type MergeCore } from "../store/engine.js";
+import { NEED, openMerge, RUN_END, WRITE, YIELD, type MergeCore } from "../store/engine.js";
 import { loadRecorded, manifestNumbers, type GenerationMeta, type RunMeta } from "../store/generation.js";
 import {
   levelRunPath,
@@ -132,12 +132,12 @@ export async function pumpMerge(
   let size = 0;
   let bytes: Promise<Uint8Array>;
   // The engine never demands 0 bytes, which would pass the read-ahead test with none started.
-  const read = (d: Demand): Promise<Uint8Array> => {
-    const file = inputs[d.source]![d.run]!;
-    if (d.source < inputs.length - 1) return file.read(d.offset, d.length);
-    const got = from === file && at === d.offset && size >= d.length ? bytes.then((b) => b.subarray(0, d.length)) : file.read(d.offset, d.length);
+  const read = (source: number, run: number, offset: number, length: number): Promise<Uint8Array> => {
+    const file = inputs[source]![run]!;
+    if (source < inputs.length - 1) return file.read(offset, length);
+    const got = from === file && at === offset && size >= length ? bytes.then((b) => b.subarray(0, length)) : file.read(offset, length);
     from = file;
-    at = d.offset + d.length;
+    at = offset + length;
     size = Math.min(ahead(), file.size - at);
     // A read ahead that fails throws only if the session asks for it.
     if (size > 0) (bytes = file.read(at, size)).catch(() => undefined);
@@ -145,14 +145,16 @@ export async function pumpMerge(
   };
   try {
     for (;;) {
-      const stop = merge.pump();
-      switch (stop.kind) {
-        case "need": {
-          const got = await Promise.all(stop.demands.map(read));
-          stop.demands.forEach((d, i) => merge.feed(d.source, got[i]!));
+      const [stop, got] = merge.pump();
+      switch (stop) {
+        case NEED: {
+          const reads: Promise<Uint8Array>[] = [];
+          for (let i = 0; i < got.length; i += 4) reads.push(read(got[i]!, got[i + 1]!, got[i + 2]!, got[i + 3]!));
+          const fed = await Promise.all(reads);
+          for (let i = 0; i < got.length; i += 4) merge.feed(got[i]!, fed[i / 4]!);
           break;
         }
-        case "write":
+        case WRITE:
           if (!outWriter) {
             outPath = name(outputs.length);
             created.push(outPath);
@@ -160,20 +162,21 @@ export async function pumpMerge(
           }
           await writing;
           // It throws at the next write or at the end of the run.
-          (writing = outWriter.write(stop.bytes)).catch(() => undefined);
+          (writing = outWriter.write(got)).catch(() => undefined);
           if (!ahead()) await writing;
           break;
-        case "run-end":
+        case RUN_END:
           // A run ends in its footer, so a write came first and opened the file.
           await writing;
           await outWriter!.finish();
-          outputs.push({ path: outPath!, ...stop.end });
+          outputs.push({ path: outPath!, ...got });
           outWriter = undefined;
           break;
-        case "yield":
+        case YIELD:
           await new Promise((resolve) => setTimeout(resolve, 0));
           break;
-        case "done":
+        // DONE: the engine has no other stop.
+        default:
           return outputs;
       }
     }
