@@ -40,7 +40,8 @@ afterEach(async () => {
   await deleteWal();
 });
 
-const newHost = (idleFlushMs = 20) => new EngineHost(findBrowserFs, { idleFlushMs });
+/** It leaves L0 alone when quiet, so a test decides which flush compacts. */
+const newHost = (idleFlushMs = 20) => new EngineHost(findBrowserFs, { idleFlushMs, quietL0Runs: Infinity });
 
 async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
   const db = await openHarnessDb({ name: NAME, ingest: client, maxWalBytes: 1e12, ...(wrapFs && { wrapFs }) });

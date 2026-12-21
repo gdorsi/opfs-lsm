@@ -402,7 +402,7 @@ The planner reads only the manifest. It first drops the runs that one mark cover
 scan with no bounds would skip (see [Reads](#reads)). That step reads and writes no run. Otherwise
 the planner scores each level and serves the highest score. On a tie the shallower level wins.
 
-* L0 scores its run count over 4, and reports at 4 runs. Its step merges the oldest L0 runs, at
+* L0 scores its run count over 4, and reports at 4 runs, or at 2 in the pass of a [quiet](#installing) database. Its step merges the oldest L0 runs, at
   most `l0StopRuns`, with the L1 runs whose ranges overlap them.
 * A deeper level scores its bytes over its budget, and reports past 1. Its step picks the run
   whose overlapping bytes in the next level are the smallest fraction of its own size, and merges
@@ -477,7 +477,7 @@ A pass runs up to 8 steps, sweeps if it installs none, and starts another if it 
 starts after it, which the requests during a pass share, or, if that pass used all 8, with the first pass after it that did not.
 
 A sweep leaves a run that a tab holds open, and deletes nothing while a tab holds the reclaim lock, so a host can stop before the runs that it replaced are gone. Each host therefore keeps, in memory, the `generation` and `destroyedTop` that `meta` held at its last sweep that left no run. While `meta` holds other values, the host owes a sweep, whichever host wrote them. A host also owes a sweep once its first tab opens the database.
-The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `generation` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or the reclaim lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
+The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `generation` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or the reclaim lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep or its last pass left 2 L0 runs. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
 
 ## Destroy
 

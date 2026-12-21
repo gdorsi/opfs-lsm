@@ -11,7 +11,7 @@ import { marksOf } from "../store/fold.js";
 import { coversRun, type Mark } from "../store/marks.js";
 import { listRuns, liveRuns, reclaimManifests, reclaimRuns } from "./reclaim.js";
 import { preloadEngine, recycleEngine } from "../store/engine.js";
-import { bytesOf } from "../store/levels.js";
+import { bytesOf, QUIET_L0_RUNS } from "../store/levels.js";
 import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget, IDLE_FLUSH_DUE_MS, IDLE_FLUSH_MS, IDLE_FLUSH_SHARE, type HostBudget } from "./budget.js";
 import { installStep, nextStep } from "./compact.js";
 import { ingestChunk, type Chunk } from "./ingest.js";
@@ -59,6 +59,8 @@ const UNMETERED: Meter = { fs: (_name, inner) => inner, flushed() {}, compacted(
 export type HostOptions = Partial<HostBudget> & {
   readonly idleFlushMs?: number;
   readonly idleFlushDueMs?: number;
+  /** Replaces `QUIET_L0_RUNS`. */
+  readonly quietL0Runs?: number;
   /** Replaces `VALUE_GRACE_MS`. */
   readonly valueGraceMs?: number;
   /** The clock the wait of a large value is counted on, in ms. Default `performance.now`. */
@@ -185,6 +187,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     now = () => performance.now(),
     idleFlushMs = IDLE_FLUSH_MS,
     idleFlushDueMs = IDLE_FLUSH_DUE_MS,
+    quietL0Runs = QUIET_L0_RUNS,
     ...budgetOverrides
   } = options;
   const writes = files !== "none";
@@ -223,6 +226,10 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /** Starts the pass that frees the first of them to have waited long enough, at `valuesDueAt` (`performance.now`). */
   let valuesDue: ReturnType<typeof setTimeout> | undefined;
   let valuesDueAt = 0;
+  /** The next pass is a quiet one: it merges L0 from `quietL0Runs` runs on. */
+  let quietPass = false;
+  /** The L0 runs the last pass to find nothing to merge left behind. */
+  let l0Left = 0;
   /** Settles with the first pass that starts after the call and does not stop at the step limit. */
   const compact = coalesced(() => withLock(compactLock(name), compactPass, "exclusive"));
   /**
@@ -560,6 +567,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     if (!fs) return "done";
     let installed = false;
     let steps = 0;
+    const l0Runs = quietPass ? quietL0Runs : undefined;
+    quietPass = false;
     try {
       for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
         const meta = await walMeta();
@@ -568,9 +577,10 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         // Gone when a flush installed a newer generation since: plan again.
         if (!base) continue;
         const budget = currentBudget();
-        const next = await withRoom(() => nextStep(fs, budget, base, meta.top, () => stopped));
+        const next = await withRoom(() => nextStep(fs, budget, base, meta.top, () => stopped, l0Runs));
         recycleEngine(budget.wasmRecycleBytes);
         if (!next) {
+          l0Left = base.runs.filter((r) => r.level === 0).length;
           await settle(meta);
           return "done";
         }
@@ -659,8 +669,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * The pass for a quiet database. Unless a failed flush raised the
    * trigger, it first counts the runs the heard range deletes cover whole,
    * and returns if that starts a flush: the flush's compaction pass settles
-   * the reserve and sweeps. Otherwise it runs a compaction pass when the
-   * host owes a sweep or the settle would move the reserve.
+   * the reserve and sweeps. Otherwise it runs a compaction pass when the last
+   * one left `quietL0Runs` runs in L0, the host owes a sweep or the settle would
+   * move the reserve.
    */
   async function settleQuiet(wid: number): Promise<void> {
     const meta = await walMeta();
@@ -669,8 +680,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       maybeIngest(wid, true, await hiddenBytes(wid, meta));
       if (watchId !== wid || ingesting) return;
     }
-    const owed = sweptGen === undefined || sweptGen !== meta.generation || sweptDestroyedTop !== meta.destroyedTop;
-    if (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: reserveBytes }))) await compact();
+    const owed = l0Left >= quietL0Runs || sweptGen === undefined || sweptGen !== meta.generation || sweptDestroyedTop !== meta.destroyedTop;
+    if (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: reserveBytes }))) {
+      quietPass = true;
+      await compact();
+    }
   }
 
   /**

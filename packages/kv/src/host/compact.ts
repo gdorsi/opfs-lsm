@@ -36,7 +36,7 @@ type CompactionOutput = {
  * is IndexedDB's `topGeneration`, and `m/`), so they never overwrite a run one may list.
  * The merge waits for its turn in the context's one merge slot, so another
  * database's step already running finishes first. `awaited` says whether a
- * flush waits for this step now (see `pumpMerge`).
+ * flush waits for this step now (see `pumpMerge`), and `l0Runs` is `planCompaction`'s.
  */
 export async function nextStep(
   fs: AsyncFs,
@@ -44,8 +44,9 @@ export async function nextStep(
   base: GenerationMeta,
   knownTop: Generation,
   awaited: () => boolean,
+  l0Runs?: number,
 ): Promise<CompactionOutput | undefined> {
-  const plan = planCompaction(base, budget.maxSources);
+  const plan = planCompaction(base, budget.maxSources, l0Runs);
   if (!plan) return undefined;
   const inputs = plan.inputs.map((r) => r.path);
   if (plan.kind === "drop") return { inputs, outputs: [] };
