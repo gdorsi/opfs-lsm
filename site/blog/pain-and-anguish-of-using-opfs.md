@@ -1,5 +1,5 @@
 ---
-description: What surprised me while building a key-value store on OPFS and IndexedDB, from a slow async file API to locks that outlive their page.
+description: What happened when I tried to build a key-value store on OPFS, from async reads slower than IndexedDB to locks that outlive their page.
 ---
 
 # The pain and anguish of using OPFS
@@ -82,43 +82,64 @@ When compacting, the LSM engine writes immutable files, so `createWritable()` re
 
 Also, since the files never change, every tab can read them with the async API, with no lock to share.
 
-That was the plan, at least. Building it, I've been surprised many times, and these are the main WOW moments for me:
+That was the plan, at least.
 
-## Surprise!
+## The async API is too slow
 
-### The async file API is about 30 times slower
+### Reads are slower than IndexedDB
 
-I knew that async OPFS is slower than the sync alternative.
+I knew that async OPFS is slower than the sync alternative, and I was fine with that.
 
-A sync access handle only opens in a dedicated Worker, so the tab has to ask a worker for every read.
-
-My guess was that talking to the worker would cost more than the read saved.
+But it's still reading bytes from a file, so it must be faster than IndexedDB, right?
 
 Well, it turns out that I was very much wrong.
 
-Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 160 µs, the same slice with a sync access handle takes 5 µs (Chrome 157 on M5 Max).
-
-Reading the same bytes with the sync API takes 5 µs, adding the cost of using `postMessage` to communicate between WebWorker and main thread it takes around [15 to 20 µs](../../docs/research/worker-read-only-handles.md), still 8 times faster than the async call.
-
-Promises are well known to be slow, so an async API must be slower than the sync alternative, but the difference can't be explained only by this.
+Reading a 32 KiB slice of a file with `file.slice().arrayBuffer()` takes about 200 µs, getting the same bytes from IndexedDB takes [about 100 µs](../../docs/research/opfs-vs-indexeddb-reads.md) (Chrome 159 on M2 Pro).
 
 I couldn't explain to myself such a big difference, so I [went checking in the Chromium source](../../docs/research/async-read-overhead.md) what happens during an async read.
 
 On every read, the browser opens the file again, reads the bytes and sends them back to the tab.
 
+<Illustration name="reads" caption="An async read asks the browser process, which opens the file again every time. A sync handle opens it once." />
+
+So I left IndexedDB because it's slow, and I've built something that reads even slower. Bummer!
+
+### Safari got `createWritable()` only in 2025
+
+I knew that the writes were slow, and the LSM design was there to work around that.
+
+What I didn't check is where they work. `createWritable()` is supported only from Safari 26, and on the older versions the async API can't write at all.
+
+## Ok, let's move to the sync API
+
 A sync handle opens the file once, and from there a `read` is a plain read with no messages at all.
 
-<Illustration name="reads" caption="An async read asks the browser process, which opens the file again every time. A sync handle opens it once." />
+The same 32 KiB slice takes about 2 µs, and adding the cost of using `postMessage` to communicate between WebWorker and main thread it takes [around 20 µs](../../docs/research/async-read-overhead.md).
+
+And Safari has it since 2021, so this should fix everything, right?
+
+### Sync handles don't work in a SharedWorker
+
+For writes it's not that easy.
+
+I'm using SharedWorker to run compaction to keep the scheduling of it simple: one worker, all the tabs.
+
+But sync handles work only inside a dedicated WebWorker, and in Chrome a SharedWorker [can't even start one](../../docs/research/worker-read-only-handles.md).
+
+So every tab needs its own WebWorker, and the tabs have to coordinate their writes, or elect a leader that writes for everyone.
+
+> [!NOTE]
+> SharedWorker is not a safe bet either. Chrome on Android supports it only since May 2026, and it was [still missing in the WebView](../../docs/research/android-device-run.md) of my Pixel 4a.
+
+### Fast reads are only on Chrome
+
+Reads are ok on Chrome, thanks to `mode: "read-only"`. Every tab opens its own handle on the same file, and nobody has to wait.
+
+Safari and Firefox don't have it, so there a file can be open in one tab at a time, and you need locks to share it.
 
 ### Navigating away from a page can still hold locks
 
-I'm using SharedWorker to run compaction to keep the scheduling of it simple.
-
-Unfortunately SharedWorker has baseline 2026, and `createWritable` is supported on Safari only since 2025.
-
-I want a decent browser support bar for opfs-lsm, so I've been working on a fallback mechanism on WebWorker and sync handle for compaction.
-
-For this I use Web Locks, which turned out to behave quite differently across browsers.
+So now everything depends on locks, and I've used Web Locks for them.
 
 A browser should release a page's Web Locks when the user navigates away right?
 
@@ -130,19 +151,19 @@ Ah, and this affects also the locks on the OPFS sync handles.
 
 The fix is to kill the dedicated WebWorker that runs flush and compaction on `pagehide` with `persisted` set when the page is about to be cached, simple but still a bummer because it's a weird logic that's there to work around a broken browser behavior.
 
-### The storage quota API is useless
+### Safari freezes the background tabs too
 
-My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
+The user doesn't even need to navigate away.
 
-It doesen't work. Browsers have reduced the API precision in order to block incognito detection and fingerprinting ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). In Chrome for example the `quota` returns the current `usage` plus 10 GiB, whatever the real limit is.
+When a tab stays in background for some minutes, Safari on Mac [suspends its whole process](../../docs/research/background-tabs.md), and there is no event that tells you about it.
 
-So I've changed approach to use a [reserve file](../../docs/research/storage-estimate.md) in order to detect when space is almost full. It's a file that keeps a slot of 24 MiB booked so when `QuotaExceeded` comes I know I have at least 24 MiB more to use before actually exhausting the space.
+The locks stay held, so one forgotten tab might block the writes of all the others.
 
-I don't know why the API is still there, they should just mark it deprecated.
+Until June 2026 the same thing was happening with IndexedDB transactions, why the hell do I have to care about this!?
+
+I don't have a workaround here yet.
 
 ### OPFS files aren't crash-safe on Chrome
-
-This has been the hardest one to deal with!
 
 A database must come back after a crash or a power loss, right?
 
@@ -154,7 +175,7 @@ After a crash, the OPFS files created by the next session can be gone one launch
 
 It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
-All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
+All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state.
 
 ## How opfs-lsm works now
 
@@ -165,7 +186,7 @@ After all these surprises, this is where opfs-lsm stands today:
 - OPFS sync for reads in read-only mode for Chrome, OPFS async for the other browsers.
 - TypeScript for most of the logic, and [AssemblyScript](../../docs/research/wasm-engine-language.md) for the WASM part (it keeps the bundle small, and the WASM modules are simple enough).
 
-I call it current because opfs-lsm is still a prototype, and I'm sure the browser has more surprises for me.
+It's a mix of sync and async that I'm not happy with. I'm still looking for a better solution, one that works around the Safari bugs.
 
 If you have built storage on top of the browser and something here looks wrong to you, I'd love to hear it!
 
