@@ -134,7 +134,7 @@ The fix is to kill the dedicated WebWorker that runs flush and compaction on `pa
 
 My plan was to use `navigator.storage.estimate()` to know when the origin is running out of space, and ask the app to free some before the browser starts refusing writes.
 
-It doesen't work. Browsers have reduced the API precision in order to block incognito detection and fingerprinting ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). In Chrome for example the `quota` returns the current `usage` plus 10 GiB, whatever the real limit is.
+It doesn't work. Browsers have reduced the API precision in order to block incognito detection and fingerprinting ([Predictable reported storage quota](https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs)). In Chrome for example the `quota` returns the current `usage` plus 10 GiB, whatever the real limit is.
 
 So I've changed approach to use a [reserve file](../../docs/research/storage-estimate.md) in order to detect when space is almost full. It's a file that keeps a slot of 24 MiB booked so when `QuotaExceeded` comes I know I have at least 24 MiB more to use before actually exhausting the space.
 
@@ -155,6 +155,20 @@ After a crash, the OPFS files created by the next session can be gone one launch
 It takes a crash at the wrong moment, but in my tests that's 1 crash out of 10. I've [reported it to Chromium](https://issues.chromium.org/issues/583927738), with [a standalone repro](https://github.com/gdorsi/chrome-opfs-torn-log-repro).
 
 All I can do here is to make sure that opfs-lsm reopens in a state that makes sense, even if that means going back to an older state, which is a real bummer.
+
+### Safari lets you delete a file that's still open
+
+Compaction replaces old files with new ones, so at some point the old ones have to go.
+
+But another tab might still be reading them, right? My guess was that the browser would refuse the delete while a sync handle is open.
+
+Well, it depends on the browser.
+
+Chrome refuses it, and even refuses to remove the whole folder in `destroyDb`.
+
+Safari [lets `removeEntry()` delete the file](../../docs/research/opfs-worker-probes.md) while another worker is still reading it!
+
+So a delete tells me nothing in either browser, and every reader now holds a shared Web Lock on each file it has open. The host deletes a file only when it can take that lock alone.
 
 ## How opfs-lsm works now
 
