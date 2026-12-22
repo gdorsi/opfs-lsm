@@ -226,8 +226,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /** Starts the pass that frees the first of them to have waited long enough, at `valuesDueAt` (`performance.now`). */
   let valuesDue: ReturnType<typeof setTimeout> | undefined;
   let valuesDueAt = 0;
-  /** The next pass is a quiet one: it merges L0 from `quietL0Runs` runs on. */
-  let quietPass = false;
+  /** No row came for `idleFlushMs`. A pass then merges L0 from `quietL0Runs` runs on. */
+  let isQuiet = false;
   /** The L0 runs the last pass to find nothing to merge left behind. */
   let l0Left = 0;
   /** Settles with the first pass that starts after the call and does not stop at the step limit. */
@@ -427,13 +427,14 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     pendingBytes = 0;
     heardMarks = [];
     triggerAt = policy.maxWalBytes;
-    ingesting = false;
+    ingesting = isQuiet = false;
     watchers = 0;
     if (typeof BroadcastChannel !== "undefined") {
       bus = new BroadcastChannel(layersChannel(name));
       bus.onmessage = (ev: MessageEvent<BusMessage>) => {
         const msg = ev.data;
         if (msg.kind === "rows") {
+          isQuiet = false;
           const records = msg.rows.map((row) => ({ seq: row.seq, ops: decodeOps(row.record, row.seq) }));
           for (const { ops } of records) pendingBytes += flushBytes(ops);
           heardMarks.push(...marksOf(records));
@@ -470,6 +471,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     clearTimeout(idleTimer);
     if (watchId !== wid) return;
     idleTimer = setTimeout(() => {
+      isQuiet = true;
       maybeIngest(wid, true);
       // A flush's compaction pass writes the reserve and sweeps. Without a flush, the quiet pass does.
       if (watchId === wid && !ingesting) settleQuiet(wid).catch(() => undefined);
@@ -567,8 +569,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     if (!fs) return "done";
     let installed = false;
     let steps = 0;
-    const l0Runs = quietPass ? quietL0Runs : undefined;
-    quietPass = false;
     try {
       for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
         const meta = await walMeta();
@@ -577,7 +577,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         // Gone when a flush installed a newer generation since: plan again.
         if (!base) continue;
         const budget = currentBudget();
-        const next = await withRoom(() => nextStep(fs, budget, base, meta.top, () => stopped, l0Runs));
+        const next = await withRoom(() => nextStep(fs, budget, base, meta.top, () => stopped, isQuiet ? quietL0Runs : undefined));
         recycleEngine(budget.wasmRecycleBytes);
         if (!next) {
           l0Left = base.runs.filter((r) => r.level === 0).length;
@@ -681,10 +681,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       if (watchId !== wid || ingesting) return;
     }
     const owed = l0Left >= quietL0Runs || sweptGen === undefined || sweptGen !== meta.generation || sweptDestroyedTop !== meta.destroyedTop;
-    if (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: reserveBytes }))) {
-      quietPass = true;
-      await compact();
-    }
+    if (owed || !(await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: reserveBytes }))) await compact();
   }
 
   /**
