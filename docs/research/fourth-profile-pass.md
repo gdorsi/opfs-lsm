@@ -40,7 +40,8 @@ merge stepped over both, about 90 ns an entry. `compareEntry` was 20% of that, m
 and the merge step another 20%.
 
 A compaction started by deletes would remove the pairs, but in the tracker every index move
-writes a delete, so nearly every flush would start one. Nothing was built.
+writes a delete, so nearly every flush would start one. A merge of L0 in a quiet database shipped
+later: [quiet-l0-merge.md](quiet-l0-merge.md).
 
 ## Rejected
 
@@ -55,9 +56,6 @@ each build, at sizes `small` and `large`.
 
 ## Not built
 
-- **A compaction of L0 when the store is idle**, so dead pairs and extra L0 runs go before the
-  next read. It would help the emptied column and every cold get, which read one page per run
-  whose filter was not resident.
 - **A per-row key cache that holds the bytes after the chunk's shared prefix**, the only memtable
   variant left that could cut the search. The two tried here show that a fixed tag offset does
   not fit docstore keys.
