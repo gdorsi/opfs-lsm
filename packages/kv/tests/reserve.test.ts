@@ -394,6 +394,24 @@ describe("the reserve file", () => {
     expect(budget.sizeOf(RESERVE_PATH)).toBe(32 * KiB);
   });
 
+  it("is released for a flush the browser refuses after the last tab closed", async () => {
+    const db = await open();
+    await flushOne(db, 0);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(64 * KiB);
+    await db.batch((tx) => {
+      for (let i = 1; i <= 20; i++) tx.put(keyOf(i), noise(i));
+    });
+    await db.close();
+    opened.length = 0;
+
+    budget.limit = budget.used;
+    await host.ingest(name);
+    expect(budget.refused).toBe(1);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(0);
+    budget.limit = BUDGET;
+    expect(await readAll(await open())).toHaveLength(21);
+  });
+
   it("survives the sweeps, stays out of the stats layout, and goes with destroyDb", async () => {
     const db = await open();
     for (let from = 0; from < 8 * BATCH; from += BATCH) {

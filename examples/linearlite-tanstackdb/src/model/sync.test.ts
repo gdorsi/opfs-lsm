@@ -118,7 +118,7 @@ describe("eviction when the storage is full", () => {
   let b: Replica;
   let stop: () => Promise<void>;
   before(async () => {
-    const open = { fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), reserveBytes: 64 * 1024 };
+    const open = { fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { reserveBytes: 64 * 1024 })) };
     a = await replica(server, name, open);
     b = await replica(server, name, open);
     stop = lead(a.model);
