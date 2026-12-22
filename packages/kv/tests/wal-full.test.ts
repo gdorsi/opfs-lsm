@@ -45,19 +45,19 @@ afterEach(async () => {
 });
 
 /** A host on `folder` itself: a flush can outlive its test, and must not reach the next one's folder. */
-function hostOf(folder: BudgetFs): EngineHost {
-  return new EngineHost(() => folder);
+function hostOf(folder: BudgetFs, reserveBytes = RESERVE): EngineHost {
+  return new EngineHost(() => folder, { maxWalBytes: 1 << 30, reserveBytes });
 }
 
-async function open(reserveBytes = RESERVE, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
-  const db = await openHarnessDb({ name, fs, ingest: client, maxWalBytes: 1 << 30, reserveBytes });
+async function open(client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
+  const db = await openHarnessDb({ name, fs, ingest: client });
   opened.push(db);
   return db;
 }
 
 /** A database with a row flushed, so the first pass has ended and the reserve is on disk when one is asked for. */
-async function openFlushed(reserveBytes = RESERVE, client?: IngestClient): Promise<Db> {
-  const db = await open(reserveBytes, client);
+async function openFlushed(client?: IngestClient, reserveBytes = RESERVE): Promise<Db> {
+  const db = await open(client);
   await db.put(utf("first"), utf("row"));
   await ingest(db);
   expect(budget.sizeOf(RESERVE_PATH)).toBe(reserveBytes);
@@ -91,7 +91,8 @@ function walSeqs(): Promise<number[]> {
 
 describe("the seam that refuses WAL appends", () => {
   it("refuses the way a browser does: the request succeeds, then the transaction aborts with QuotaExceededError", async () => {
-    const db = await open(0);
+    host = hostOf(budget, 0);
+    const db = await open();
     fillOrigin();
     const events: string[] = [];
     const error = await new Promise<DOMException | null>((resolve, reject) => {
@@ -120,7 +121,8 @@ describe("the seam that refuses WAL appends", () => {
   });
 
   it("reverts the key generator that an explicit key moved, as IndexedDB does when it aborts a transaction", async () => {
-    const db = await open(0);
+    host = hostOf(budget, 0);
+    const db = await open();
     fillOrigin();
     const error = await new Promise<DOMException | null>((resolve, reject) => {
       const req = indexedDB.open(`opfs-lsm-wal/${name}`);
@@ -388,7 +390,7 @@ describe("a WAL append the browser refuses", () => {
     attachEngineHostPort(port1, host);
     const client = createPortIngestClient(port2);
     try {
-      const db = await openFlushed(RESERVE, client);
+      const db = await openFlushed(client);
       fillOrigin();
       expect(await db.put(utf("k"), utf("v"))).toBe(2);
       expect(budget.sizeOf(RESERVE_PATH)).toBe(0);
@@ -401,7 +403,8 @@ describe("a WAL append the browser refuses", () => {
   });
 
   it("rejects with StorageFullError, and calls no handler, when no handle asks for a reserve", async () => {
-    const db = await openFlushed(0);
+    host = hostOf(budget, 0);
+    const db = await openFlushed(undefined, 0);
     let calls = 0;
     db.onStorageFull(async () => void calls++);
     fillOrigin();

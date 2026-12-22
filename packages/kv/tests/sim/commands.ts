@@ -71,7 +71,7 @@ export const SIM_HOST_LIMITS = { flushRunBytes: 8 * 1024, l0StopRuns: Number.POS
 export class Sut {
   /** While set, the host's run opens wait: a compaction stalls before its merge. */
   private gate: { readonly opened: Promise<void>; readonly open: () => void } | undefined;
-  readonly host = new EngineHost(() => this.hostFs(), SIM_HOST_LIMITS);
+  readonly host: EngineHost;
   db!: Db;
   /** Appends `changes` announced. The handle is the only writer, so each is one of its own. */
   readonly appended: Extract<ChangeEvent, { kind: "append" }>[] = [];
@@ -80,7 +80,9 @@ export class Sut {
     readonly name: string,
     private readonly maxWalBytes: number,
     readonly fs: RemovableFs = new MemoryFs(),
-  ) {}
+  ) {
+    this.host = new EngineHost(() => this.hostFs(), { maxWalBytes, ...SIM_HOST_LIMITS });
+  }
 
   /** The host ingests on its own once the WAL passes `maxWalBytes`, racing every command. */
   get background(): boolean {
@@ -92,7 +94,6 @@ export class Sut {
       name: this.name,
       fs: this.fs,
       ingest: createLocalIngestClient(this.host),
-      maxWalBytes: this.maxWalBytes,
       // The host hears of every append as it lands, so a replay ingests at the same command.
       rowPostMs: 0,
     });

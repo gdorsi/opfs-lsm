@@ -145,7 +145,7 @@ afterEach(async () => {
 async function run(seed: number, steps: number): Promise<void> {
   const name = `change-feed-${seed}`;
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
   const random = rng(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const key = () => utf(pick(KEYS));
@@ -155,7 +155,7 @@ async function run(seed: number, steps: number): Promise<void> {
     const real = g.BroadcastChannel;
     if (!bus) g.BroadcastChannel = undefined;
     try {
-      const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+      const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
       return { db, mirror: new Mirror(db), bus };
     } finally {
       g.BroadcastChannel = real;

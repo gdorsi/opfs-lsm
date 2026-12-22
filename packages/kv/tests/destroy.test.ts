@@ -29,8 +29,8 @@ afterEach(async () => {
 
 function storage(hostFs?: (fs: MemoryFs) => AsyncFs, name = NAME) {
   const fs = new MemoryFs();
-  const client = createLocalIngestClient(new EngineHost(() => hostFs?.(fs) ?? fs));
-  const options = { name, fs, ingest: client, maxWalBytes: 1 << 30 };
+  const client = createLocalIngestClient(new EngineHost(() => hostFs?.(fs) ?? fs, { maxWalBytes: 1 << 30 }));
+  const options = { name, fs, ingest: client };
   const open = async () => {
     const db = await openHarnessDb(options);
     opened.push(db);
@@ -310,7 +310,7 @@ describe("destroyDb", () => {
         await mem.removeFolder();
       },
     };
-    const options = { name: "view-gone", fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), maxWalBytes: 1 << 30 };
+    const options = { name: "view-gone", fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30 })) };
     const db = await openHarnessDb(options);
     opened.push(db);
     await fill(db, "k", 20);
@@ -332,7 +332,7 @@ describe("destroyDb", () => {
     ];
     for (const [what, read] of reads) {
       const folder = gatedFolder();
-      const options = { name: `${what}-gone`, fs: folder.fs, ingest: createLocalIngestClient(new EngineHost(() => folder.fs)), maxWalBytes: 1 << 30 };
+      const options = { name: `${what}-gone`, fs: folder.fs, ingest: createLocalIngestClient(new EngineHost(() => folder.fs, { maxWalBytes: 1 << 30 })) };
       const db = await openHarnessDb(options);
       opened.push(db);
       await fill(db, "k", 20);
@@ -563,8 +563,8 @@ describe("destroyDb", () => {
   it("leaves the host nothing to recreate", async () => {
     const name = "host-gone";
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
-    const options = { name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 };
+    const host = new EngineHost(() => fs, { maxWalBytes: 1, reserveBytes: 1 });
+    const options = { name, fs, ingest: createLocalIngestClient(host) };
     const db = await openHarnessDb(options);
     opened.push(db);
     await fill(db, "k", 20);
@@ -574,7 +574,7 @@ describe("destroyDb", () => {
     await expect(host.ingest(name, true)).rejects.toBeInstanceOf(ClosedError);
     await expect(compactHost(host, name)).rejects.toBeInstanceOf(ClosedError);
     await expect(host.stats(name)).rejects.toBeInstanceOf(ClosedError);
-    host.watch(name, { maxWalBytes: 1, compactionMemoryBytes: 32 << 20, reserveBytes: 1 });
+    host.watch(name);
     host.unwatch(name);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await walDatabases()).not.toContain(`opfs-lsm-wal/${name}`);

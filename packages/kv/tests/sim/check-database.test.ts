@@ -19,12 +19,11 @@ afterEach(() => deleteWal(NAME));
 /** Four flushes so one compaction ran, then a tail left in the WAL. */
 async function seeded() {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
   const db = await openHarnessDb({
     name: NAME,
     fs,
     ingest: createLocalIngestClient(host),
-    maxWalBytes: 1 << 30,
   });
   for (let i = 0; i < 5; i++) {
     await db.put(utf(`k${i}`), utf(`v${i}`));

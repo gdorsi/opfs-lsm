@@ -83,9 +83,9 @@ async function run(seed: number): Promise<void> {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const name = `close-random-${seed}`;
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
   const maxWalBytes = pick([256, 4096, 1 << 30]);
-  const options = { name, fs, ingest: createLocalIngestClient(host), maxWalBytes };
+  const host = new EngineHost(() => fs, { maxWalBytes });
+  const options = { name, fs, ingest: createLocalIngestClient(host) };
   const open = async (): Promise<Handle> => {
     const db = await openHarnessDb(options);
     const events: ChangeEvent[] = [];

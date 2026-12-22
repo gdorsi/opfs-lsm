@@ -17,7 +17,6 @@ import {
   OpfsLsmError,
   StorageUnavailableError,
 } from "../src/errors.js";
-import { DEFAULT_COMPACTION_MEMORY_BYTES } from "../src/host/budget.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { walStore } from "./sim/check-database.js";
@@ -146,10 +145,10 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     const fs = new MemoryFs();
     const { port1, port2 } = new MessageChannel();
     // An idle pass 10 ms after a watch: it would write the reserve of a database that existed.
-    attachEngineHostPort(port1, new EngineHost(() => fs, { idleFlushMs: 10 }));
+    attachEngineHostPort(port1, new EngineHost(() => fs, { maxWalBytes: 1 << 30, reserveBytes: 4096, idleFlushMs: 10 }));
     const client = createPortIngestClient(port2);
     try {
-      client.watch("port-db", { maxWalBytes: 100, compactionMemoryBytes: DEFAULT_COMPACTION_MEMORY_BYTES, reserveBytes: 4096 });
+      client.watch("port-db");
       await expect(client.ingest("port-db")).rejects.toBeInstanceOf(ClosedError);
       await expect(client.ingest("port-db", true)).rejects.toBeInstanceOf(ClosedError);
       await expect(client.repair("port-db")).rejects.toBeInstanceOf(ClosedError);
@@ -161,7 +160,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
       expect((await indexedDB.databases()).map((info) => info.name)).not.toContain("opfs-lsm-wal/port-db");
       expect(fs.publishedPaths()).toEqual([]);
 
-      const db = await openHarnessDb({ name: "port-db", fs, ingest: client, maxWalBytes: 1 << 30, reserveBytes: 4096 });
+      const db = await openHarnessDb({ name: "port-db", fs, ingest: client });
       try {
         await db.put(utf("k"), utf("v"));
         expect((await ingestDb(db)).generation).toBe(1);
@@ -209,7 +208,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("the host behind the port ingests once the WAL passes maxWalBytes", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new EngineHost(() => fs, { maxWalBytes: 100 });
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, host);
     const ingest = createPortIngestClient(port2);
@@ -217,7 +216,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
       name: "port-db",
       fs,
       ingest,
-      maxWalBytes: 100,
     });
     await new Promise((r) => setTimeout(r, 100));
     await db.put(utf("k"), new Uint8Array(150));
@@ -232,23 +230,6 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     ingest.close();
     port1.close();
     port2.close();
-  });
-
-  it("stops holding the host to a tab's maxWalBytes once the last tab closes", async () => {
-    const fs = new MemoryFs();
-    const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => fs));
-    const client = createPortIngestClient(port2);
-    const small = await openHarnessDb({ name: "port-db", fs, ingest: client, maxWalBytes: 100 });
-    await small.close();
-    const large = await openHarnessDb({ name: "port-db", fs, ingest: client, maxWalBytes: 1e9 });
-    await new Promise((r) => setTimeout(r, 100));
-    await large.put(utf("k"), new Uint8Array(150));
-    await new Promise((r) => setTimeout(r, 200));
-    expect(await loadLatestGeneration(fs)).toBeUndefined();
-    await large.close();
-    client.close();
-    port1.close();
   });
 
   it("a host error crosses the port with its class, whatever its code", async () => {

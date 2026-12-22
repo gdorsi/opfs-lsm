@@ -90,8 +90,8 @@ describe("a scan whose earlier values the app transferred", () => {
     { way: "backward", lone: "a", reverse: true },
   ])("yields every key in order, $way", async ({ lone, reverse }) => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { l0StopRuns: Number.POSITIVE_INFINITY });
-    db = await openHarnessDb({ name: `copy-out-transfer-${process.pid}-${lone}`, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, l0StopRuns: Number.POSITIVE_INFINITY });
+    db = await openHarnessDb({ name: `copy-out-transfer-${process.pid}-${lone}`, fs, ingest: createLocalIngestClient(host) });
     // Two runs: `lone`, in the older, waits in the merge while every key of the newer passes it.
     await db.put(pooled(lone), pooled(lone));
     await ingest(db);

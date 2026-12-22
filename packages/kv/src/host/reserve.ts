@@ -32,9 +32,9 @@ export type Reserve =
   | { readonly kind: "released"; readonly ask: Ask };
 
 export type ReserveEvent =
-  /** A compaction pass found nothing to plan, with the log ingested through `ingestedThrough`. `target` is the size the tabs ask for. */
+  /** A compaction pass found nothing to plan, with the log ingested through `ingestedThrough`. `target` is the size the host keeps, over 0. */
   | { readonly kind: "settle"; readonly ingestedThrough: Seq; readonly head: Seq; readonly target: number }
-  /** The browser refused a write of the host or of a tab. Not sent while the target is 0. */
+  /** The browser refused a write of the host or of a tab. */
   | { readonly kind: "refused"; readonly head: Seq }
   /** A handle took the lock that answers offers. Every host hears the pull `id`, and offers once for it. */
   | { readonly kind: "pull"; readonly id: string }
@@ -53,8 +53,6 @@ export type ReserveEffect =
   | { readonly kind: "none" }
   | { readonly kind: "inspect"; readonly head: Seq; readonly target: number }
   | { readonly kind: "fill"; readonly head: Seq; readonly target: number }
-  /** Remove the file, with no offer: no tab wants a reserve. */
-  | { readonly kind: "remove" }
   /** Remove the file, then post the offer. The refused write can run again. */
   | { readonly kind: "release" }
   /** Post the offer. */
@@ -65,7 +63,6 @@ export type ReserveEffect =
 type Moved = { readonly next: Reserve; readonly effect: ReserveEffect };
 
 const NONE: ReserveEffect = { kind: "none" };
-const REMOVE: ReserveEffect = { kind: "remove" };
 const RELEASE: ReserveEffect = { kind: "release" };
 const OFFER: ReserveEffect = { kind: "offer" };
 const FLUSH: ReserveEffect = { kind: "flush" };
@@ -91,8 +88,7 @@ export function step(state: Reserve, event: ReserveEvent): Moved {
     case "unknown":
       switch (event.kind) {
         case "settle":
-          // No tab wants a reserve: whatever an earlier session left goes, unseen.
-          return event.target === 0 ? mv(held(0), REMOVE) : mv(state, { kind: "inspect", head: event.head, target: event.target });
+          return mv(state, { kind: "inspect", head: event.head, target: event.target });
         case "found":
           return mv(held(event.bytes), event.bytes === event.target ? NONE : fill(event));
         case "refused":
@@ -103,7 +99,6 @@ export function step(state: Reserve, event: ReserveEvent): Moved {
       switch (event.kind) {
         case "settle":
           if (state.bytes < event.target) return mv(state, fill(event));
-          if (event.target === 0 && state.bytes > 0) return mv(held(0), REMOVE);
           break;
         case "filled":
           return mv(held(event.bytes));

@@ -17,8 +17,8 @@ describe("the flushes the host starts on its own", () => {
     const name = "host-flush-compacts";
     const fs = new MemoryFs();
     // No idle pass during the test: only a flush can start one.
-    const host = new EngineHost(() => fs, { idleFlushMs: 600_000, idleFlushDueMs: 600_000 });
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 200 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 200, idleFlushMs: 600_000, idleFlushDueMs: 600_000 });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     opened.push(db);
 
     const FLUSHES = 12;

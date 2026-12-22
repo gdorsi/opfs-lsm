@@ -25,7 +25,7 @@ beforeEach(() => {
   name = `reserve-offer-out-${++n}`;
   fs = new MemoryFs();
   budget = new BudgetFs(fs, BUDGET);
-  host = new EngineHost(() => budget);
+  host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 async function open(): Promise<Db> {
-  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);
   return db;
 }

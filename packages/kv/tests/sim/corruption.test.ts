@@ -440,8 +440,8 @@ describe("recovery never turns corruption into data loss", () => {
     const f = await standard();
     await standIn(f, await l1(f));
     const before = await snapshot(f);
-    const host = new EngineHost(() => f.fs, { idleFlushMs: 1 });
-    host.watch(f.name, { maxWalBytes: 1e12, compactionMemoryBytes: 32 * 1024 * 1024, reserveBytes: 1024 });
+    const host = new EngineHost(() => f.fs, { maxWalBytes: 1e12, reserveBytes: 1024, idleFlushMs: 1 });
+    host.watch(f.name);
     await vi.waitFor(async () => expect(await f.fs.read("reserve", 0, 1)).toBeDefined());
     await navigator.locks.request(`opfs-lsm-compact/${f.name}`, async () => undefined);
     host.unwatch(f.name);
@@ -481,8 +481,8 @@ describe("recovery never turns corruption into data loss", () => {
   it("R2: the host that published the recorded manifest sweeps nothing once it is gone", async () => {
     const name = `corrupt-${++dbs}`;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1e12 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     for (let i = 0; i < 5; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
       await ingest(db);

@@ -20,9 +20,9 @@ export async function readPastViewCallback(
   opened: Db[],
 ): Promise<{ outcome: { value: unknown } | { error: string }; kept: boolean }> {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
   const name = `view-read-${process.pid}-${++n}`;
-  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1e12 });
+  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);
   // Three L0 runs: one more flush starts a compaction into L1.
   for (let i = 0; i < 3; i++) {
@@ -59,7 +59,7 @@ export async function readPastViewCallback(
       );
     },
   };
-  const reader = await openHarnessDb({ name, fs: gated, ingest: createLocalIngestClient(host), maxWalBytes: 1e12 });
+  const reader = await openHarnessDb({ name, fs: gated, ingest: createLocalIngestClient(host) });
   opened.push(reader);
   gate = new Promise((resolve) => (lift = resolve));
   const waiting = new Promise<void>((resolve) => (arrived = resolve));

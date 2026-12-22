@@ -78,11 +78,11 @@ async function run(seed: number): Promise<void> {
   // Every fourth seed writes values that outgrow a 1 MiB cache, so scans wait on pages while the memtable changes.
   const cold = seed % 4 === 1;
   const pad = cold ? "p".repeat(400) : "";
-  const host = new EngineHost(() => fs, { flushRunBytes: (cold ? 256 : 16) * 1024, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
-  const name = `memtable-chunks-${process.pid}-${++n}`;
   // Every third seed lets the host flush on its own, racing the commands.
   const maxWalBytes = seed % 3 === 0 ? (cold ? 1024 : 96) * 1024 : 1 << 30;
-  const options = { name, fs, ingest: createLocalIngestClient(host), maxWalBytes, rowPostMs: 0, ...(cold ? { cacheBytes: 1 << 20 } : {}) };
+  const host = new EngineHost(() => fs, { maxWalBytes, flushRunBytes: (cold ? 256 : 16) * 1024, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
+  const name = `memtable-chunks-${process.pid}-${++n}`;
+  const options = { name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0, ...(cold ? { cacheBytes: 1 << 20 } : {}) };
   const d = await openHarnessDb({ ...options });
   opened.push(d);
   const follower = await openHarnessDb({ ...options, ingest: createLocalIngestClient(host) });

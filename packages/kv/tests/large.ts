@@ -32,7 +32,8 @@ export function freshName(prefix: string): string {
 }
 
 export function openLarge(name: string, fs: MemoryFs, options: { ingest?: IngestClient } = {}): Promise<Db> {
-  return openHarnessDb({ name, fs, maxWalBytes: 1 << 30, rowPostMs: 0, ...options });
+  const { ingest } = options;
+  return openHarnessDb({ name, fs, rowPostMs: 0, ...(ingest ? { ingest } : { maxWalBytes: 1 << 30 }) });
 }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {

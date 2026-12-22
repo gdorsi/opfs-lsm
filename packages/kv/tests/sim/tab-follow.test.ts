@@ -192,7 +192,7 @@ class World {
   readonly name = `tab-follow-${World.count++}`;
   readonly fs = new MemoryFs();
   // No flush or compaction pass on a timer: only the `flush` command starts one.
-  readonly host = new EngineHost(() => this.fs, { idleFlushMs: 1_000_000_000, idleFlushDueMs: 1_000_000_000 });
+  readonly host = new EngineHost(() => this.fs, { maxWalBytes: 1 << 30, idleFlushMs: 1_000_000_000, idleFlushDueMs: 1_000_000_000 });
   readonly oracle = new Oracle();
   readonly tabs = new Map<"A" | "B", Tab>();
   private nextValue = 1;
@@ -214,7 +214,6 @@ class World {
       name: this.name,
       fs: this.fs,
       ingest: createLocalIngestClient(this.host),
-      maxWalBytes: 1 << 30,
       rowPostMs: 0,
     });
     const tab: Tab = { id, db, floor: this.oracle.head, last: 0, stale: false, replica: new Map(), faults: [], syncs: new Set(), held: undefined };

@@ -11,7 +11,7 @@ import {
   createLocalIngestClient,
   createPortIngestClient,
 } from "../src/testing.js";
-import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
+import { COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
 import { CountingFs } from "../src/opfs/counting-fs.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 
@@ -81,12 +81,11 @@ describe("CountingFs", () => {
 describe("readStats", () => {
   it("counts WAL, flush, compaction and layout through a local host", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
     const db = await openHarnessDb({
       name: NAME,
       fs,
       ingest: createLocalIngestClient(host),
-      maxWalBytes: 1 << 30,
     });
 
     let walBytes = 0;
@@ -117,7 +116,7 @@ describe("readStats", () => {
     expect(memory.wasmBytes).toBeGreaterThan(0);
     expect(memory.wasmPeakBytes).toBeGreaterThanOrEqual(memory.wasmBytes);
     // The step reserved a window per source and one for the output run.
-    expect(memory.mergeReservedBytes).toBeGreaterThanOrEqual(5 * hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES).chunkBytes);
+    expect(memory.mergeReservedBytes).toBeGreaterThanOrEqual(5 * hostBudget(COMPACTION_MEMORY_BYTES).chunkBytes);
     expect(stats.host.l0Stops).toBe(0);
     // The host writes, the tab does not.
     expect(stats.tab.fs!.written).toEqual({});
@@ -147,12 +146,11 @@ describe("readStats", () => {
 
   it("settle reaches a generation that further ingests leave alone", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
     const db = await openHarnessDb({
       name: NAME,
       fs,
       ingest: createLocalIngestClient(host),
-      maxWalBytes: 1 << 30,
     });
     for (let i = 0; i < 9; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
@@ -167,7 +165,7 @@ describe("readStats", () => {
 
   it("answers over the SharedWorker port protocol", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, host);
     const ingest = createPortIngestClient(port2);
@@ -175,7 +173,6 @@ describe("readStats", () => {
       name: NAME,
       fs,
       ingest,
-      maxWalBytes: 1 << 30,
     });
     const key = utf("k");
     const value = utf("v");

@@ -87,22 +87,6 @@ export const ingestLock = (name: string): string => tag("ingest", name);
 export const watchLock = (name: string): string => tag("watch", name);
 
 /**
- * Held shared by each host whose tabs ask for a reserve of `bytes`, while
- * they do. The browser lets go of a host's locks when it ends, so a size
- * whose lock no context holds is no live host's.
- */
-export const reserveLock = (name: string, bytes: number): string => tag("reserve", name, bytes);
-
-/**
- * True when a context holds Web Lock `name` or asks for it. Unlike
- * `locks.query()`, it asks nothing of the locks a page holds, so Chrome
- * evicts no page from the back/forward cache for it.
- */
-export function heldElsewhere(name: string): Promise<boolean> {
-  return navigator.locks.request(name, { ifAvailable: true }, (lock) => lock === null);
-}
-
-/**
  * Hold Web Lock `name` shared until `until` settles. True when no context
  * held it or asked for it: of contexts that ask at once, one finds it free.
  */

@@ -32,8 +32,8 @@ async function run(name: string, once: boolean): Promise<Outcome> {
   await deleteWal(name);
   const fs = new MemoryFs();
   const budget = new BudgetFs(fs, RESERVE / 2);
-  const host = new EngineHost(() => budget, { idleFlushMs: 20 });
-  const db: Db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  const host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, idleFlushMs: 20 });
+  const db: Db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   let calls = 0;
   const off = db.onStorageFull(async () => {
     calls += 1;

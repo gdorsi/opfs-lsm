@@ -180,7 +180,7 @@ type Session = { readonly id: number; readonly db: Db };
 class World {
   readonly history = new History();
   readonly fs = new MemoryFs();
-  readonly host = new EngineHost(() => this.wrapFs("host"), SIM_HOST_LIMITS);
+  readonly host: EngineHost;
   readonly slots: (Session | undefined)[];
   private readonly inflight = new Set<Promise<void>>();
   /** Host-side failures (flush, compaction) that no op reports. */
@@ -197,9 +197,10 @@ class World {
   constructor(
     readonly name: string,
     private readonly s: fc.Scheduler,
-    readonly maxWalBytes: number,
+    maxWalBytes: number,
     slots: number,
   ) {
+    this.host = new EngineHost(() => this.wrapFs("host"), { maxWalBytes, ...SIM_HOST_LIMITS });
     this.slots = Array.from({ length: slots }, () => undefined);
   }
 
@@ -315,7 +316,6 @@ class World {
         name: this.name,
         fs: this.wrapFs(`s${session}`),
         ingest: createLocalIngestClient(this.host),
-        maxWalBytes: this.maxWalBytes,
         // No row waits on a timer, so the scheduler owns every delivery. Odd
         // sessions post each row as it lands. Even ones post their first row
         // and keep the rest until they close, so one message carries many

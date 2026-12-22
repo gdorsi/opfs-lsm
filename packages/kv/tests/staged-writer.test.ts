@@ -143,9 +143,7 @@ describe("a host that stages its files", () => {
     const db = await openHarnessDb({
       name: at.name,
       fs: at.fs,
-      ingest: createLocalIngestClient(new EngineHost(() => at.fs)),
-      maxWalBytes: 1 << 30,
-      reserveBytes,
+      ingest: createLocalIngestClient(new EngineHost(() => at.fs, { maxWalBytes: 1 << 30, reserveBytes })),
     });
     opened.push(db);
     return db;

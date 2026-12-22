@@ -81,7 +81,7 @@ function sourceSync(): string[] {
     /const \{ held = \[\], pending = \[\] \} = await navigator\.locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
     "the host reads the pins that are held and the ones asked for, and counts the open lock as one",
   );
-  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, reserveBytes, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
+  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
   need(
     "db.ts",
     /const unpin = holdPin\(name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?loaded = \{\s*generation,\s*pin: \{ through: ingestedThrough, unpin \},/,

@@ -353,12 +353,13 @@ async function estimate(): Promise<{ usage: number; quota: number }> {
 async function restartInPlace(
   name: string,
   value: string,
+  maxWalBytes = 1 << 30,
 ): Promise<{ ok: boolean; ms: number; seq: number | null; error: string | null }> {
   const t0 = performance.now();
   let db: Db | undefined;
   let seq: number | null = null;
   try {
-    db = await withTimeout(openHarnessDb({ name, maxWalBytes: 1 << 30 }), 15_000, "open");
+    db = await withTimeout(openHarnessDb({ name, maxWalBytes }), 15_000, "open");
     seq = await db.put(enc.encode("~in-place"), enc.encode(value));
     await withTimeout(ingest(db), 15_000, "ingest");
     return { ok: true, ms: Math.round(performance.now() - t0), seq, error: null };

@@ -25,8 +25,8 @@ afterEach(async () => {
  */
 it("an idle pass of a host that never checked the recorded generation keeps the manifest that can stand in for it", async () => {
   const fs = new MemoryFs();
-  const writer = new EngineHost(() => fs);
-  const first = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(writer), maxWalBytes: 1 << 30 });
+  const writer = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const first = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(writer) });
 
   // A tab holds the reclaim lock while the writing host flushes four runs and merges them, so every older manifest stays.
   let release!: () => void;
@@ -61,9 +61,9 @@ it("an idle pass of a host that never checked the recorded generation keeps the 
       return (...args: unknown[]) => (calls++, (member as (...a: unknown[]) => unknown).apply(target, args));
     },
   });
-  const idle = new EngineHost(() => counted, { idleFlushMs: 5 });
+  const idle = new EngineHost(() => counted, { maxWalBytes: 1 << 30, idleFlushMs: 5 });
   const client = createLocalIngestClient(idle);
-  client.watch(NAME, { maxWalBytes: 1 << 30, compactionMemoryBytes: 32 << 20, reserveBytes: 0 });
+  client.watch(NAME);
   // The pass reads the folder, then sweeps or not: wait for the reads, then until the host is quiet.
   await vi.waitFor(() => expect(calls).toBeGreaterThan(0), { timeout: 10_000 });
   for (let seen = -1; seen !== calls; ) {
@@ -72,7 +72,7 @@ it("an idle pass of a host that never checked the recorded generation keeps the 
   }
   client.unwatch(NAME);
 
-  const second = await openHarnessDb({ name: NAME, fs, ingest: client, maxWalBytes: 1 << 30 });
+  const second = await openHarnessDb({ name: NAME, fs, ingest: client });
   opened.push(second);
   for (let i = 0; i < 4; i++) expect(await second.get(utf(`k${i}`))).toEqual(utf(`v${i}`));
   await second.close();

@@ -64,7 +64,6 @@ const META_VALUES_SYNCED = "valuesSynced";
 
 /** The reserve's state (docs/reserve.md). Out of `WalMeta`: only the host reads it. */
 const META_RESERVE = "reserve";
-const META_ASKS = "reserveAsks";
 
 /** The `meta` keys that say which log prefix the WAL and the manifest hold. */
 export type WalMeta = {
@@ -1064,11 +1063,6 @@ async function putMeta(wal: IdbWal, key: string, value: unknown): Promise<void> 
 export const readReserve = (wal: IdbWal): Promise<Reserve> => getMeta<Reserve>(wal, META_RESERVE).then((r) => r ?? { kind: "unknown" });
 
 export const saveReserve = (wal: IdbWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
-
-/** The `reserveBytes` that hosts saved, some perhaps of hosts that ended. */
-export const readAsks = (wal: IdbWal): Promise<number[]> => getMeta<number[]>(wal, META_ASKS).then((a) => a ?? []);
-
-export const saveAsks = (wal: IdbWal, asks: number[]): Promise<void> => putMeta(wal, META_ASKS, asks);
 
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */
 export async function raiseGeneration(wal: IdbWal, generation: Generation, manifest: Uint8Array): Promise<void> {

@@ -129,8 +129,8 @@ async function run(seed: number): Promise<void> {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const name = `in-flight-feed-${seed}`;
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
-  const options = { name, fs, ingest: createLocalIngestClient(host), maxWalBytes: pick([256, 4096, 1 << 30]), memtableBytes: MiB };
+  const host = new EngineHost(() => fs, { maxWalBytes: pick([256, 4096, 1 << 30]) });
+  const options = { name, fs, ingest: createLocalIngestClient(host), memtableBytes: MiB };
   const a = await openHarnessDb(options);
   const b = await openHarnessDb(options);
   const mirror = new Mirror(a);

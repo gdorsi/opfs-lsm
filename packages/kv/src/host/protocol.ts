@@ -36,16 +36,6 @@ export type HostStats = {
   };
 };
 
-/** What a tab tells the host when it opens a database, until the last tab closes it. */
-export type WatchPolicy = {
-  /** The tab's `maxWalBytes`. The host uses the smallest. */
-  readonly maxWalBytes: number;
-  /** The tab's `compactionMemoryBytes`, which sets the host's `hostBudget`. The host uses the smallest. */
-  readonly compactionMemoryBytes: number;
-  /** The tab's `reserveBytes`. The host keeps the largest. */
-  readonly reserveBytes: number;
-};
-
 /** What `Db.onStorageFull` is told. */
 export type StorageFull = {
   /** Bytes of the run files the recorded manifest lists: what this database holds on disk. */
@@ -116,11 +106,10 @@ export type IngestClient = {
   ingest(name: string, waitForCompaction?: boolean): Promise<{ generation: Generation }>;
   /**
    * Have the host ingest `name` on its own once the WAL waiting for ingest
-   * passes `policy.maxWalBytes`, starting with what is already waiting,
-   * hold its flushes and compactions to `policy.compactionMemoryBytes`, and
-   * keep a reserve of `policy.reserveBytes`.
+   * passes `MAX_WAL_BYTES`, starting with what is already waiting, and keep
+   * its reserve, until the last tab that watches it stops.
    */
-  watch(name: string, policy: WatchPolicy): void;
+  watch(name: string): void;
   /** This tab no longer needs the host to watch `name`. */
   unwatch(name: string): void;
   /**

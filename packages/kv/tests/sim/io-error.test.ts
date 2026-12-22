@@ -160,14 +160,13 @@ type Config = {
   readonly overrides?: ConstructorParameters<typeof EngineHost>[1];
   /** The error a failed file call throws. Default: an injected I/O error. */
   readonly error?: (label: string) => Error;
-  readonly reserveBytes?: number;
 };
 
 let runs = 0;
 
 async function run(config: Config, failAt: number | undefined, persistent: boolean) {
   const t = new Traced(`io-${++runs}`);
-  t.host = new EngineHost(() => t.fs, config.overrides);
+  t.host = new EngineHost(() => t.fs, { maxWalBytes: 1 << 30, ...config.overrides });
   t.faults.kinds = config.kinds;
   t.faults.failAt = failAt;
   t.faults.persistent = persistent;
@@ -180,8 +179,6 @@ async function run(config: Config, failAt: number | undefined, persistent: boole
       name: t.name,
       fs: t.fs,
       ingest: createLocalIngestClient(t.host),
-      maxWalBytes: 1 << 30,
-      ...(config.reserveBytes === undefined ? {} : { reserveBytes: config.reserveBytes }),
     });
   const call = async (who: Who, step: string, body: () => Promise<Omit<Event, "step" | "who" | "acked" | "headBefore" | "headAfter">>, marker?: string) => {
     const headBefore = head();
@@ -447,7 +444,7 @@ for (const persistent of [false, true]) {
     SWEEPS.push({ label: `${label}: read sites`, config: { workload, overrides, kinds: READ }, persistent, sites: "read" });
     SWEEPS.push({
       label: `${label}: storage full at each file write, with a reserve`,
-      config: { workload, overrides, kinds: FS_WRITE, error: quota, reserveBytes: 4096 },
+      config: { workload, overrides: { ...overrides, reserveBytes: 4096 }, kinds: FS_WRITE, error: quota },
       persistent,
       sites: "durable",
     });

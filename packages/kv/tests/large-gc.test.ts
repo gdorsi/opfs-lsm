@@ -106,7 +106,7 @@ describe("freeing a large value nothing refers to", () => {
   it("frees it by itself once the grace period ends, with no write to start a pass", async () => {
     const name = freshName("large-gc");
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { valueGraceMs: 30 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, valueGraceMs: 30 });
     const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
     opened.push(db);
     const { live } = await overwritten(db);
@@ -116,7 +116,7 @@ describe("freeing a large value nothing refers to", () => {
   it("frees it once a tab that held the reclaim lock across the due time lets go, with no write to start a pass", async () => {
     const name = freshName("large-gc");
     const fs = new MemoryFs();
-    const db = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { valueGraceMs: 30 })) });
+    const db = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30, valueGraceMs: 30 })) });
     opened.push(db);
     const loading = await holdShared(`opfs-lsm-reclaim/${name}`);
     const { live } = await overwritten(db);
@@ -129,7 +129,7 @@ describe("freeing a large value nothing refers to", () => {
   it("frees it when it is due while other handles keep opening", async () => {
     const name = freshName("large-gc");
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { valueGraceMs: 100 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, valueGraceMs: 100 });
     const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
     opened.push(db);
     const { live } = await overwritten(db);
@@ -144,11 +144,11 @@ describe("freeing a large value nothing refers to", () => {
   it("frees what an earlier host left unreferenced, in a later session that only reads", async () => {
     const name = freshName("large-gc");
     const fs = new MemoryFs();
-    const first = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { valueGraceMs: GRACE })) });
+    const first = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30, valueGraceMs: GRACE })) });
     const { live } = await overwritten(first);
     await first.close();
     expect(await valueKeys(name)).toHaveLength(2);
-    const reader = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { valueGraceMs: 30 })) });
+    const reader = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30, valueGraceMs: 30 })) });
     opened.push(reader);
     await vi.waitFor(async () => expect(await valueKeys(name)).toEqual([[live, 0]]), WAIT);
     expect(await reader.get(utf("k"))).toBeDefined();

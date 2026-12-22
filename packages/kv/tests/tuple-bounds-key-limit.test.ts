@@ -13,7 +13,7 @@ afterEach(async () => {
 
 async function open(): Promise<Db> {
   const fs = new MemoryFs();
-  db = await openHarnessDb({ name: `db-${process.pid}`, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), maxWalBytes: 1e12 });
+  db = await openHarnessDb({ name: `db-${process.pid}`, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 })) });
   return db;
 }
 

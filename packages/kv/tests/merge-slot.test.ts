@@ -100,12 +100,11 @@ async function database(name: string) {
       return inner.create(path);
     },
   };
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
   const db = await openHarnessDb({
     name,
     fs: inner,
     ingest: createLocalIngestClient(host),
-    maxWalBytes: 1e12,
   });
   let next = 0;
   /** One flush run: a put and an ingest that does not wait for compaction. The fourth one starts a compaction. */

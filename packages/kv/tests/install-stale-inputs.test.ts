@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName } from "../src/check.js";
-import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
+import { COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
 import { installStep, nextStep } from "../src/host/compact.js";
 import { openExistingWal } from "../src/idb/wal.js";
 import type { Db } from "../src/index.js";
@@ -27,8 +27,8 @@ describe("a compaction install", () => {
   it("installs nothing once its inputs left the recorded generation, so a merge of deleted rows brings none back", async () => {
     const name = "install-stale-inputs";
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     opened.push(db);
     // No pass of the host runs while this holds the compaction lock: four L0 runs stay.
     const release = await holdLock(compactLock(name));
@@ -41,7 +41,7 @@ describe("a compaction install", () => {
       const meta = await wal.meta();
       const base = (await loadGeneration(fs, meta.generation!))!;
       expect(base.runs).toHaveLength(4);
-      const step = (await nextStep(fs, hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES), base, meta.top, () => false))!;
+      const step = (await nextStep(fs, hostBudget(COMPACTION_MEMORY_BYTES), base, meta.top, () => false))!;
       expect(step.inputs).toHaveLength(4);
       expect(step.outputs.length).toBeGreaterThan(0);
 

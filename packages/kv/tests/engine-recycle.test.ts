@@ -110,12 +110,11 @@ describe("the host's recycle points", () => {
     recycleEngine(0);
     const recyclesBefore = engineMemory().recycles;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, overrides);
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, ...overrides });
     const db = await openHarnessDb({
       name: NAME,
       fs,
       ingest: createLocalIngestClient(host),
-      maxWalBytes: 1 << 30,
     });
     for (let round = 0; round < rounds; round++) {
       for (let i = 0; i < perFlush; i++) await db.put(utf(`k${round}-${i}`), new Uint8Array(40_000));

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import { keyToString } from "./sim/oracle.js";
 import { CorruptDatabaseError } from "../src/errors.js";
-import { DEFAULT_COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
+import { COMPACTION_MEMORY_BYTES, hostBudget } from "../src/host/budget.js";
 import { nextStep, pumpMerge } from "../src/host/compact.js";
 import type { AsyncFs, FileWriter, OpenFile } from "../src/opfs/async-fs.js";
 import { encodeRunIn, openMergeIn, type MergeCore, type MergeSpec } from "../src/store/engine.js";
@@ -653,7 +653,7 @@ describe("a compaction step at full size", () => {
         },
       };
       const sources = await database(watched);
-      const budget = hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES);
+      const budget = hostBudget(COMPACTION_MEMORY_BYTES);
       const step = (await nextStep(watched, budget, (await loadLatestGeneration(watched))!, asGeneration(0), () => true))!;
 
       const sizes = await Promise.all(step.inputs.map(async (p) => (await base.read(p, 0, Infinity))!.byteLength));
@@ -674,7 +674,7 @@ describe("a compaction step at full size", () => {
   it(
     "reads ahead only when a flush waits for it or it starts with over half the sources a step takes",
     async () => {
-      const budget = hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES);
+      const budget = hostBudget(COMPACTION_MEMORY_BYTES);
       /** The bytes one step of the database above reads. */
       async function bytesRead(maxSources: number, awaited: boolean): Promise<number> {
         let read = 0;

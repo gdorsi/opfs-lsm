@@ -43,7 +43,7 @@ const slowReads = (fs: ReadFs): ReadFs => ({
 async function fullHandle(key: Uint8Array) {
   await wipe();
   const fs = new MemoryFs();
-  const host = createLocalIngestClient(new EngineHost(() => fs));
+  const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   let asked = 0;
@@ -56,7 +56,7 @@ async function fullHandle(key: Uint8Array) {
       return host.ingest(name, waitForCompaction);
     },
   };
-  const db = await openHarnessDb({ name: NAME, fs, ingest: tabClient, memtableBytes: MiB, maxWalBytes: 1e12, wrapFs: slowReads });
+  const db = await openHarnessDb({ name: NAME, fs, ingest: tabClient, memtableBytes: MiB, wrapFs: slowReads });
   opened.push(db);
   await db.put(key, utf("0"));
   let held: Promise<number> | undefined;

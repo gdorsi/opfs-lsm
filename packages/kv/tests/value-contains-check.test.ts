@@ -11,7 +11,7 @@ afterEach(async () => {
 
 it("rejects a valueContains that is not an array of byte arrays with ConstraintError, before and after a flush", async () => {
   const fs = new MemoryFs();
-  db = await openHarnessDb({ name: `db-${process.pid}`, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), maxWalBytes: 1e12 });
+  db = await openHarnessDb({ name: `db-${process.pid}`, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 })) });
   await db.put(enc.encode("a"), enc.encode("Ada"));
   await db.put(enc.encode("b"), enc.encode("Grace"));
   const bad: Range[] = [

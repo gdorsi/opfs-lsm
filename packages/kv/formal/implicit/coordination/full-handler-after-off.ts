@@ -33,8 +33,8 @@ async function origin(name: string) {
   await deleteWal(name);
   const fs = new MemoryFs();
   const budget = new BudgetFs(fs, RESERVE / 2);
-  const host = new EngineHost(() => budget, { idleFlushMs: 20 });
-  return () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  const host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, idleFlushMs: 20 });
+  return () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
 }
 
 function gated() {

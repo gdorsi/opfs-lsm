@@ -74,12 +74,11 @@ describe("L0 compaction", () => {
       removeUnlessOpen: (path) => fs.removeUnlessOpen(path),
       create: (path) => fs.create(path),
     };
-    const host = new EngineHost(() => hostFs);
+    const host = new EngineHost(() => hostFs, { maxWalBytes: 1e12 });
     const db = await openHarnessDb({
       name: "compact",
       fs,
       ingest: createLocalIngestClient(host),
-      maxWalBytes: 1e12,
     });
     for (let i = 0; i < 4; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
@@ -120,8 +119,8 @@ describe("L0 compaction", () => {
       removeUnlessOpen: (path) => fs.removeUnlessOpen(path),
       create: (path) => fs.create(path),
     };
-    const host = new EngineHost(() => hostFs);
-    const db = await openHarnessDb({ name: "compact", fs, ingest: createLocalIngestClient(host), maxWalBytes: 1e12 });
+    const host = new EngineHost(() => hostFs, { maxWalBytes: 1e12 });
+    const db = await openHarnessDb({ name: "compact", fs, ingest: createLocalIngestClient(host) });
     for (let i = 0; i < 4; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
       await host.ingest("compact");

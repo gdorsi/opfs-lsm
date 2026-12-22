@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { Backpressure, memtableCaps } from "../src/backpressure.js";
 import type { Db } from "../src/index.js";
 import { GENERATION_NONE } from "../src/seq.js";
@@ -190,7 +190,7 @@ function tabLink(
   fs: MemoryFs,
   ingest: (call: Call, host: IngestClient) => ReturnType<IngestClient["ingest"]>,
 ) {
-  const host = createLocalIngestClient(new EngineHost(() => fs));
+  const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
   const calls: Call[] = [];
   const client: IngestClient = {
     ...host,
@@ -207,13 +207,12 @@ function tabLink(
 async function open(
   fs: MemoryFs,
   ingest: IngestClient,
-  options: Partial<HarnessOpenOptions> = {},
+  options: Pick<HarnessOpenOptions, "memtableBytes"> = {},
 ): Promise<Db> {
   const db = await openHarnessDb({
     name: NAME,
     fs,
     ingest,
-    maxWalBytes: 1e12,
     ...options,
   });
   opened.push(db);
@@ -292,47 +291,5 @@ describe("a writer against memtableBytes", () => {
     for (let i = 0; i < 120; i++) await db.put(key(i), value(i));
 
     expect(await db.get(key(119))).toEqual(value(119));
-  });
-});
-
-describe("the host's flush limit", () => {
-  /** The `maxWalBytes` a tab opened with `options` tells the host. */
-  async function limitOf(fs: MemoryFs, options: Partial<HarnessOpenOptions>): Promise<number> {
-    let limit = Number.NaN;
-    const client: IngestClient = {
-      ...createLocalIngestClient(new EngineHost(() => fs)),
-      watch: (_name, policy) => {
-        limit = policy.maxWalBytes;
-      },
-    };
-    opened.push(await openHarnessDb({ name: NAME, fs, ingest: client, ...options }));
-    return limit;
-  }
-
-  it("is the smaller of maxWalBytes and 7/8 of memtableBytes", async () => {
-    const fs = new MemoryFs();
-    expect(await limitOf(fs, {})).toBe(MiB);
-    expect(await limitOf(fs, { maxWalBytes: 1e12 })).toBe(14 * MiB);
-    expect(await limitOf(fs, { maxWalBytes: 1e12, memtableBytes: MiB })).toBe(896 * 1024);
-  });
-
-  it("flushes the WAL at 7/8 of the smallest memtableBytes any tab opened with", async () => {
-    const fs = new MemoryFs();
-    const host = createLocalIngestClient(new EngineHost(() => fs));
-    const tab = (memtableBytes?: number) =>
-      open(fs, host, memtableBytes === undefined ? {} : { memtableBytes });
-    const writer = await tab();
-    await tab(MiB);
-
-    // 40 puts are 640 KiB of ops, under the 896 KiB the small tab asks for.
-    for (let i = 0; i < 40; i++) await writer.put(key(i), value(i));
-    await sleep(100);
-    expect(await loadLatestGeneration(fs)).toBeUndefined();
-
-    for (let i = 40; i < 60; i++) await writer.put(key(i), value(i));
-    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs).toHaveLength(1), {
-      timeout: 3000,
-      interval: 10,
-    });
   });
 });

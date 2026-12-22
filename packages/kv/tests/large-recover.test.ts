@@ -136,7 +136,7 @@ describe("destroyDb over large values", () => {
     await db.put(utf("waiting"), bytesOf(LARGE, 2));
     await db.close();
     await destroyHarnessDb({ name, fs });
-    const again = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const again = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30 })) });
     opened.push(again);
     expect(await valueKeys(name)).toEqual([]);
     expect(await again.get(utf("flushed"))).toBeUndefined();

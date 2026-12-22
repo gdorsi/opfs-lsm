@@ -40,7 +40,7 @@
  * step the previous flush started. Then a fast-check property (evidence, not
  * proof) over 6 keys, records of up to 3 ops, flushes that wait, steps that
  * race a flush, and a host whose maxSources changes between records (5, 18,
- * 49), as when a tab with a smaller compactionMemoryBytes opens: only then
+ * 49), as when a host of a build with a smaller budget compacts: only then
  * can L0 hold more runs than one step takes, so only the property reaches
  * the case where taking the oldest L0 runs matters.
  *
@@ -442,7 +442,7 @@ function property(): void {
     );
   const seed = Number(process.env.FORMAL_LEVELS_SEED ?? 20261129);
   const runs = Number(process.env.FORMAL_LEVELS_RUNS ?? 1000);
-  // `budgets` is the maxSources of the host at each record: a tab with a smaller compactionMemoryBytes may open between two.
+  // `budgets` is the maxSources of the host at each record: a build with a smaller budget may take over between two.
   fc.assert(
     fc.property(
       fc.record({

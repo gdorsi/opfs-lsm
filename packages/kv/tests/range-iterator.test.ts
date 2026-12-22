@@ -75,8 +75,7 @@ async function seeded(cold = false) {
   const options = {
     name: `range-iterator-${names++}`,
     fs: folder.fs,
-    ingest: createLocalIngestClient(new EngineHost(() => folder.fs)),
-    maxWalBytes: 1e12,
+    ingest: createLocalIngestClient(new EngineHost(() => folder.fs, { maxWalBytes: 1e12 })),
   };
   const writer = await openHarnessDb({ ...options });
   opened.push(writer);

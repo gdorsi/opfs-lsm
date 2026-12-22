@@ -148,8 +148,8 @@ describe("a large value of a dropped run", () => {
     const fs = new MemoryFs();
     const name = freshName("reclaim-covered-large");
     const clock = { now: 0 };
-    const host = new EngineHost(() => fs, { now: () => clock.now, valueGraceMs: GRACE });
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, rowPostMs: 0 });
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, now: () => clock.now, valueGraceMs: GRACE });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0 });
     opened.push(db);
     const seq = await db.put(utf("large"), bytesOf(INLINE_MAX + 1));
     await ingest(db);

@@ -50,8 +50,8 @@ describe("a dedicated Worker host and the back/forward cache", () => {
       workers.push(w);
       return w;
     });
-    client.watch("a", { maxWalBytes: 1 } as never);
-    client.watch("b", { maxWalBytes: 2 } as never);
+    client.watch("a");
+    client.watch("b");
     client.unwatch("b");
     const flushed = client.ingest("a");
     transition("pagehide", false);
@@ -62,7 +62,7 @@ describe("a dedicated Worker host and the back/forward cache", () => {
     expect(workers).toHaveLength(2);
     const ingest = workers[0]!.posted.find((m) => m.method === "ingest")!;
     expect(workers[1]!.posted).toEqual([
-      { method: "watch", args: ["a", { maxWalBytes: 1 }] },
+      { method: "watch", args: ["a"] },
       ingest,
     ]);
     workers[1]!.answer(ingest.id!, { generation: 3 });

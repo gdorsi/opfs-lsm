@@ -12,15 +12,12 @@ const key = (i: number) => enc.encode(`k${String(i).padStart(6, "0")}`);
 let n = 0;
 let name = "";
 let fs: MemoryFs;
-let readOnly: EngineHost;
-let writing: EngineHost;
 const opened: Db[] = [];
 
 beforeEach(() => {
   name = `host-without-writes-${++n}`;
   fs = new MemoryFs();
-  readOnly = new EngineHost(() => fs, { writes: "none" });
-  writing = new EngineHost(() => fs);
+  hosts.clear();
 });
 
 afterEach(async () => {
@@ -34,7 +31,14 @@ afterEach(async () => {
 
 type Open = { memtableBytes?: number; reserveBytes?: number; bus?: false };
 
-async function openOn(host: EngineHost, options: Open = {}): Promise<Db> {
+/** The hosts of a test, one per way to write and reserve. */
+const hosts = new Map<string, EngineHost>();
+
+async function openOn(writes: "none" | "writable", options: Open = {}): Promise<Db> {
+  const reserveBytes = options.reserveBytes ?? 0;
+  const key = `${writes} ${reserveBytes}`;
+  const host = hosts.get(key) ?? new EngineHost(() => fs, { writes, reserveBytes });
+  hosts.set(key, host);
   if (options.bus === false) vi.stubGlobal("BroadcastChannel", undefined);
   try {
     const db = await openHarnessDb({
@@ -42,7 +46,6 @@ async function openOn(host: EngineHost, options: Open = {}): Promise<Db> {
       fs,
       ingest: createLocalIngestClient(host),
       ...(options.memtableBytes !== undefined && { memtableBytes: options.memtableBytes }),
-      reserveBytes: options.reserveBytes ?? 0,
     });
     opened.push(db);
     return db;
@@ -51,8 +54,8 @@ async function openOn(host: EngineHost, options: Open = {}): Promise<Db> {
   }
 }
 
-const withoutWrites = (options?: Open) => openOn(readOnly, options);
-const withWrites = (options?: Open) => openOn(writing, options);
+const withoutWrites = (options?: Open) => openOn("none", options);
+const withWrites = (options?: Open) => openOn("writable", options);
 
 async function close(db: Db): Promise<void> {
   opened.splice(opened.indexOf(db), 1);

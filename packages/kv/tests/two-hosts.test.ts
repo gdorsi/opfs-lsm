@@ -33,8 +33,8 @@ afterEach(async () => {
 
 /** A handle on a host of its own, which writes to `folder`. */
 async function open(folder: AsyncFs, options: { reserveBytes?: number; l0StopRuns?: number } = {}): Promise<Db> {
-  const host = new EngineHost(() => folder, options.l0StopRuns === undefined ? {} : { l0StopRuns: options.l0StopRuns });
-  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes: options.reserveBytes ?? 0 });
+  const host = new EngineHost(() => folder, { maxWalBytes: 1 << 30, ...options });
+  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);
   return db;
 }
@@ -161,36 +161,12 @@ describe.skipIf(NO_LOCKS)("two writing hosts on a full origin", () => {
     }
   });
 
-  it("keep the largest reserveBytes any open handle passed", async () => {
-    const budget = new BudgetFs(fs, 1 << 30);
-    const kept = await open(budget, { reserveBytes: RESERVE });
-    await putRows(kept, 0, 8);
-    await settle(kept);
-    expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
-
-    const none = await open(budget, { reserveBytes: 0 });
-    await putRows(none, 8, 16);
-    await settle(none);
-    await settle(kept);
-    expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
-  });
-
-  it("drop the reserveBytes of a host that ended, and never list the locks, which evicts cached pages in Chrome", async () => {
+  it("never list the locks, which evicts cached pages in Chrome", async () => {
     const query = vi.spyOn(navigator.locks, "query");
     const budget = new BudgetFs(fs, 1 << 30);
-    const none = await open(budget, { reserveBytes: 0 });
-    const kept = await open(budget, { reserveBytes: RESERVE });
-    await putRows(kept, 0, 8);
-    await settle(kept);
-    await putRows(none, 8, 16);
-    await settle(none);
-    expect(budget.sizeOf(RESERVE_PATH)).toBe(RESERVE);
-
-    await kept.close();
-    opened.splice(opened.indexOf(kept), 1);
-    await putRows(none, 16, 24);
-    await settle(none);
-    expect(budget.sizeOf(RESERVE_PATH) ?? 0).toBe(0);
+    const dbs = await refuseBoth(budget);
+    await flushBoth(dbs);
+    expect(budget.refused).toBeGreaterThan(0);
     expect(query).not.toHaveBeenCalled();
   });
 });
@@ -274,8 +250,8 @@ describe.skipIf(NO_LOCKS)("two hosts sharing a reserve", () => {
 async function flushWhileWriting(hosts: number): Promise<string[]> {
   const dbs: Db[] = [];
   for (let i = 0; i < hosts; i++) {
-    const host = new EngineHost(() => fs);
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: KiB, reserveBytes: 0 });
+    const host = new EngineHost(() => fs, { maxWalBytes: KiB });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     opened.push(db);
     dbs.push(db);
   }
