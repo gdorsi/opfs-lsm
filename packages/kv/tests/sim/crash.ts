@@ -62,7 +62,7 @@ export class Traced {
     readonly name: string,
     flushRunBytes?: number,
   ) {
-    this.host = new EngineHost(() => this.fs, { now: () => this.clock, ...(flushRunBytes === undefined ? {} : { flushRunBytes }) });
+    this.host = new EngineHost(() => this.fs, { maxWalBytes: 1 << 30, now: () => this.clock, ...(flushRunBytes === undefined ? {} : { flushRunBytes }) });
     this.unregister = traceWal(name, this.faults);
   }
 
@@ -79,12 +79,11 @@ export class Traced {
     }
   }
 
-  open(maxWalBytes = 1 << 30): Promise<Db> {
+  open(): Promise<Db> {
     return openHarnessDb({
       name: this.name,
       fs: this.fs,
       ingest: createLocalIngestClient(this.host),
-      maxWalBytes,
     });
   }
 
@@ -409,9 +408,8 @@ async function recover(name: string, ops: readonly DurableOp[], oracle: Oracle, 
   await materializeWal(name, ops, cut.idb);
   const fs = await materializeFs(ops, cut.opfs);
   const head = headAt(ops, cut.idb);
-  const host = new EngineHost(() => fs);
-  const open = () =>
-    openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
 
   // 1. It opens, and reads one log prefix: exactly `head` after a process crash.
   let db: Db;

@@ -19,9 +19,9 @@ describe("a host that published the recorded generation itself", () => {
   it("checks it again when a tab's load finds a run gone, and records the manifest that can stand in", async () => {
     const name = "repair-own-generation";
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
     const open = async () => {
-      const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+      const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
       opened.push(db);
       return db;
     };

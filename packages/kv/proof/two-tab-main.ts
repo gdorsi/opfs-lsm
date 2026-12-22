@@ -773,8 +773,7 @@ async function openHandle(
 ): Promise<Handle> {
   const db = await testing.openHarnessDb({
     name,
-    maxWalBytes,
-    ...(shared ? { fs: await shared.folder(name), ingest: shared.ingest } : {}),
+    ...(shared ? { fs: await shared.folder(name), ingest: shared.ingest } : { maxWalBytes }),
   });
   return Object.assign(db, { ingest: () => testing.ingest(db) });
 }
@@ -1326,7 +1325,7 @@ async function run(): Promise<void> {
       return fs;
     };
     // As the SharedWorker does: the host looks up the folder per operation and never creates it.
-    const host = new testing.EngineHost(testing.findBrowserFs);
+    const host = new testing.EngineHost(testing.findBrowserFs, { maxWalBytes });
     const shared = { folder, ingest: testing.createLocalIngestClient(host) };
     const open = (name: string) => openHandle(mod, testing, name, shared);
     const self = await open(DB_NAME);

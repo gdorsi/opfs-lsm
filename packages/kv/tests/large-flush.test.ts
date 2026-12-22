@@ -209,7 +209,7 @@ describe("the ingest trigger", () => {
   it("flushes a database that writes nothing but large values", async () => {
     const name = freshName("large-trigger");
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), maxWalBytes: 1024 * 1024, rowPostMs: 0 });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1024 * 1024 })), rowPostMs: 0 });
     opened.push(db);
     // 1 MiB of waiting ops flushes: a large put counts an eighth of that, whatever its size.
     for (let i = 0; i < 9; i++) await db.put(utf("k"), bytesOf(LARGE, i + 1));

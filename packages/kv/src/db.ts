@@ -18,9 +18,8 @@ import {
   isQuota,
   unavailable,
 } from "./errors.js";
-import { compactionMemoryOf, DEFAULT_MAX_WAL_BYTES, reserveOf } from "./host/budget.js";
 import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
-import type { BusMessage, IngestClient, StorageFull, WatchPolicy } from "./host/protocol.js";
+import type { BusMessage, IngestClient, StorageFull } from "./host/protocol.js";
 import { storageFullResponder } from "./storage-full.js";
 import { removeDatabase } from "./destroy.js";
 import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
@@ -54,40 +53,17 @@ export type OpenOptions = {
   readonly cacheBytes?: number;
 };
 
-/** Open options for tests and benches, on top of the public ones. */
+/** What a test or a bench sets of a tab, on top of the public options. The host has its own (`HostOptions`). */
 export type OpenKnobs = {
-  /**
-   * Flush the WAL into an L0 run once the records waiting for ingest hold this
-   * many key and value bytes. It counts every op as written, so overwrites and
-   * deletes bound the WAL as much as new keys do, whatever the batch sizes.
-   * The host counts the appends tabs announce, and measures the WAL whenever a
-   * tab opens the database, so ingest does not depend on any tab staying open
-   * or responsive. When tabs pass different limits, the host uses the smallest.
-   */
-  readonly maxWalBytes?: number;
   /** Replaces `ROW_POST_MS`. At 0 every row is posted when it lands, so a simulation owns all the timing. */
   readonly rowPostMs?: number;
   /**
    * Bytes this tab's memtable may hold: the rows written and not yet flushed
    * to OPFS, counted as key bytes, value bytes and an estimate per row.
    * Default 16 MiB, at least 1 MiB. At 7/8 of it the tab asks the host to
-   * flush and keeps writing. At the limit a write waits for that flush. The
-   * host flushes once the WAL passes 7/8 of the smallest limit any open tab set.
+   * flush and keeps writing. At the limit a write waits for that flush.
    */
   readonly memtableBytes?: number;
-  /**
-   * Bytes the host may spend on flushing and compacting this database: its
-   * wasm heap and the run data in flight. Default 32 MiB, at least 8 MiB.
-   * When tabs differ, the host uses the smallest, until the last tab closes
-   * the database.
-   */
-  readonly compactionMemoryBytes?: number;
-  /**
-   * Bytes the host keeps written in a reserve file (docs/reserve.md).
-   * Default 24 MiB, an integer of at least 0. 0 keeps none, and never calls
-   * `onStorageFull`. When tabs differ, the largest wins.
-   */
-  readonly reserveBytes?: number;
 };
 
 /** The least `cacheBytes` takes. It floors the tab's read cache only: merges run in the host. */
@@ -382,12 +358,11 @@ export async function openOn(
   prepare: () => (name: DbName) => OpenParts,
 ): Promise<Db> {
   const name = checkDbName(options.name);
-  const reserveBytes = reserveOf(options.reserveBytes);
   // Held until the open resolves, so `destroyDb` never meets a half-done open (design.md, "Removing"), and the host
   // frees no large value under an open that has not pinned its first state yet (`pinsOf`).
   try {
     const connect = prepare();
-    return await withLock(openLock(name), () => openStores(name, options, reserveBytes, connect(name)), "shared");
+    return await withLock(openLock(name), () => openStores(name, options, connect(name)), "shared");
   } catch (cause) {
     // What is left raw is a browser API that is there and refused: OPFS, the SharedWorker or IndexedDB.
     if (!(cause instanceof DOMException)) throw cause;
@@ -398,7 +373,6 @@ export async function openOn(
 async function openStores(
   name: DbName,
   options: OpenOptions & OpenKnobs,
-  reserveBytes: number,
   parts: OpenParts,
 ): Promise<Db> {
   const { fs: tabFs, ingest } = parts;
@@ -433,12 +407,7 @@ async function openStores(
     );
     heldDb = opened;
     await opened[1](recovering, head);
-    // The host takes the smallest limit across tabs, so this tab's soft cap counts as one.
-    opened[2]({
-      maxWalBytes: Math.min(options.maxWalBytes ?? DEFAULT_MAX_WAL_BYTES, caps.soft),
-      compactionMemoryBytes: compactionMemoryOf(options.compactionMemoryBytes),
-      reserveBytes,
-    });
+    opened[2]();
     return opened[0];
   } catch (err) {
     if (heldDb) await heldDb[0].close();
@@ -582,7 +551,7 @@ type CloseReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
 type OpenedDb = readonly [
   db: Db,
   boot: (recovering: Promise<boolean>, head: HeadStart) => Promise<void>,
-  watch: (policy: WatchPolicy) => void,
+  watch: () => void,
   closeWith: (reason: CloseReason) => Promise<void>,
 ];
 
@@ -1231,10 +1200,10 @@ function createDb(
     return out.result;
   }
 
-  function watch(policy: WatchPolicy): void {
+  function watch(): void {
     // A handle the browser closed while it loaded has already run its close.
     if (closed) return;
-    ingestClient.watch(name, policy);
+    ingestClient.watch(name);
     watched = true;
   }
 

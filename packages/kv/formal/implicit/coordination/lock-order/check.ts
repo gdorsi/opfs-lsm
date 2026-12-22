@@ -77,26 +77,22 @@ for (const s of sites) {
   if (/reclaimLock|runLock\(/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:4", "locks.ts:38", "locks.ts:102", "locks.ts:112", "locks.ts:114", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:177", "opfs/browser-fs.ts:195", "opfs/read-worker.ts:113"]);
+const knownSites = new Set(["locks.ts:4", "locks.ts:38", "locks.ts:96", "locks.ts:98", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:177", "opfs/browser-fs.ts:195", "opfs/read-worker.ts:113"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?navigator\.locks\s*\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {
   fail("source sync: the full lock's waiting request is no longer one `askLock` makes and leaves unawaited");
 }
-// The watch and reserve locks: `shareLock` probes with `ifAvailable` and, inside the probe, asks for the lock shared
+// The watch lock: `shareLock` probes with `ifAvailable` and, inside the probe, asks for the lock shared
 // and does not await it. That shared request waits only for another context's probe, which requests nothing.
 const locksTs = fs.readFileSync(path.join(src, "locks.ts"), "utf8");
 if (!/\.request\(name, \{ ifAvailable: true \}, \(lock\) => \{[^}]*?locks\.request\(name, \{ mode: "shared" \}, \(\) => until\)\.catch\(\(\) => undefined\);\s*return lock !== null;/.test(locksTs)) {
   fail("source sync: `shareLock` no longer probes with ifAvailable and leaves its shared request unawaited");
 }
-// `heldElsewhere` only probes a reserve lock with `ifAvailable`, so it never waits.
-if (!/export function heldElsewhere[\s\S]*?locks\.request\(name, \{ ifAvailable: true \}, \(lock\) => lock === null\)/.test(locksTs)) {
-  fail("source sync: `heldElsewhere` no longer only probes with ifAvailable");
-}
 if (problems) process.exit(1);
 console.log(`NeverWaits holds at ${sites.length} request sites`);
 
-type Kind = "open" | "compact" | "ingest" | "reclaim" | "full" | "run" | "watch" | "reserve" | "pin";
+type Kind = "open" | "compact" | "ingest" | "reclaim" | "full" | "run" | "watch" | "pin";
 /** `live` turns false once the callback's promise settles: work it started and did not await can outlive it. */
 type Held = { readonly kind: Kind; readonly mode: LockMode; readonly name: string; live: boolean };
 const kindOf = (name: string): Kind => {
@@ -107,7 +103,6 @@ const kindOf = (name: string): Kind => {
   if (name.startsWith("opfs-lsm-full/")) return "full";
   if (name.includes(":run:")) return "run";
   if (name.startsWith("opfs-lsm-watch/")) return "watch";
-  if (name.startsWith("opfs-lsm-reserve/")) return "reserve";
   if (name.startsWith("opfs-lsm-pin/")) return "pin";
   throw new Error(`a lock of no known kind: ${name}`);
 };
@@ -139,7 +134,7 @@ const wrapped = {
     const kind = kindOf(name);
     const mode = options.mode ?? "exclusive";
     const waits = !options.ifAvailable;
-    const unawaited = /storage-full\.ts|locks\.ts:114$/.test(requestSite(stack));
+    const unawaited = /storage-full\.ts|locks\.ts:98$/.test(requestSite(stack));
     if (waits && !unawaited) {
       for (const h of mine) {
         if (h.name === name && h.mode === "shared" && mode === "shared") continue;
@@ -170,10 +165,10 @@ let root: FakeDir = fakeOpfs();
 Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
 await installReadWorker();
 
-const host = new EngineHost(findBrowserFs);
+/** A host that keeps a reserve, and one that keeps none. */
+const [reserving, plain] = [4096, 0].map((reserveBytes) => new EngineHost(findBrowserFs, { maxWalBytes: 256, reserveBytes })) as [EngineHost, EngineHost];
 let n = 0;
-const open = (name: string, reserveBytes = 0): Promise<Db> =>
-  openHarnessDb({ name, ingest: createLocalIngestClient(host), maxWalBytes: 256, reserveBytes, rowPostMs: 0 });
+const open = (name: string, host = plain): Promise<Db> => openHarnessDb({ name, ingest: createLocalIngestClient(host), rowPostMs: 0 });
 const settle = <T>(p: Promise<T>) => p.then(() => undefined, () => undefined);
 
 async function writes(db: Db, from: number, count: number): Promise<void> {
@@ -212,8 +207,8 @@ const workloads: Record<string, () => Promise<void>> = {
   },
   "an offer after a refused append, to a handle with a handler and one without": async () => {
     const name = `lock-order-${++n}`;
-    const a = await open(name, 4096);
-    const b = await open(name, 4096);
+    const a = await open(name, reserving);
+    const b = await open(name, reserving);
     let answered = 0;
     const off = a.onStorageFull(async () => {
       answered++;
@@ -229,19 +224,6 @@ const workloads: Record<string, () => Promise<void>> = {
     await turns(50);
     if (answered === 0) throw new Error("no handler answered the offer");
     await a.close();
-    await b.close();
-    await destroyDb(name);
-  },
-  "a reserve size saved by a watch that ended, which the next watch probes": async () => {
-    const name = `lock-order-${++n}`;
-    const a = await open(name, 4096);
-    await writes(a, 0, 10);
-    await ingest(a);
-    await a.close();
-    const b = await open(name, 8192);
-    await writes(b, 10, 10);
-    await ingest(b);
-    await turns(20);
     await b.close();
     await destroyDb(name);
   },

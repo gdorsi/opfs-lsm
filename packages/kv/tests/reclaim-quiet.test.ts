@@ -41,10 +41,10 @@ afterEach(async () => {
 });
 
 /** Quiet or not, it merges L0 at four runs, so a test decides which flush compacts. */
-const newHost = (idleFlushMs = 20) => new EngineHost(findBrowserFs, { idleFlushMs, quietL0Runs: 4 });
+const newHost = (idleFlushMs = 20, maxWalBytes = 1e12) => new EngineHost(findBrowserFs, { maxWalBytes, idleFlushMs, quietL0Runs: 4 });
 
 async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
-  const db = await openHarnessDb({ name: NAME, ingest: client, maxWalBytes: 1e12, ...(wrapFs && { wrapFs }) });
+  const db = await openHarnessDb({ name: NAME, ingest: client, ...(wrapFs && { wrapFs }) });
   open.push(db);
   return db;
 }
@@ -58,9 +58,9 @@ async function deafTab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs): Promi
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   const client = createLocalIngestClient(host);
-  const watch: IngestClient["watch"] = (name, policy) => {
+  const watch: IngestClient["watch"] = (name) => {
     g.BroadcastChannel = real;
-    client.watch(name, policy);
+    client.watch(name);
     g.BroadcastChannel = undefined;
   };
   g.BroadcastChannel = undefined;
@@ -370,7 +370,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
 
 describe("a quiet database gives back the runs a range delete hides", () => {
   it("after a lone delete of every key, with no flush asked", async () => {
-    const db = await openHarnessDb({ name: NAME, ingest: createLocalIngestClient(newHost()), maxWalBytes: 800 });
+    const db = await openHarnessDb({ name: NAME, ingest: createLocalIngestClient(newHost(20, 800)) });
     open.push(db);
     await threeRuns(db);
     await db.batch((tx) => tx.deleteRange({}));

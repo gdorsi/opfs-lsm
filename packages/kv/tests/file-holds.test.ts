@@ -38,12 +38,11 @@ afterEach(() => {
 });
 
 async function openWithHost(fs: MemoryFs) {
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
   const db = await openHarnessDb({
     name: NAME,
     fs,
     ingest: createLocalIngestClient(host),
-    maxWalBytes: 1e12,
   });
   return { db, host };
 }
@@ -150,7 +149,6 @@ describe("run files outlive compaction while a tab reads them", () => {
       name: NAME,
       fs: gated,
       ingest: createLocalIngestClient(host),
-      maxWalBytes: 1e12,
     });
     gate = new Promise((resolve) => (lift = resolve));
     const waiting = new Promise<void>((resolve) => (arrived = resolve));

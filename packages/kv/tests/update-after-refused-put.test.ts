@@ -21,7 +21,7 @@ const opened: Db[] = [];
 beforeEach(() => {
   name = `update-after-refused-put-${++dbCount}`;
   budget = new BudgetFs(new MemoryFs(), 1024 * KiB);
-  host = new EngineHost(() => budget);
+  host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
   restore = refuseWalAppends(name, budget);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   // A flush that the full origin refuses in the background logs.
@@ -41,7 +41,7 @@ afterEach(async () => {
  * would then replace what it wrote. Resolves with what the body read.
  */
 async function putThenUpdate(): Promise<string | undefined> {
-  const db = await openHarnessDb({ name, fs: budget, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  const db = await openHarnessDb({ name, fs: budget, ingest: createLocalIngestClient(host) });
   opened.push(db);
   await db.put(utf("first"), utf("row"));
   await ingest(db);

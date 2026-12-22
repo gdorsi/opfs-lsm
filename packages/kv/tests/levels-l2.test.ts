@@ -25,9 +25,9 @@ it("reads agree with the oracle once compaction reaches L2", async () => {
   let state = 11;
   const rnd = (k: number) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % k;
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
   const name = `levels-l2-${process.pid}`;
-  db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, rowPostMs: 0 });
+  db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0 });
   const oracle = new Oracle();
   const KEYS = 9000;
   const keyOf = (i: number) => utf(`k/${String(i).padStart(5, "0")}`);

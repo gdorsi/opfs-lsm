@@ -58,11 +58,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Options on a host that flushes once 100 bytes wait. */
+const eager = ({ name, fs }: { name: string; fs: MemoryFs }) => ({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 100 })) });
+
 async function storedDatabase() {
   const name = `open-cleanup-${++names}`;
   const fs = new MemoryFs();
-  const client = createLocalIngestClient(new EngineHost(() => fs));
-  const options = { name, fs, ingest: client, maxWalBytes: 1 << 30 };
+  const client = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30 }));
+  const options = { name, fs, ingest: client };
   const db = await openHarnessDb(options);
   for (let i = 0; i < 20; i++) await db.put(enc.encode(`k${i}`), enc.encode("v"));
   await ingest(db);
@@ -97,9 +100,11 @@ describe("a failed openDb", () => {
     expect(open()).toEqual({ idb: 0, channels: 0 });
   });
 
-  it("leaves the host flushing at the maxWalBytes of the handles still open", async () => {
-    const { fs, options } = await storedDatabase();
-    const db = await openHarnessDb({ ...options, maxWalBytes: 100 });
+  it("leaves the host flushing for the handles still open", async () => {
+    const stored = await storedDatabase();
+    const { fs } = stored;
+    const options = eager(stored.options);
+    const db = await openHarnessDb(options);
     const unreadable = (inner: ReadFs): ReadFs => ({
       read: (path, offset, length) => inner.read(path, offset, length),
       list: (dir) => inner.list(dir),
@@ -115,8 +120,8 @@ describe("a failed openDb", () => {
 });
 
 describe("an openDb whose WAL database the browser deletes while it loads", () => {
-  it("leaves the host flushing at the maxWalBytes of the handles opened later", async () => {
-    const { fs, options } = await storedDatabase();
+  it("leaves the host watching for no handle", async () => {
+    const { options } = await storedDatabase();
     let arrived!: () => void;
     const loading = new Promise<void>((resolve) => (arrived = resolve));
     let lift!: () => void;
@@ -130,7 +135,7 @@ describe("an openDb whose WAL database the browser deletes while it loads", () =
         return inner.open(path);
       },
     });
-    const opening = openHarnessDb({ ...options, wrapFs: gated, maxWalBytes: 100 });
+    const opening = openHarnessDb({ ...options, wrapFs: gated });
     await loading;
     const deleted = new Promise((resolve) => {
       indexedDB.deleteDatabase(`opfs-lsm-wal/${options.name}`).onsuccess = resolve;
@@ -140,10 +145,7 @@ describe("an openDb whose WAL database the browser deletes while it loads", () =
     const closed = await opening.catch(() => undefined);
     await closed?.close();
 
-    const db = await openHarnessDb(options);
-    const seq = await db.put(enc.encode("big"), new Uint8Array(150));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect((await loadLatestGeneration(fs))?.through).toBeLessThan(seq);
-    await db.close();
+    // A watch left behind keeps the host's channel open.
+    await vi.waitFor(() => expect(open()).toEqual({ idb: 0, channels: 0 }), { timeout: 2000, interval: 5 });
   });
 });

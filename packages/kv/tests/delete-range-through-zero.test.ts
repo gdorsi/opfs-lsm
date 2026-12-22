@@ -13,11 +13,11 @@ afterEach(async () => {
 let n = 0;
 function backing() {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
   return { fs, host, ingest: createLocalIngestClient(host) as IngestClient, name: `db-${process.pid}-${n++}` };
 }
 async function open(b: ReturnType<typeof backing>): Promise<Db> {
-  const d = await openHarnessDb({ name: b.name, fs: b.fs, ingest: b.ingest, maxWalBytes: 1e12 });
+  const d = await openHarnessDb({ name: b.name, fs: b.fs, ingest: b.ingest });
   opened.push(d);
   return d;
 }

@@ -29,7 +29,7 @@ import { MessageChannel as NodeMessageChannel } from "node:worker_threads";
 import { ClosedError, CommitError, CorruptDatabaseError } from "../../../../src/errors.js";
 import { attachEngineHostPort, type EngineHost } from "../../../../src/host/engine-host.js";
 import { createPortIngestClient } from "../../../../src/host/port-client.js";
-import type { IngestClient, WatchPolicy } from "../../../../src/host/protocol.js";
+import type { IngestClient } from "../../../../src/host/protocol.js";
 
 const turn = () => new Promise((r) => setImmediate(r));
 const settleAll = async () => {
@@ -102,7 +102,6 @@ function connect(wire: Wire, served: EngineHost | Promise<EngineHost>): IngestCl
 }
 
 type Method = "ingest" | "watch" | "unwatch";
-const POLICY: WatchPolicy = { maxWalBytes: 0, compactionMemoryBytes: 0, reserveBytes: 0 };
 
 async function fifo(calls: readonly Method[], turns: readonly boolean[], servedAt: number): Promise<string | undefined> {
   const wire: Wire = { replies: new Map(), invoked: [], asked: [] };
@@ -115,7 +114,7 @@ async function fifo(calls: readonly Method[], turns: readonly boolean[], servedA
     const name = `c${i}`;
     posted.push(`${method} ${name}`);
     if (method === "ingest") void client.ingest(name);
-    else if (method === "watch") client.watch(name, POLICY);
+    else if (method === "watch") client.watch(name);
     else client.unwatch(name);
     if (turns[i]) await turn();
   }

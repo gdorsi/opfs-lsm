@@ -288,7 +288,7 @@ const ROWS: Row[] = [
   { ...STAGED, files: [src("db.ts"), src("host/port-client.ts")], symbols: w("dedicatedHost", "createPortIngestClient") },
 
   { ...TWO_HOSTS, files: [src("host/engine-host.ts"), src("host/reclaim.ts"), src("host/reserve.ts")], symbols: w("trusted", "swept", "pendingBytes", "l0Stop", "l0StopRuns", "saveReserve", "readReserve") },
-  { ...TWO_HOSTS, files: [src("locks.ts")], symbols: w("watchLock", "reserveLock") },
+  { ...TWO_HOSTS, files: [src("locks.ts")], symbols: w("watchLock") },
   { ...TWO_HOSTS, files: [src("turns.ts")], symbols: w("coalesced") },
 
   { why: "packages/automerge/src", files: ["packages/automerge/src/**"], run: [drive("bench automerge/")] },
@@ -343,9 +343,9 @@ const ROWS: Row[] = [
   },
   { why: "The engine's checks", files: ["packages/kv/checked/**"], run: [kv("mutant-canary")] },
   {
-    why: "The ingest trigger: pendingBytes, the idle flush, the limit the tabs ask for",
+    why: "The ingest trigger: pendingBytes, the idle flush, the limit",
     files: [src("host/engine-host.ts"), src("host/budget.ts"), src("backpressure.ts")],
-    symbols: w("pendingBytes", "IDLE_FLUSH_MS", "idleFlushMs", "readAsks", "saveAsks"),
+    symbols: w("pendingBytes", "IDLE_FLUSH_MS", "idleFlushMs", "maxWalBytes"),
     run: [kvTest("tests/ingest-policy.test.ts"), kvTest("tests/backpressure.test.ts"), kvTest("tests/port-ingest.test.ts")],
   },
   { ...IMPLICIT, files: ["packages/*/formal/implicit/**"] },

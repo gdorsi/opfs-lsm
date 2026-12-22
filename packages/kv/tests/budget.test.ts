@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_COMPACTION_MEMORY_BYTES,
+  COMPACTION_MEMORY_BYTES,
   hostBudget,
   MIN_COMPACTION_MEMORY_BYTES,
   type HostBudget,
@@ -11,8 +11,8 @@ const MiB = 1024 * KiB;
 
 describe("hostBudget", () => {
   it("is the swept configuration at the default budget", () => {
-    expect(DEFAULT_COMPACTION_MEMORY_BYTES).toBe(32 * MiB);
-    expect(hostBudget(DEFAULT_COMPACTION_MEMORY_BYTES)).toEqual({
+    expect(COMPACTION_MEMORY_BYTES).toBe(32 * MiB);
+    expect(hostBudget(COMPACTION_MEMORY_BYTES)).toEqual({
       chunkBytes: 128 * KiB,
       tailBytes: 128 * KiB,
       maxSources: 49,

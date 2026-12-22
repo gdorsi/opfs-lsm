@@ -1,7 +1,7 @@
 /**
  * The reserve driver: the real transition table `step`
  * (src/host/reserve.ts), driven the way `onReserve`, `moveReserve`, `act`,
- * `target`, `startWatch`, `addWatcher` and `removeWatcher` drive it
+ * `startWatch`, `addWatcher` and `removeWatcher` drive it
  * (src/host/engine-host.ts), by two hosts that share the saved state, over
  * every interleaving up to the bounds below. docs/reserve.md states the
  * table row by row and tests/reserve-step.test.ts checks each row; what the
@@ -9,13 +9,13 @@
  *
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/reserve-driver/check.ts
  *
- * The world: the saved state and the saved asks, the reserve file's size,
- * each host's watch (its `reserveBytes`, and whether it holds the watch
- * lock), the WAL's head and `ingestedThrough`, the chain one host runs in
+ * The world: the saved state, the reserve file's size, each host's watch
+ * (and whether it holds the watch lock), the WAL's head and `ingestedThrough`, the chain one host runs in
  * the exclusive section (its local state, the effect it awaits), and the
  * jobs waiting for that section. A host's event takes the early skip
  * against the saved state of the moment, or waits; a refused write and
- * `full-done` always wait. A pull goes to every watching host with a fresh
+ * `full-done` always wait. A host no tab watches can still have a write
+ * refused, by a flush that outlived its tabs. A pull goes to every watching host with a fresh
  * id at any time. Each offer posted gets one `full-done`, which goes to
  * every watching host; an offer posted while one is unanswered gets none
  * of its own, as the holder answers one at a time. A host can start or end a
@@ -30,18 +30,16 @@
  *   after the previous one was answered at some head s and a settle had the
  *   log ingested through s, or after a session began or a host ended
  *   mid-chain ("never in a loop");
- * - Recoverable: from every quiet state where a watching host asks for a
- *   reserve, the answers to the offers posted, flushes and settles where the
+ * - Recoverable: from every quiet state where a host watches, the answers to the offers posted, flushes and settles where the
  *   fill fits, and no pull, reach `held b`
- *   with b at least the largest ask and a file of b bytes. After a host
+ *   with b at least `reserveBytes` and a file of b bytes. After a host
  *   ended mid-chain, a refused write may be needed too, as the doc says.
  * Ties to the source: a guard that engine-host.ts still drives `step` as
  * modeled (the early skip, the section's read and loop, the save after the
- * file work, the refused guard, the target, the session start, watch and
- * unwatch), and a run of the real `inspectReserve`, `fillReserve` and
+ * file work, the target, the session start and unwatch), and a run of the real `inspectReserve`, `fillReserve` and
  * `removeReserve` on a byte-budget folder for the file effects modeled.
- * Bounds: WAL seqs up to FORMAL_RESERVE_SEQ (default 2), `reserveBytes` 0
- * or R, a file and a saved state left from an earlier session, at most
+ * Bounds: WAL seqs up to FORMAL_RESERVE_SEQ (default 2), one
+ * `reserveBytes` R for every host, a file and a saved state left from an earlier session, at most
  * FORMAL_RESERVE_WAITING (default 2) jobs waiting. The default takes about
  * a minute.
  */
@@ -68,22 +66,20 @@ const hostSource = fs.readFileSync(path.join(here, "../../../../src/host/engine-
 const guards: readonly [string, RegExp][] = [
   ["early skip", /if \(event\.kind !== "refused" && event\.kind !== "done" && \(await unmoved\(event\)\)\) return false;\s*return exclusive\(\(\) => moveReserve\(event\)\);/],
   ["unmoved reads the saved state", /const state = await withWal\(readReserve, \(\) => undefined\);\s*if \(!state\) return true;\s*const moved = step\(state, event\);\s*return moved\.next === state && moved\.effect\.kind === "none";/],
-  ["section reads the saved state and the target", /const saved = await readReserve\(wal\);\s*const need = await target\(wal\);/],
-  ["refused guard", /if \(event\.kind === "refused" && !need\) return false;/],
+  ["section reads the saved state", /const saved = await readReserve\(wal\);\s*let state = saved;/],
+  ["no reserve, no event", /async function onReserve\(event: ReserveEvent\): Promise<boolean> \{\s*if \(!reserveBytes\) return false;/],
   [
     "chain loop, offer, then save",
-    /let state = saved;\s*let offer = false;\s*for \(let next: ReserveEvent \| undefined = event\.kind === "settle" \? \{ \.\.\.event, target: need \} : event; next; \) \{\s*const moved = step\(state, next\);\s*state = moved\.next;\s*offer \|\|= moved\.effect\.kind === "release" \|\| moved\.effect\.kind === "offer";\s*next = await act\(fs, moved\.effect\);\s*\}\s*if \(offer\) announce\(name, await offerOf\(fs, wal, need\)\);\s*if \(state !== saved\) await saveReserve\(wal, state\)/,
+    /let state = saved;\s*let offer = false;\s*for \(let next: ReserveEvent \| undefined = event; next; \) \{\s*const moved = step\(state, next\);\s*state = moved\.next;\s*offer \|\|= moved\.effect\.kind === "release" \|\| moved\.effect\.kind === "offer";\s*next = await act\(fs, moved\.effect\);\s*\}\s*if \(offer\) announce\(name, await offerOf\(fs, wal\)\);\s*if \(state !== saved\) await saveReserve\(wal, state\)/,
   ],
-  ["target", /const own = watchId \? reserveBytes : 0;\s*const saved = await readAsks\(wal\);\s*const asks = own \? \[own\] : \[\];\s*for \(const bytes of saved\) if \(bytes !== own && \(await heldElsewhere\(reserveLock\(name, bytes\)\)\)\) asks\.push\(bytes\);[\s\S]*?return Math\.max\(0, \.\.\.asks\);/],
-  ["session start", /exclusive\(async \(\) => \{\s*if \(watchId !== wid\) return;\s*if \(await shareLock\(watchLock\(name\), watchEnded\)\) await moveReserve\(\{ kind: "first-watch" \}\);\s*else await withWal\(target, \(\) => 0\);/],
-  ["watch", /reserveBytes = Math\.max\(reserveBytes, policy\.reserveBytes\);\s*if \(policy\.reserveBytes > 0\) void shareLock\(reserveLock\(name, policy\.reserveBytes\), watchEnded\);/],
+  ["session start", /exclusive\(async \(\) => \{\s*if \(watchId === wid && \(await shareLock\(watchLock\(name\), watchEnded\)\)\) await moveReserve\(\{ kind: "first-watch" \}\);/],
   ["unwatch", /watchId = 0;\s*watchEnd\(\);/],
   ["pull", /msg\.kind === "full-pull"\) \{\s*void onReserve\(\{ kind: "pull", id: msg\.id \}\)/],
   ["done", /msg\.kind === "full-done"\) \{\s*void answered\(\)[\s\S]*?async function answered\(\): Promise<void> \{\s*const meta = await walMeta\(\);\s*if \(meta\) await onReserve\(\{ kind: "done", head: meta\.head, ingestedThrough: meta\.ingestedThrough \}\);/],
   ["settle target", /onReserve\(\{ kind: "settle", ingestedThrough, head, target: reserveBytes \}\)/],
   ["inspect", /case "inspect":\s*return \{ kind: "found", bytes: await inspectReserve\(fs\), head: effect\.head, target: effect\.target \};/],
   ["fill", /case "fill":\s*return \(await fillReserve\(fs, effect\.target\)\) === "ok"\s*\? \{ kind: "filled", bytes: effect\.target \}\s*: \{ kind: "fill-refused", head: effect\.head \};/],
-  ["remove and release", /case "remove":\s*case "release":\s*await removeReserve\(fs\);\s*return undefined;/],
+  ["release", /case "release":\s*await removeReserve\(fs\);\s*return undefined;/],
 ];
 const problems: string[] = [];
 for (const [what, re] of guards) if (!re.test(hostSource)) problems.push(`guard: engine-host.ts no longer drives the reserve as modeled (${what})`);
@@ -116,7 +112,7 @@ async function fileEffects(): Promise<number> {
 
 type Monitor = { readonly kind: "free" } | { readonly kind: "asked" } | { readonly kind: "answered"; readonly s: number };
 /** One host. `holds`: it holds the watch lock, taken in its session-start section. */
-type Host = { readonly watching: boolean; readonly bytes: number; readonly holds: boolean };
+type Host = { readonly watching: boolean; readonly holds: boolean };
 type Job = { readonly host: number; readonly event: ReserveEvent | "start" };
 /** `effect` "announce": the loop ended with an offer to post. "save": the save is next. */
 type Chain = {
@@ -130,8 +126,6 @@ type Chain = {
 
 type World = {
   readonly saved: Reserve;
-  /** The saved asks hold R. */
-  readonly asks: boolean;
   readonly file: number;
   readonly hosts: readonly Host[];
   readonly head: number;
@@ -148,17 +142,8 @@ type World = {
 const seq = (n: number): Seq => asSeq(n);
 const quiet = (w: World) => w.chain === undefined && w.waiting.length === 0;
 const isOffered = (r: Reserve) => r.kind === "released" && r.ask.kind === "offered";
-const asked = (w: World) => Math.max(0, ...w.hosts.map((h) => (h.watching ? h.bytes : 0)));
+const watched = (w: World) => w.hosts.some((h) => h.watching);
 const setHost = (w: World, i: number, host: Host): World => ({ ...w, hosts: w.hosts.map((h, j) => (j === i ? host : h)) });
-
-/** `target(wal)` for host `i`: its own ask, and the saved R while another host holds R's lock. */
-function target(w: World, i: number): { readonly need: number; readonly asks: boolean } {
-  const host = w.hosts[i]!;
-  const own = host.watching ? host.bytes : 0;
-  const elsewhere = w.hosts.some((h, j) => j !== i && h.watching && h.bytes === R);
-  const asks = own === R || (w.asks && elsewhere);
-  return { need: asks ? R : 0, asks };
-}
 
 /** One `step` in the chain, with the monitor. */
 function stepIn(w: World, chain: Chain, event: ReserveEvent): World {
@@ -180,19 +165,15 @@ function stepIn(w: World, chain: Chain, event: ReserveEvent): World {
 
 /** The section runs host `job.host`'s job: `moveReserve`, or the session start. */
 function enter(w: World, job: Job): World {
-  const { need, asks } = target(w, job.host);
-  const at = { ...w, asks };
   const chain: Chain = { host: job.host, saved: w.saved, state: w.saved, effect: "save", steps: 0, offer: false };
   if (job.event === "start") {
     const host = w.hosts[job.host]!;
     if (!host.watching) return w;
     const first = !w.hosts.some((h, j) => j !== job.host && h.holds);
-    const held = setHost(at, job.host, { ...host, holds: true });
+    const held = setHost(w, job.host, { ...host, holds: true });
     return first ? stepIn({ ...held, torn: false }, chain, { kind: "first-watch" }) : held;
   }
-  const event = job.event;
-  if (event.kind === "refused" && need === 0) return at;
-  return stepIn(at, chain, event.kind === "settle" ? { ...event, target: need } : event);
+  return stepIn(w, chain, job.event);
 }
 
 /** A host's event reaching `onReserve`: the early skip against the saved state, or a wait for the section. */
@@ -217,7 +198,7 @@ function freshPull(w: World): string {
 }
 
 /** No host watches, so no tab is open to answer an offer. */
-const tabsLeft = (w: World): World => (w.hosts.some((h) => h.watching) ? w : { ...w, answer: false });
+const tabsLeft = (w: World): World => (watched(w) ? w : { ...w, answer: false });
 
 type Edge = { readonly to: World; readonly label: string; readonly helps: boolean };
 
@@ -231,7 +212,7 @@ function successors(w: World): Edge[] {
     const effect = chain.effect;
     const saving = (to: World) => ({ ...to, chain: { ...chain, effect: chain.offer ? ("announce" as const) : ("save" as const) } });
     if (effect === "announce") {
-      add({ ...w, answer: true, chain: { ...chain, effect: "save" } }, "announce", true);
+      add({ ...w, answer: watched(w), chain: { ...chain, effect: "save" } }, "announce", true);
     } else if (effect === "save") {
       add({ ...w, saved: chain.state, chain: undefined }, "save", true);
     } else {
@@ -243,9 +224,8 @@ function successors(w: World): Edge[] {
           add(stepIn({ ...w, file: effect.target }, chain, { kind: "filled", bytes: effect.target }), "act fill ok", true);
           add(stepIn(w, chain, { kind: "fill-refused", head: effect.head }), "act fill refused", false);
           break;
-        case "remove":
         case "release":
-          add(saving({ ...w, file: 0 }), `act ${effect.kind}`, true);
+          add(saving({ ...w, file: 0 }), "act release", true);
           break;
         case "offer":
         case "flush":
@@ -256,7 +236,7 @@ function successors(w: World): Edge[] {
     }
     // The host running the chain ends before the save: its file work stays, its state is lost.
     const torn = w.torn || chain.state !== chain.saved;
-    const gone = setHost({ ...w, chain: undefined, torn, monitor: { kind: "free" } }, chain.host, { watching: false, bytes: 0, holds: false });
+    const gone = setHost({ ...w, chain: undefined, torn, monitor: { kind: "free" } }, chain.host, { watching: false, holds: false });
     add(tabsLeft({ ...gone, waiting: gone.waiting.filter((job) => job.host !== chain.host) }), "end mid-chain", false);
   } else if (w.waiting.length > 0) {
     const [job, ...rest] = w.waiting;
@@ -267,9 +247,9 @@ function successors(w: World): Edge[] {
   const watching = w.hosts.flatMap((h, i) => (h.watching ? [i] : []));
   const meta = { head: seq(w.head), ingestedThrough: seq(w.ingested) };
   for (const i of watching) {
-    add(arrive(w, i, { kind: "settle", ...meta, target: w.hosts[i]!.bytes }), `settle@${i}`, true);
-    add(arrive(w, i, { kind: "refused", head: seq(w.head) }), `refused@${i}`, false);
+    add(arrive(w, i, { kind: "settle", ...meta, target: R }), `settle@${i}`, true);
   }
+  for (let i = 0; i < HOSTS; i++) add(arrive(w, i, { kind: "refused", head: seq(w.head) }), `refused@${i}`, false);
   if (watching.length > 0) {
     const id = freshPull(w);
     let pulled: World | undefined = w;
@@ -283,15 +263,11 @@ function successors(w: World): Edge[] {
   }
   for (let i = 0; i < HOSTS; i++) {
     const host = w.hosts[i]!;
-    for (const bytes of [0, R]) {
-      if (host.watching) {
-        if (bytes > host.bytes) add(setHost(w, i, { ...host, bytes }), `watch ${bytes}@${i}`, false);
-      } else if (w.waiting.length < MAX_WAITING) {
-        add({ ...setHost(w, i, { watching: true, bytes, holds: false }), waiting: [...w.waiting, { host: i, event: "start" }] }, `watch ${bytes}@${i}`, false);
-      }
+    if (!host.watching && w.waiting.length < MAX_WAITING) {
+      add({ ...setHost(w, i, { watching: true, holds: false }), waiting: [...w.waiting, { host: i, event: "start" }] }, `watch@${i}`, false);
     }
     if (host.watching) {
-      const left = setHost(w, i, { watching: false, bytes: 0, holds: false });
+      const left = setHost(w, i, { watching: false, holds: false });
       add(tabsLeft({ ...left, waiting: left.waiting.filter((job) => job.host !== i || job.event !== "start") }), `unwatch@${i}`, false);
     }
   }
@@ -320,9 +296,8 @@ function key(w: World): string {
   const c = w.chain;
   return [
     encReserve(w.saved),
-    w.asks ? 1 : 0,
     w.file,
-    w.hosts.map((h) => `${h.watching ? 1 : 0}${h.bytes}${h.holds ? 1 : 0}`).join(""),
+    w.hosts.map((h) => `${h.watching ? 1 : 0}${h.holds ? 1 : 0}`).join(""),
     `${w.head}${w.ingested}`,
     c ? `${c.host}${encReserve(c.saved)},${encReserve(c.state)},${encEffect(c.effect)}${c.steps}${c.offer ? 1 : 0}` : "",
     w.waiting.map((j) => `${j.host}${j.event === "start" ? "S" : encEvent(j.event)}`).join(";"),
@@ -335,7 +310,7 @@ function key(w: World): string {
 function explore(): { states: number; edges: number } {
   const ids = new Map<string, number>();
   const queue: World[] = [];
-  /** Per state: quiet with a watching host that asks for a reserve, and whether it is good. */
+  /** Per state: quiet with a watching host, and whether it is good. */
   const mustRecover: number[] = [];
   const good: boolean[] = [];
   /** The edges Recoverable may take, as to -> from pairs. */
@@ -350,19 +325,17 @@ function explore(): { states: number; edges: number } {
       id = ids.size;
       ids.set(k, id);
       queue.push(w);
-      const must = quiet(w) && asked(w) > 0;
-      good.push(must && w.saved.kind === "held" && w.saved.bytes >= asked(w) && w.file === w.saved.bytes);
+      const must = quiet(w) && watched(w);
+      good.push(must && w.saved.kind === "held" && w.saved.bytes >= R && w.file === w.saved.bytes);
       if (must) mustRecover.push(id);
     }
     return id;
   };
-  const idle: Host = { watching: false, bytes: 0, holds: false };
+  const idle: Host = { watching: false, holds: false };
   const earlier: Reserve[] = [{ kind: "unknown" }, { kind: "held", bytes: 0 }, { kind: "held", bytes: R }, { kind: "released", ask: { kind: "offered", head: seq(0) } }, { kind: "released", ask: { kind: "after", seq: seq(0) } }];
   for (const saved of earlier) {
     for (const file of [0, R / 2, R, 2 * R]) {
-      for (const asks of [false, true]) {
-        visit({ saved, asks, file, hosts: Array.from({ length: HOSTS }, () => idle), head: 0, ingested: 0, chain: undefined, waiting: [], monitor: { kind: "free" }, answer: false, torn: true });
-      }
+      visit({ saved, file, hosts: Array.from({ length: HOSTS }, () => idle), head: 0, ingested: 0, chain: undefined, waiting: [], monitor: { kind: "free" }, answer: false, torn: true });
     }
   }
   let edgeCount = 0;

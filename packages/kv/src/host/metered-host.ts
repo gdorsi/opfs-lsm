@@ -4,7 +4,7 @@ import { CountingFs, emptyIoCounters, type IoCounters } from "../opfs/counting-f
 import { GENERATION_NONE, type Generation } from "../seq.js";
 import { engineMemoryBytes, watchEngine } from "../store/engine.js";
 import { loadGeneration } from "../store/generation.js";
-import { destroyed, EngineHost, type FsFactory, type HostOptions, type Meter } from "./engine-host.js";
+import { destroyed, EngineHost, type FsFactory, type HostOptions, type HostSizes, type Meter } from "./engine-host.js";
 import type { HostStats } from "./protocol.js";
 
 /** What this context's engine dropped, recycled and reserved since this module loaded. */
@@ -55,14 +55,15 @@ function countingMeter(counted: Map<DbName, Counts>): Meter {
 
 /**
  * The host of tests, benches and the metered SharedWorker: the shipped host
- * with a meter, so `stats` answers. `@opfs-lsm/kv/testing` exports it as `EngineHost`.
+ * with a meter, so `stats` answers. It keeps no reserve unless given
+ * `reserveBytes`, so a test or a bench writes no file it did not ask for. `@opfs-lsm/kv/testing` exports it as `EngineHost`.
  */
 export class MeteredHost extends EngineHost {
   private readonly counted: Map<DbName, Counts>;
 
   constructor(fsFactory: FsFactory, options?: HostOptions) {
     const counted = new Map<DbName, Counts>();
-    super(fsFactory, options, countingMeter(counted));
+    super(fsFactory, { reserveBytes: 0, ...options }, countingMeter(counted));
     this.counted = counted;
   }
 
@@ -104,3 +105,9 @@ export class MeteredHost extends EngineHost {
     });
   }
 }
+
+/** The name of the metered worker that serves database `name` with `sizes`. */
+export const meteredName = (name: DbName, sizes: HostSizes): string => `opfs-lsm:${name}#${JSON.stringify(sizes)}`;
+
+/** The sizes in a `meteredName`. */
+export const sizesOf = (workerName: string): HostSizes => JSON.parse(workerName.slice(workerName.lastIndexOf("#") + 1)) as HostSizes;

@@ -269,7 +269,7 @@ describe("a failed durable op, then a crash", () => {
       return i;
     };
     const a = new Traced(`fault-crash-${++runs}`);
-    a.host = new EngineHost(() => a.fs, { idleFlushMs: 10, idleFlushDueMs: 20 });
+    a.host = new EngineHost(() => a.fs, { maxWalBytes: 1 << 30, idleFlushMs: 10, idleFlushDueMs: 20 });
     a.faults.kinds = new Set<SiteKind>(["idb-write"]);
     let before: DurableOp[];
     try {
@@ -412,8 +412,8 @@ async function recoverWithFault(
   const unregister = traceWal(name, faults);
   const head = headAt(ops, cut.idb);
   const hi = model === "process" ? head : oracle.head;
-  const host = new EngineHost(() => fs);
-  const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   const log: string[] = [];
   const fail = (err: unknown): never => {
     throw new Error(`${(err as Error).message}\n${log.join("\n")}`);

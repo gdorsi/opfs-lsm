@@ -1,41 +1,29 @@
-import { constraint } from "../errors.js";
 import { TARGET_RUN_BYTES } from "../store/levels.js";
 
-/** What a tab asks for unless a test sets `compactionMemoryBytes`. */
-export const DEFAULT_COMPACTION_MEMORY_BYTES = 32 << 20;
-
-/** A test's `compactionMemoryBytes`, or the default unless it is positive. The tab normalizes it once, before it tells the host. */
-export function compactionMemoryOf(asked: number | undefined): number {
-  return asked !== undefined && asked > 0 ? asked : DEFAULT_COMPACTION_MEMORY_BYTES;
-}
+/** What a host may spend on flushing and compacting one database: its wasm heap and the run data in flight (`hostBudget`). */
+export const COMPACTION_MEMORY_BYTES = 32 << 20;
 
 /**
- * What a tab asks the host to keep in the reserve file unless a test sets
- * `reserveBytes`. A database filled to the limit needs room to flush its WAL
- * and to compact before a delete frees a byte: the flush run and the
- * compaction outputs are written before their inputs go.
+ * What the host keeps in the reserve file. A database filled to the limit
+ * needs room to flush its WAL and to compact before a delete frees a byte:
+ * the flush run and the compaction outputs are written before their inputs go.
  */
-const DEFAULT_RESERVE_BYTES = 24 << 20;
-
-/** A test's `reserveBytes`, or the default. `ConstraintError` unless it is an integer of at least 0. */
-export function reserveOf(asked: number | undefined): number {
-  const bytes = asked ?? DEFAULT_RESERVE_BYTES;
-  if (!Number.isSafeInteger(bytes) || bytes < 0) constraint("invalid reserveBytes");
-  return bytes;
-}
+export const RESERVE_BYTES = 24 << 20;
 
 /**
+ * The host flushes the WAL into L0 runs once the records waiting for ingest
+ * hold this many key and value bytes, overwrites and deletes included.
  * Every openDb replays the whole uningested WAL on the tab's main thread, at
  * a cost per row. 1 MiB keeps that replay near 40 ms with ~100-byte ops
  * (measured on Yjs docs: 4 MiB opened in 71-91 ms, 1 MiB in 39-44 ms,
  * 256 KiB in 25-39 ms). Lower limits mean more ingests and L0 compactions
  * for little more open time saved.
  */
-export const DEFAULT_MAX_WAL_BYTES = 1 << 20;
+export const MAX_WAL_BYTES = 1 << 20;
 
 /**
  * A database with no row from any tab for this long is flushed, when at
- * least `maxWalBytes / IDLE_FLUSH_SHARE` wait. A fresh tab replays the tail
+ * least `MAX_WAL_BYTES / IDLE_FLUSH_SHARE` wait. A fresh tab replays the tail
  * before `openDb` resolves, and reads a flushed row from a run page instead
  * of memory: below the share, the open saves less than that first page costs.
  */
@@ -45,7 +33,7 @@ export const IDLE_FLUSH_SHARE = 8;
 /**
  * The longest a row waits for that flush while rows keep coming. A writer
  * that never pauses for `IDLE_FLUSH_MS`, such as a typist, would otherwise
- * leave up to `maxWalBytes` of small records for the next open to replay.
+ * leave up to `MAX_WAL_BYTES` of small records for the next open to replay.
  */
 export const IDLE_FLUSH_DUE_MS = 5000;
 

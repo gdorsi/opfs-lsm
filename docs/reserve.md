@@ -3,9 +3,8 @@
 How the host keeps the reserve file, what it does when the browser refuses a write, and how a tab
 frees space when asked. What the reserve promises is in [design.md](design.md#reserve).
 
-The hosts of a database share one reserve ([Several hosts](#several-hosts)). Each tab asks
-for a size, 24 MiB unless a test asks for another, and the target is the largest that an open tab of
-any host asked for. With a target of 0 the host keeps no file and makes no offer.
+The hosts of a database share one reserve ([Several hosts](#several-hosts)). Its target size is
+24 MiB, the same in every host of a build. No tab passes it.
 
 **File.** `opfs-lsm/<name>/reserve` holds as many zero bytes as the target. The bytes are written, not
 left by a truncate: a sparse file holds quota and no disk blocks, and a full disk refuses a write
@@ -25,11 +24,9 @@ for held. A pair with no row changes nothing.
 
 | State | Event | Next | The host |
 |---|---|---|---|
-| unknown | a settle, with the target 0 | held 0 | removes the file |
 | unknown | a settle | held | reads the file's size, and writes the file when it differs from the target |
 | unknown | a refused write | offered | removes the file and posts the offer; the write runs again |
 | held `b` | a settle, with `b` under the target | held | writes the file |
-| held `b` over 0 | a settle, with the target 0 | held 0 | removes the file |
 | held `b` over 0 | a refused write | offered | removes the file and posts the offer; the write runs again |
 | held 0 | a refused write, or a fill the browser refuses | offered | posts the offer |
 | offered | `full-pull` with an `id` it has not offered for | offered | posts the offer again |
@@ -86,13 +83,8 @@ two builds run SharedWorkers whose URLs differ. They share the reserve this way:
   the next refused write releases and offers again. An event that leaves the saved state as it is
   takes no lock, except a refused write and `full-done`, which can arrive before the offer's state
   is saved.
-- **Target.** While a tab of it has the database open, a host holds the Web Lock
-  `opfs-lsm-reserve/<name>/<bytes>` shared for each size over 0 that its tabs asked for. In
-  the exclusive section, when its first tab opens and each time it moves the state, it adds the
-  largest to the sizes saved under the `meta` key `reserveAsks`. It drops a saved size whose lock
-  it gets with `ifAvailable`, since no host alive holds it. The target is the largest size left.
-  No host lists the locks with `locks.query()`: in Chrome that evicts every page in the
-  back/forward cache that holds a lock.
+- **Two builds with different targets.** A host never shrinks the file inside a session, so the
+  larger target wins. The next session writes the file at the target of the host that settles first.
 - **Session.** While a tab of it has the database open, a host holds the Web Lock
   `opfs-lsm-watch/<name>` shared. A host probes it in the exclusive section when its first tab opens
   the database. When no other host holds it or asks for it,
@@ -100,5 +92,4 @@ two builds run SharedWorkers whose URLs differ. They share the reserve this way:
   session may have left the file and the state apart. Of hosts that start at once, one finds the
   lock free.
 - **A crashed tab.** No browser tells a SharedWorker that a tab of it crashed, so its host counts
-  that tab as open, and holds both locks for it, until the worker ends. The tab's size
-  stays in the target meanwhile. A dedicated Worker ends with its tab.
+  that tab as open, and holds the watch lock for it, until the worker ends. A dedicated Worker ends with its tab.

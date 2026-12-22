@@ -237,8 +237,8 @@ describe("a flush that a range delete overtakes", () => {
         return fs.create(path);
       },
     };
-    const host = new EngineHost(() => gated);
-    const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+    const host = new EngineHost(() => gated, { maxWalBytes: 1 << 30 });
+    const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host) });
     opened.push(db);
     await writeRows(db);
     // A mark the flush folds, so installing it retires marks.
@@ -260,9 +260,9 @@ describe("a scan over a range delete", () => {
 
   it("reads no page of a run the delete covers within the scan, and reads a run it covers in part", async () => {
     const { fs: gated, gate } = compactionGate(fs);
-    const host = new EngineHost(() => gated);
+    const host = new EngineHost(() => gated, { maxWalBytes: 1 << 30 });
     const tab = async () => {
-      const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30 });
+      const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host) });
       opened.push(db);
       return db;
     };

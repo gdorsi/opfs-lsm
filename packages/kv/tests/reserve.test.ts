@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openOn } from "../src/db.js";
-import { ConstraintError, type Db, type StorageFull } from "../src/index.js";
+import { type Db, type StorageFull } from "../src/index.js";
+import { EngineHost as ShippedHost } from "../src/host/engine-host.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
 import {
   createLocalIngestClient,
@@ -11,7 +11,6 @@ import {
   openHarnessDb,
   readStats,
   settle,
-  type IngestClient,
 } from "../src/testing.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { BudgetFs } from "./sim/byte-budget.js";
@@ -59,11 +58,11 @@ afterEach(async () => {
 
 /** A host on `folder` itself: a flush can outlive its test, and must not reach the next one's folder. */
 function hostOf(folder: BudgetFs, overrides: ConstructorParameters<typeof EngineHost>[1] = {}): EngineHost {
-  return new EngineHost(() => folder, overrides);
+  return new EngineHost(() => folder, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, ...overrides });
 }
 
-async function open(reserveBytes: number): Promise<Db> {
-  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes });
+async function open(): Promise<Db> {
+  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);
   return db;
 }
@@ -120,7 +119,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from }, (_
 
 describe("a full origin", () => {
   it("recovers a time-ordered database: the refused flush lands, one handler call frees half the rows, and the reserve returns", async () => {
-    const db = await open(RESERVE);
+    const db = await open();
     let rows = 0;
     let atFull = 0;
     const calls: StorageFull[] = [];
@@ -147,7 +146,7 @@ describe("a full origin", () => {
     expect(await readAll(db)).toEqual(range(rows / 2, rows));
   }, 60_000);
   it("recovers a database of random keys", async () => {
-    const db = await open(RESERVE);
+    const db = await open();
     const half = enc.encode("k5");
     let calls = 0;
     db.onStorageFull(async () => {
@@ -173,7 +172,7 @@ describe("a full origin", () => {
   }, 60_000);
 
   it("asks a handler that frees nothing once per pass, never in a loop, and loses no row", async () => {
-    const db = await open(RESERVE);
+    const db = await open();
     let calls = 0;
     db.onStorageFull(async () => void calls++);
     const rows = await fillToRefusal(db);
@@ -191,7 +190,7 @@ describe("a full origin", () => {
   }, 60_000);
 
   it("makes no second offer, and writes no reserve, while a handler is still answering", async () => {
-    const db = await open(RESERVE);
+    const db = await open();
     let calls = 0;
     let answer!: () => void;
     const answered = new Promise<void>((resolve) => (answer = resolve));
@@ -214,8 +213,8 @@ describe("a full origin", () => {
 
   it("with no handler in any handle, warns once per handle and writes the reserve again once space is free", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const a = await open(RESERVE);
-    await open(RESERVE);
+    const a = await open();
+    await open();
     const rows = await fillToRefusal(a);
     await until(() => warn.mock.calls.length === 2, "a warning from each handle");
     expect(String(warn.mock.calls[0]![0])).toMatch("add onStorageFull");
@@ -235,7 +234,7 @@ describe("a full origin", () => {
 
   it("offers once when the reserve never fits, and not at open", async () => {
     budget.limit = RESERVE / 2;
-    const db = await open(RESERVE);
+    const db = await open();
     const calls: StorageFull[] = [];
     db.onStorageFull(async (full) => void calls.push(full));
     await turns(100);
@@ -257,7 +256,7 @@ describe("a full origin", () => {
     });
 
     it("writes the reserve once a handler frees space outside kv", async () => {
-      const db = await open(RESERVE);
+      const db = await open();
       let calls = 0;
       db.onStorageFull(async () => {
         calls += 1;
@@ -269,7 +268,7 @@ describe("a full origin", () => {
     });
 
     it("writes the reserve once a handler frees space with a range delete of every key", async () => {
-      const db = await open(RESERVE);
+      const db = await open();
       db.onStorageFull(async () => {
         await db.batch((tx) => tx.deleteRange({}));
         budget.limit = BUDGET;
@@ -285,12 +284,12 @@ describe("an offer", () => {
   /** An origin too small for the reserve: the first pass that ends offers. */
   async function openFull(): Promise<Db> {
     budget.limit = RESERVE / 2;
-    return open(RESERVE);
+    return open();
   }
 
   it("is answered by one handle, once, when several have a handler", async () => {
     const a = await openFull();
-    const b = await open(RESERVE);
+    const b = await open();
     let calls = 0;
     a.onStorageFull(async () => void calls++);
     b.onStorageFull(async () => void calls++);
@@ -302,7 +301,7 @@ describe("an offer", () => {
 
   it("is not answered on a lock grant that lands after the handler unsubscribed", async () => {
     const a = await openFull();
-    const b = await open(RESERVE);
+    const b = await open();
     let calls = 0;
     let strays = 0;
     a.onStorageFull(async () => void calls++);
@@ -324,7 +323,7 @@ describe("an offer", () => {
 
   it("goes to another handle when the answering one closes mid-handler", async () => {
     const a = await openFull();
-    const b = await open(RESERVE);
+    const b = await open();
     let started!: () => void;
     const inHandler = new Promise<void>((resolve) => (started = resolve));
     a.onStorageFull(async () => {
@@ -365,8 +364,12 @@ describe("an offer", () => {
 describe("the reserve file", () => {
   const KiB = 1024;
 
+  beforeEach(() => {
+    host = hostOf(budget, { reserveBytes: 64 * KiB });
+  });
+
   it("is not written by the open, and is written by the first pass that ends", async () => {
-    const db = await open(64 * KiB);
+    const db = await open();
     await turns(100);
     expect(fs.publishedPaths()).toEqual([]);
     await flushOne(db, 0);
@@ -374,29 +377,43 @@ describe("the reserve file", () => {
   });
 
   it("is written on a quiet database once it has been idle", async () => {
-    host = hostOf(budget, { idleFlushMs: 20 });
-    await open(64 * KiB);
+    host = hostOf(budget, { reserveBytes: 64 * KiB, idleFlushMs: 20 });
+    await open();
     expect(fs.publishedPaths()).toEqual([]);
     await until(() => budget.sizeOf(RESERVE_PATH) === 64 * KiB, "the reserve");
     expect(fs.publishedPaths()).toEqual([RESERVE_PATH]);
   });
 
-  it("has the largest size any open handle asks for, and the size of the next session after all closed", async () => {
-    const a = await open(64 * KiB);
-    await flushOne(a, 0);
+  it("is rewritten by the next session when the size of the host changed", async () => {
+    await flushOne(await open(), 0);
     expect(budget.sizeOf(RESERVE_PATH)).toBe(64 * KiB);
-    const b = await open(128 * KiB);
-    await flushOne(b, 1);
-    expect(budget.sizeOf(RESERVE_PATH)).toBe(128 * KiB);
-
     for (const db of opened.splice(0)) await db.close();
-    expect(budget.sizeOf(RESERVE_PATH)).toBe(128 * KiB);
-    await flushOne(await open(64 * KiB), 2);
+
+    host = hostOf(budget, { reserveBytes: 32 * KiB });
+    await flushOne(await open(), 1);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(32 * KiB);
+  });
+
+  it("is released for a flush the browser refuses after the last tab closed", async () => {
+    const db = await open();
+    await flushOne(db, 0);
     expect(budget.sizeOf(RESERVE_PATH)).toBe(64 * KiB);
+    await db.batch((tx) => {
+      for (let i = 1; i <= 20; i++) tx.put(keyOf(i), noise(i));
+    });
+    await db.close();
+    opened.length = 0;
+
+    budget.limit = budget.used;
+    await host.ingest(name);
+    expect(budget.refused).toBe(1);
+    expect(budget.sizeOf(RESERVE_PATH)).toBe(0);
+    budget.limit = BUDGET;
+    expect(await readAll(await open())).toHaveLength(21);
   });
 
   it("survives the sweeps, stays out of the stats layout, and goes with destroyDb", async () => {
-    const db = await open(64 * KiB);
+    const db = await open();
     for (let from = 0; from < 8 * BATCH; from += BATCH) {
       await putBatch(db, from);
       await ingest(db);
@@ -413,38 +430,33 @@ describe("the reserve file", () => {
   });
 
   it("is written again after destroyDb, although a tab that went away without closing still counts as open", async () => {
-    host.watch(name, { maxWalBytes: 1 << 30, compactionMemoryBytes: 32 * MiB, reserveBytes: 64 * KiB });
-    await flushOne(await open(64 * KiB), 0);
+    host.watch(name);
+    await flushOne(await open(), 0);
     expect(budget.sizeOf(RESERVE_PATH)).toBe(64 * KiB);
     await destroyHarnessDb({ name, fs: budget });
     opened.length = 0;
     expect(fs.publishedPaths()).toEqual([]);
 
-    await flushOne(await open(64 * KiB), 0);
+    await flushOne(await open(), 0);
     expect(budget.sizeOf(RESERVE_PATH)).toBe(64 * KiB);
   });
 });
 
 describe("reserveBytes", () => {
-  it("must be an integer of at least 0", async () => {
-    for (const bad of [-1, 1.5, NaN, Infinity]) await expect(open(bad)).rejects.toThrow(ConstraintError);
+  it("is 24 MiB in the host an app gets, and 0 in the host of tests and benches", async () => {
+    for (const [made, bytes] of [[new ShippedHost(() => fs), 24 * MiB], [new EngineHost(() => fs), undefined]] as const) {
+      const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(made) });
+      await flushOne(db, 0);
+      await made.ingest(name, true);
+      expect((await fs.read(RESERVE_PATH, 0, Infinity))?.byteLength).toBe(bytes);
+      await db.close();
+      await destroyHarnessDb({ name, fs });
+    }
   });
 
-  it("is 24 MiB in openDb unless given, and 0 in openHarnessDb", async () => {
-    const policies: { reserveBytes: number }[] = [];
-    const local = createLocalIngestClient(host);
-    const client: IngestClient = { ...local, watch: (n, policy) => (policies.push(policy), local.watch(n, policy)) };
-    opened.push(await openOn({ name }, () => () => ({ fs, ingest: client })));
-    opened.push(await openHarnessDb({ name, fs, ingest: client }));
-    expect(policies.map((policy) => policy.reserveBytes)).toEqual([24 * MiB, 0]);
-  });
-
-  it("keeps no file at 0, removes the one an earlier session left, retries nothing and calls no handler", async () => {
-    await flushOne(await open(64 * 1024), 0);
-    for (const db of opened.splice(0)) await db.close();
-    expect(budget.sizeOf(RESERVE_PATH)).toBe(64 * 1024);
-
-    const db = await open(0);
+  it("keeps no file at 0, retries nothing and calls no handler", async () => {
+    host = hostOf(budget, { reserveBytes: 0 });
+    const db = await open();
     let calls = 0;
     db.onStorageFull(async () => void calls++);
     await flushOne(db, 1);

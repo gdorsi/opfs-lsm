@@ -126,10 +126,10 @@ async function run(seed: number): Promise<void> {
   const name = `wal-full-random-${seed}`;
   const fs = new MemoryFs();
   const budget = new BudgetFs(fs, 1 << 30);
-  const host = new EngineHost(() => budget);
+  const host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
   restore = refuseWalAppends(name, budget);
   const open = () =>
-    openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+    openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
 
   const problems: string[] = [];
   const asked = new WeakSet<Db>();

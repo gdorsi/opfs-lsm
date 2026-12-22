@@ -17,7 +17,7 @@ import { encodeTuple, tupleBounds } from "../../../src/tuple.js";
 import { createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../../../src/testing.js";
 
 const fs = new MemoryFs();
-const db = await openHarnessDb({ name: "cex-tuple-bounds-ff", fs, ingest: createLocalIngestClient(new EngineHost(() => fs)), maxWalBytes: 1e12 });
+const db = await openHarnessDb({ name: "cex-tuple-bounds-ff", fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 })) });
 const key = encodeTuple([], new Uint8Array(8192).fill(0xff));
 await db.put(key, Uint8Array.of(1));
 const bounds = tupleBounds(key);

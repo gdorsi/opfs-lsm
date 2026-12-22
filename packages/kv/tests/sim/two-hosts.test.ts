@@ -69,7 +69,7 @@ async function run(seed: number): Promise<void> {
   const name = `two-hosts-${seed}`;
   const fs = new MemoryFs();
   const open = () =>
-    openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, HOST)), maxWalBytes: 24 * 1024 });
+    openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 24 * 1024, ...HOST })) });
   const dbs = [await open(), await open()];
   const model = new Map<string, string>();
   let head = 0;

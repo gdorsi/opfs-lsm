@@ -38,7 +38,7 @@ describe("two puts of one key from one handle at the memtable limit", () => {
     const fs = new MemoryFs();
     // One host. The tab's own flush requests wait at a gate, the way a busy
     // SharedWorker answers them late; the host flushes meanwhile for another reason.
-    const host = createLocalIngestClient(new EngineHost(() => fs));
+    const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let asked = 0;
@@ -51,7 +51,7 @@ describe("two puts of one key from one handle at the memtable limit", () => {
         return host.ingest(name, waitForCompaction);
       },
     };
-    const db = await openHarnessDb({ name: NAME, fs, ingest: tabClient, memtableBytes: MiB, maxWalBytes: 1e12 });
+    const db = await openHarnessDb({ name: NAME, fs, ingest: tabClient, memtableBytes: MiB });
     opened.push(db);
 
     const key = enc.encode("title");
@@ -86,7 +86,7 @@ describe("two puts of one key from one handle at the memtable limit", () => {
   it("a put that waits at the limit rejects with ClosedError once the handle closes", async () => {
     await wipe();
     const fs = new MemoryFs();
-    const host = createLocalIngestClient(new EngineHost(() => fs));
+    const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let asked = 0;
@@ -98,7 +98,7 @@ describe("two puts of one key from one handle at the memtable limit", () => {
         return gate.then(() => host.ingest(name, waitForCompaction));
       },
     };
-    const db = await openHarnessDb({ name: NAME, fs, ingest: tabClient, memtableBytes: MiB, maxWalBytes: 1e12 });
+    const db = await openHarnessDb({ name: NAME, fs, ingest: tabClient, memtableBytes: MiB });
     let held: Promise<number> | undefined;
     for (let i = 0; i < 500 && !held; i++) {
       const put = db.put(filler(i), new Uint8Array(16 * 1024).fill(i % 251));

@@ -60,32 +60,31 @@ afterEach(cleanUp);
  * `reopen` opens a handle through a new host on the same folders, as a later
  * page load does, so it reads what reached each name's own files.
  */
-function origin() {
+function origin(maxWalBytes = 1e12) {
   const folders = new Map<string, MemoryFs>();
   const folder = (name: string) => {
     let fs = folders.get(name);
     if (!fs) folders.set(name, (fs = new MemoryFs()));
     return fs;
   };
-  const host = new EngineHost(folder);
+  const host = new EngineHost(folder, { maxWalBytes });
   const client = createLocalIngestClient(host);
-  const options = (name: string, ingest = client, maxWalBytes = 1e12) => ({
+  const options = (name: string, ingest = client) => ({
     name,
     fs: folder(name),
     ingest,
-    maxWalBytes,
   });
-  const openWith = async (name: string, ingest = client, maxWalBytes?: number) => {
-    const db = await openHarnessDb(options(name, ingest, maxWalBytes));
+  const openWith = async (name: string, ingest = client) => {
+    const db = await openHarnessDb(options(name, ingest));
     opened.push(db);
     return db;
   };
   return {
     host,
     folder,
-    /** A handle on `name`. `maxWalBytes` defaults to never flushing on its own. */
-    open: (name: string, maxWalBytes?: number) => openWith(name, client, maxWalBytes),
-    reopen: (name: string) => openWith(name, createLocalIngestClient(new EngineHost(folder))),
+    /** A handle on `name`. By default the host flushes nothing on its own. */
+    open: (name: string) => openWith(name),
+    reopen: (name: string) => openWith(name, createLocalIngestClient(new EngineHost(folder, { maxWalBytes }))),
     destroy: (name: string) => destroyHarnessDb(options(name)),
   };
 }
@@ -632,10 +631,10 @@ describe("the Web Locks of one name", () => {
 });
 
 describe("auto-flush of one name", () => {
-  it("flushes the name whose WAL passed its maxWalBytes, and leaves the other's WAL alone", async () => {
-    const { host, folder, open } = origin();
+  it("flushes the name whose WAL passed maxWalBytes, and leaves the other's WAL alone", async () => {
+    const { host, folder, open } = origin(1_000);
     const [A, B] = names();
-    const a = await open(A, 1_000);
+    const a = await open(A);
     const b = await open(B);
     await writeRound(b, 0);
 

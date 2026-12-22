@@ -101,10 +101,10 @@ async function run(seed: number): Promise<void> {
   const rnd = (k: number) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % k;
   const keys = keysOf(rnd);
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { flushRunBytes: 2048, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
+  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, flushRunBytes: 2048, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
   const name = `read-differential-${process.pid}-${++n}`;
   const cache = seed % 2 === 1 ? { cacheBytes: 1 << 20 } : {};
-  db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), maxWalBytes: 1 << 30, rowPostMs: 0, ...cache });
+  db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0, ...cache });
   const d = db;
   const oracle = new Oracle();
   let v = 0;

@@ -37,14 +37,12 @@ describe("ingest across two hosts", () => {
     const a = await openHarnessDb({
       name: "lock-db",
       fs,
-      ingest: createLocalIngestClient(new EngineHost(() => fs)),
-      maxWalBytes,
+      ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes })),
     });
     const b = await openHarnessDb({
       name: "lock-db",
       fs,
-      ingest: createLocalIngestClient(new EngineHost(() => fs)),
-      maxWalBytes,
+      ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes })),
     });
     for (let round = 0; round < 6; round++) {
       await a.put(utf(`a${round}`), utf(`${round}`));
@@ -54,8 +52,7 @@ describe("ingest across two hosts", () => {
     const fresh = await openHarnessDb({
       name: "lock-db",
       fs,
-      ingest: createLocalIngestClient(new EngineHost(() => fs)),
-      maxWalBytes,
+      ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes })),
     });
     for (let round = 0; round < 6; round++) {
       for (const who of ["a", "b"]) {

@@ -74,12 +74,11 @@ async function setup(flushRunBytes: number, l0StopRuns?: number) {
   const inner = new MemoryFs();
   const { fs, published, hold } = hostFs(inner);
   const limits = l0StopRuns === undefined ? { flushRunBytes } : { flushRunBytes, l0StopRuns };
-  const host = new EngineHost(() => fs, limits);
+  const host = new EngineHost(() => fs, { maxWalBytes: 1e12, ...limits });
   const db = await openHarnessDb({
     name: NAME,
     fs: inner,
     ingest: createLocalIngestClient(host),
-    maxWalBytes: 1e12,
   });
   return { inner, host, db, published, hold };
 }
@@ -141,7 +140,6 @@ describe("a flush of a large backlog", () => {
       name: NAME,
       fs: inner,
       ingest: createLocalIngestClient(host),
-      maxWalBytes: 1e12,
     });
     expect(await fresh.get(key(0))).toEqual(value(50, 100));
     expect(await fresh.get(key(1))).toBeUndefined();
