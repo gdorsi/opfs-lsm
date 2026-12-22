@@ -583,6 +583,25 @@ describe("ingest policy", () => {
     await db.close();
   });
 
+  it("merges the L0 runs of a quiet database, and the deletes in them go", async () => {
+    const fs = new MemoryFs();
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 300 }), fs, MiB);
+    await db.batch((tx) => {
+      for (let i = 0; i < 10; i++) tx.put(utf(`k${i}`), utf("v"));
+    });
+    await ingest(db);
+    await db.batch((tx) => {
+      for (let i = 0; i < 9; i++) tx.delete(utf(`k${i}`));
+    });
+    await ingest(db);
+    expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([0, 0]);
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([1]), WAIT);
+    const [merged] = (await loadLatestGeneration(fs))!.runs;
+    expect(merged!.range).toEqual({ smallest: utf("k9"), largest: utf("k9") });
+    expect(await db.get(utf("k0"))).toBeUndefined();
+    expect(await db.get(utf("k9"))).toEqual(utf("v"));
+  });
+
   it("flushes a database whose writer never pauses, once a row has waited the due time", async () => {
     const fs = new MemoryFs();
     const db = await open(new EngineHost(() => fs, { idleFlushMs: 60_000, idleFlushDueMs: 100 }), fs, 800);
@@ -689,7 +708,7 @@ describe("ingest policy", () => {
     await writer.put(utf("b/1"), new Uint8Array(1200));
     await ingest(writer);
     await writer.close();
-    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20 }), fs, 16_000);
+    const db = await open(new EngineHost(() => fs, { idleFlushMs: 20, quietL0Runs: 4 }), fs, 16_000);
     const { through } = (await loadLatestGeneration(fs))!;
     await db.batch((tx) => tx.deleteRange({ start: utf("a/"), endExclusive: utf("b/") }));
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -777,6 +796,25 @@ describe("ingest policy", () => {
     await flushed(fs);
     expect(new Uint8Array((await db.get(utf("a")))!)).toHaveLength(120);
     await db.close();
+  });
+
+  it("merges the run an idle flush adds in that flush's own pass, with no second quiet wait", async () => {
+    const idleFlushMs = 4321;
+    const set = globalThis.setTimeout;
+    let goQuiet = () => {};
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === idleFlushMs) goQuiet = fn;
+      return set(fn, ms);
+    }) as typeof setTimeout);
+    const fs = new MemoryFs();
+    const db = await open(new EngineHost(() => fs, { idleFlushMs }), fs, 800);
+    await db.put(utf("a"), new Uint8Array(8));
+    await ingest(db);
+    await db.put(utf("b"), new Uint8Array(120));
+    await settle();
+    expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([0]);
+    goQuiet();
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([1]), WAIT);
   });
 
   it("leaves no idle wait scheduled once the last tab has closed", async () => {

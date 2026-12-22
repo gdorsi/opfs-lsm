@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openHarnessDb, __resetMemoryFsForTests, ingest, MemoryFs } from "../src/testing.js";
 import type { RunMeta } from "../src/store/generation.js";
 import { loadLatestGeneration } from "./latest-generation.js";
-import { planCompaction, replaceRuns, type CompactionPlan, type MergePlan } from "../src/store/levels.js";
+import { planCompaction, QUIET_L0_RUNS, replaceRuns, type CompactionPlan, type MergePlan } from "../src/store/levels.js";
 import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import { decodeSst } from "./oracle/sst-ref.js";
 import { asSeq } from "../src/seq.js";
@@ -32,6 +32,12 @@ describe("planCompaction", () => {
 
   it("leaves fewer than four L0 runs alone", () => {
     expect(planCompaction(manifest([...l0(3), run("l1/c1.sst", 100, "a", "z")]), maxSources)).toBeUndefined();
+  });
+
+  it("merges two L0 runs of a quiet database, and leaves one alone", () => {
+    const l1 = run("l1/c1.sst", 100, "a", "z");
+    expect(paths(planCompaction(manifest([...l0(2), l1]), maxSources, QUIET_L0_RUNS))).toEqual(["l0/10.sst", "l0/9.sst", "l1/c1.sst"]);
+    expect(planCompaction(manifest([...l0(1), l1]), maxSources, QUIET_L0_RUNS)).toBeUndefined();
   });
 
   it("merges four L0 runs with only the L1 runs they overlap", () => {

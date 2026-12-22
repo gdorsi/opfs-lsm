@@ -10,6 +10,12 @@ import type { KeyRange } from "./sst.js";
  * range are in the manifest, so planning reads no files.
  */
 const L0_RUNS_TO_COMPACT = 4;
+/**
+ * In a quiet database, where no write waits for the merge. Every read asks
+ * each L0 run, and steps over the deletes they hold and the puts those hide.
+ * One run is left alone, so a lone flush never rewrites L1.
+ */
+export const QUIET_L0_RUNS = 2;
 const LEVEL_RATIO = 10;
 /** Compaction cuts its output into runs of about this size. */
 export const TARGET_RUN_BYTES = 4 * 1024 * 1024;
@@ -92,11 +98,12 @@ export function bytesOf(runs: readonly RunMeta[]): number {
  * each, so its memory grows with the source count and not with the inputs'
  * size. L0 runs past `maxSources - 1` wait for the next step. It is at
  * least 2, one L0 run and L1, as `hostBudget` gives: at 1 the step would
- * take every L0 run.
+ * take every L0 run. `l0Runs` is how many L0 runs start a step.
  */
 export function planCompaction(
   { runs, marks }: Pick<GenerationMeta, "runs" | "marks">,
   maxSources: number,
+  l0Runs = L0_RUNS_TO_COMPACT,
 ): CompactionPlan | undefined {
   const covered = runs.filter(({ range, marksThrough }) => range !== undefined && coversRun(marks, { range, marksThrough }));
   if (covered.length > 0) return { kind: "drop", inputs: covered };
@@ -121,7 +128,7 @@ export function planCompaction(
   const l0 = inLevel(0);
   let bestLevel = -1;
   let bestScore = 0;
-  if (l0.length >= L0_RUNS_TO_COMPACT) {
+  if (l0.length >= l0Runs) {
     bestLevel = 0;
     bestScore = l0.length / L0_RUNS_TO_COMPACT;
   }
