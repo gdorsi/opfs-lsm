@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkDbName } from "../src/check.js";
-import { ClosedError, StorageUnavailableError } from "../src/errors.js";
+import { ClosedError, CorruptDatabaseError, StorageUnavailableError } from "../src/errors.js";
 import { runLock } from "../src/locks.js";
 import type { OpenFile, ReadFs } from "../src/opfs/async-fs.js";
 import type { ToReader } from "../src/opfs/read-protocol.js";
@@ -229,7 +229,7 @@ describe("a read fs over the read worker", () => {
     const [a0, b0, b2, a2] = await Promise.all(reads);
     expect(a0).toEqual(bytes(1, 2));
     expect(b0).toEqual(bytes(5, 6));
-    expect(b2).toMatchObject({ name: "NotReadableError" });
+    expect(b2).toMatchObject({ name: "StorageUnavailableError", cause: { name: "NotReadableError" } });
     expect(a2).toEqual(bytes(3, 4));
     expect(kinds(worker()).filter((k) => k === "read")).toHaveLength(1);
     expect(a.handles + b.handles).toBe(2);
@@ -306,6 +306,84 @@ describe("a read fs over the read worker", () => {
     expect(await (await opened(after, "r/1.run")).read(0, 1)).toEqual(bytes(2));
     expect(worker().running).toBe(true);
     other.quiesce?.();
+  });
+
+  describe("of a file the tab knows is there", () => {
+    it("holds the run lock without waiting for the file, which it opens once", async () => {
+      const run = await put("r/1.run", bytes(1, 2, 3));
+      let lift!: () => void;
+      const gate = new Promise<void>((r) => (lift = r));
+      const lookUp = FakeDir.prototype.getFileHandle;
+      const lookUps = vi.spyOn(FakeDir.prototype, "getFileHandle").mockImplementation(async function (this: FakeDir, name) {
+        await gate;
+        return lookUp.call(this, name);
+      });
+      const fs = readFs();
+      const file = (await fs.open("r/1.run", 3))!;
+      expect(file.size).toBe(3);
+      expect(await lockFree("r/1.run")).toBe(false);
+      const reads = [file.read(0, 1), file.read(1, 2)];
+      lift();
+      expect(await Promise.all(reads)).toEqual([bytes(1), bytes(2, 3)]);
+      expect(lookUps).toHaveBeenCalledTimes(1);
+      lookUps.mockRestore();
+      expect(run.handles).toBe(1);
+      file.close();
+      await vi.waitFor(async () => expect(await lockFree("r/1.run")).toBe(true));
+      expect(run.handles).toBe(0);
+      await fs.quiesce?.();
+    });
+
+    it("opens the files no read asks for once it is idle, and closes each before its lock goes", async () => {
+      const files = await Promise.all([1, 2, 3].map((i) => put(`r/${i}.run`, bytes(i))));
+      const fs = readFs();
+      const held = await Promise.all([1, 2, 3].map((i) => fs.open(`r/${i}.run`, 1)));
+      await vi.waitFor(() => expect(files.map((f) => f.handles)).toEqual([1, 1, 1]));
+      for (const f of held) f!.close();
+      await fs.quiesce?.();
+      await vi.waitFor(() => expect(worker().running).toBe(false));
+      expect(files.map((f) => f.handles)).toEqual([0, 0, 0]);
+    });
+
+    it("lets go of a file closed before it was opened, and leaves no handle", async () => {
+      const run = await put("r/1.run", bytes(1));
+      const fs = readFs();
+      (await fs.open("r/1.run", 1))!.close();
+      await vi.waitFor(async () => expect(await lockFree("r/1.run")).toBe(true));
+      expect(run.handles).toBe(0);
+      await fs.quiesce?.();
+    });
+
+    it.each([true, false])("fails the reads of one that is gone or has another size as corruption, with read-only handles %s", async (handles) => {
+      syncAccessHandles(handles);
+      const run = await put("r/1.run", bytes(1, 2, 3));
+      const fs = readFs();
+      const gone = (await fs.open("r/2.run", 3))!;
+      const other = (await fs.open("r/1.run", 2))!;
+      // Twice: a failed open is tried again, and leaves no handle behind.
+      for (let i = 0; i < 2; i++) {
+        await expect(gone.read(0, 1)).rejects.toBeInstanceOf(CorruptDatabaseError);
+        await expect(other.read(0, 1)).rejects.toBeInstanceOf(CorruptDatabaseError);
+        expect(run.handles).toBe(0);
+      }
+      gone.close();
+      other.close();
+      await fs.quiesce?.();
+    });
+
+    it("opens it with no handle once its fs quiesced", async () => {
+      const run = await put("r/1.run", bytes(1, 2));
+      const fs = readFs();
+      const before = (await fs.open("r/1.run", 2))!;
+      await fs.quiesce?.();
+      expect(run.handles).toBe(0);
+      const after = (await fs.open("r/1.run", 2))!;
+      expect(await before.read(1, 1)).toEqual(bytes(2));
+      expect(await after.read(0, 1)).toEqual(bytes(1));
+      expect(run.handles).toBe(0);
+      before.close();
+      after.close();
+    });
   });
 
   it("does not message the worker when a fs that opened nothing quiesces", async () => {

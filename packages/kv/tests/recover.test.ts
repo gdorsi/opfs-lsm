@@ -381,7 +381,7 @@ describe("reconcileOpen", () => {
     wal.close();
   });
 
-  it("trusts the recorded manifest: a missing run is left to the load", async () => {
+  it("trusts the recorded manifest: a missing run is left to the reads", async () => {
     const wal = await walWith(1);
     const fs = new MemoryFs();
     await manifest(fs, 1, 1, ["l0/1-1.sst"]);

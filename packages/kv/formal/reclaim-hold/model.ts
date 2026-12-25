@@ -1,7 +1,8 @@
 /**
  * Abstract model of loading a generation under churn (design.md, "Loading a
- * generation under churn"): one tab that syncs and opens views, against one
- * host that records generations and removes the files they replaced.
+ * generation under churn"): one tab that opens the database, syncs and opens
+ * views, against one host that records generations and removes the files they
+ * replaced.
  *
  * The tab (`DbImpl` in src/db.ts):
  * - `retrying`: the first attempt takes no reclaim lock. After one finds a
@@ -15,6 +16,10 @@
  *   Otherwise the read worker's open (src/opfs/read-worker.ts) takes the
  *   shared run lock, then checks that the file exists, and keeps the lock
  *   until the run closes.
+ * - `openDb` holds the open lock shared from before its first attempt until it
+ *   resolves (`openOn`). That attempt takes each run lock and checks no file:
+ *   the worker answers once the lock is granted. The locks it takes ahead of
+ *   the tail are the same, sooner, so the model takes them after it.
  * - a `view` retains the installed layers until its callback ends. A run
  *   closes when no layers hold it (`release`, `dropRuns`).
  *
@@ -33,7 +38,9 @@
  *   gets such a pass while its host owes a sweep, so several can follow one
  *   install.
  * Every removal runs under `unlessHeld`: the reclaim lock taken exclusively
- * when no tab holds it, else skipped, never waited for. A run goes only
+ * when no tab holds it and no tab is inside `openDb`, else skipped, never
+ * waited for. The host looks once, so a tab can start to open while files go.
+ * A run goes only
  * through `removeUnlessOpen` (src/opfs/browser-fs.ts, src/host/reclaim.ts
  * `reclaimRuns`): under its run lock taken exclusively when available. Each
  * removal is a step of its own, so the tab can move between any two. The
@@ -51,6 +58,10 @@ export type Variant = {
   readonly checkBeforeLock?: boolean;
   /** `unlessHeld` removes even while a tab holds the reclaim lock. */
   readonly hostIgnoresReclaimLock?: boolean;
+  /** `unlessHeld` removes even while a tab is inside `openDb`. */
+  readonly hostIgnoresOpenLock?: boolean;
+  /** The first attempt of a sync checks no file either, as when an open leaves its head start to a later load. */
+  readonly syncUnchecked?: boolean;
   /** A run goes with a plain remove, whatever tab holds it open. */
   readonly hostIgnoresRunLock?: boolean;
   /** A view does not retain the layers it reads. */
@@ -96,6 +107,8 @@ export type Tab = {
   /** The run locks the tab holds. */
   locks: number[];
   attempt: Attempt | undefined;
+  /** `closed` until `openDb` is called, then `opening`, with the open lock held, until it resolves. */
+  handle: "closed" | "opening" | "open";
   /** The generation each open view reads. */
   views: number[];
   syncsLeft: number;
@@ -121,20 +134,24 @@ export type State = {
 
 export type Action =
   | { readonly who: "host"; readonly type: "flush" | "compact" | "drop" | "sweepIdle" | "unlessHeld" | "remove" }
-  | { readonly who: "tab"; readonly type: "sync" | "step" | "openView" | "closeView" };
+  | { readonly who: "tab"; readonly type: "openDb" | "sync" | "step" | "openView" | "closeView" };
 
-export function initial(b: Bounds): State {
+/** Generation 1 is recorded. The tab has it installed, or with `closed` has yet to open the database. */
+export function initial(b: Bounds, closed: boolean): State {
+  const tab: Pick<Tab, "installed" | "refs" | "holds" | "locks" | "handle"> = closed
+    ? { installed: 0, refs: { 0: 1 }, holds: {}, locks: [], handle: "closed" }
+    : { installed: 1, refs: { 1: 1 }, holds: { 1: 1 }, locks: [1], handle: "open" };
   return {
     recorded: 1,
     top: 1,
     nextRun: 2,
-    gens: { 1: [1] },
+    gens: { 0: [], 1: [1] },
     manifests: [1],
     files: [1],
     host: { at: "idle" },
     installsLeft: b.installs,
     idleSweepsLeft: b.idleSweeps,
-    tab: { installed: 1, refs: { 1: 1 }, holds: { 1: 1 }, locks: [1], attempt: undefined, views: [], syncsLeft: b.syncs, viewsLeft: b.views },
+    tab: { ...tab, attempt: undefined, views: [], syncsLeft: b.syncs, viewsLeft: b.views },
   };
 }
 
@@ -179,10 +196,14 @@ export function enabled(s: State): Action[] {
 
   const t = s.tab;
   const a = t.attempt;
+  if (t.handle === "closed") {
+    out.push({ who: "tab", type: "openDb" });
+    return out;
+  }
   if (!a && t.syncsLeft > 0) out.push({ who: "tab", type: "sync" });
   // `holdingFiles` waits only while the host holds the lock exclusively.
   if (a && !(a.at === "lock" && h.at === "removing")) out.push({ who: "tab", type: "step" });
-  if (t.views.length === 0 && t.viewsLeft > 0) out.push({ who: "tab", type: "openView" });
+  if (t.handle === "open" && t.views.length === 0 && t.viewsLeft > 0) out.push({ who: "tab", type: "openView" });
   if (t.views.length > 0) out.push({ who: "tab", type: "closeView" });
   return out;
 }
@@ -222,6 +243,7 @@ function dropLayers(s: State, gen: number): void {
 
 function finish(t: Tab): void {
   t.attempt = undefined;
+  t.handle = "open";
 }
 
 /** An attempt found a file missing: it closes what it opened, and `retrying` runs another. */
@@ -274,6 +296,10 @@ export function step(s: State, act: Action, v: Variant): string {
           s.host = { at: "idle" };
           return "host: a tab holds the reclaim lock, the removal is skipped";
         }
+        if (t.handle === "opening" && !v.hostIgnoresOpenLock) {
+          s.host = { at: "idle" };
+          return "host: a tab is inside openDb, the removal is skipped";
+        }
         const left: Removal[] = [];
         for (const n of s.manifests) if (n < s.recorded) left.push({ manifest: n });
         if (h.what !== "manifests") {
@@ -299,6 +325,10 @@ export function step(s: State, act: Action, v: Variant): string {
     }
   }
   switch (act.type) {
+    case "openDb":
+      t.handle = "opening";
+      t.attempt = { locked: false, retry: false, at: "tail", gen: undefined, next: 0, opened: [] };
+      return "tab: openDb takes the open lock and starts its first attempt";
     case "sync":
       t.syncsLeft--;
       t.attempt = { locked: false, retry: false, at: "tail", gen: undefined, next: 0, opened: [] };
@@ -355,6 +385,12 @@ export function step(s: State, act: Action, v: Variant): string {
         return `tab: run ${r} exists`;
       }
       t.locks = add(t.locks, r);
+      if ((t.handle === "opening" || v.syncUnchecked) && !a.retry) {
+        t.holds[r] = 1;
+        a.opened.push(r);
+        a.next++;
+        return `tab: takes the run lock of ${r} shared, and does not check the file`;
+      }
       a.at = "check";
       return `tab: takes the run lock of ${r} shared`;
     }

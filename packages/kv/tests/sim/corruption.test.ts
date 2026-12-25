@@ -363,10 +363,13 @@ describe("recovery never turns corruption into data loss", () => {
   /** How many keys a reopened database still reads right. */
   async function survivors(f: Fixture): Promise<number> {
     const db = await openHarnessDb({ name: f.name, fs: f.fs, ingest: createLocalIngestClient(new EngineHost(() => f.fs)) });
-    let n = 0;
-    for (const [k, v] of f.state) if (str(await db.get(utf(k))) === v) n++;
-    await db.close();
-    return n;
+    try {
+      let n = 0;
+      for (const [k, v] of f.state) if (str(await db.get(utf(k))) === v) n++;
+      return n;
+    } finally {
+      await db.close();
+    }
   }
 
   /** Every file and its bytes, the WAL rows and `meta`: what a refusal must leave as it was. */
@@ -405,20 +408,18 @@ describe("recovery never turns corruption into data loss", () => {
     await f.fs.remove(lost);
   }
 
-  it("R1: a missing run of the recorded generation fails open as corrupt", async () => {
+  it("R1: a missing run of the recorded generation fails its reads as corrupt", async () => {
     const r = await run("L0 run: removed", standard, async (f) => f.fs.remove(await l0(f)));
     expect(crashes(r)).toEqual([]);
-    expect(r.open).toBe("corrupt");
+    expect(r).toMatchObject({ open: "ok", get: "corrupt" });
   });
 
-  it("R1: open, a host flush and a compaction all refuse, and delete nothing", async () => {
+  it("R1: a read, a host flush and a compaction all refuse, and delete nothing", async () => {
     const f = await standard();
     await f.fs.remove(await l0(f));
     const before = await snapshot(f);
     expect(before.rows.length).toBeGreaterThan(0);
-    await expect(openHarnessDb({ name: f.name, fs: f.fs, ingest: createLocalIngestClient(new EngineHost(() => f.fs)) })).rejects.toBeInstanceOf(
-      CorruptDatabaseError,
-    );
+    await expect(survivors(f)).rejects.toBeInstanceOf(CorruptDatabaseError);
     expect(await snapshot(f)).toEqual(before);
     expect(await hostFlushAndCompact(f)).toBe("corrupt");
     expect(await snapshot(f)).toEqual(before);

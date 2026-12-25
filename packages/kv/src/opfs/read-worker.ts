@@ -26,15 +26,22 @@ const scope = globalThis as unknown as {
 const post = scope.postMessage.bind(scope);
 const exit = scope.close.bind(scope);
 
-type Open = [
+type Open = {
   /** The read fs the file is open for. */
-  fs: number,
-  handle: FileHandle,
-  sync: SyncHandle | undefined,
-  file: Promise<File> | undefined,
+  readonly fs: number;
+  /** Opens the file: sets `sync` where it can hold one, else `file`. */
+  readonly load: () => Promise<void>;
+  /** The `load` that runs or succeeded (`ready`). */
+  loaded?: Promise<void> | undefined;
   /** Lets go of the run lock. Settles once the hosts were told it is free. */
-  release: () => Promise<void>,
-];
+  readonly release: () => Promise<void>;
+  handle?: FileHandle;
+  sync?: SyncHandle | undefined;
+  file?: Promise<File>;
+  size?: number;
+  /** Its fs quiesced: it may hold no sync access handle. */
+  quiet?: boolean;
+};
 
 /** Files by number. A promise while the file opens, undefined when it is gone. */
 const files = new Map<number, Promise<Open | undefined>>();
@@ -94,15 +101,24 @@ function released(db: string): void {
   hosts.close();
 }
 
+/** Files whose `open` is not answered yet. */
+let opening = 0;
+
 /**
  * The lock is taken before the existence check, so a concurrent
  * `removeUnlessOpen` either removes first (the file is gone) or sees it.
+ * With `bytes` the tab knows that the file is there, and the lock is the
+ * whole open: a large database has many more runs than a first screen reads,
+ * and each one costs two calls to the browser process.
  */
 async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | undefined> {
   const slash = m.path.lastIndexOf("/");
   const dirPath = slash < 0 ? m.db : `${m.db}/${m.path.slice(0, slash)}`;
-  const handle = folder(m.fs, dirPath).then((dir) => dir.getFileHandle(m.path.slice(slash + 1)) as Promise<FileHandle>);
-  handle.catch(() => undefined);
+  const lookUp = () => folder(m.fs, dirPath).then((dir) => dir.getFileHandle(m.path.slice(slash + 1)) as Promise<FileHandle>);
+  // While the lock is requested: the file, or the folder of a held one.
+  const early = m.bytes === undefined ? lookUp() : undefined;
+  (early ?? folder(m.fs, dirPath)).catch(() => undefined);
+  opening++;
   let free!: () => void;
   const held = new Promise<void>((r) => (free = r));
   let told!: Promise<void>;
@@ -112,11 +128,22 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
       // The request settles once the lock is gone.
       told = navigator.locks.request(runLock(m.db, m.path), { mode: "shared" }, () => (granted(), held)).then(() => released(m.db), failed);
     });
-    const h = await handle;
-    const sync = syncReads && m.sync ? await h.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined) : undefined;
-    const f: Open = [m.fs, h, sync, undefined, release];
-    const size = sync ? sync.getSize() : (await (f[3] = h.getFile())).size;
-    post({ id: m.id, size });
+    const f: Open = {
+      fs: m.fs,
+      quiet: !m.sync,
+      release,
+      async load() {
+        const h = (f.handle = await (early ?? lookUp()));
+        if (syncReads && !f.quiet) f.sync = await h.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
+        f.size = f.sync ? f.sync.getSize() : (await (f.file = h.getFile())).size;
+        if (f.size === (m.bytes ?? f.size)) return;
+        f.sync?.close();
+        f.sync = undefined;
+        throw new DOMException(m.path, "NotFoundError");
+      },
+    };
+    if (m.bytes === undefined) await ready(f);
+    post({ id: m.id, size: m.bytes ?? f.size! });
     return f;
   } catch (err) {
     // The tab sends no close for a file that did not open.
@@ -124,6 +151,27 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
     void release();
     post({ id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
     return undefined;
+  } finally {
+    if (!--opening) track(loadHeld());
+  }
+}
+
+/** Loads `f` once. After a load that failed, the next call tries again. */
+function ready(f: Open): Promise<void> {
+  return (f.loaded ??= f.load().catch((err: unknown) => {
+    f.loaded = undefined;
+    throw err;
+  }));
+}
+
+/** Loads the held files no read has asked for, one at a time, so that a read finds a short queue in the browser process. */
+async function loadHeld(): Promise<void> {
+  for (const [id, file] of files) {
+    const f = await file;
+    // The next open runs this again.
+    if (opening) return;
+    // Not one closed meanwhile, whose lock is gone.
+    if (f && files.has(id)) await ready(f).catch(() => undefined);
   }
 }
 
@@ -131,7 +179,9 @@ type Read = { readonly i: number; readonly offset: number; readonly length: numb
 
 async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]): Promise<void> {
   if (!f) throw new DOMException("file is not open", "InvalidStateError");
-  const sync = f[2];
+  await ready(f);
+  // Used in the turn that takes it: a quiesce closes it.
+  const { sync } = f;
   if (sync) {
     for (const r of reads) {
       try {
@@ -143,7 +193,7 @@ async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]):
     }
     return;
   }
-  const file = await (f[3] ??= f[1].getFile());
+  const file = await (f.file ??= f.handle!.getFile());
   await Promise.all(
     spans(reads.sort((a, b) => a.offset - b.offset)).map(({ ranges, from, to }) =>
       file
@@ -186,25 +236,27 @@ async function read({ id, at }: Extract<ToReader, { kind: "read" }>): Promise<vo
 
 /** The handle closes before the lock goes: a file with a handle open cannot be removed. */
 function close(file: number): void {
-  const opening = files.get(file)!;
+  const closing = files.get(file)!;
   files.delete(file);
   track(
-    opening.then((f) => {
-      f?.[2]?.close();
-      return f?.[4]();
+    closing.then(async (f) => {
+      await f?.loaded?.catch(() => undefined);
+      f?.sync?.close();
+      return f?.release();
     }),
   );
 }
 
 function quiesce({ id, fs }: Extract<ToReader, { kind: "quiesce" }>): Promise<void> {
   return Promise.all(
-    [...files.values()].map((opening) =>
-      opening.then((f) => {
-        if (f?.[0] !== fs) return;
-        f[2]?.close();
-        f[2] = undefined;
-      }),
-    ),
+    [...files.values()].map(async (file) => {
+      const f = await file;
+      if (f?.fs !== fs) return;
+      f.quiet = true;
+      await f.loaded?.catch(() => undefined);
+      f.sync?.close();
+      f.sync = undefined;
+    }),
   ).then(() => post({ id }));
 }
 

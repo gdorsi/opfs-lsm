@@ -187,7 +187,7 @@ Every error is an `OpfsLsmError` with a `code`, and keeps its class across the w
 | --- | --- | --- |
 | `StorageUnavailableError` | The browser lacks a worker, OPFS, IndexedDB or WebAssembly, or one failed to start. | Retry `openDb`, or run without local data. |
 | `StorageFullError` | The origin is out of quota and the reserve is gone. | Free space. See [Storage quota](#storage-quota). |
-| `CorruptDatabaseError` | A file does not decode or is gone. kv changes nothing. | `destroyDb(name)`. |
+| `CorruptDatabaseError` | A file does not decode or is gone. `openDb` or the read that needs the file rejects, and no data is dropped. | Open the database again. If it still rejects, `destroyDb(name)`. |
 | `CommitError` | The WAL has a gap or a row that does not decode. | |
 | `ConstraintError` | A name, key, value, batch or range is invalid or over a limit. | Fix the call. |
 | `ClosedError` | The handle closed, by `close()`, `destroyDb` or the browser. | Open a new one. |

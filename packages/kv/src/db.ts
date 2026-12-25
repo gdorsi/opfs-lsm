@@ -10,6 +10,7 @@ import {
 } from "./check.js";
 import {
   CommitError,
+  CorruptDatabaseError,
   StorageFullError,
   StorageUnavailableError,
   closed as throwClosed,
@@ -390,7 +391,7 @@ async function openStores(
     );
     heldWal = wal;
     // Pairs the WAL with a manifest before the first read or write resolves.
-    // The recorded manifest's runs are checked by the load, which opens them.
+    // Nothing checks that the recorded manifest's runs are there: a read finds one gone (`holding`).
     const recovering = reconcileOpen(wal, tabFs, () => ingest.repair(name));
     recovering.catch(() => undefined);
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
@@ -502,9 +503,6 @@ type Layers = {
   refs: number;
 };
 
-/** Runs opened at once while loading a generation. */
-const OPEN_CONCURRENCY = 16;
-
 /**
  * What an open reads of the newest manifest in `m/` while IndexedDB opens,
  * for the load of that generation to take: IndexedDB names the generation,
@@ -515,7 +513,7 @@ type HeadStart = {
   generation?: Generation;
   /** Until a load takes it. */
   manifest?: Promise<GenerationMeta | undefined> | undefined;
-  /** Open files of the manifest's first runs, each until a load takes it. */
+  /** Open files of the manifest's runs, each until a load takes it. */
   readonly files: Map<string, Promise<OpenFile | undefined>>;
   /** A load asked, or the open ended: nothing more is opened. */
   taken?: boolean;
@@ -527,8 +525,8 @@ async function headStart(fs: ReadFs, head: HeadStart): Promise<void> {
   head.generation = newest;
   const meta = await (head.manifest = loadGeneration(fs, newest));
   if (!meta || head.taken) return;
-  for (const { path } of meta.runs.slice(0, OPEN_CONCURRENCY)) {
-    const file = fs.open(path);
+  for (const { path, bytes } of meta.runs) {
+    const file = fs.open(path, bytes);
     file.catch(() => undefined);
     head.files.set(path, file);
   }
@@ -593,8 +591,8 @@ function createDb(
   };
   /** The newest generation loaded and not yet installed. */
   let loaded: Layers | undefined = undefined;
-  /** What the open read ahead of IndexedDB, from `boot` until its first load. */
-  let head: HeadStart | undefined = undefined;
+  /** Settles once the host looked at the files, after a read found one broken (`holding`). */
+  let repaired: Promise<void> | undefined = undefined;
   /** Open runs of every held generation by path. Paths are immutable, so a hit never goes stale. */
   const openRuns = new Map<string, Run>();
   /** Read the tail and catch up to it. After close the connection is gone, and as in `follow` there is nothing to catch up. */
@@ -720,36 +718,30 @@ function createDb(
    * either way: it holds the block indexes, and a power loss can keep the
    * copy and lose the file with its runs. False when its manifest or one of
    * its runs is gone.
+   *
+   * Only the first load of an open gets `started`, and ends before the open
+   * does. A retry reads the manifest again, which the host may have been
+   * writing when the head start read it, and opens its files under the
+   * reclaim lock.
    */
-  async function load({ generation, ingestedThrough }: Pick<WalTail, "generation" | "ingestedThrough">, ahead: boolean, copy?: Uint8Array): Promise<boolean> {
+  async function load({ generation, ingestedThrough }: Pick<WalTail, "generation" | "ingestedThrough">, ahead: boolean, copy?: Uint8Array, started?: HeadStart): Promise<boolean> {
     if (has(generation, ahead)) return true;
-    // Only the first load of an open takes the head start. A retry reads the manifest again, which the host may
-    // have been writing when the head start read it, and opens its files under the reclaim lock.
-    const started = head;
-    head = undefined;
     if (started) started.taken = true;
     // A head start of another generation is not taken: a manifest no flush recorded can list a run path that a
     // later flush of the same records writes again, and a file opened before that reads the replaced file.
     const early = started?.generation === generation ? started : undefined;
     const manifest = early?.manifest ?? loadGeneration(fs, generation);
-    const paths = runsOfCopy(copy, generation) ?? (await manifest)?.runs.map((r) => r.path);
-    if (!paths) return false;
+    const files = runsOfCopy(copy, generation) ?? (await manifest)?.runs;
+    if (!files) return false;
     const unpin = holdPin(name, `${generation}.${ingestedThrough}`);
     const runs: (Run | undefined)[] = [];
-    let next = 0;
-    let gone = false;
-    const openNext = async (): Promise<void> => {
-      while (next < paths.length && !gone) {
-        const i = next++;
-        runs[i] = await openRun(paths[i]!, i, manifest, early?.files);
-        if (!runs[i]) gone = true;
-      }
-    };
     const settled = await Promise.allSettled([
       manifest,
-      ...Array.from({ length: Math.min(OPEN_CONCURRENCY, paths.length) }, openNext),
+      // An open reads its tail under the open lock, and no host removes a run that tail names until the lock goes (`unlessHeld`).
+      ...files.map(async ({ path, bytes }, i) => (runs[i] = await openRun(path, started && bytes, i, manifest, early?.files))),
     ]);
     const held = runs.filter((r) => r !== undefined);
+    const gone = held.length < files.length;
     const failed = settled.find((r) => r.status === "rejected");
     const meta = failed ? undefined : await manifest;
     if (failed || gone || !meta || closed || has(generation, ahead)) {
@@ -773,15 +765,16 @@ function createDb(
   /**
    * The open run at `path`, run `i` of `manifest`, counted for one more
    * `Layers`. Undefined when the file or the manifest is gone, which the
-   * generation retries handle. Reads no run bytes: the reader loads its
-   * blocks and its Bloom filter on first use.
+   * generation retries handle. `bytes` is given for a run known to be there.
+   * Reads no run bytes: the reader loads its blocks and its Bloom filter on
+   * first use.
    */
-  async function openRun(path: string, i: number, manifest: Promise<GenerationMeta | undefined>, early?: HeadStart["files"]): Promise<Run | undefined> {
+  async function openRun(path: string, bytes: number | undefined, i: number, manifest: Promise<GenerationMeta | undefined>, early?: HeadStart["files"]): Promise<Run | undefined> {
     let run = openRuns.get(path);
     if (!run) {
       const opened = early?.get(path);
       early?.delete(path);
-      const file = await (opened ?? fs.open(path));
+      const file = await (opened ?? fs.open(path, bytes));
       if (!file) return undefined;
       // A manifest that does not decode fails the load, which awaits it too.
       const meta = (await manifest.catch(() => undefined))?.runs[i];
@@ -919,14 +912,13 @@ function createDb(
    * recovery checks, and the tail applies when recovery wrote nothing.
    * Otherwise the tail is not one any more, and a sync reads again.
    */
-  async function boot(recovering: Promise<boolean>, earlyHead: HeadStart): Promise<void> {
-    head = earlyHead;
+  async function boot(recovering: Promise<boolean>, head: HeadStart): Promise<void> {
     // The runs open while the records are read. The read settles once the
     // load has, so no load installs its generation after the fallback below.
     let loading: Promise<boolean> | undefined;
     const reading = wal
       .tail(SEQ_ZERO, GENERATION_NONE, (generation, ingestedThrough, manifest) => {
-        loading = Promise.resolve(manifest).then((copy) => load({ generation, ingestedThrough }, ingestedThrough > SEQ_ZERO, copy));
+        loading = Promise.resolve(manifest).then((copy) => load({ generation, ingestedThrough }, ingestedThrough > SEQ_ZERO, copy, head));
         loading.catch(() => undefined);
       })
       .finally(() => loading);
@@ -1046,13 +1038,18 @@ function createDb(
     return holding(layers, () => (held ?? new ReadSet()).settle(read, first));
   }
 
-  /** Runs `read` holding `layers`. A read that fails on a handle closed meanwhile throws ClosedError. */
+  /**
+   * Runs `read` holding `layers`. A read that fails on a handle closed
+   * meanwhile throws ClosedError. One that meets corruption has the host
+   * look first: a manifest that can stand in is recorded, for the next open.
+   */
   async function holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
     retain(layers);
     try {
       return await read();
     } catch (err) {
       ensureOpen();
+      if (err instanceof CorruptDatabaseError) await (repaired ??= ingestClient.repair(name).catch(() => undefined));
       throw err;
     } finally {
       release(layers);

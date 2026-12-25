@@ -1,5 +1,5 @@
 import type { DbName } from "../check.js";
-import { ClosedError, StorageUnavailableError } from "../errors.js";
+import { ClosedError, corrupt, hasErrorName, StorageUnavailableError, unavailable } from "../errors.js";
 import type { OpenFile, ReadFs } from "./async-fs.js";
 import { readFolder } from "./browser-fs.js";
 import type { DoneReply, FromReader, OpenedReply, ReadReply, ToReader } from "./read-protocol.js";
@@ -97,7 +97,8 @@ function startReader() {
       return send().then((m) => {
         const b = m.bytes[i];
         if (b instanceof Uint8Array) return b;
-        throw b;
+        // Nothing removes a run that a tab holds, so it was gone, or another file, before the hold.
+        throw hasErrorName(b, "NotFoundError") ? corrupt("run is gone") : unavailable("a read of a run", b);
       });
     },
     close(file: number): void {
@@ -155,12 +156,12 @@ export function openWorkerReadFs(name: DbName, parent: Promise<FileSystemDirecto
   const root = parent.then((lsm) => lsm.getDirectoryHandle(name, { create: true }));
   root.catch(() => undefined);
   return Object.assign(readFolder(root), {
-    async open(path: string): Promise<OpenFile | undefined> {
+    async open(path: string, bytes?: number): Promise<OpenFile | undefined> {
       const file = nextId++;
       opened = true;
       hold(1);
       const m = await reader
-        .ask({ kind: "open", id: file, fs: id, sync: !quiesced, db: name, path })
+        .ask({ kind: "open", id: file, fs: id, sync: !quiesced, db: name, path, bytes })
         .catch((error: unknown) => ({ size: -1, error }));
       if (m.size < 0) {
         hold(-1);

@@ -125,11 +125,11 @@ export async function standing(wal: IdbWal, fs: FolderFs, trusted: Trusted): Pro
 }
 
 /**
- * `reconcile` for a tab's open, which trusts the recorded manifest: the load
- * that follows opens its runs. True when that manifest stands and nothing was
- * written. A tab writes one case itself, generation 0 for a database with
- * nothing stored, so a first open waits for no host. Every other write is
- * the host's: `repair` has it run `reconcile` in its exclusive section. So is
+ * `reconcile` for a tab's open, which trusts the recorded manifest and its
+ * runs: a read that finds one gone asks for `repair`. True when that manifest
+ * stands and nothing was written. A tab writes one case itself, generation 0
+ * for a database with nothing stored, so a first open waits for no host.
+ * Every other write is the host's: `repair` has it run `reconcile` in its exclusive section. So is
  * the judgement of a manifest numbered past the recorded one, which a flush
  * may be recording: the open waits for the host then, and after a crash that
  * left one, until a later flush reclaims it.

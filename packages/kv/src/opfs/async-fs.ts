@@ -39,8 +39,11 @@ export interface ReadFs extends FolderFs {
    * Hold `path` open. Undefined when the file is gone. The hold is taken
    * before the existence check, so a concurrent `removeUnlessOpen` either
    * removes first (this returns undefined) or sees the hold.
+   *
+   * `bytes` is the size of a file the caller knows is there (`load` in
+   * db.ts). An fs can then take the hold alone, and open the file later.
    */
-  open(path: string): Promise<OpenFile | undefined>;
+  open(path: string, bytes?: number): Promise<OpenFile | undefined>;
   /**
    * Let go of everything that would stop `destroyDb` from removing the
    * folder, whatever still holds a file open: files keep reading, and files

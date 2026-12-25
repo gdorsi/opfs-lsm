@@ -7,7 +7,7 @@
  *           generations up to 2^53 - 1, sizes up to 2^32 - 1, empty keys and
  *           indexes, L0 runs with and without a range)
  * G-HEAD    manifestHead(file) is the file up to its head, it decodes to the
- *           same generation and run paths as the file, and runsOfCopy names
+ *           same generation, run paths and run sizes as the file, and runsOfCopy names
  *           them only for that generation
  * G-NAMES   manifestPath(n) is 16 digits for every n in 0..2^53-1, so file
  *           names sort as the numbers do, and manifestNumbers lists exactly
@@ -98,12 +98,12 @@ holds("G-HEAD", metaArb, 10_000, (meta) => {
   const head = manifestHead(file);
   if (hex(head) !== hex(file.subarray(0, head.length))) return "the head is not the start of the file";
   if (head.buffer === file.buffer) return "the head shares the file's buffer";
-  const paths = meta.runs.map((r) => r.path);
+  const files = meta.runs.map(({ path, bytes }) => ({ path, bytes }));
   for (const buf of [head, file]) {
     const h = decodeManifestHead(buf);
-    if (h.generation !== meta.generation || JSON.stringify(h.runs) !== JSON.stringify(paths)) return "decodeManifestHead differs from the meta";
+    if (h.generation !== meta.generation || JSON.stringify(h.runs) !== JSON.stringify(files)) return "decodeManifestHead differs from the meta";
   }
-  if (JSON.stringify(runsOfCopy(head, meta.generation)) !== JSON.stringify(paths)) return "runsOfCopy misses its own generation";
+  if (JSON.stringify(runsOfCopy(head, meta.generation)) !== JSON.stringify(files)) return "runsOfCopy misses its own generation";
   if (runsOfCopy(head, (meta.generation + 1) as Generation) !== undefined) return "runsOfCopy names another generation's runs";
   return undefined;
 });

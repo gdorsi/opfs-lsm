@@ -74,6 +74,12 @@ async function storedDatabase() {
   return { fs, options };
 }
 
+const unreadable = (inner: ReadFs): ReadFs => ({
+  read: (path, offset, length) => inner.read(path, offset, length),
+  list: (dir) => inner.list(dir),
+  open: () => Promise.reject(new Error("run unreadable")),
+});
+
 describe("a failed openDb", () => {
   it("leaves no IndexedDB connection open when recovery meets a manifest that does not decode", async () => {
     const { fs, options } = await storedDatabase();
@@ -91,11 +97,10 @@ describe("a failed openDb", () => {
     expect(open()).toEqual({ idb: 0, channels: 0 });
   });
 
-  it("leaves no IndexedDB connection or BroadcastChannel open when the first sync finds a recorded run missing", async () => {
-    const { fs, options } = await storedDatabase();
-    for (const path of fs.publishedPaths().filter((path) => !path.startsWith("m/"))) await fs.remove(path);
+  it("leaves no IndexedDB connection or BroadcastChannel open when the first sync cannot hold a run", async () => {
+    const { options } = await storedDatabase();
 
-    await expect(openHarnessDb(options)).rejects.toBeInstanceOf(CorruptDatabaseError);
+    await expect(openHarnessDb({ ...options, wrapFs: unreadable })).rejects.toThrow("run unreadable");
 
     expect(open()).toEqual({ idb: 0, channels: 0 });
   });
@@ -105,11 +110,6 @@ describe("a failed openDb", () => {
     const { fs } = stored;
     const options = eager(stored.options);
     const db = await openHarnessDb(options);
-    const unreadable = (inner: ReadFs): ReadFs => ({
-      read: (path, offset, length) => inner.read(path, offset, length),
-      list: (dir) => inner.list(dir),
-      open: () => Promise.reject(new Error("run unreadable")),
-    });
     await expect(openHarnessDb({ ...options, wrapFs: unreadable })).rejects.toThrow("run unreadable");
 
     const seq = await db.put(enc.encode("big"), new Uint8Array(150));

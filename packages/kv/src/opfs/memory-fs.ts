@@ -1,4 +1,4 @@
-import { CorruptDatabaseError } from "../errors.js";
+import { corrupt, CorruptDatabaseError } from "../errors.js";
 import type { FileWriter, OpenFile, RemovableFs } from "./async-fs.js";
 
 /**
@@ -22,7 +22,8 @@ export class MemoryFs implements RemovableFs {
     return file.slice(offset, end);
   }
 
-  async open(path: string): Promise<OpenFile | undefined> {
+  /** With `bytes` it looks for the file at the reads alone, as the read worker does. */
+  async open(path: string, bytes?: number): Promise<OpenFile | undefined> {
     this.holds.set(path, (this.holds.get(path) ?? 0) + 1);
     let held = true;
     const close = () => {
@@ -33,13 +34,14 @@ export class MemoryFs implements RemovableFs {
       else this.holds.set(path, n);
     };
     const file = this.published.get(path);
-    if (!file) {
+    if (bytes === undefined && !file) {
       close();
       return undefined;
     }
     return {
-      size: file.byteLength,
+      size: bytes ?? file!.byteLength,
       read: async (offset, length) => {
+        if (!file || file.byteLength !== (bytes ?? file.byteLength)) corrupt("run is gone");
         if (this.published.get(path) !== file) {
           throw new DOMException(`${path} was removed`, "NotFoundError");
         }

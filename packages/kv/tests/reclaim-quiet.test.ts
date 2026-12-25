@@ -177,6 +177,63 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     await reads(db);
   });
 
+  it("once a tab that was inside openDb has opened, and that tab reads every run it found recorded", async () => {
+    const host = newHost();
+    const db = await tab(host);
+    const inputs = await threeRuns(db);
+    let lift = () => {};
+    let arrived = () => {};
+    const gate = new Promise<void>((resolve) => (lift = resolve));
+    const waiting = new Promise<void>((resolve) => (arrived = resolve));
+    // Stops before it asks for a run lock, with the generation of the inputs read.
+    const opening = tab(host, (fs) =>
+      Object.assign(Object.create(fs) as ReadFs, {
+        open: async (path: string, bytes?: number) => {
+          arrived();
+          await gate;
+          return fs.open(path, bytes);
+        },
+      }),
+    );
+    await waiting;
+    await compact(db);
+    await quietPass();
+    expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
+
+    lift();
+    const other = await opening;
+    await reads(other);
+    await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
+    await reads(other);
+  });
+
+  it("and a tab that opened the database empty checks the files of its first load, which the open lock no longer keeps", async () => {
+    const host = newHost();
+    let lift = () => {};
+    let arrived = () => {};
+    const gate = new Promise<void>((resolve) => (lift = resolve));
+    const waiting = new Promise<void>((resolve) => (arrived = resolve));
+    const first = await deafTab(host, (fs) =>
+      Object.assign(Object.create(fs) as ReadFs, {
+        open: async (path: string, bytes?: number) => {
+          arrived();
+          await gate;
+          return fs.open(path, bytes);
+        },
+      }),
+    );
+    const db = await tab(host);
+    await threeRuns(db);
+    const syncing = first.sync();
+    await waiting;
+    await compact(db);
+    await vi.waitFor(() => expect(runs("l0/")).toEqual([]));
+
+    lift();
+    await syncing;
+    await reads(first);
+  });
+
   it("when a tab installs the outputs inside an update whose load it had to retry", async () => {
     const host = newHost();
     const db = await tab(host);

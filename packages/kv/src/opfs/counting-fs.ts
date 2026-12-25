@@ -54,8 +54,8 @@ export class CountingReadFs<F extends ReadFs = ReadFs> implements ReadFs {
     return out;
   }
 
-  async open(path: string): Promise<OpenFile | undefined> {
-    const file = await this.inner.open(path);
+  async open(path: string, bytes?: number): Promise<OpenFile | undefined> {
+    const file = await this.inner.open(path, bytes);
     if (!file) return undefined;
     return {
       size: file.size,

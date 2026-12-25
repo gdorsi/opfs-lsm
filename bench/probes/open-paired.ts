@@ -3,8 +3,10 @@
  * `openHarnessDb` of `@opfs-lsm/kv/testing`, the path of `openDb` on the metered worker, with no reserve file and uncounted reads.
  *
  *   node bench/probes/open-paired.ts --a <packages/kv of one checkout> [--b <of another>] [--rounds 30] [--wait 3000]
+ *     [--entries 100000] [--value-bytes 100]
  *
- * Each build fills a database of its own with 100,000 entries and settles it. A round then opens each database once,
+ * Each build fills a database of its own with `--entries` entries of `--value-bytes` bytes and settles it. The
+ * number of runs an open meets grows with the two: 350,000 entries of 1,000 bytes make about 120. A round then opens each database once,
  * in a fresh tab, after every SharedWorker has exited and `--wait` ms later, and the order rotates per round. The
  * probe prints the median open and first `get` per build, and the median of the per-round difference from the first
  * build. Give the first build twice (`--b` left out) to see how far two runs of one build differ.
@@ -99,7 +101,8 @@ if (query.has("trace")) {
 }
 const { openHarnessDb, settle } = await import("/" + build + "/dist/testing.js");
 const name = "open-paired-" + build;
-const ENTRIES = 100000;
+const ENTRIES = Number(query.get("entries"));
+const VALUE_BYTES = Number(query.get("value"));
 function keyOf(i) {
   const key = new Uint8Array(16);
   new DataView(key.buffer).setUint32(0, Math.imul(i, 2654435761) >>> 0);
@@ -111,8 +114,8 @@ window.fill = async () => {
   for (let at = 0; at < ENTRIES; at += 1000) {
     await db.batch((tx) => {
       for (let i = at; i < at + 1000; i++) {
-        const value = new Uint8Array(100);
-        crypto.getRandomValues(value.subarray(0, 50));
+        const value = new Uint8Array(VALUE_BYTES);
+        crypto.getRandomValues(value.subarray(0, VALUE_BYTES / 2));
         tx.put(keyOf(i), value);
       }
     });
@@ -128,14 +131,14 @@ window.open1 = async (id) => {
   const value = await db.get(keyOf(id));
   const read = performance.now();
   await db.close();
-  return { open: opened - from, get: read - opened, found: value?.length === 100, calls: calls.filter((c) => c[1] >= 0 && c[1] <= read - from) };
+  return { open: opened - from, get: read - opened, found: value?.length === VALUE_BYTES, calls: calls.filter((c) => c[1] >= 0 && c[1] <= read - from) };
 };
 window.ready = true;
 </script>`;
 
 type Opened = { open: number; get: number; found: boolean; calls: [what: string, start: number, end: number][] };
 
-const { values } = parseArgs({ options: { a: { type: "string" }, b: { type: "string" }, rounds: { type: "string", default: "30" }, wait: { type: "string", default: "3000" } } });
+const { values } = parseArgs({ options: { a: { type: "string" }, b: { type: "string" }, rounds: { type: "string", default: "30" }, wait: { type: "string", default: "3000" }, entries: { type: "string", default: "100000" }, "value-bytes": { type: "string", default: "100" } } });
 if (!values.a) throw new Error("usage: node bench/probes/open-paired.ts --a <packages/kv> [--b <packages/kv>] [--rounds N] [--wait MS]");
 const builds = [values.a, values.b ?? values.a];
 const rounds = Number(values.rounds);
@@ -151,11 +154,11 @@ const server = await serve({ "/": root, "/data/": root });
 const chrome = await launchChrome({ headless: true, onProgress: () => {}, instrument: false });
 const READY = `new Promise((resolve) => { const timer = setInterval(() => { if (window.ready) { clearInterval(timer); resolve(1); } }, 5); })`;
 
-async function inTab<T>(build: string, call: string, trace = false): Promise<T> {
-  const tab = await chrome.openTab(`${server.origin}/index.html?build=${build}${trace ? "&trace" : ""}`);
+async function inTab<T>(build: string, call: string, trace = false, timeout = 120_000): Promise<T> {
+  const tab = await chrome.openTab(`${server.origin}/index.html?build=${build}&entries=${values.entries}&value=${values["value-bytes"]}${trace ? "&trace" : ""}`);
   try {
     await tab.evaluate(READY, 30_000);
-    return await tab.evaluate<T>(call, 120_000);
+    return await tab.evaluate<T>(call, timeout);
   } finally {
     await tab.close();
   }
@@ -171,7 +174,7 @@ const quantile = (xs: readonly number[], q: number) => [...xs].sort((a, b) => a 
 const ms = (x: number) => x.toFixed(2);
 
 try {
-  for (let i = 0; i < distinct.length; i++) await inTab(`build${i}`, "window.fill()");
+  for (let i = 0; i < distinct.length; i++) await inTab(`build${i}`, "window.fill()", false, 900_000);
   const opens: number[][] = builds.map(() => []);
   const gets: number[][] = builds.map(() => []);
   const differences: number[][] = builds.map(() => []);
