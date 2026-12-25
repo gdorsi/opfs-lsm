@@ -108,7 +108,7 @@ function sourceSync(): string[] {
   need("db.ts", /if \(missing !== undefined\) return \(await load\(missing, true\)\) \? "behind" : "gone";/, "write loads a missing generation as ahead, then tries again");
   need("db.ts", /=== "gap"\) \{\s*void sync\(\)\.catch\(\(\) => undefined\);\s*break;/, "a BroadcastChannel row past a gap syncs");
   need("db.ts", /=== "gap" && ops\.length && !closed\) await sync\(\);/, "a landing past a gap waits for a sync");
-  need("store/memtable.ts", /const jumped = through > this\.#applied;[\s\S]*?if \(jumped\) this\.#applied = through;\s*this\.#rebuild\(jumped \? \[\] : this\.#chunks\.flat\(\)\.filter\(\(row\) => row\.seq > through\)\);/, "advanceTo drops the rows at or below through, every row when it jumps");
+  need("store/memtable.ts", /const jumped = through > this\.#applied;[\s\S]*?if \(jumped\) this\.#applied = through;\s*this\.#rebuild\(jumped \? \[\] : this\.#chunks\.flat\(\)\.filter\(\(row\) => row\.seq > through\)\);[\s\S]*?this\.#unsorted = new Map\(\);\s*for \(const rows of unsorted\.values\(\)\) for \(const row of rows \?\? \[\]\) if \(row\.seq > through\) this\.#add\(row\);/, "advanceTo drops the rows at or below through, every row when it jumps");
   need(
     "store/memtable.ts",
     /if \(this\.#held\[0\] && this\.#held\[0\]\.at <= through\) this\.#held = this\.#held\.filter\(\(m\) => m\.at > through\);/,
@@ -124,7 +124,7 @@ function sourceSync(): string[] {
   // value the handle's loader reads by that seq and the op's place, and the event announces the op as it was applied.
   need(
     "store/memtable.ts",
-    /case "putLarge":\s*this\.#put\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.#largeOf\(record\.seq, op\.at\) \}\);/,
+    /case "putLarge":\s*this\.#add\(\{ key: op\.key, seq: record\.seq, kind: "put", large: this\.#largeOf\(record\.seq, op\.at\) \}\);/,
     "apply turns a large put into a put row of the record's seq that loads its value by the record's seq and the op's at",
   );
   need("db.ts", /unannounced\.push\(\{ kind: "append", seq: record\.seq, ops: record\.ops \}\);/, "an append event carries the ops the memtable applied, a large put among them");

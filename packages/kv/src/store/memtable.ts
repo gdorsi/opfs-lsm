@@ -36,6 +36,19 @@ export interface MemRows {
 /** Rows per chunk after a split. A chunk splits when it passes twice this. */
 const CHUNK_ROWS = 512;
 
+/**
+ * The most groups of rows a table keeps unsorted. docstore starts every key
+ * of an index with the same four bytes, so a store has a group per index.
+ * Keys that make more groups than this are not laid out that way, and the
+ * table sorts them in as they come.
+ */
+const MAX_GROUPS = 256;
+
+/** The group of `key`: its first four bytes as a number, a missing one as zero. A key never sorts before one of a lower group. */
+function groupOf(key: Uint8Array): number {
+  return ((key[0]! << 24) | (key[1]! << 16) | (key[2]! << 8) | key[3]!) >>> 0;
+}
+
 function rowBytes(row: MemRow): number {
   return ROW_OVERHEAD + row.key.length + (row.value?.length ?? 0);
 }
@@ -137,7 +150,7 @@ export const NO_ROWS: MemRange = /* @__PURE__ */ memRange([[]], [new Uint8Array(
 export type MemtableSnapshot = readonly [chunks: MemRow[][], firsts: Uint8Array[], owned: boolean[]];
 let memWatcher: ((mem: Memtable, read: () => MemtableSnapshot) => void) | undefined;
 
-/** Tests only, so app bundles keep no inspection table. */
+/** Tests only, so app bundles keep no inspection table. A snapshot sorts every row in first. */
 export function watchMemtables(next: (mem: Memtable, read: () => MemtableSnapshot) => void): void {
   memWatcher = next;
 }
@@ -153,9 +166,17 @@ export function watchMemtables(next: (mem: Memtable, read: () => MemtableSnapsho
  * row held is covered by `marks`, and a manifest's marks, whose `through`
  * is below its own `through`, cover none either.
  *
- * A pin and a range share chunks with the live table. The live table
- * copies a shared chunk before it writes to it, so either costs one array
- * of chunk references.
+ * A write leaves its rows unsorted. A read sorts in the groups its keys or
+ * bounds touch, and until the next install a write puts the rows of those
+ * groups in their place, so a list read again after each write waits for no
+ * sort. Most rows of a docstore write are entries of indexes that no read
+ * asks for before a flush drops them, and those are never sorted.
+ *
+ * Every pin taken between two writes is one object. It reads this table
+ * until the next write, which first hands it the rows as they are. That copy
+ * and a range share chunks with the live table, which copies a shared chunk
+ * before it writes to it. A range costs one array of chunk references. The
+ * pin's copy costs that and its own lists of the unsorted rows.
  */
 export class Memtable implements MemRows {
   #chunks: MemRow[][] = [[]];
@@ -164,15 +185,29 @@ export class Memtable implements MemRows {
   #owned: boolean[] = [true];
   #applied = SEQ_ZERO;
   #ingested = SEQ_ZERO;
-  #live = 0;
+  #bytes = 0;
   /** The range deletes of the records held, oldest first. Replaced, never mutated. */
   #held: Marks = NO_MARKS;
+  /**
+   * The rows no read has asked for, by group and in seq order, or null for a
+   * group that a read did ask for since the last install. They are newer than
+   * the sorted rows of their group. Undefined once the keys made too many
+   * groups.
+   */
+  #unsorted: Map<number, MemRow[] | null> | undefined = new Map();
   readonly #largeOf: LargeOf;
+  /** The pin of the rows as they are now, once one was taken. */
+  #pin: Memtable | undefined;
+  /** For a pin, the table it was taken from. It reads that table while it is its `#pin`. */
+  #live: Memtable | undefined;
 
   /** `largeOf` loads the values of the large puts applied. */
   constructor(largeOf: LargeOf) {
     this.#largeOf = largeOf;
-    memWatcher?.(this, () => [this.#chunks, this.#firsts, this.#owned]);
+    memWatcher?.(this, () => {
+      this.#sortIn();
+      return [this.#chunks, this.#firsts, this.#owned];
+    });
   }
 
   get appliedThrough(): Seq {
@@ -184,9 +219,13 @@ export class Memtable implements MemRows {
     return this.#ingested;
   }
 
-  /** Key, value and `ROW_OVERHEAD` bytes of every row, moved by each write instead of counted by a scan. */
+  /**
+   * Key, value and `ROW_OVERHEAD` bytes of every row, moved by each write
+   * instead of counted by a scan. An overwritten row counts until a read
+   * sorts its key in, since it is held until then.
+   */
   get bytes(): number {
-    return this.#live;
+    return this.#bytes;
   }
 
   /** The range deletes of the records held. */
@@ -195,38 +234,76 @@ export class Memtable implements MemRows {
   }
 
   get(key: Uint8Array): MemRow | undefined {
+    const live = this.#live;
+    if (live && live.#pin === this) return live.get(key);
+    this.#sortIn(key, key);
     return getIn(this.#chunks, this.#firsts, key);
   }
 
   range(bounds?: ScanBounds): MemRange {
+    const live = this.#live;
+    if (live && live.#pin === this) return live.range(bounds);
+    this.#sortIn(bounds?.start, bounds?.endExclusive);
     return rangeOf(this.#chunks, this.#firsts, bounds, (c, d) => this.#owned.fill(false, c, d + 1));
   }
 
   /** The rows as they are now. Later writes don't change what it reads. */
   pin(): MemRows {
+    if (!this.#pin) {
+      this.#pin = new Memtable(this.#largeOf);
+      this.#pin.#live = this;
+    }
+    return this.#pin;
+  }
+
+  /** Hands the pin the rows as they are, every chunk shared. Runs before each change. */
+  #unpin(): void {
+    const pin = this.#pin;
+    if (!pin) return;
+    this.#pin = undefined;
     this.#owned.fill(false);
-    const chunks = this.#chunks.slice();
-    const firsts = this.#firsts.slice();
-    return {
-      get: (key) => getIn(chunks, firsts, key),
-      range: (bounds) => rangeOf(chunks, firsts, bounds),
-    };
+    pin.#chunks = this.#chunks.slice();
+    pin.#firsts = this.#firsts.slice();
+    pin.#owned = this.#owned.slice();
+    for (const [group, rows] of this.#unsorted ?? []) if (rows) pin.#unsorted!.set(group, rows.slice());
+  }
+
+  /** Sorts in the unsorted rows of every group from that of `start` to that of `end`, a read's first step. */
+  #sortIn(start?: Uint8Array, end?: Uint8Array): void {
+    const unsorted = this.#unsorted;
+    if (!unsorted?.size) return;
+    const from = start ? groupOf(start) : 0;
+    const to = end ? groupOf(end) : Infinity;
+    // Most reads stay in one group, already sorted in.
+    if (from === to && !unsorted.get(from)) return;
+    // A pin sorts its own copy. The live table sorts its rows too, or each later pin would sort them again.
+    if (this.#live) this.#live.#sortIn(start, end);
+    for (const [group, rows] of unsorted) {
+      if (!rows || group < from || group > to) continue;
+      unsorted.set(group, null);
+      for (const row of rows) {
+        this.#bytes -= rowBytes(row);
+        this.#put(row);
+      }
+    }
   }
 
   /** Apply `record` if it is the next seq. "applied" only when this call moved `appliedThrough`. */
   apply(record: WalRecord): "applied" | "already" | "gap" {
     if (record.seq <= this.#applied) return "already";
     if (record.seq !== nextSeq(this.#applied)) return "gap";
+    this.#unpin();
+    this.#applied = record.seq;
     for (const op of record.ops) {
       switch (op.type) {
         case "put":
-          this.#put({ key: op.key, seq: record.seq, kind: "put", value: op.value });
+          this.#add({ key: op.key, seq: record.seq, kind: "put", value: op.value });
           break;
         case "putLarge":
-          this.#put({ key: op.key, seq: record.seq, kind: "put", large: this.#largeOf(record.seq, op.at) });
+          this.#add({ key: op.key, seq: record.seq, kind: "put", large: this.#largeOf(record.seq, op.at) });
           break;
         case "del":
-          this.#put({ key: op.key, seq: record.seq, kind: "del" });
+          this.#add({ key: op.key, seq: record.seq, kind: "del" });
           break;
         case "deleteRange": {
           // The rows' own seqs are below this record, so op order does not matter.
@@ -238,7 +315,6 @@ export class Memtable implements MemRows {
         }
       }
     }
-    this.#applied = record.seq;
     return "applied";
   }
 
@@ -248,6 +324,7 @@ export class Memtable implements MemRows {
    * empties goes, except the first, whose first key is the empty key.
    */
   #removeCovered(start: Uint8Array, end: Uint8Array | undefined, through: Seq): void {
+    this.#sortIn(start, end);
     const first = chunkFor(this.#firsts, start);
     for (let c = end ? chunkFor(this.#firsts, end) : this.#chunks.length - 1; c >= first; c--) {
       const rows = this.#chunks[c]!;
@@ -256,7 +333,7 @@ export class Memtable implements MemRows {
       const keep: MemRow[] = [];
       for (const [i, row] of rows.entries()) {
         if (i < lo || i >= hi || row.seq > through) keep.push(row);
-        else this.#live -= rowBytes(row);
+        else this.#bytes -= rowBytes(row);
       }
       if (keep.length === rows.length) continue;
       if (keep.length === 0 && c > 0) {
@@ -270,6 +347,20 @@ export class Memtable implements MemRows {
     }
   }
 
+  #add(row: MemRow): void {
+    const unsorted = this.#unsorted;
+    const group = groupOf(row.key);
+    const rows = unsorted?.get(group);
+    if (!unsorted || rows === null) return this.#put(row);
+    this.#bytes += rowBytes(row);
+    if (rows) rows.push(row);
+    else if (unsorted.set(group, [row]).size > MAX_GROUPS) {
+      this.#sortIn();
+      this.#unsorted = undefined;
+    }
+  }
+
+  /** Puts `row` in its place in key order. */
   #put(row: MemRow): void {
     const c = chunkFor(this.#firsts, row.key);
     if (!this.#owned[c]) {
@@ -280,10 +371,10 @@ export class Memtable implements MemRows {
     const i = lowerBoundKeys(rows, row.key);
     const at = rows[i];
     if (at && compareBytes(at.key, row.key) === 0) {
-      this.#live += rowBytes(row) - rowBytes(at);
+      this.#bytes += rowBytes(row) - rowBytes(at);
       rows[i] = row;
     } else {
-      this.#live += rowBytes(row);
+      this.#bytes += rowBytes(row);
       rows.splice(i, 0, row);
     }
     if (rows.length > 2 * CHUNK_ROWS) {
@@ -301,11 +392,18 @@ export class Memtable implements MemRows {
    */
   advanceTo(through: Seq): boolean {
     if (through <= this.#ingested) return false;
+    this.#unpin();
     this.#ingested = through;
     const jumped = through > this.#applied;
     if (this.#held[0] && this.#held[0].at <= through) this.#held = this.#held.filter((m) => m.at > through);
     if (jumped) this.#applied = through;
     this.#rebuild(jumped ? [] : this.#chunks.flat().filter((row) => row.seq > through));
+    // Into a new map, which forgets the groups reads asked for.
+    const unsorted = this.#unsorted;
+    if (unsorted) {
+      this.#unsorted = new Map();
+      for (const rows of unsorted.values()) for (const row of rows ?? []) if (row.seq > through) this.#add(row);
+    }
     return jumped;
   }
 
@@ -313,8 +411,8 @@ export class Memtable implements MemRows {
   #rebuild(keep: readonly MemRow[]): void {
     this.#chunks = [];
     this.#firsts = [];
-    this.#live = 0;
-    for (const row of keep) this.#live += rowBytes(row);
+    this.#bytes = 0;
+    for (const row of keep) this.#bytes += rowBytes(row);
     for (let i = 0; i < keep.length; i += CHUNK_ROWS) {
       const rows = keep.slice(i, i + CHUNK_ROWS);
       this.#chunks.push(rows);
