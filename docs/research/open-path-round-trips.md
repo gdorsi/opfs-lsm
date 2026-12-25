@@ -1,7 +1,7 @@
 # Round trips in a cold open
 
 Status: shipped. An open overlaps its IndexedDB and OPFS steps, reads the newest manifest and opens
-its runs while IndexedDB opens, opens runs from the manifest copy in `meta` while it reads the
+its runs while IndexedDB opens (since 2026-12-25 it only holds them, [open-many-runs.md](open-many-runs.md)), opens runs from the manifest copy in `meta` while it reads the
 manifest file, and the host flushes a waiting tail after 2 s with no write or 5 s of writes, so a
 fresh tab replays a short tail ([Installing a generation](../design.md#installing-a-generation),
 [Trigger](../design.md#trigger)). One folder level fewer was rejected. Not done: file handles kept
