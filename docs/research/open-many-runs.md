@@ -45,7 +45,9 @@ median and quartiles of the difference per pair:
 | open and first query | 27.83 | 19.59 | −9.02 (−11.44 to −4.31) | 45 of 45 |
 | 20,000 issues, 10 or 11 runs: open and first query | 18.25 | 18.24 | +0.28 (−1.57 to +1.74) | 39 of 83 |
 
-The small database was the control. It has few files, and it did not move. Those runs measured the
+The small database was the control. It has few files, and it did not move. The number of files decides
+the gain, not the number of documents: the LinearLite demo has far fewer files at 200,000 small issues, and its first
+rows came no sooner. Those runs measured the
 code before a fix that review asked for (below). The final code, on seeds 23 and 42, took open and
 first query at 200,000 issues from 30.40 to 21.75 ms and from 29.17 to 21.15 ms, faster in 29 of 30
 pairs, and at 20,000 issues it was faster in 11 of 24. `kv/fillrandom` and `kv/ycsb-a` at size
