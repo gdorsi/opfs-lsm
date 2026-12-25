@@ -182,23 +182,26 @@ export function decodeGeneration(buf: Uint8Array): GenerationMeta {
   return decode(buf, (run, at, to, end): RunMeta => ({ ...run, index: buf.slice(at, to), refs: buf.slice(to, end) }), true);
 }
 
-/** What a manifest head names: its generation, and its runs by path. */
+/** What a manifest head names: its generation, and its run files. */
 type ManifestHead = {
   readonly generation: Generation;
-  readonly runs: readonly string[];
+  readonly runs: readonly NamedRun[];
 };
+
+/** What a tab opens a run by. */
+type NamedRun = Pick<RunMeta, "path" | "bytes">;
 
 /** The head of a manifest file, which may end with its head (`manifestHead`). */
 export function decodeManifestHead(buf: Uint8Array): ManifestHead {
-  return decode(buf, (run) => run.path, false);
+  return decode(buf, ({ path, bytes }) => ({ path, bytes }), false);
 }
 
 /**
- * The run paths of `generation` from IndexedDB's copy of its manifest head.
+ * The run files of `generation` from IndexedDB's copy of its manifest head.
  * Undefined when the copy is another generation's or does not decode: the
  * manifest file decides then.
  */
-export function runsOfCopy(copy: Uint8Array | undefined, generation: Generation): readonly string[] | undefined {
+export function runsOfCopy(copy: Uint8Array | undefined, generation: Generation): readonly NamedRun[] | undefined {
   if (!(copy instanceof Uint8Array)) return undefined;
   try {
     const head = decodeManifestHead(copy);

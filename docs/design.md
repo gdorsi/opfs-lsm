@@ -309,7 +309,11 @@ transaction, then reads the tail again. An open starts that load before it reads
 manifest's head in `meta.manifest`, and such a tail reads it: when the copy decodes to that generation, the tab opens its runs while it
 reads the manifest file for their block indexes. The load fails without the file, which a power loss can lose while the copy stays.
 Recovery never reads the copy. An open also reads ahead of IndexedDB, which answers last in a cold tab: meanwhile it lists `m/`, reads the
-newest manifest and opens its first 16 runs. The first load takes the open runs, and the manifest when it is its generation's. The open closes the rest.
+newest manifest and holds its runs. The first load takes the held runs, and the manifest, when they are its generation's. The open lets go of the rest.
+
+The first load of an open takes each run's lock and does not check that its file is there, since a check costs the browser process as much
+as an open of the file, and a large database has far more runs than a first screen reads. The read worker opens a held file at its first
+read, or once no lock request waits, one at a time.
 
 After a flush or a compaction step, the host posts `{ kind: "generation" }` on the channel, and tabs call `sync`.
 
@@ -323,6 +327,9 @@ lose every load to a newer generation. The tab and the host share the Web Lock `
 * The first try of a tab takes no reclaim lock. After a try that must run again (a file was missing, or the
   tail named a generation the tab had not loaded), every later try holds it **shared**, from the tail read to the last run open.
 * The host removes files only while it holds the reclaim lock **exclusively**, and it asks with `ifAvailable`. While a tab holds the lock, the host removes nothing, and [looks again](#installing) once the database is quiet.
+* `openDb` holds the lock `opfs-lsm-open/<name>` **shared** from before its first read until it resolves. The host, once it has the reclaim lock,
+  asks for the open lock the same way and lets it go at once. An open that starts after that look finds the generation the host removes by, or a
+  newer one. So every run that the first load of an open finds recorded stays until the tab holds it.
 
 Under the lock, no removal can run, so the manifest and every run of the recorded generation are
 on disk and the load succeeds. The host never waits for the lock, so no tab can stall a flush or
@@ -473,8 +480,8 @@ under the exclusive section, the host:
 A pass runs up to 8 steps, sweeps if it installs none, and starts another if it used all 8. A request settles with the first pass that
 starts after it, which the requests during a pass share, or, if that pass used all 8, with the first pass after it that did not.
 
-A sweep leaves a run that a tab holds open, and deletes nothing while a tab holds the reclaim lock, so a host can stop before the runs that it replaced are gone. Each host therefore keeps, in memory, the `generation` and `destroyedTop` that `meta` held at its last sweep that left no run. While `meta` holds other values, the host owes a sweep, whichever host wrote them. A host also owes a sweep once its first tab opens the database.
-The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `generation` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or the reclaim lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep or its last pass left 2 L0 runs. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
+A sweep leaves a run that a tab holds open, and deletes nothing while a tab holds the reclaim lock or opens the database, so a host can stop before the runs that it replaced are gone. Each host therefore keeps, in memory, the `generation` and `destroyedTop` that `meta` held at its last sweep that left no run. While `meta` holds other values, the host owes a sweep, whichever host wrote them. A host also owes a sweep once its first tab opens the database.
+The host looks 2 s after the last of these events: a tab of the host opens the database, a `rows` or `generation` message arrives, a read worker posts on the BroadcastChannel `opfs-lsm-released/<name>`, a flush that the [trigger](#trigger) started ends, or a tab's reclaim or open lock stops a sweep. A read worker posts once it has released a run lock. If the trigger starts a flush when the host looks, the pass after that flush sweeps. Otherwise the host runs a pass if it owes a sweep or its last pass left 2 L0 runs. So a quiet database gives back the inputs of its last compaction once no tab reads them, even after the host that compacted has stopped. A tab that dies posts nothing, and its runs go with the next sweep.
 
 ## Destroy
 
@@ -590,12 +597,14 @@ it opened, so `destroyDb` can run next.
 
 * The recorded manifest does not decode: refuse.
 * The recorded manifest lists a run that is gone: an intact manifest whose `through` is at or
-  past `ingestedThrough` may stand in. Otherwise refuse.
+  past `ingestedThrough` may stand in. Otherwise refuse. An open does not look for the runs, so it
+  resolves. A read that needs the run has the host reconcile, then rejects with
+  `CorruptDatabaseError`. The next open reads the stand-in, if there is one.
 * Rule 3 meets a manifest that does not decode before it meets an intact one: refuse.
 
 ### Who reconciles
 
-* The host, under the exclusive section: at each flush and compaction install, when a tab asks,
+* The host, under the exclusive section: at each flush and compaction install, when an open or a corrupt read asks,
   and before a sweep, except one in a pass that installed nothing: that sweep writes nothing, and
   runs only when a reconcile would keep the recorded generation.
 * `openDb` checks while it reads the tail and loads its generation. It records generation 0 for a

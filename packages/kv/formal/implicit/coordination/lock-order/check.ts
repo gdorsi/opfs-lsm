@@ -7,7 +7,8 @@
  *
  * Two parts:
  * - NeverWaits (static, every request site in src/): each exclusive request
- *   on the reclaim lock or a run lock passes `ifAvailable`, and so does
+ *   on the reclaim lock or a run lock passes `ifAvailable`, so does the
+ *   host's look at the open lock inside the reclaim lock, and so does
  *   each request on the full lock but the one a handle with a handler makes
  *   and does not await. A request that never waits cannot close a wait
  *   cycle, and a shared waiter on such a lock waits only for a holder that
@@ -75,9 +76,10 @@ for (const s of sites) {
   const exclusive = !/mode: "shared"/.test(s.text);
   const ifAvailable = /ifAvailable: true/.test(s.text);
   if (/reclaimLock|runLock\(/.test(s.text) && exclusive && !ifAvailable) fail(`NeverWaits: ${at} requests the reclaim or a run lock exclusively and waits`);
+  if (/request\(openLock/.test(s.text) && !/request\(openLock\(name\), \{ mode: "exclusive", ifAvailable: true \}/.test(s.text)) fail(`NeverWaits: ${at} waits for the open lock under the reclaim lock`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:4", "locks.ts:38", "locks.ts:96", "locks.ts:98", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:177", "opfs/browser-fs.ts:195", "opfs/read-worker.ts:113"]);
+const knownSites = new Set(["locks.ts:4", "locks.ts:44", "locks.ts:45", "locks.ts:102", "locks.ts:104", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:177", "opfs/browser-fs.ts:195", "opfs/read-worker.ts:129"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?navigator\.locks\s*\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {
@@ -134,7 +136,7 @@ const wrapped = {
     const kind = kindOf(name);
     const mode = options.mode ?? "exclusive";
     const waits = !options.ifAvailable;
-    const unawaited = /storage-full\.ts|locks\.ts:98$/.test(requestSite(stack));
+    const unawaited = /storage-full\.ts|locks\.ts:104$/.test(requestSite(stack));
     if (waits && !unawaited) {
       for (const h of mine) {
         if (h.name === name && h.mode === "shared" && mode === "shared") continue;
@@ -239,7 +241,7 @@ const workloads: Record<string, () => Promise<void>> = {
     await settle(a.close());
     await settle(b.close());
   },
-  "a lost run file: the load retries under the reclaim lock and asks for a repair": async () => {
+  "lost run files and then lost manifests: a read, and a load that retries under the reclaim lock, ask for a repair": async () => {
     const name = `lock-order-${++n}`;
     const a = await open(name);
     await writes(a, 0, 20);
@@ -248,6 +250,9 @@ const workloads: Record<string, () => Promise<void>> = {
     await ingest(a);
     const l0 = (await (await folder(name)).getDirectoryHandle("l0")) as unknown as FakeDir;
     for await (const [file] of l0.entries()) await l0.removeEntry(file);
+    await settle(open(name).then((c) => settle(c.get(bytes("k0000"))).then(() => c.close())));
+    const m = (await (await folder(name)).getDirectoryHandle("m")) as unknown as FakeDir;
+    for await (const [file] of m.entries()) await m.removeEntry(file);
     await settle(open(name).then((c) => c.close()));
     await settle(a.close());
     await settle(destroyDb(name));

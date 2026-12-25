@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkDbName } from "../src/check.js";
 import { holdingFiles } from "../src/locks.js";
 import { openExistingWal } from "../src/idb/wal.js";
-import type { Db } from "../src/index.js";
+import { CorruptDatabaseError, type Db } from "../src/index.js";
 import { loadGeneration } from "../src/store/generation.js";
 import { createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 
@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 describe("a host that published the recorded generation itself", () => {
-  it("checks it again when a tab's load finds a run gone, and records the manifest that can stand in", async () => {
+  it("checks it again when a tab's read finds a run gone, and records the manifest that can stand in for the next open", async () => {
     const name = "repair-own-generation";
     const fs = new MemoryFs();
     const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
@@ -51,9 +51,12 @@ describe("a host that published the recorded generation itself", () => {
     // The run goes, while the host that wrote it lives on.
     await fs.remove(output.path);
 
-    const second = await open();
+    const broken = await open();
     release();
     await holding;
+    await expect(broken.get(utf("k0"))).rejects.toBeInstanceOf(CorruptDatabaseError);
+
+    const second = await open();
     for (let i = 0; i < 4; i++) expect(await second.get(utf(`k${i}`))).toEqual(utf(`v${i}`));
     const after = await wal.meta();
     wal.close();

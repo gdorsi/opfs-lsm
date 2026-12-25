@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { checkDbName } from "../src/check.js";
 import { openExistingWal } from "../src/idb/wal.js";
 import { holdingFiles } from "../src/locks.js";
-import type { Db } from "../src/index.js";
+import { CorruptDatabaseError, type Db } from "../src/index.js";
 import { loadGeneration } from "../src/store/generation.js";
 import { createLocalIngestClient, destroyHarnessDb, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 
@@ -20,8 +20,8 @@ afterEach(async () => {
  * a generation it checked itself. Here another host recorded a generation
  * that lists a run that is gone, and an older intact manifest can stand in
  * for it (design.md, "Corruption is not a power loss"). An idle pass of a
- * host that never checked it must leave the stand-in, so a tab still opens
- * and reads every row.
+ * host that never checked it must leave the stand-in, so once a read met
+ * the gap, the next open reads every row.
  */
 it("an idle pass of a host that never checked the recorded generation keeps the manifest that can stand in for it", async () => {
   const fs = new MemoryFs();
@@ -72,10 +72,13 @@ it("an idle pass of a host that never checked the recorded generation keeps the 
   }
   client.unwatch(NAME);
 
+  const broken = await openHarnessDb({ name: NAME, fs, ingest: client });
+  opened.push(broken);
+  await expect(broken.get(utf("k0"))).rejects.toBeInstanceOf(CorruptDatabaseError);
+
   const second = await openHarnessDb({ name: NAME, fs, ingest: client });
   opened.push(second);
   for (let i = 0; i < 4; i++) expect(await second.get(utf(`k${i}`))).toEqual(utf(`v${i}`));
-  await second.close();
-  opened.splice(0);
+  for (const db of opened.splice(0)) await db.close();
   await destroyHarnessDb({ name: NAME, fs });
 });

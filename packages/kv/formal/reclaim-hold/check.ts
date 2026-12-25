@@ -4,7 +4,7 @@
  *
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/reclaim-hold/check.ts
  *
- * One tab syncs and opens views while one host flushes, compacts (merge
+ * One tab, open from the start or opening at any time, syncs and opens views while one host flushes, compacts (merge
  * steps, and drop steps that leave out runs a range delete covers whole)
  * and sweeps, every removal a step of its own (model.ts). Properties, in
  * every state:
@@ -18,7 +18,7 @@
  *
  * Broken variants (a retry with no reclaim lock, a retry that locks after
  * its tail read, a run checked before it is locked, a host that removes
- * under a tab's reclaim lock or run lock, a view that retains nothing) must
+ * under a tab's reclaim lock, open lock or run lock, a view that retains nothing) must
  * each fail.
  */
 import fs from "node:fs";
@@ -37,8 +37,13 @@ let states = 0;
 
 /** Breadth first over every interleaving. The shortest path to a violation, or undefined. */
 function explore(v: Variant): string | undefined {
+  states = 0;
+  return exploreFrom(v, false) ?? exploreFrom(v, true);
+}
+
+function exploreFrom(v: Variant, closed: boolean): string | undefined {
   type Node = { state: State | undefined; readonly prev: number; readonly action: Action | undefined };
-  const nodes: Node[] = [{ state: initial(BOUNDS), prev: -1, action: undefined }];
+  const nodes: Node[] = [{ state: initial(BOUNDS, closed), prev: -1, action: undefined }];
   const seen = new Set<string>([encode(nodes[0]!.state!)]);
   for (let i = 0; i < nodes.length; i++) {
     const state = nodes[i]!.state!;
@@ -48,7 +53,7 @@ function explore(v: Variant): string | undefined {
     if (found) {
       const trail: Action[] = [];
       for (let j = i; j > 0; j = nodes[j]!.prev) trail.push(nodes[j]!.action!);
-      const replayed = initial(BOUNDS);
+      const replayed = initial(BOUNDS, closed);
       const steps = trail.reverse().map((a, n) => `  ${n + 1}. ${step(replayed, a, v)}`);
       return [found, "shortest path:", ...steps].join("\n");
     }
@@ -61,7 +66,7 @@ function explore(v: Variant): string | undefined {
       nodes.push({ state: next, prev: i, action });
     }
   }
-  states = seen.size;
+  states += seen.size;
   return undefined;
 }
 
@@ -76,8 +81,8 @@ function sourceSync(): string[] {
   need("locks.ts", /export function holdingFiles<T>\(name: string, fn: \(\) => Promise<T>\): Promise<T> \{\s*return withLock\(reclaimLock\(name\), fn, "shared"\);/, "a tab holds the reclaim lock shared");
   need(
     "locks.ts",
-    /export async function unlessHeld[\s\S]*?navigator\.locks\.request\(reclaimLock\(name\), \{ mode: "exclusive", ifAvailable: true \}, async \(lock\) => \{\s*if \(!lock\) return false;\s*await fn\(\);/,
-    "the host removes under the reclaim lock taken exclusively, only when available",
+    /export async function unlessHeld[\s\S]*?navigator\.locks\.request\(reclaimLock\(name\), \{ mode: "exclusive", ifAvailable: true \}, async \(lock\) => \{\s*if \(!lock \|\| !\(await navigator\.locks\.request\(openLock\(name\), \{ mode: "exclusive", ifAvailable: true \}, \(free\) => free !== null\)\)\) return false;\s*await fn\(\);/,
+    "the host removes under the reclaim lock taken exclusively, only when available and when no tab is inside openDb",
   );
   need(
     "db.ts",
@@ -87,15 +92,21 @@ function sourceSync(): string[] {
   need("db.ts", /retrying<"done">\(\(\) =>\s*closed \? Promise\.resolve\("done"\) : wal\.tail\(mem\.appliedThrough, installed\.generation\)\.then\(\(tail\) => follow\(tail\)\),/, "an attempt reads the tail inside the attempt");
   need(
     "db.ts",
-    /let run = openRuns\.get\(path\);\s*if \(!run\) \{\s*const opened = early\?\.get\(path\);\s*early\?\.delete\(path\);\s*const file = await \(opened \?\? fs\.open\(path\)\);\s*if \(!file\) return undefined;/,
+    /let run = openRuns\.get\(path\);\s*if \(!run\) \{\s*const opened = early\?\.get\(path\);\s*early\?\.delete\(path\);\s*const file = await \(opened \?\? fs\.open\(path, bytes\)\);\s*if \(!file\) return undefined;/,
     "openRun reuses a run the tab holds open, else takes the one its open opened ahead, else opens it",
   );
   need(
     "db.ts",
-    /const started = head;\s*head = undefined;[\s\S]*?const early = started\?\.generation === generation \? started : undefined;[\s\S]*?openRun\(paths\[i\]!, i, manifest, early\?\.files\)/,
-    "only the first load of an open takes the runs opened ahead, and only for their generation, so a retry under the reclaim lock opens its own",
+    /async function load\([^)]*started\?: HeadStart\): Promise<boolean> \{[\s\S]*?const early = started\?\.generation === generation \? started : undefined;[\s\S]*?openRun\(path, started && bytes, i, manifest, early\?\.files\)/,
+    "a load given a head start takes the runs opened ahead only for their generation, and opens a run unchecked, and any other load checks its own",
   );
-  need("db.ts", /const file = fs\.open\(path\);\s*file\.catch\(\(\) => undefined\);\s*head\.files\.set\(path, file\);/, "a run opened ahead of IndexedDB is opened as any other, under its shared lock");
+  need(
+    "db.ts",
+    /async function boot\([\s\S]*?loading = Promise\.resolve\(manifest\)\.then\(\(copy\) => load\([^;\n]*, copy, head\)\);[\s\S]*?\.finally\(\(\) => loading\);/,
+    "`boot` gives its first load the head start, and waits for that load",
+  );
+  if (read("db.ts").match(/\bload\([^;\n]*, head\)/g)?.length !== 1) out.push("db.ts: no load but the first of `boot` gets the head start");
+  need("db.ts", /const file = fs\.open\(path, bytes\);\s*file\.catch\(\(\) => undefined\);\s*head\.files\.set\(path, file\);/, "a run opened ahead of IndexedDB is opened as any other, under its shared lock");
   need(
     "db.ts",
     /\} finally \{[^}]*head\.taken = true;\s*head\.manifest = undefined;\s*for \(const file of head\.files\.values\(\)\) file\.then\(\(f\) => f\?\.close\(\)\)/,
@@ -117,6 +128,12 @@ function sourceSync(): string[] {
     "opfs/browser-fs.ts",
     /async removeUnlessOpen\(path: string\): Promise<boolean> \{\s*return await navigator\.locks\.request\(\s*runLock\(this\.#dbName, path\),\s*\{ mode: "exclusive", ifAvailable: true \},\s*async \(lock\) => \{\s*if \(!lock\) return false;/,
     "a run goes only under its run lock taken exclusively, when available",
+  );
+  need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, connect\(name\)\), "shared"\);/, "openDb holds the open lock shared until it resolves");
+  need(
+    "opfs/read-worker.ts",
+    /\{ mode: "shared" \}, \(\) => \(granted\(\), held\)\)[\s\S]*?if \(m\.bytes === undefined\) await ready\(f\);\s*post\(/,
+    "the read worker takes the shared run lock, then checks that the file exists unless the tab knows it is there",
   );
   need("host/reclaim.ts", /if \(retained\.has\(path\)\) continue;\s*if \(!\(await fs\.removeUnlessOpen\(path\)/, "reclaimRuns removes a run only through removeUnlessOpen");
   need("host/reclaim.ts", /if \(m\[2\] \? n > keepFrom : n >= keepFrom\) continue;/, "reclaimManifests keeps the recorded manifest and every newer one");
@@ -146,6 +163,8 @@ const broken: [string, Variant][] = [
   ["a retry takes the reclaim lock after its tail read", { lockAfterTail: true }],
   ["open checks that a run exists before it takes the run lock", { checkBeforeLock: true }],
   ["the host removes while a tab holds the reclaim lock", { hostIgnoresReclaimLock: true }],
+  ["the host removes while a tab is inside openDb", { hostIgnoresOpenLock: true }],
+  ["a sync after the open checks no file", { syncUnchecked: true }],
   ["the host removes a run a tab holds open", { hostIgnoresRunLock: true }],
   ["a view retains no layers", { viewNoRetain: true }],
 ];

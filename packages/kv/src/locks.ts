@@ -32,11 +32,17 @@ export function holdingFiles<T>(name: string, fn: () => Promise<T>): Promise<T> 
 
 /**
  * Run `fn` holding the reclaim lock exclusively, or skip it and return false when a tab
- * holds it. Never waits, so no tab can stall the host.
+ * holds it or is inside `openDb`. Never waits, so no tab can stall the host.
+ *
+ * One look at the open lock is enough: a tab that starts to open after it
+ * reads a tail at least as new as the state `fn` removes by. So the files of
+ * the generation an open finds recorded stay until the open resolves, and it
+ * need not check that each is there. The look asks for the lock and lets it
+ * go: `query` would list it too, and evicts cached pages in Chrome.
  */
 export async function unlessHeld(name: string, fn: () => Promise<void>): Promise<boolean> {
   return navigator.locks.request(reclaimLock(name), { mode: "exclusive", ifAvailable: true }, async (lock) => {
-    if (!lock) return false;
+    if (!lock || !(await navigator.locks.request(openLock(name), { mode: "exclusive", ifAvailable: true }, (free) => free !== null))) return false;
     await fn();
     return true;
   });

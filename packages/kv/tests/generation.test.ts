@@ -170,8 +170,10 @@ describe("a manifest's head", () => {
   const head = manifestHead(file);
 
   it("names the runs and holds no block index, in a buffer of its own", () => {
-    expect(decodeManifestHead(head)).toMatchObject({ generation: 4, runs: ["l0/3-4.sst", "l1/c2.0.sst"] });
-    expect(runsOfCopy(head, asGeneration(4))).toEqual(["l0/3-4.sst", "l1/c2.0.sst"]);
+    const files = meta.runs.map(({ path, bytes }) => ({ path, bytes }));
+    expect(files.map((f) => f.path)).toEqual(["l0/3-4.sst", "l1/c2.0.sst"]);
+    expect(decodeManifestHead(head)).toMatchObject({ generation: 4, runs: files });
+    expect(runsOfCopy(head, asGeneration(4))).toEqual(files);
     expect(head.byteLength).toBe(file.byteLength - 2 * sstRunEnd(body).index.byteLength);
     expect(head.buffer.byteLength).toBe(head.byteLength);
     expect(file.subarray(0, head.byteLength)).toEqual(head);
