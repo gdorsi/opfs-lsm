@@ -54,7 +54,7 @@ await db.delete(key);
 
 ## Batches
 
-A batch is one atomic write with one ack, of at most 8 MiB. Its body runs synchronously.
+A batch is one atomic write with one ack, of at most 8 MiB, counting 256 bytes per op. Its body runs synchronously.
 
 ```ts
 await db.batch((tx) => {
