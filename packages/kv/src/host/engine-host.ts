@@ -207,9 +207,8 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   const foldTurn = serial();
   /** A flush waits on a full L0 for the next compaction install. */
   let stopped = false;
-  /** Settles at the next compaction install, for a flush that waits on a full L0. */
-  let installSettled: Promise<void> | undefined;
-  let installResolve: (() => void) | undefined;
+  /** Tells the running fold that a compaction step installed. `foldTurn` runs one fold at a time, so at most one waits. */
+  let installLanded: (() => void) | undefined;
   // Watch state: `watchId === 0` when no tab watches; increments on each new watch so stale async callbacks ignore it.
   let watchSeq = 0;
   let watchId = 0;
@@ -306,7 +305,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       try {
         for (;;) {
           // Taken before the attempt, so an install that lands during it is not missed.
-          const installed = installSignal();
+          const installed = new Promise<void>((resolve) => (installLanded = resolve));
           const chunk = await withRoom(() =>
             exclusive(() =>
               withStores(
@@ -349,18 +348,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         if (foldedBytes > 0) announce(name, { kind: "generation" });
       }
     });
-  }
-
-  /** A promise for the next compaction install. */
-  function installSignal(): Promise<void> {
-    if (!installSettled) installSettled = new Promise<void>((r) => (installResolve = r));
-    return installSettled;
-  }
-
-  function installLanded(): void {
-    const resolve = installResolve;
-    installSettled = installResolve = undefined;
-    resolve?.();
   }
 
   /**
@@ -591,7 +578,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         if (!landed) return "done";
         steps += 1;
         meter.compacted(name);
-        installLanded();
+        installLanded?.();
         announce(name, { kind: "generation" });
       }
       return steps === MAX_COMPACTION_STEPS ? "more" : "done";
