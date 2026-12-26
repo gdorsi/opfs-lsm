@@ -78,13 +78,18 @@ function sourceSync(): string[] {
   );
   need(
     "locks.ts",
+    /export const pinState = \(generation: Generation, ingestedThrough: Seq\): string => `\$\{generation\}\.\$\{ingestedThrough\}`;/,
+    "a pin names its state by the generation and ingestedThrough",
+  );
+  need(
+    "locks.ts",
     /const \{ held = \[\], pending = \[\] \} = await navigator\.locks\.query\(\);[\s\S]*?return \[\.\.\.held, \.\.\.pending\]\.flatMap\(\(\{ name: lock \}\) => \(lock === openLock\(name\) \? \["open"\] : lock\?\.startsWith\(prefix\)/,
     "the host reads the pins that are held and the ones asked for, and counts the open lock as one",
   );
   need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, connect\(name\)\), "shared"\);/, "openDb touches no store before it holds the open lock, and holds it until it resolves");
   need(
     "db.ts",
-    /const unpin = holdPin\(name, `\$\{generation\}\.\$\{ingestedThrough\}`\);[\s\S]*?loaded = \{\s*generation,\s*pin: \{ through: ingestedThrough, unpin \},/,
+    /const unpin = holdPin\(name, pinState\(generation, ingestedThrough\)\);[\s\S]*?loaded = \{\s*generation,\s*pin: \{ through: ingestedThrough, unpin \},/,
     "a load pins the state its tail names before its layers can be installed",
   );
   need("db.ts", /if \(--layers\.refs > 0\) return;\s*dropRuns\(layers\.runs\);\s*layers\.pin\?\.unpin\(\);/, "layers let go of their pin with their last holder");
@@ -95,7 +100,7 @@ function sourceSync(): string[] {
   );
   need(
     "db.ts",
-    /for \(const run of old\.runs\) run\.layers \+= 1;\s*installed = \{ \.\.\.old, pin: \{ through, unpin: holdPin\(name, `\$\{old\.generation\}\.\$\{through\}`\) \}, refs: 1 \};\s*release\(old\);/,
+    /for \(const run of old\.runs\) run\.layers \+= 1;\s*installed = \{ \.\.\.old, pin: \{ through, unpin: holdPin\(name, pinState\(old\.generation, through\)\) \}, refs: 1 \};\s*release\(old\);/,
     "repin installs a copy of the layers under a pin of the state read now, asked for before the old ones are let go",
   );
   need(
@@ -107,7 +112,7 @@ function sourceSync(): string[] {
   need("host/values.ts", /const since = doomed\.get\(id\) \?\? now;\s*doomed\.set\(id, since\);\s*if \(now - since >= grace\) due\.push\(key\);/, "a value is deleted only once it was unreferenced for the grace period");
   need(
     "host/values.ts",
-    /if \(!pins\.every\(\(pin\) => pin === `\$\{generation\}\.\$\{ingestedThrough\}`\) \|\| !alone \|\| !\(await deleteValues\(wal, generation, ingestedThrough, due\)\)\) \{/,
+    /if \(!pins\.every\(\(pin\) => pin === pinState\(generation, ingestedThrough\)\) \|\| !alone \|\| !\(await deleteValues\(wal, generation, ingestedThrough, due\)\)\) \{/,
     "a pass deletes only when every pin names the recorded state",
   );
   need(

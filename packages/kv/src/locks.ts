@@ -1,11 +1,12 @@
+import type { Generation, Seq } from "./seq.js";
+
 /** Run `fn` holding Web Lock `name`. */
 export function withLock<T>(name: string, fn: () => Promise<T>, mode: LockMode): Promise<T> {
   // The DOM lib types the callback's promise as the result, unwrapped at runtime.
   return navigator.locks.request(name, { mode }, fn) as unknown as Promise<T>;
 }
 
-const tag = (kind: string, name: string, extra?: string | number): string =>
-  extra === undefined ? `opfs-lsm-${kind}/${name}` : `opfs-lsm-${kind}/${name}/${extra}`;
+const tag = (kind: string, name: string): string => `opfs-lsm-${kind}/${name}`;
 
 /** The BroadcastChannel where tabs share appends and new generations. */
 export const layersChannel = (name: string): string => tag("layers", name);
@@ -50,12 +51,15 @@ export async function unlessHeld(name: string, fn: () => Promise<void>): Promise
 
 export const compactLock = (name: string): string => tag("compact", name);
 
+/** How a pin names a state. The host frees a large value only when each pin names the recorded state (`host/values.ts`). */
+export const pinState = (generation: Generation, ingestedThrough: Seq): string => `${generation}.${ingestedThrough}`;
+
 /**
- * A pin: held shared while a tab can read the state `state` of database
- * `name`, `<generation>.<ingestedThrough>`, so the host frees no large value
- * that state reaches (design.md, "Large values").
+ * A pin: held shared while a tab can read the state `state` (`pinState`) of
+ * database `name`, so the host frees no large value that state reaches
+ * (design.md, "Large values").
  */
-const pinLock = (name: string, state: string): string => tag("pin", name, state);
+const pinLock = (name: string, state: string): string => tag("pin", `${name}/${state}`);
 
 /**
  * Ask for the pin of `state`, and return what lets go of it, before or

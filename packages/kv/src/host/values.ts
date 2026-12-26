@@ -1,5 +1,5 @@
 import { deleteValues, storedValues, type IdbWal, type ValueKey } from "../idb/wal.js";
-import { pinsOf } from "../locks.js";
+import { pinsOf, pinState } from "../locks.js";
 import type { FolderFs } from "../opfs/async-fs.js";
 import { GENERATION_NONE } from "../seq.js";
 import { loadRecorded, manifestNumbers, refsOf } from "../store/generation.js";
@@ -61,7 +61,7 @@ export async function collectValues(wal: IdbWal, fs: FolderFs, doomed: Doomed, n
     const pins = await pinsOf(wal.dbName);
     const numbers = await manifestNumbers(fs);
     const alone = generation === GENERATION_NONE ? numbers.length === 0 : numbers.length === 1 && numbers[0] === generation;
-    if (!pins.every((pin) => pin === `${generation}.${ingestedThrough}`) || !alone || !(await deleteValues(wal, generation, ingestedThrough, due))) {
+    if (!pins.every((pin) => pin === pinState(generation, ingestedThrough)) || !alone || !(await deleteValues(wal, generation, ingestedThrough, due))) {
       // A tab that lags, a view or a manifest in the way: look again after another wait.
       return grace;
     }

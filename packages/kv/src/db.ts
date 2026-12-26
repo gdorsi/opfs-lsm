@@ -24,7 +24,7 @@ import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull } from "./host/protocol.js";
 import { storageFullResponder } from "./storage-full.js";
 import { removeDatabase } from "./destroy.js";
-import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
+import { holdingFiles, holdPin, layersChannel, openLock, pinState, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
 import { decodeOps, openTabWal, resolveOps, rowValid, type Appended, type TabWal, type WalRow, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
@@ -722,7 +722,7 @@ function createDb(
     const manifest = early?.manifest ?? loadGeneration(fs, generation);
     const files = runsOfCopy(copy, generation) ?? (await manifest)?.runs;
     if (!files) return false;
-    const unpin = holdPin(name, `${generation}.${ingestedThrough}`);
+    const unpin = holdPin(name, pinState(generation, ingestedThrough));
     const runs: (Run | undefined)[] = [];
     const settled = await Promise.allSettled([
       manifest,
@@ -797,7 +797,7 @@ function createDb(
     const old = installed;
     const through = mem.ingestedThrough;
     for (const run of old.runs) run.layers += 1;
-    installed = { ...old, pin: { through, unpin: holdPin(name, `${old.generation}.${through}`) }, refs: 1 };
+    installed = { ...old, pin: { through, unpin: holdPin(name, pinState(old.generation, through)) }, refs: 1 };
     release(old);
   }
 

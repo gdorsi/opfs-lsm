@@ -223,8 +223,8 @@ const ROWS: Row[] = [
   { ...VIEW, files: [src("store/memtable.ts")], symbols: w("pin", "range", "apply", "removeCovered", "advanceTo") },
 
   { ...LARGE, files: [src("host/values.ts"), src("store/fold.ts")] },
-  { ...LARGE, files: [src("locks.ts")], symbols: w("holdPin", "pinsOf", "openLock") },
-  { ...LARGE, files: [src("db.ts")], symbols: w("repin", "holdPin", "load", "release", "openOn") },
+  { ...LARGE, files: [src("locks.ts")], symbols: w("holdPin", "pinState", "pinsOf", "openLock") },
+  { ...LARGE, files: [src("db.ts")], symbols: w("repin", "holdPin", "pinState", "load", "release", "openOn") },
   { ...LARGE, files: [src("idb/wal.ts")], symbols: w("storedValues", "deleteValues", "hasValues", "syncAppends") },
   { ...LARGE, files: [src("host/engine-host.ts")], symbols: w("collectValues", "freeValues") },
   { ...LARGE, files: [src("recover.ts")], symbols: w("intact") },

@@ -79,7 +79,7 @@ for (const s of sites) {
   if (/request\(openLock/.test(s.text) && !/request\(openLock\(name\), \{ mode: "exclusive", ifAvailable: true \}/.test(s.text)) fail(`NeverWaits: ${at} waits for the open lock under the reclaim lock`);
   if (/fullLock/.test(s.text) && !ifAvailable && !/signal: abort\.signal/.test(s.text)) fail(`NeverWaits: ${at} waits for the full lock`);
 }
-const knownSites = new Set(["locks.ts:4", "locks.ts:44", "locks.ts:45", "locks.ts:102", "locks.ts:104", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:135", "opfs/browser-fs.ts:153", "opfs/read-worker.ts:135"]);
+const knownSites = new Set(["locks.ts:6", "locks.ts:45", "locks.ts:46", "locks.ts:106", "locks.ts:108", "storage-full.ts:43", "storage-full.ts:78", "opfs/browser-fs.ts:135", "opfs/browser-fs.ts:153", "opfs/read-worker.ts:135"]);
 for (const s of sites) if (!knownSites.has(`${s.file}:${s.line}`)) fail(`source sync: a lock request at ${s.file}:${s.line} this check does not know`);
 const storageFull = fs.readFileSync(path.join(src, "storage-full.ts"), "utf8");
 if (!/const askLock = \(\) => \{[\s\S]*?navigator\.locks\s*\.request\(fullLock\(name\), \{ signal: abort\.signal \}[\s\S]*?\.catch\(\(\) => undefined\);\s*\};/.test(storageFull)) {
@@ -136,7 +136,7 @@ const wrapped = {
     const kind = kindOf(name);
     const mode = options.mode ?? "exclusive";
     const waits = !options.ifAvailable;
-    const unawaited = /storage-full\.ts|locks\.ts:104$/.test(requestSite(stack));
+    const unawaited = /storage-full\.ts|locks\.ts:108$/.test(requestSite(stack));
     if (waits && !unawaited) {
       for (const h of mine) {
         if (h.name === name && h.mode === "shared" && mode === "shared") continue;
