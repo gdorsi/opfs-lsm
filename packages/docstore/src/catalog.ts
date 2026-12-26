@@ -82,6 +82,7 @@ export type DeclaredSchema = {
 /** The deepest dot path the types of `by` accept. */
 const MAX_SEGMENTS = 4;
 
+/** `some` with the holes of a sparse array tested too, as undefined. */
 function hasBad(arr: readonly unknown[], bad: (v: unknown) => boolean): boolean {
   for (let i = 0; i < arr.length; i++) if (bad(arr[i])) return true;
   return false;

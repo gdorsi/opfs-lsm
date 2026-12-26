@@ -30,8 +30,10 @@ function call(callback: () => void): void {
  * reads become one more read, not a queue of them.
  *
  * A newer schema in another tab can drop or redefine an index between two
- * reads, so a read plans again when its snapshot has other indexes. `apply`
- * gets the plan of the last read.
+ * reads, so a read plans again when its snapshot has other indexes.
+ *
+ * `apply` brings the result past the changes of one record, with the plan of
+ * the last read. False when only a read can tell the result after them.
  */
 function watcher<P, R>(
   [, view, follow]: Source,

@@ -66,10 +66,11 @@ type Band = [type: RangeType, lower: Bound | undefined, upper: Bound | undefined
 
 /** What the clauses say about each field, by dot path. `from` names the clauses a fact stands for. */
 type Facts = readonly [
-  pins: Map<string, readonly [readonly Scalar[], number]>,
+  pins: Map<string, readonly [values: readonly Scalar[], from: number]>,
   bands: Map<string, Band>,
-  words: Map<string, readonly [string[], number[]]>,
+  words: Map<string, readonly [words: string[], from: number[]]>,
   clauses: number,
+  /** No document can pass every clause. */
   empty: boolean,
 ];
 

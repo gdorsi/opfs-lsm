@@ -62,7 +62,7 @@ async function resolve(snap: Reads, plan: Ranges): Promise<readonly [Ranges, Que
 export async function readDocs(snap: Reads, [spec, plan, matches, compare]: Compiled): Promise<JsonDoc[]> {
   const { limit, offset = 0 } = spec;
   if (!plan) return [];
-  // No plan but `none` has a limit of 0.
+  // A query with a limit of 0 has no plan.
   const end = limit && offset + limit;
   let ids = plan.kind === "ids" ? plan.ids : undefined;
   let docs: JsonDoc[] = [];

@@ -77,7 +77,7 @@ type Validator = StandardSchemaV1<unknown, JsonDoc>;
  * followed by the rest of `by`.
  */
 export interface CollectionDecl<T extends JsonDoc, Ix = {}, In = T> {
-  /** The indexes declared so far, by name, as the stored catalog reads them. */
+  /** The indexes declared so far, by name, each as the options its method took. */
   readonly indexes: Ix;
   /** The validator `collection` took. It is not stored: a change to it needs no new `version`. */
   readonly validator?: Validator | undefined;
