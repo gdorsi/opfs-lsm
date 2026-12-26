@@ -3,7 +3,6 @@ import { bloomHash } from "../src/store/bloom.js";
 import { compareBytes } from "../src/bytes.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import type { SstEntry } from "../src/store/sst.js";
-import type { MemRow } from "../src/store/memtable.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
 import type { OpenFile } from "../src/opfs/async-fs.js";
@@ -46,7 +45,7 @@ function openRun(body: Uint8Array, cache: PageCache, reads = new Reads(), tail: 
   );
 }
 
-const show = (e: Pick<MemRow, "key" | "kind" | "seq" | "value"> | undefined) => (e ? `${[...e.key]}:${e.kind}:${e.seq}:${e.value ? [...e.value] : ""}` : "none");
+const show = (e: { key: Uint8Array; kind: string; seq: number; value?: Uint8Array } | undefined) => (e ? `${[...e.key]}:${e.kind}:${e.seq}:${e.value ? [...e.value] : ""}` : "none");
 
 /** Every key, the key just after it, and keys before and after the run. */
 function probesOf(all: readonly SstEntry[]): Uint8Array[] {

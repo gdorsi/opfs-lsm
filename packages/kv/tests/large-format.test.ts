@@ -10,7 +10,7 @@ import { mergeRuns } from "./runs.js";
 
 const utf = (s: string) => new TextEncoder().encode(s);
 const put = (key: string, value: string, seq: number): SstEntry => ({ kind: "put", key: utf(key), value: utf(value), seq: asSeq(seq) });
-const large = (key: string, at: number, seq: number): SstEntry => ({ kind: "put", key: utf(key), value: Uint8Array.of(at, 0, 0, 0), seq: asSeq(seq), large: true });
+const large = (key: string, at: number, seq: number): SstEntry => ({ kind: "putLarge", key: utf(key), at, seq: asSeq(seq) });
 const del = (key: string, seq: number): SstEntry => ({ kind: "del", key: utf(key), seq: asSeq(seq) });
 /** The references as `[seq, at]` pairs. */
 const pairs = (refs: Uint8Array): [number, number][] => {
@@ -38,7 +38,7 @@ describe("a large put in a run", () => {
     const entries = [put("a", "small", 1), large("c", 2, 7), large("b", 0, 2 ** 40), del("d", 4)];
     const run = await encodeRun(entries);
     expect(run.body).toEqual(encodeRunRef(entries).body);
-    expect(decodeSst(run.body).filter((e) => e.kind === "put" && e.large).map((e) => new TextDecoder().decode(e.key))).toEqual(["b", "c"]);
+    expect(decodeSst(run.body).filter((e) => e.kind === "putLarge").map((e) => new TextDecoder().decode(e.key))).toEqual(["b", "c"]);
     expect(pairs(run.end.refs)).toEqual([[2 ** 40, 0], [7, 2]]);
     expect(run.end.refs).toEqual(entryRefs(decodeSst(run.body)));
   });
@@ -52,11 +52,6 @@ describe("a large put in a run", () => {
   it("lists nothing for a run with no large put", async () => {
     expect((await encodeRun([put("a", "1", 1), del("b", 2)])).end.refs).toEqual(new Uint8Array(0));
     expect((await encodeRun([])).end.refs).toEqual(new Uint8Array(0));
-  });
-
-  it("is refused by the encoder when its value is not a u32", async () => {
-    const bad: SstEntry = { kind: "put", key: utf("k"), value: Uint8Array.of(1, 2, 3), seq: asSeq(1), large: true };
-    await expect(encodeRun([bad])).rejects.toThrow(CorruptDatabaseError);
   });
 
   it("is refused by a read when its reference on disk is not four bytes", async () => {
@@ -120,6 +115,6 @@ describe.each([
     const { runs } = await mergeRuns(bodies, { targetBytes: 2048, ...(open && { open }) });
     expect(runs.length).toBeGreaterThan(3);
     for (const run of runs) expect(run.end.refs).toEqual(entryRefs(decodeSst(run.body)));
-    expect(runs.flatMap((run) => pairs(run.end.refs))).toEqual(entries.flatMap((e) => (e.kind === "put" && e.large ? [[e.seq, e.value[0]]] : [])));
+    expect(runs.flatMap((run) => pairs(run.end.refs))).toEqual(entries.flatMap((e) => (e.kind === "putLarge" ? [[e.seq, e.at]] : [])));
   });
 });

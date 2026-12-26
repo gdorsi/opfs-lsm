@@ -69,7 +69,7 @@ export async function ingestChunk(
   const last = records[records.length - 1]!.seq;
 
   const generation = nextGeneration(base.top);
-  if (folded.entries.some((e) => e.kind === "put" && e.large)) await syncAppends(wal, last);
+  if (folded.entries.some((e) => e.kind === "putLarge")) await syncAppends(wal, last);
   // A chunk whose range deletes left no entry publishes no run.
   const runs =
     folded.entries.length > 0 ? [await publishL0(fs, `${first}-${last}`, folded.entries, last), ...prev.runs] : prev.runs;

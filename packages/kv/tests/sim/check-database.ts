@@ -157,8 +157,7 @@ export async function checkDatabase(fs: AsyncFs, name: string): Promise<Database
   const state = new Map<string, { key: Uint8Array; value: Uint8Array | undefined; seq: number; at?: number }>();
   for (let i = decoded.length - 1; i >= 0; i--) {
     for (const e of decoded[i] ?? []) {
-      const at = e.kind === "put" && e.large ? new DataView(e.value.buffer, e.value.byteOffset).getUint32(0, true) : undefined;
-      state.set(keyToString(e.key), { key: e.key, value: e.kind === "put" ? e.value : undefined, seq: e.seq, ...(at === undefined ? {} : { at }) });
+      state.set(keyToString(e.key), e.kind === "putLarge" ? { ...e, value: new Uint8Array(0) } : { value: undefined, ...e });
     }
   }
   for (const [id, row] of state) {

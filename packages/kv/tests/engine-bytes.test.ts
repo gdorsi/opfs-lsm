@@ -59,7 +59,7 @@ function entries(r: Rng, count: number): SstEntry[] {
     const key = keys[r.below(keys.length)]!;
     const roll = r.below(20);
     if (roll === 0) out.push({ kind: "del", key, seq: asSeq(seq) });
-    else if (roll === 1) out.push({ kind: "put", key, value: Uint8Array.of(r.below(256), 0, 0, 0), seq: asSeq(seq), large: true });
+    else if (roll === 1) out.push({ kind: "putLarge", key, at: r.below(256), seq: asSeq(seq) });
     else out.push({ kind: "put", key, value: bytes(r, r.chance(0.01) ? 40_000 : r.below(r.chance(0.2) ? 2_000 : 120)), seq: asSeq(seq) });
   }
   return out;
