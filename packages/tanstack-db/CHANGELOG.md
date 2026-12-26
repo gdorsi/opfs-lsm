@@ -1,5 +1,20 @@
 # @opfs-lsm/tanstack-db
 
+## 0.7.0
+
+### Patch Changes
+
+- 79fdd8e: `@opfs-lsm/kv` is now a dev dependency: the adapter imports only `@opfs-lsm/docstore`. An app that calls `openDb` lists `@opfs-lsm/kv` itself.
+- Updated dependencies [50faa8e]
+- Updated dependencies [24b8191]
+- Updated dependencies [5a8ea84]
+- Updated dependencies [c98f873]
+- Updated dependencies [7a66dbb]
+- Updated dependencies [4fd342c]
+- Updated dependencies [91af485]
+- Updated dependencies [4703859]
+  - @opfs-lsm/docstore@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
