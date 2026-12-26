@@ -19,6 +19,7 @@
  * Properties of `rangeScan` alone, in every run:
  * - SameAsGenerator: the logs agree;
  * - ReleaseOnce: a scan releases at most once, and only after a start;
+ * - FreedFirst: a failed scan lets go before `failed` runs, which can wait for the host;
  * - Lazy: nothing starts before the first `next()`;
  * - EndReleases: once a call settled with done or an error, a started scan
  *   has released.
@@ -51,6 +52,7 @@ function world(script: Script) {
   let closed = false;
   let starts = 0;
   let releases = 0;
+  let heldAtFail = false;
   let i = 0;
   /** The Miss of item i while its load waits, and whether it loaded. */
   let pending: { miss: Miss; loaded: boolean } | undefined;
@@ -101,6 +103,7 @@ function world(script: Script) {
       if (closed) throw new ClosedError("database is closed");
     },
     async failed(err) {
+      heldAtFail ||= releases < starts;
       if (closed) throw new ClosedError("database is closed");
       throw err;
     },
@@ -112,7 +115,7 @@ function world(script: Script) {
     close: () => {
       closed = true;
     },
-    counts: () => ({ starts, releases }),
+    counts: () => ({ starts, releases, heldAtFail }),
   };
 }
 
@@ -186,8 +189,9 @@ async function run(script: Script, actions: readonly Action[], real: boolean): P
     else call(a);
     await drain();
     if (real) {
-      const { starts, releases } = w.counts();
+      const { starts, releases, heldAtFail } = w.counts();
       if (releases > starts || releases > 1) problems.push(`ReleaseOnce: ${releases} releases after ${starts} starts`);
+      if (heldAtFail) problems.push("FreedFirst: a failed scan still held its layers when `failed` ran");
       if (starts > 0 && !firstNext) problems.push("Lazy: the scan started before the first next()");
       if (ended.length > 0 && starts > 0 && releases === 0) problems.push(`EndReleases: call #${ended[0]} ended the scan and it holds its layers`);
     }
@@ -247,4 +251,4 @@ for (const script of all) {
     }
   }
 }
-console.log(`SameAsGenerator, ReleaseOnce, Lazy, EndReleases: hold over ${runs} runs (${all.length} sources of up to ${MAX_ITEMS} entries, every sequence of ${DEPTH} actions)`);
+console.log(`SameAsGenerator, ReleaseOnce, FreedFirst, Lazy, EndReleases: hold over ${runs} runs (${all.length} sources of up to ${MAX_ITEMS} entries, every sequence of ${DEPTH} actions)`);

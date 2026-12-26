@@ -33,6 +33,7 @@ const reads: [string, (db: Db) => Promise<unknown>][] = [
 ];
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const db of opened.splice(0)) await db.close();
 });
@@ -52,8 +53,9 @@ function hosted(name: string) {
 /**
  * A database of k0=v0 to k3=v3 whose recorded generation lists one run, which is gone. The manifest before it and
  * its runs are on disk and hold the same rows. `broken` is a handle, over `client`, that has not read the run yet.
+ * With `damaged` the run is there, and its first block does not decode.
  */
-async function lostRun(name: string, client?: (host: EngineHost) => IngestClient) {
+async function lostRun(name: string, client?: (host: EngineHost) => IngestClient, damaged = false) {
   const { fs, host, open } = hosted(name);
   const first = await open();
 
@@ -79,7 +81,13 @@ async function lostRun(name: string, client?: (host: EngineHost) => IngestClient
   const output = merged.runs.find((run) => run.level === 1)!;
   expect(merged.runs, "the host merged the four flushes into L1").toEqual([output]);
   // The run goes, while the host that wrote it lives on.
+  const bytes = (await fs.read(output.path, 0, Number.POSITIVE_INFINITY))!.slice();
   await fs.remove(output.path);
+  if (damaged) {
+    const writer = await fs.create(output.path);
+    await writer.write(bytes.fill(0xff, 1, 24));
+    await writer.finish();
+  }
 
   const broken = await open(client?.(host));
   release();
@@ -153,6 +161,40 @@ describe("a read that finds a run gone, when the host cannot finish its look", (
     // A tab with a live host still recovers the rows.
     await expect((await open()).get(utf("k0"))).rejects.toBeInstanceOf(CorruptDatabaseError);
     await expectRows(await open());
+  });
+
+  it.each(reads)("rejects a %s as unavailable when the host worker died without an error and never answers", async (kind, read) => {
+    const { port1, port2 } = new MessageChannel();
+    const { open, broken } = await lostRun(`repair-read-silent-${kind.replace(" ", "-")}`, () => createPortIngestClient(port2));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const asked = new Promise<void>((resolve) => {
+      port1.onmessage = (ev: MessageEvent<{ method: string }>) => {
+        if (ev.data.method === "repair") resolve();
+      };
+    });
+    const outcome = read(broken).then(
+      () => "the read resolved",
+      (err: unknown) => err,
+    );
+    await asked;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await outcome).toBeInstanceOf(StorageUnavailableError);
+    vi.useRealTimers();
+    port1.close();
+
+    // A tab with a live host still recovers the rows.
+    await expect((await open()).get(utf("k0"))).rejects.toBeInstanceOf(CorruptDatabaseError);
+    await expectRows(await open());
+  });
+
+  it("rejects every read of a damaged block as unavailable, also once the block is in memory", async () => {
+    const { port1, port2 } = new MessageChannel();
+    const worker = new EventTarget();
+    const dead = () => createPortIngestClient({ port: port2, addEventListener: worker.addEventListener.bind(worker) });
+    const { broken } = await lostRun("repair-read-damaged", dead, true);
+    worker.dispatchEvent(new Event("error"));
+    for (let i = 0; i < 2; i++) await expect(broken.get(utf("k0"))).rejects.toBeInstanceOf(StorageUnavailableError);
+    port1.close();
   });
 
   it("rejects as unavailable, not with a plain Error, when the browser refuses the host a call", async () => {

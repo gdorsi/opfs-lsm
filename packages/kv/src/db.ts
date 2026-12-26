@@ -535,6 +535,8 @@ async function headStart(fs: ReadFs, head: HeadStart): Promise<void> {
 
 /** Tries under the reclaim lock: each failure means files really are gone. */
 const GENERATION_RETRIES = 8;
+/** How long a failed read waits for the host. A worker that died after it loaded never answers. */
+const REPAIR_WAIT_MS = 5_000;
 /** Why a catch-up or write attempt must run again: "behind" when another load installed a newer generation, "gone" when a file of the tail's generation is missing. */
 type Retry = "behind" | "gone";
 
@@ -1034,7 +1036,12 @@ function createDb(
   ): Promise<T> {
     const layers = installed;
     const read = () => attempt(layers.levels);
-    const first = held ? held.attempt(read) : read();
+    let first: Maybe<T>;
+    try {
+      first = held ? held.attempt(read) : read();
+    } catch (err) {
+      return readFailed(err);
+    }
     if (!(first instanceof Miss)) return first;
     return holding(layers, () => (held ?? new ReadSet()).settle(read, first));
   }
@@ -1049,16 +1056,27 @@ function createDb(
    */
   async function readFailed(err: unknown): Promise<never> {
     ensureOpen();
-    if (err instanceof CorruptDatabaseError) {
-      await (repaired ??= ingestClient.repair(name).catch((failure: unknown) => {
-        // The host's refusal. The read's own error names the file.
-        if (failure instanceof CorruptDatabaseError) return;
-        repaired = undefined;
-        // A browser error in the host crosses the port as a plain Error.
-        throw failure instanceof OpfsLsmError ? failure : unavailable("the repair", failure);
-      }));
-    }
+    if (err instanceof CorruptDatabaseError) await (repaired ??= hostLook());
     throw err;
+  }
+
+  /** Has the host look at the files. Resolves once it answered, and rejects when it could not look. */
+  async function hostLook(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const silent = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new StorageUnavailableError("the host did not answer")), REPAIR_WAIT_MS);
+    });
+    try {
+      await Promise.race([ingestClient.repair(name), silent]);
+    } catch (failure) {
+      // The host's refusal. The read's own error names the file.
+      if (failure instanceof CorruptDatabaseError) return;
+      repaired = undefined;
+      // A browser error in the host crosses the port as a plain Error.
+      throw failure instanceof OpfsLsmError ? failure : unavailable("the repair", failure);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Runs `read` holding `layers`. */
