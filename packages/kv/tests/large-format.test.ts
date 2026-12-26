@@ -2,8 +2,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { CorruptDatabaseError } from "../src/errors.js";
 import { asSeq } from "../src/seq.js";
 import { encodeRun, preloadEngine, type MergeSpec } from "../src/store/engine.js";
-import { blockBytes, blockEntries, type SstEntry } from "../src/store/sst.js";
-import { blocksOf } from "../fuzz/targets.js";
+import { blockBytes, blockEntries, decodeIndex, findInBlock, TAG_LARGE, TAG_PUT, type EncodedRun, type SstEntry } from "../src/store/sst.js";
+import { blocksOf, fixSstCrc } from "../fuzz/targets.js";
 import { openMergeTs } from "./oracle/merge-ts.js";
 import { decodeSst, encodeRunRef, entryRefs } from "./oracle/sst-ref.js";
 import { mergeRuns } from "./runs.js";
@@ -17,6 +17,17 @@ const pairs = (refs: Uint8Array): [number, number][] => {
   const view = new DataView(refs.buffer, refs.byteOffset, refs.byteLength);
   return Array.from({ length: refs.byteLength / 12 }, (_, i) => [Number(view.getBigUint64(12 * i, true)), view.getUint32(12 * i + 8, true)]);
 };
+
+/** A run under a good CRC whose one record has the tag of a large put and three bytes where its `at` belongs. */
+async function threeByteReference(): Promise<EncodedRun> {
+  const run = await encodeRun([put("k", "abc", 1)]);
+  const { body } = run;
+  // The block's u32 count, its prefix's length and its prefix `k` come before the record's tag.
+  expect(body[6]).toBe(TAG_PUT);
+  body[6] = TAG_LARGE;
+  fixSstCrc(body);
+  return run;
+}
 
 beforeAll(async () => {
   await preloadEngine();
@@ -46,6 +57,13 @@ describe("a large put in a run", () => {
   it("is refused by the encoder when its value is not a u32", async () => {
     const bad: SstEntry = { kind: "put", key: utf("k"), value: Uint8Array.of(1, 2, 3), seq: asSeq(1), large: true };
     await expect(encodeRun([bad])).rejects.toThrow(CorruptDatabaseError);
+  });
+
+  it("is refused by a read when its reference on disk is not four bytes", async () => {
+    const { body, end } = await threeByteReference();
+    const b = blockBytes(body, new DataView(body.buffer, body.byteOffset, body.byteLength), 0, decodeIndex(end.index, end.bytes).blockStart[1]!);
+    expect(blockEntries(b)).toThrow(CorruptDatabaseError);
+    expect(() => findInBlock(b, utf("k"))).toThrow(CorruptDatabaseError);
   });
 
   it("is a hit of a block scan whatever the patterns, marked as large", async () => {
@@ -88,6 +106,12 @@ describe.each([
     const [out] = await merge([[large("a", 0, 5), large("b", 1, 6)], [large("c", 2, 1)]], { marks });
     expect(decodeSst(out!.body)).toEqual([large("b", 1, 6), large("c", 2, 1)]);
     expect(pairs(out!.end.refs)).toEqual([[6, 1], [1, 2]]);
+  });
+
+  it("refuses a large put whose reference on disk is not four bytes", async () => {
+    const { body, end } = await threeByteReference();
+    const input = () => ({ size: end.bytes, index: end.index });
+    await expect(mergeRuns([[body]], { input, ...(open && { open }) })).rejects.toThrow(CorruptDatabaseError);
   });
 
   it("lists exactly the large puts each output run holds", async () => {
