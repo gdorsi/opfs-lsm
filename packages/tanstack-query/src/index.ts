@@ -318,10 +318,10 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   /**
    * A stored result given to a query, which holds it while its data and update count are these. `landing` settles once
-   * the query holds it, or never will, and the count is known from then on. `request` runs behind it until a fetch of
-   * the query takes it.
+   * the query holds it, or never will, and the count is known from then on. `request` runs behind it for `scope`, until
+   * a fetch of the query takes it.
    */
-  type Shown = { data: unknown; count?: number; landing: Promise<void>; request?: Promise<unknown> | undefined };
+  type Shown = { data: unknown; count?: number; scope: Scope; landing?: Promise<void> | undefined; request?: Promise<unknown> | undefined };
   const shown = new WeakMap<object, Shown>();
   type Held = { state: { data: unknown; dataUpdateCount: number } };
   const holds = ({ state }: Held, { data, count }: Pick<Shown, "data" | "count">) => state.data === data && state.dataUpdateCount === count;
@@ -331,11 +331,11 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   };
   /**
    * Takes the request behind the stored result for a new fetch of the query, as TanStack joins a running fetch, also
-   * when the app wrote over that result. After a reset nobody gets it.
+   * when the app wrote over that result. After a reset or in another scope nobody gets it.
    */
   const takeRequest = (query: Held) => {
     const last = shown.get(query);
-    const request = query.state.data === undefined ? undefined : last?.request;
+    const request = query.state.data !== undefined && last?.scope === active ? last?.request : undefined;
     if (last) last.request = undefined;
     return request;
   };
@@ -372,25 +372,26 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       () => {
         given.data = query.state.data;
         given.count = query.state.dataUpdateCount;
+        given.landing = undefined;
       },
       // Cancelled.
       () => {
-        given.request = undefined;
+        given.landing = given.request = undefined;
       },
     );
-    const given: Shown = { data: stored.data, landing, request };
+    const given: Shown = { data: stored.data, scope, landing, request };
     shown.set(query, given);
     // Then its update time is when it was stored, and the query fetches the current one whatever its staleTime. Not on
     // notifyManager, whose scheduler can run too soon. Queued now, before a `gcTime` of 0 removes the query.
-    setTimeout(() => {
-      void landing.then(() => {
-        const behind = given.request ? query.state.data !== undefined : shownBy(query) === given;
-        if (behind && context.client.getQueryCache().get(query.queryHash) === query) {
-          query.setState({ dataUpdatedAt: stored.storedAt });
-          query.fetch().catch(() => {});
-        }
-        given.request = undefined;
-      });
+    setTimeout(async () => {
+      await landing;
+      const behind = given.request ? query.state.data !== undefined : shownBy(query) === given;
+      if (behind && context.client.getQueryCache().get(query.queryHash) === query) {
+        query.setState({ dataUpdatedAt: stored.storedAt });
+        // An app's own persister can reach this one later in the refetch, which takes the request then.
+        await query.fetch().catch(() => {});
+      }
+      given.request = undefined;
     });
     // oxlint-disable-next-line typescript/consistent-type-assertions -- stored by a query with this key
     return stored.data as T;
@@ -424,7 +425,11 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   ): Promise<TData> {
     const query = queryClient.getQueryCache().build(queryClient, queryClient.defaultQueryOptions(fetchOptions));
     const last = shown.get(query);
-    if (last && last.count === undefined) await last.landing;
+    if (last?.landing) {
+      await last.landing;
+      // The app can have removed the query meanwhile.
+      return fetchCurrent(queryClient, fetchOptions);
+    }
     const before = { data: query.state.data, count: query.state.dataUpdateCount };
     // `restore` marks what it puts in the client as invalidated.
     const stored = query.state.isInvalidated || shownBy(query) !== undefined;

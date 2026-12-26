@@ -456,6 +456,53 @@ describe("a query with a scope", () => {
     });
   }
 
+  for (const waitMs of [0, 5]) {
+    test(`sends one request behind an app's own persister that waits ${waitMs} ms first`, async () => {
+      const { cache, queryClient } = await storedList();
+      const { queryFn, calls } = answers();
+      const persister = cache.persister(strings);
+      const wrapped: typeof persister = async (...args) => {
+        await (waitMs && new Promise((resolve) => setTimeout(resolve, waitMs)));
+        return persister(...args);
+      };
+      assert.deepEqual(await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: wrapped }), ["stored"]);
+
+      await waitFor(() => assert.deepEqual(queryClient.getQueryData(listKey), ["answer 1"]));
+      assert.equal(calls(), 1);
+    });
+  }
+
+  test("never returns the stored result of a query that was removed and fetched again as it landed", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    const options = { queryKey: listKey, queryFn };
+    const persister = cache.persister(strings);
+    const landing = deferred<undefined>();
+    let current: Promise<string[]> | undefined;
+    const wrapped: typeof persister = async (...args) => {
+      const data = await persister(...args);
+      current = cache.fetchCurrent(queryClient, options);
+      landing.resolve(undefined);
+      return data;
+    };
+    const first = queryClient.fetchQuery<string[]>({ ...options, persister: wrapped }).catch(() => {});
+    await landing.promise;
+    queryClient.removeQueries({ queryKey: listKey });
+    await Promise.all([first, queryClient.fetchQuery<string[]>({ ...options, persister })]);
+
+    assert.deepEqual(await current, ["answer 2"]);
+  });
+
+  test("sends a new request for another owner, not the one behind the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    cache.scope({ ...scope, owner: ["user-2", "org-a"] });
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+  });
+
   test("sends one more request when the first fetch is cancelled just before the stored result lands", async () => {
     const { cache, queryClient } = await storedList();
     const { queryFn, calls } = answers();
