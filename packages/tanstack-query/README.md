@@ -149,7 +149,7 @@ import { z } from "zod";
 globalThis.window = globalThis; // the persister is off without a window
 
 const cache = createQueryPersister(queryStore({ name: "test" }));
-cache.scope({ version: "test", owner: ["user"] });
+cache.scope({ version: "test", owner: ["user"] }); // its BroadcastChannel keeps Node running: node --test --test-force-exit
 await cache.set(["dashboard", "1"], { title: "Stored" }); // seed a stored result
 await cache.get(["dashboard", "1"], z.object({ title: z.string() })); // => { title: "Stored" }
 ```
