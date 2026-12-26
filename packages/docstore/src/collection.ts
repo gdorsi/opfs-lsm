@@ -316,12 +316,14 @@ export function createCollection<T extends JsonDoc, Ix, In>(
   const watchers = new Set<(event: FeedEvent) => void>();
   let unfollow: (() => void) | undefined;
 
-  const view = <R>(body: (snap: CollectionSnapshot<T, Ix>) => Promise<R>): Promise<R> =>
+  const viewStored = <R>(body: (snap: SnapshotReader) => Promise<R>): Promise<R> =>
     db.view((snap) => {
       const coll = collectionAt(snap, name);
-      const run = (c: BoundCollection) => body(new SnapshotReader<T, Ix>(snap, c));
+      const run = (c: BoundCollection) => body(new SnapshotReader(snap, c));
       return coll instanceof Promise ? coll.then(run) : run(coll);
     });
+  /** The same reads, with the documents and queries typed as the schema declares them. */
+  const view = viewStored as unknown as Collection<T, Ix>["view"];
 
   /** What a query takes of this handle. A query is built and run over stored documents, whatever `T` is. */
   const source: Source = [
@@ -333,7 +335,7 @@ export function createCollection<T extends JsonDoc, Ix, In>(
         await 0;
         await Promise.allSettled([...reads]);
       }
-      const read: Promise<never> = view(body as never);
+      const read = viewStored(body);
       const done = () => reads.delete(read);
       reads.add(read);
       read.then(done, done);
