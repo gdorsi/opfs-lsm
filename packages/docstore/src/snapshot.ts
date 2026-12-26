@@ -51,7 +51,7 @@ const nothing = () => undefined;
  * going back. The iterators hold the snapshot's readers until the last one
  * is returned.
  */
-async function merge(snap: ViewSnapshot, [ranges, repeats, reverse, offset, want]: Scan, each: (entry: Entry) => void): Promise<number> {
+async function merge(snap: ViewSnapshot, { ranges, repeats, reverse, offset, want }: Scan, each: (entry: Entry) => void): Promise<number> {
   const cap = want === undefined ? {} : { limit: offset + want };
   const iters = ranges.map(({ range }) => snap.range({ ...range, ...cap })[Symbol.asyncIterator]());
   const heads: (Entry | undefined)[] = [];
@@ -92,20 +92,18 @@ async function mergeEntries<V>(snap: ViewSnapshot, plan: Scan, value: Decode<V>)
 }
 
 /** What a read plans: its target, the page size, and either the one range to scan or the ranges to merge. */
-type Scan = readonly [
-  ranges: ScanPlan["ranges"],
-  repeats: boolean,
-  reverse: boolean,
-  offset: number,
-  want: number | undefined,
-  target: ScanTarget,
-  limit: number | undefined,
-  range: Range | undefined,
-];
+type Scan = ScanPlan & {
+  readonly reverse: boolean;
+  readonly offset: number;
+  readonly want: number | undefined;
+  readonly target: ScanTarget;
+  readonly limit: number | undefined;
+  readonly range: Range | undefined;
+};
 
 /** The entries of the query, each with `value` of its bytes. */
 function scan<V>(snap: ViewSnapshot, plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
-  return plan[7] ? snap.rangeValues(plan[7], value) : mergeEntries(snap, plan, value);
+  return plan.range ? snap.rangeValues(plan.range, value) : mergeEntries(snap, plan, value);
 }
 
 /** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
@@ -116,7 +114,7 @@ function planOf(coll: BoundCollection, q: QueryInput, peek: number): Scan {
   const { ranges, repeats } = scanPlan(target, q);
   const want = limit && limit + peek;
   const range: Range | undefined = ranges.length === 1 ? { ...ranges[0]!.range, ...(want && { limit: want }), ...(offset && { offset }) } : undefined;
-  return [ranges, repeats, q.reverse === true, offset, want, target, limit, range];
+  return { ranges, repeats, reverse: q.reverse === true, offset, want, target, limit, range };
 }
 
 function present(coll: BoundCollection, doc: JsonDoc | undefined): JsonDoc {
@@ -159,7 +157,7 @@ export class SnapshotReader implements Reads {
 
   async query(q: QueryInput): Promise<Page<JsonDoc>> {
     const plan = planOf(this.coll, q, 1);
-    const [, , , , , target, limit, range] = plan;
+    const { target, limit, range } = plan;
     // The entry past `limit` only says a next page exists, so its document is not read or parsed.
     let left = limit ?? Infinity;
     const [add, done] = jsonBatch();
@@ -188,7 +186,7 @@ export class SnapshotReader implements Reads {
 
   async queryIds(q: QueryInput): Promise<IdPage> {
     const plan = planOf(this.coll, q, 1);
-    const [, , , , , target, limit] = plan;
+    const { target, limit } = plan;
     const unique = target.kind !== "rows" && target.unique;
     const page = await scan(this.snap, plan, unique ? idOf : nothing);
     const next = trimPage(page, (h) => h.key, limit);
@@ -197,7 +195,7 @@ export class SnapshotReader implements Reads {
 
   async queryEntries(q: QueryInput): Promise<EntryPage> {
     const plan = planOf(this.coll, q, 1);
-    const [, , , , , target, limit, range] = plan;
+    const { target, limit, range } = plan;
     // As in `query`, the entry past `limit` is not decoded.
     let left = limit ?? Infinity;
     const fields = target.kind !== "rows" && target.include ? jsonBatch<Record<string, unknown>>() : undefined;
@@ -216,7 +214,7 @@ export class SnapshotReader implements Reads {
 
   async count(q: QueryInput): Promise<number> {
     const plan = planOf(this.coll, q, 0);
-    const [ranges, repeats, , offset, , , limit, range] = plan;
+    const { ranges, repeats, offset, limit, range } = plan;
     if (range) return this.snap.count(range);
     if (repeats) return merge(this.snap, plan, () => {});
     // Each range counts at most what the page can hold, and the ranges share no document.

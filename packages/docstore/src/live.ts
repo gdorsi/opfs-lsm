@@ -121,7 +121,7 @@ function watcher<P, R>(
 
 /** Whether the document had an entry in the plan's ranges before the change. True when the change cannot tell. */
 function wasInRanges(plan: Ranges, change: Change): boolean {
-  const index = plan[1];
+  const { index } = plan;
   if (!keyOnly(index?.[1])) return true;
   return change[BEFORE](index![0]).some((entry) => entryInRanges(plan, entry.values));
 }
@@ -147,11 +147,11 @@ export function watchDocs(source: Source, compile: (indexes: Reads["indexes"]) =
     },
     (changes, [spec, plan, matches]) =>
       !changes.some((change) => {
-        if (!plan || plan[0] === 0) return !!plan && plan[1].includes(change.id);
+        if (!plan || plan.kind === "ids") return !!plan && plan.ids.includes(change.id);
         if (!change.deleted && matches(change.doc)) return true;
         // A result that starts at the first match holds every match up to its end, so a document outside it that stops
         // matching leaves it as it is. Past an offset, a document that leaves the matches before the result shifts it.
-        return spec[3] ? wasInRanges(plan, change) : byId.has(change.id);
+        return spec.offset ? wasInRanges(plan, change) : byId.has(change.id);
       }),
     error,
   );
@@ -175,10 +175,10 @@ export function watchCount(source: Source, planOver: (indexes: Reads["indexes"])
       tell();
     },
     (changes, plan) => {
-      if (!plan || plan[0] === 0) return !plan || !changes.some((change) => plan[1].includes(change.id));
+      if (!plan || plan.kind === "ids") return !plan || !changes.some((change) => plan.ids.includes(change.id));
       // On an exact plan over a sorted index whose entries are their key, a document is counted iff its one entry lies in
       // the ranges, and a change says the entry before it: the count moves with no read.
-      const patch = plan[6] && plan[1]?.[1].kind === "sorted" && keyOnly(plan[1][1]);
+      const patch = plan.exact && plan.index?.[1].kind === "sorted" && keyOnly(plan.index[1]);
       // A change can move the count when its document passes the `where` now, or was in the ranges before.
       if (!patch) return !changes.some((change) => hits(change) || wasInRanges(plan, change));
       // A record that writes one document twice says the entry before it of neither write.

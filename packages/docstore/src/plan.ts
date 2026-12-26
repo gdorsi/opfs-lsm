@@ -19,34 +19,34 @@ import { compareValues, sameValue, type Bound, type Clause, type OrderKey, type 
 type Index = readonly [name: string, info: IndexInfo];
 
 /** Ranges of `index`, or of the rows in id order without one, which is how a scan is expressed. */
-export type Ranges = readonly [
-  kind: 1,
-  index: Index | undefined,
+export type Ranges = {
+  readonly kind: "ranges";
+  readonly index: Index | undefined;
   /** The values of each of the first fields of the index. Undefined for a field the `where` leaves open: a run reads the values it has. */
-  eq: readonly (readonly Scalar[] | undefined)[],
+  readonly eq: readonly (readonly Scalar[] | undefined)[];
   /** The slots of `eq` read one value at a time, in the query's order: one range per combination. One index query merges the lists of the others. */
-  split: readonly number[],
+  readonly split: readonly number[];
   /** What every range shares: the bound on the field after `eq`, the words and the direction. */
-  rest: Omit<QueryInput, "index">,
-  ordered: boolean,
-  exact: boolean,
+  readonly rest: Omit<QueryInput, "index">;
+  readonly ordered: boolean;
+  readonly exact: boolean;
   /**
    * The plan a run turns to, which leaves no field open. Of a plan with an
    * open field: when the values of its fields have more than MAX_RANGES
    * combinations. Of a read in order that filters: an index that yields no
    * order, when it holds fewer documents than the read has left.
    */
-  or?: Ranges,
-];
+  readonly or?: Ranges;
+};
 
 /**
  * Where a run finds its documents.
  *
  * - `undefined`: no document can pass the `where`, or the limit is 0.
- * - `[0, ids]`: the `where` names the ids. Those rows are read, then filtered and sorted.
- * - `[1, ...]`: its ranges are read one after the other.
+ * - `ids`: the `where` names the ids. Those rows are read, then filtered and sorted.
+ * - `ranges`: its ranges are read one after the other.
  */
-export type ReadPlan = undefined | readonly [0, readonly string[]] | Ranges;
+export type ReadPlan = undefined | { readonly kind: "ids"; readonly ids: readonly string[] } | Ranges;
 
 /** How a read goes, as `explain()` shows it: `scan` reads the rows, `index` the entries of `index`. */
 export type Plan =
@@ -192,15 +192,15 @@ function candidate(index: Index | undefined, k: number, facts: Facts, [orderPath
   // Fewer open fields come first, then open fields after the pinned ones, whose ranges lie together in the index.
   const every = [+exact, -open, eq.indexOf(undefined), k - open, bound ? 1 : 0, words ? 1 : 0, +entries, +ordered, -by.length];
   return [
-    [
-      1,
+    {
+      kind: "ranges",
       index,
       eq,
-      ordered ? split.map((field) => by.indexOf(field)) : [],
-      { ...(bound && boundsOf(bound)), ...(words && { match: words[0] }), ...(desc && ordered && { reverse: true }) },
+      split: ordered ? split.map((field) => by.indexOf(field)) : [],
+      rest: { ...(bound && boundsOf(bound)), ...(words && { match: words[0] }), ...(desc && ordered && { reverse: true }) },
       ordered,
       exact,
-    ],
+    },
     open,
     [+ordered, ...every],
     every,
@@ -211,14 +211,12 @@ function candidate(index: Index | undefined, k: number, facts: Facts, [orderPath
  * The index queries of a plan whose fields have the values `eq`: one per combination of the values of its split
  * fields, in the order of the combinations. Without `eq`, of a plan that leaves no field open.
  */
-export function rangesOf([, index, fixed, split, rest]: Ranges, eq = fixed as readonly (readonly Scalar[])[]): QueryInput[] {
+export function rangesOf({ index, eq: fixed, split, rest }: Ranges, eq = fixed as readonly (readonly Scalar[])[]): QueryInput[] {
   let combos = [eq];
   for (const i of split) combos = combos.flatMap((combo) => combo[i]!.map((v) => combo.with(i, [v])));
   if (rest.reverse) combos.reverse();
   return combos.map((combo) => ({ ...(index && { index: index[0] }), ...rest, ...(combo.length > 0 && { eq: combo.map((slot) => (slot.length === 1 ? slot[0]! : slot)) }) }));
 }
-
-const withOr = (r: Ranges, or: Ranges): Ranges => [1, r[1], r[2], r[3], r[4], r[5], r[6], or];
 
 /**
  * The plan of a query whose documents come in `order`. With a limit, an
@@ -230,10 +228,10 @@ const withOr = (r: Ranges, or: Ranges): Ranges => [1, r[1], r[2], r[3], r[4], r[
  * that is as ordered and as exact without it, and before any other.
  */
 export function planQuery(spec: QuerySpec, order: OrderKey, indexes: ReadonlyMap<string, IndexInfo>, count: boolean): ReadPlan {
-  const facts = factsOf(spec[0]);
-  if (facts[4] || (!count && spec[2] === 0)) return undefined;
+  const facts = factsOf(spec.where);
+  if (facts[4] || (!count && spec.limit === 0)) return undefined;
   const ids = facts[0].get("id");
-  if (ids) return [0, ids[0].filter(isDocId)];
+  if (ids) return { kind: "ids", ids: ids[0].filter(isDocId) };
   const all = [candidate(undefined, 0, facts, order, count)!];
   for (const index of indexes) {
     for (let k = 0; k <= index[1].by.length; k++) {
@@ -241,16 +239,16 @@ export function planQuery(spec: QuerySpec, order: OrderKey, indexes: ReadonlyMap
       if (c) all.push(c);
     }
   }
-  const wantsFirst = spec[2] !== undefined && !count;
+  const wantsFirst = spec.limit !== undefined && !count;
   const top = (from: readonly Candidate[], key: 2 | 3 = wantsFirst ? 2 : 3) => from.reduce((a, b) => (higher(b[key], a[key]) ? b : a));
   const fixed = all.filter((c) => !c[1]);
   let plan = top(fixed)[0];
   // A read in order that filters may leave for an index that narrows the read and yields no order: the one that holds
   // the fewest documents that do not pass.
-  const others = fixed.filter((c) => c[0][1] && !c[0][5]);
-  if (wantsFirst && plan[5] && !plan[6] && others.length) plan = withOr(plan, top(others, 3)[0]);
+  const others = fixed.filter((c) => c[0].index && !c[0].ordered);
+  if (wantsFirst && plan.ordered && !plan.exact && others.length) plan = { ...plan, or: top(others, 3)[0] };
   const best = top(all);
-  return best[1] ? withOr(best[0], plan) : plan;
+  return best[1] ? { ...best[0], or: plan } : plan;
 }
 
 function higher(a: readonly number[], b: readonly number[]): boolean {
@@ -260,8 +258,8 @@ function higher(a: readonly number[], b: readonly number[]): boolean {
 
 export function summarize(plan: ReadPlan): Plan {
   if (!plan) return { kind: "none" };
-  if (plan[0] === 0) return { kind: "ids", ids: plan[1] };
-  const [, index, eq, split, , ordered, exact, or] = plan;
+  if (plan.kind === "ids") return plan;
+  const { index, eq, split, ordered, exact, or } = plan;
   const ranges = split.reduce((n, i) => n * (eq[i]?.length ?? 1), 1);
   const rest = or && { or: summarize(or) };
   if (!index) return { kind: "scan", ranges, ordered, exact, ...rest };
@@ -270,7 +268,7 @@ export function summarize(plan: ReadPlan): Plan {
 }
 
 /** Whether an index entry with these values lies in the ranges of the plan. A `match` is not checked: it can only narrow a range. */
-export function entryInRanges([, , eq, , { gt, gte, lt, lte }]: Ranges, values: readonly Scalar[]): boolean {
+export function entryInRanges({ eq, rest: { gt, gte, lt, lte } }: Ranges, values: readonly Scalar[]): boolean {
   const v = values[eq.length];
   return (
     eq.every((slot, i) => !slot || slot.some((s) => sameValue(s, values[i]))) &&
