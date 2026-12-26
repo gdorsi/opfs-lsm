@@ -274,7 +274,7 @@ const ROWS: Row[] = [
 
   {
     why: "The read worker: how a tab opens, reads and closes a run file, the run lock, or quiesce",
-    files: [src("opfs/worker-reads.ts"), src("opfs/read-worker.ts"), src("opfs/read-protocol.ts")],
+    files: [src("opfs/worker-reads.ts"), src("opfs/read-worker.ts"), src("opfs/spans.ts"), src("opfs/read-protocol.ts")],
     run: [kvTest("tests/worker-reads.test.ts"), drive("two-tab"), drive("destroy"), drive("freeze"), KILL_10],
     when: { [PERF]: [drive("bench kv/ tracker/")] },
   },
@@ -350,6 +350,8 @@ const ROWS: Row[] = [
   },
   { ...IMPLICIT, files: ["packages/*/formal/implicit/**"] },
   ...implicitRows(IMPLICIT),
+  // The checks load the worker entry with a dynamic import, which `implicitRows` does not see.
+  { ...IMPLICIT, files: [src("opfs/read-worker.ts"), src("opfs/spans.ts")] },
   { why: "Any TypeScript behavior", files: ["**/*.{ts,tsx}"], run: ["pnpm test"] },
   { why: "Any TypeScript or JavaScript source, including a removed export", files: ["**/*.{ts,tsx,js,mjs,cjs,jsx}"], run: ["pnpm static"] },
   { why: "Docs (pnpm static runs check:docs)", files: ["**/*.md", "site/**"], run: ["pnpm static"] },

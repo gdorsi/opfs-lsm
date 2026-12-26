@@ -1,5 +1,5 @@
 import { releasedChannel, runLock } from "../locks.js";
-import { spans } from "./coalesce-reads.js";
+import { spans } from "./spans.js";
 import type { FromReader, ToReader } from "./read-protocol.js";
 
 /**
