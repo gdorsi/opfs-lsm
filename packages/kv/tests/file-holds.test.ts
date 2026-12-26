@@ -339,4 +339,9 @@ describe("BrowserFs folder lookup and removal", () => {
     await Promise.all([fs.read("l1/deep/b.sst", 0, 1), fs.list("l1/deep"), fs.remove("l1/deep/b.sst")]);
     expect(lookUps.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
   });
+
+  it("rejects a write when the root itself is not found", async () => {
+    const gone = Promise.reject<FileSystemDirectoryHandle>(new DOMException("the root is gone", "NotFoundError"));
+    await expect(new BrowserFs(gone, checkDbName("no-root"), "writable").create("l0/a.sst")).rejects.toThrow("the root is gone");
+  });
 });

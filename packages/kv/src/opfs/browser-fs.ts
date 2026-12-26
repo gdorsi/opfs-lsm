@@ -74,12 +74,12 @@ export function readFolder(root: Root, find: FindDir = dirsOf(root)): FolderFs {
   };
 }
 
-/** The folder at `path`, made when missing. Kept out of `dirsOf`: the page makes no folder, so its bundle need not carry this. */
+/** The folder at `path`, made when missing, unless it is the root. Kept out of `dirsOf`: the page makes no folder, so its bundle need not carry this. */
 async function makeDir(find: FindDir, path: string): Promise<FileSystemDirectoryHandle> {
   try {
     return await find(path);
   } catch (err) {
-    if (!hasErrorName(err, "NotFoundError")) throw err;
+    if (!path || !hasErrorName(err, "NotFoundError")) throw err;
     const [parent, name] = split(path);
     return (await makeDir(find, parent)).getDirectoryHandle(name, { create: true });
   }

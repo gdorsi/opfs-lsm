@@ -141,11 +141,16 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
       async load() {
         const handle = await (early ?? lookUp());
         const sync = syncReads && !f.quiet ? await handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined) : undefined;
-        let file: Promise<File> | undefined;
-        const size = sync ? sync.getSize() : (await (file = handle.getFile())).size;
-        if (size === (m.bytes ?? size)) return { handle, size, sync, file };
-        sync?.close();
-        throw new DOMException(m.path, "NotFoundError");
+        try {
+          let file: Promise<File> | undefined;
+          const size = sync ? sync.getSize() : (await (file = handle.getFile())).size;
+          if (size !== (m.bytes ?? size)) throw new DOMException(m.path, "NotFoundError");
+          return { handle, size, sync, file };
+        } catch (err) {
+          // The host cannot remove a file with a handle open.
+          sync?.close();
+          throw err;
+        }
       },
     };
     const size = m.bytes ?? (await ready(f)).size;

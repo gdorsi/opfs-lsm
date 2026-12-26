@@ -9,8 +9,8 @@ import { openWorkerReadFs, preloadReadWorker } from "../src/opfs/worker-reads.js
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, type InProcessReadWorker, readWorkers, workerGlobal } from "./read-worker-in-process.js";
 
-/** A run file of the fake OPFS. `handles` counts the sync access handles open on it. */
-type FakeFile = { bytes: Uint8Array<ArrayBuffer>; handles: number; failAt?: number };
+/** A run file of the fake OPFS. `handles` counts the sync access handles open on it. With `sizeFails`, they cannot tell the size. */
+type FakeFile = { bytes: Uint8Array<ArrayBuffer>; handles: number; failAt?: number; sizeFails?: boolean };
 
 /** An OPFS folder held in memory, with the read-only sync access handles of Chromium. */
 class FakeDir {
@@ -40,7 +40,10 @@ class FakeDir {
             into.set(part);
             return part.byteLength;
           },
-          getSize: () => file.bytes.byteLength,
+          getSize() {
+            if (file.sizeFails) throw new DOMException("the disk failed", "InvalidStateError");
+            return file.bytes.byteLength;
+          },
           close() {
             if (open) file.handles--;
             open = false;
@@ -132,6 +135,22 @@ describe("a read fs over the read worker", () => {
     expect(await file.read(1, 3)).toEqual(bytes(2, 3, 4));
     expect(await fs.open("r/2.run")).toBeUndefined();
     expect(await fs.open("gone/2.run")).toBeUndefined();
+    file.close();
+    await fs.quiesce?.();
+  });
+
+  it("closes the sync access handle of a file whose size it cannot read, so the host can remove the file", async () => {
+    const run = await put("l0/a.run", bytes(1, 2, 3));
+    run.sizeFails = true;
+    const fs = readFs();
+    await expect(fs.open("l0/a.run")).rejects.toThrow("the disk failed");
+    // Opened with its size known, the file loads later, and each failed read loads it again.
+    const file = (await fs.open("l0/a.run", 3))!;
+    await expect(file.read(0, 3)).rejects.toThrow("the disk failed");
+    await expect(file.read(0, 3)).rejects.toThrow("the disk failed");
+    expect(run.handles).toBe(0);
+    run.sizeFails = false;
+    expect(await file.read(0, 3)).toEqual(bytes(1, 2, 3));
     file.close();
     await fs.quiesce?.();
   });
