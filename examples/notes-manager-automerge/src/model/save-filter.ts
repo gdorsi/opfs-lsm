@@ -1,8 +1,7 @@
 /**
- * The model's wrapper around the caller's body storage. It never forwards
- * `close`, so `repo.shutdown()` leaves the caller's db open. It tracks the
- * saves in flight for each doc id, drops every save for a blocked id, and
- * remembers which ids failed to load.
+ * The model's wrapper around the caller's body storage. It tracks the saves
+ * in flight for each doc id, drops every save for a blocked id, and remembers
+ * which ids failed to load.
  *
  * Keys are automerge-repo's: `[docId, "snapshot" | "incremental", hash]` for
  * doc chunks and `[docId, "sync-state", storageId]` for sync state.

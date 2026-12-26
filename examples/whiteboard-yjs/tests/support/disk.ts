@@ -75,7 +75,7 @@ function kvDisk(): Disk {
     storage: { attach: async (docName, doc) => kvStorage(await flaky).attach(docName, doc) },
     async holds(docName) {
       const doc = new Y.Doc();
-      const probe = new KvPersistence(await ready, docName, doc, Infinity);
+      const probe = new KvPersistence(await ready, docName, doc, { trimSize: Infinity });
       await probe.whenSynced;
       await probe.destroy();
       // An empty doc encodes to 2 bytes. The encoding includes pending structs and deletes.

@@ -9,7 +9,7 @@
  * Every call is forwarded to a real TanStack collection too, and its rows must
  * equal the model's after every step, which ties the model to TanStack.
  *
- * On-demand (DemandRun). `synced` and each demand's state are read from the
+ * On-demand (DemandRun). `synced` and the live demands are read from the
  * running code (Map.prototype.set is wrapped to find them). After every step:
  * - D1 `synced` holds exactly the rows TanStack holds, each the same document;
  * - D2 each `synced` row is the document's stored value at the row's seq;
@@ -19,7 +19,8 @@
  *   document its reads owe at D is held: every match of an unlimited read,
  *   every match of a limited read with no boundary, and every match strictly
  *   before the boundary of a limited one, whether a load or `bound()` set it;
- * - D5 a load that resolves leaves its demand loaded or released, never loading;
+ * - D5 a load that resolves leaves its demand loaded, or out of the live demands,
+ *   never loading;
  * - D6 TanStack never gets a delete for a key it does not hold (for the eager
  *   run too, while no change was missed).
  * Once everything settles:
@@ -52,7 +53,7 @@ import { loadReads, planRead } from "../../src/plan.ts";
 type Doc = { id: string; g: boolean; n: number | null };
 type Row = { seq: number; doc: JsonDoc };
 type Boundary = { order: unknown; value: unknown };
-type DemandState = { kind: "loading" } | { kind: "loaded"; at: number; boundary: Boundary | undefined } | { kind: "released" };
+type DemandState = { kind: "loading" } | { kind: "loaded"; at: number; boundary: Boundary | undefined };
 type Demand = { options: LoadSubsetOptions; state: DemandState };
 type Message = { type: "insert" | "update"; value: JsonDoc } | { type: "delete"; key: string };
 
@@ -85,17 +86,18 @@ const pick = <T>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!;
 const canon = (v: unknown): string =>
   JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).filter(([k]) => !k.startsWith("$")).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 
-// Find the on-demand run's `synced` map and each demand, as the running code holds them.
+// Find the on-demand run's `synced` map and its map of live demands, as the running code holds them.
 const realSet = Map.prototype.set;
 const asked = new WeakSet<object>();
-const demandOf = new WeakMap<object, Demand>();
+let demands: Map<LoadSubsetOptions, Demand> | undefined;
+const demandOf = (o: LoadSubsetOptions) => demands?.get(o);
 /** Loaded demands seen with no boundary, by the snapshot they loaded at: one seen later with a boundary at that snapshot took it from `bound()`. */
 const shortAt = new WeakMap<Demand, number>();
 let synced: Map<string, Row> | undefined;
 const isRow = (v: unknown): v is Row => typeof v === "object" && v !== null && Object.keys(v).join() === "seq,doc";
 const isDemand = (v: unknown): v is Demand => typeof v === "object" && v !== null && "options" in v && "match" in v && "state" in v;
 Map.prototype.set = function (this: Map<unknown, unknown>, k: unknown, v: unknown) {
-  if (typeof k === "object" && k !== null && asked.has(k) && isDemand(v)) demandOf.set(k, v);
+  if (typeof k === "object" && k !== null && asked.has(k) && isDemand(v)) demands = this as Map<LoadSubsetOptions, Demand>;
   else if (synced === undefined && typeof k === "string" && isRow(v)) synced = this as Map<string, Row>;
   return realSet.call(this, k, v);
 } as typeof Map.prototype.set;
@@ -338,6 +340,7 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
   queue.length = 0;
   gates.length = 0;
   synced = undefined;
+  demands = undefined;
   let delivered = latest;
   let dropped = false;
   const m = model(mode, t, () => dropped);
@@ -352,12 +355,12 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
     asked.add(o);
     stats.loads++;
     const p = handle.loadSubset(o) as Promise<void>;
-    const d = demandOf.get(o);
+    const d = demandOf(o);
     live.add(o);
     const tracked = p.then(
       () => {
         stats.resolvedLoads++;
-        if (d && d.state.kind === "loading") fail("D5 violated: a load resolved while its demand is still loading", { options: show(o) });
+        if (d && demandOf(o) === d && d.state.kind === "loading") fail("D5 violated: a load resolved while its demand is still loading", { options: show(o) });
       },
       (err: unknown) => rejected.push(err),
     );
@@ -381,8 +384,9 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
     const at = final ? latest : delivered;
     const now = stateAt(at);
     for (const o of live) {
-      const d = demandOf.get(o);
-      if (!d || d.state.kind !== "loaded" || d.state.at > at) continue;
+      const d = demandOf(o);
+      if (!d) fail("D4 violated: a live request lost its demand", { options: show(o) });
+      if (d.state.kind !== "loaded" || d.state.at > at) continue;
       const boundary = d.state.boundary;
       const before = shortAt.get(d);
       if (!boundary) shortAt.set(d, d.state.at);
@@ -504,7 +508,7 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
     const s = synced ?? new Map<string, Row>();
     for (const [id, row] of s) {
       const kept = [...live].some((o) => {
-        const d = demandOf.get(o);
+        const d = demandOf(o);
         if (!d || d.state.kind !== "loaded" || !predicate(o.where)(row.doc)) return false;
         const b = d.state.boundary;
         return !b || makeComparator(o.orderBy![0]!.compareOptions as any)((row.doc as Doc).n, b.value) <= 0;
@@ -512,7 +516,7 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
       if (!kept) fail("D7 violated: a held row no live demand keeps stayed in memory", { id, doc: row.doc, live: [...live].map(show) });
     }
     for (const o of live) {
-      const d = demandOf.get(o);
+      const d = demandOf(o);
       if (d?.state.kind === "loaded" && d.state.boundary) stats.withBoundary++;
     }
   }

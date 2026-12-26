@@ -77,8 +77,7 @@ await tasks.putMany(taskDocs);
 await notes.putMany([{ id: "\u{1F600}", body: "astral id" }, { id: "\u0000", body: "nul id" }]);
 
 const ydoc = new Y.Doc();
-const yjs = new KvPersistence(db, "shared doc", ydoc, 4);
-yjs.trimDelayMs = 0;
+const yjs = new KvPersistence(db, "shared doc", ydoc, { trimSize: 4, trimDelayMs: 0 });
 await yjs.whenSynced;
 for (let i = 0; i < 10; i++) ydoc.getArray<number>("a").push([i]);
 await yjs.flush();

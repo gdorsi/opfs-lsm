@@ -18,7 +18,7 @@ test("destroy stores an update that went pending while attached, on a doc whose 
   const [first, second] = updates as [Uint8Array, Uint8Array];
 
   const doc = new Y.Doc();
-  const p = new KvPersistence(db, "big", doc, 1_000_000);
+  const p = new KvPersistence(db, "big", doc, { trimSize: 1_000_000 });
   await p.whenSynced;
   // Nine 1 MiB updates: each fits a kv batch, the whole doc does not.
   for (let i = 0; i < 9; i++) doc.getText("t").insert(0, String(i).repeat(1 << 20));
@@ -29,7 +29,7 @@ test("destroy stores an update that went pending while attached, on a doc whose 
   await p.destroy();
 
   const again = new Y.Doc();
-  const q = new KvPersistence(db, "big", again, 1_000_000);
+  const q = new KvPersistence(db, "big", again, { trimSize: 1_000_000 });
   await q.whenSynced;
   assert.equal(again.getText("t").length, 9 << 20);
   Y.applyUpdate(again, first);

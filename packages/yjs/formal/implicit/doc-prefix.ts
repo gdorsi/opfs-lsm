@@ -41,8 +41,7 @@ const content = new Map<string, string>();
 for (const [i, name] of NAMES.entries()) {
   const before = await keysNow();
   const doc = new Y.Doc();
-  const p = new KvPersistence(db, name, doc, 3);
-  p.trimDelayMs = 0;
+  const p = new KvPersistence(db, name, doc, { trimSize: 3, trimDelayMs: 0 });
   await p.whenSynced;
   for (let j = 0; j <= i % 4 + 2; j++) doc.getArray<string>("a").push([`${i}:${j}`]);
   await p.flush();

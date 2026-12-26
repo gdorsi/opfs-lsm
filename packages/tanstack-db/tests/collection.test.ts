@@ -10,6 +10,7 @@ import {
   type Collection,
   type CollectionChange,
   type CollectionSnapshot,
+  type DocStore,
   type JsonDoc,
 } from "@opfs-lsm/docstore";
 import type { ChangeEvent, Db } from "@opfs-lsm/kv";
@@ -42,7 +43,7 @@ const schema = defineSchema({
   },
 });
 
-type Store = Awaited<ReturnType<typeof openDocStore<typeof schema>>>;
+type Store = DocStore<typeof schema>;
 
 const opened: Db[] = [];
 const collections: { cleanup(): Promise<void> }[] = [];

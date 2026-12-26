@@ -53,8 +53,7 @@ async function run(seed: number): Promise<void> {
         const docName = pick(NAMES);
         const doc = new Y.Doc();
         doc.on("update", (update: Uint8Array) => Y.applyUpdate(model.get(docName)!, update));
-        const p = new KvPersistence(flaky(pick(tabs)), docName, doc, trimSize);
-        p.trimDelayMs = Math.floor(rand() * 3);
+        const p = new KvPersistence(flaky(pick(tabs)), docName, doc, { trimSize, trimDelayMs: Math.floor(rand() * 3) });
         open.push({ name: docName, doc, p });
         const waits = rand() < 0.5;
         steps.push(`open ${JSON.stringify(docName)}${waits ? " and wait" : ""}`);
@@ -114,7 +113,7 @@ async function run(seed: number): Promise<void> {
     tabs.push(fresh);
     for (const docName of NAMES) {
       const doc = new Y.Doc();
-      const p = new KvPersistence(fresh, docName, doc, 1_000_000);
+      const p = new KvPersistence(fresh, docName, doc, { trimSize: 1_000_000 });
       await p.whenSynced;
       const expected = model.get(docName)!;
       const at = `seed ${seed}, trimSize ${trimSize}, doc ${JSON.stringify(docName)}\n${steps.join("\n")}`;

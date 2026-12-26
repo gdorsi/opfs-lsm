@@ -2,6 +2,13 @@ import { ConstraintError, prefixBound, type Db } from "@opfs-lsm/kv";
 import { LIMITS } from "@opfs-lsm/kv/internal";
 import * as Y from "yjs";
 
+export type KvPersistenceOptions = {
+  /** How many stored updates of the doc make a merge due. Default 500. */
+  trimSize?: number;
+  /** How long, in ms, the doc must go without an update before a due merge runs. Default 1000. */
+  trimDelayMs?: number;
+};
+
 /**
  * Yjs persistence on @opfs-lsm/kv, the counterpart of y-indexeddb's
  * `IndexeddbPersistence`. Many documents share one kv `db`; the caller owns
@@ -21,10 +28,10 @@ import * as Y from "yjs";
 export class KvPersistence {
   readonly whenSynced: Promise<this>;
   synced = false;
-  /** How long the doc must go without an update, once it has `trimSize` stored updates, before they are merged while it is open. */
-  trimDelayMs = 1000;
 
   private readonly prefix: Uint8Array;
+  private readonly trimSize: number;
+  private readonly trimDelayMs: number;
   private session: Promise<number> | undefined;
   private seq = 0;
   /** Stored updates of this doc as this instance counts them: its own writes since the last merge, plus what it loaded. */
@@ -39,9 +46,11 @@ export class KvPersistence {
     private readonly db: Db,
     readonly name: string,
     readonly doc: Y.Doc,
-    private readonly trimSize = DEFAULT_TRIM_SIZE,
+    { trimSize = 500, trimDelayMs = 1000 }: KvPersistenceOptions = {},
   ) {
     this.prefix = docPrefix(name);
+    this.trimSize = trimSize;
+    this.trimDelayMs = trimDelayMs;
     doc.on("update", this.storeUpdate);
     doc.on("destroy", this.docDestroyed);
     // Content the doc held before this persistence was attached fires no update event.
@@ -105,7 +114,6 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const { updates, through } = await this.readStored();
     const storedDuringLoad = this.stored;
     this.stored += updates.length;
@@ -200,7 +208,6 @@ export class KvPersistence {
       this.session = undefined;
       this.seq = 0;
     }
-    if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const seq = this.seq++;
     const session = await (this.session ??= this.claimSession());
     const key = new Uint8Array(this.prefix.byteLength + SUFFIX_BYTES);
@@ -246,9 +253,6 @@ function getU64(view: DataView, at: number): number {
   return view.getUint32(at) * 0x1_0000_0000 + view.getUint32(at + 4);
 }
 
-const DEFAULT_TRIM_SIZE = 500;
-const tooLong = () => new ConstraintError("document name too long for a kv key");
-
 const textEncoder = new TextEncoder();
 
 /** `y` + u16 name length + UTF-8 name. The length keeps "a" from prefixing "a/b". */
@@ -256,6 +260,7 @@ function docPrefix(name: string): Uint8Array {
   // UTF-8 turns every lone surrogate into U+FFFD, so the name would share another doc's updates.
   if (!name.isWellFormed()) throw new Error("document name has a lone surrogate");
   const bytes = textEncoder.encode(name);
+  if (3 + bytes.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw new ConstraintError("document name too long for a kv key");
   const out = new Uint8Array(3 + bytes.byteLength);
   out[0] = ROOT;
   out[1] = bytes.byteLength >> 8;
