@@ -105,7 +105,6 @@ export class KvPersistence {
   };
 
   private async load(): Promise<this> {
-    if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const { updates, through } = await this.readStored();
     const storedDuringLoad = this.stored;
     this.stored += updates.length;
@@ -200,7 +199,6 @@ export class KvPersistence {
       this.session = undefined;
       this.seq = 0;
     }
-    if (this.prefix.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw tooLong();
     const seq = this.seq++;
     const session = await (this.session ??= this.claimSession());
     const key = new Uint8Array(this.prefix.byteLength + SUFFIX_BYTES);
@@ -247,7 +245,6 @@ function getU64(view: DataView, at: number): number {
 }
 
 const DEFAULT_TRIM_SIZE = 500;
-const tooLong = () => new ConstraintError("document name too long for a kv key");
 
 const textEncoder = new TextEncoder();
 
@@ -256,6 +253,7 @@ function docPrefix(name: string): Uint8Array {
   // UTF-8 turns every lone surrogate into U+FFFD, so the name would share another doc's updates.
   if (!name.isWellFormed()) throw new Error("document name has a lone surrogate");
   const bytes = textEncoder.encode(name);
+  if (3 + bytes.byteLength + SUFFIX_BYTES > LIMITS.keyBytes) throw new ConstraintError("document name too long for a kv key");
   const out = new Uint8Array(3 + bytes.byteLength);
   out[0] = ROOT;
   out[1] = bytes.byteLength >> 8;

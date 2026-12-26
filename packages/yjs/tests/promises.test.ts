@@ -133,7 +133,7 @@ test("an update of 9 MiB is stored and reloads, and one over kv's 64 MiB of a va
   await assert.rejects(p.destroy(), ConstraintError);
 });
 
-test("a name fits while its update keys fit 8 KiB, and one no stored key fits rejects whenSynced with ConstraintError", async (t) => {
+test("a name fits while its update keys fit 8 KiB, and the constructor throws ConstraintError for a longer one", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
   // A key is the 3-byte prefix, the name, then 12 bytes of session and seq.
@@ -141,7 +141,9 @@ test("a name fits while its update keys fit 8 KiB, and one no stored key fits re
   doc.getText("t").insert(0, "x");
   await p.flush();
   for (const length of [8178, 70_000]) {
-    await assert.rejects(new KvPersistence(db, "x".repeat(length), new Y.Doc()).whenSynced, ConstraintError);
+    const refused = new Y.Doc();
+    assert.throws(() => new KvPersistence(db, "x".repeat(length), refused), ConstraintError);
+    assert.deepEqual([...refused._observers.keys()], [...new Y.Doc()._observers.keys()], "the doc has only its own listeners");
   }
 });
 
