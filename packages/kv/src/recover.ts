@@ -1,4 +1,4 @@
-import { CorruptDatabaseError } from "./errors.js";
+import { CorruptDatabaseError, StorageUnavailableError } from "./errors.js";
 import { forgetDestroyed, hasDestroyed, readDestroyed, type DestroyedFloor } from "./idb/destroyed.js";
 import type { IdbWal, WalMeta } from "./idb/wal.js";
 import { adopt, emptyWal, hasValues, recordedGeneration, recordNew } from "./idb/wal.js";
@@ -194,7 +194,8 @@ type Seen = { readonly meta: WalMeta; readonly numbers: readonly Generation[]; r
 /**
  * Read `meta` and `m/`, then run `record`, which adopts against them.
  * Undefined from `record` means another tab or host changed `meta` first,
- * so read and run it again.
+ * so read and run it again. When that happens every time it throws
+ * `StorageUnavailableError`: nothing is corrupt, and a later call can win.
  */
 async function untilAdopted<T>(
   wal: IdbWal,
@@ -207,7 +208,7 @@ async function untilAdopted<T>(
     const out = await record({ meta, numbers, top });
     if (out !== undefined) return out;
   }
-  throw new CorruptDatabaseError("the WAL kept changing while it was read");
+  throw new StorageUnavailableError("the WAL kept changing while it was read");
 }
 
 /** The highest `through` of the manifests `numbers`, and at least `from`. */
