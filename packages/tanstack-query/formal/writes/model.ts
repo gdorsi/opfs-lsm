@@ -12,8 +12,9 @@
  *   request has not answered. Once it has, the query returns the answer and the hit is dropped, or the two came
  *   together and the hit becomes `known` after the answer (`late`).
  * - `schedule` keeps one waiting job per slot, the latest, and starts it (`fire`) once the one that runs has ended
- *   and the tab is idle. `fire` checks the generation and takes `conn.epoch`; `commit` is the transaction of `apply`.
+ *   and the tab is idle. `fire` takes `conn.epoch`; `commit` is the transaction of `apply`.
  *   The product fires every waiting slot at once and commits them in one transaction: one of the orders modelled.
+ * - `end()` bumps the generation and drops the waiting jobs, so a job that waits is always of the current generation.
  * - `clear` (`clearStart`: `end()`, `wipe`: the transaction, `post`: the BroadcastChannel message) and, in every other
  *   tab, `recv` (`end()`) and `reread` (`conn.epoch = readEpoch(...)`). A message may come at any time after its post.
  * A readwrite transaction is one step: IndexedDB runs them one at a time, and each checks and changes in one go.
@@ -34,8 +35,10 @@ export type Variant = {
   readonly discardAny?: boolean;
   /** `apply` does not compare the epoch. */
   readonly noEpoch?: boolean;
-  /** A write whose generation is stale still runs (`fire` and `change` skip the generation check). */
+  /** A write whose generation is stale is still scheduled (`change` and `discard` skip the generation check). */
   readonly noGeneration?: boolean;
+  /** `end()` leaves the waiting jobs of the scope. */
+  readonly keepWaiting?: boolean;
 };
 
 export type Bounds = {
@@ -51,7 +54,7 @@ export type Bounds = {
 
 const BAD = -1;
 
-type Job = { ver: number; before: number | null; gen: number; era: number };
+type Job = { ver: number; before: number | null; era: number };
 type Req = {
   slot: number;
   /** Start order in the tab, for `isLatest`. */
@@ -179,10 +182,15 @@ function fault(s: State, message: string) {
   s.fault ??= message;
 }
 
-/** `end()`: no request of the scope stores its result from now on. */
-function end(t: Tab) {
+/** `end()`: no request of the scope stores its result from now on, and what waits is dropped. */
+function end(t: Tab, v: Variant) {
   t.active = false;
   t.gen++;
+  if (v.keepWaiting) return;
+  for (const slot of t.slots) {
+    if (slot.queued) reached.add("a waiting write is dropped when its scope ends");
+    slot.queued = null;
+  }
 }
 
 /** A request or a discard of a stale scope stops at the generation check. */
@@ -287,17 +295,13 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
         return `${who} receives v${q0.ans} for request #${q0.n}: its scope has ended, the write is dropped`;
       }
       if (slot.queued) reached.add("a waiting write is replaced by a later one");
-      slot.queued = { ver: q0.ans!, before, gen: t.gen, era: q0.era };
+      slot.queued = { ver: q0.ans!, before, era: q0.era };
       return `${who} receives v${q0.ans} for request #${q0.n} of slot ${q0.slot}, known ${text(before)}, and schedules the write (${before === q0.ans ? "unchanged" : "changed"})`;
     }
     case "fire": {
       const slot = sl!;
       const job = slot.queued!;
       slot.queued = null;
-      if (stale(t, job.gen, v)) {
-        reached.add("a write is dropped by the generation");
-        return `${who}: the waiting write of slot ${a.slot} is from an ended scope and is dropped`;
-      }
       slot.running = { job, epoch: t.epoch };
       return `${who} starts the write of v${job.ver} to slot ${a.slot}, holding epoch ${t.epoch}`;
     }
@@ -331,7 +335,7 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
       return `${who} sets a scope again (it has seen ${s.wipes} wipes)`;
     }
     case "clearStart": {
-      end(t);
+      end(t, v);
       t.clearing = "wipe";
       return `${who} calls clear(): its scope ends`;
     }
@@ -351,7 +355,7 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
     }
     case "recv": {
       t.inbox--;
-      end(t);
+      end(t, v);
       t.reread = true;
       return `${who} receives the clear message: its scope ends`;
     }

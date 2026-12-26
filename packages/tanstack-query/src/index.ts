@@ -83,7 +83,7 @@ type Scope = {
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
 /** What a request leaves: its data, stored as JSON, with the stored text it read as `before`, or no result. */
 type Outcome = { kind: "put"; data: unknown; before?: string | undefined } | { kind: "delete" };
-type Job = { generation: number; scope: string; slot: string; at: number; outcome: Outcome };
+type Job = { scope: string; slot: string; at: number; outcome: Outcome };
 
 const NEVER = new Promise<undefined>(() => {});
 const PAGES = 50;
@@ -225,7 +225,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     if (flush) return flush;
     flush = written.then(idle).then(async () => {
       flush = undefined;
-      const changes = [...waiting.values()].flatMap((next) => (next.generation === generation ? (changeOf(next) ?? []) : []));
+      const changes = [...waiting.values()].flatMap((job) => changeOf(job) ?? []);
       waiting.clear();
       if (changes.length > 0) await safely((conn) => apply(conn, changes));
     });
@@ -242,7 +242,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   function change(scope: Scope, slot: string, outcome: Outcome): Promise<void> {
     if (scope.generation !== generation) return Promise.resolve();
-    return schedule({ generation, scope: scope.id, slot, at: Date.now(), outcome });
+    return schedule({ scope: scope.id, slot, at: Date.now(), outcome });
   }
 
   // Deletes a result that cannot be decoded, unless a request replaced it since it was read.
@@ -251,10 +251,11 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     void safely((conn) => discardStored(conn, scope.id, slot, only));
   }
 
-  // Ends the scope and stops every running request from storing its result.
+  // Ends the scope, drops its waiting changes and stops every running request from storing its result.
   function end() {
     active = undefined;
     generation++;
+    waiting.clear();
     forget();
   }
 

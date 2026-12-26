@@ -1079,6 +1079,22 @@ describe("clear", () => {
     assert.deepEqual(await keys(), []);
   });
 
+  test("drops a write that still waits for the tab to be idle once the store is empty", async () => {
+    const { cache, keys } = setup();
+    cache.scope(scope);
+    await cache.set(["other"], ["checkout"]);
+    const idle = deferred<undefined>();
+    Object.assign(globalThis, { requestIdleCallback: (callback: () => void) => void idle.promise.then(callback) });
+    onCleanup(() => Reflect.deleteProperty(globalThis, "requestIdleCallback"));
+    const write = cache.set(listKey, ["checkout"]);
+
+    await cache.clear();
+    idle.resolve(undefined);
+    await write;
+
+    assert.deepEqual(await keys(), []);
+  });
+
   test("removes the owner and the page lists from localStorage", async () => {
     const { cache, name } = setup();
     cache.scope(scope);
