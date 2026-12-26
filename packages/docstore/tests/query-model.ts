@@ -4,7 +4,7 @@
  * written from the README ("Queries") and not from src/.
  */
 import fc from "fast-check";
-import { collection, type Collection, type Query } from "../src/index.js";
+import { collection, type Collection, type CollectionDecl, type Query } from "../src/index.js";
 import type { Json, Scalar } from "../src/schema.js";
 import { compareScalar } from "./order.js";
 
@@ -34,6 +34,28 @@ export const rowsDef = collection<Row>()
   .index("covered", ["b", "a"], { include: ["t"] });
 
 export type Rows = Collection<Row, (typeof rowsDef)["indexes"]>;
+export type RowIndex = keyof (typeof rowsDef)["indexes"];
+
+/** What `rowsDefWith` redefines each index to: one of the same name and kind over other fields, which any `Row` fits. */
+const REDEFINED = collection<Row>()
+  .index("byA", "b")
+  .index("byAB", ["b", "a"])
+  .index("byBC", ["c", "b"])
+  .index("byCBA", ["a", "b", "c"])
+  .index("byNested", "a")
+  .unique("byU", ["u", "b"])
+  .unique("byUA", "u")
+  .text("search", ["a", "c"], "t")
+  .index("byTag", ["tags[]", "a"])
+  .index("covered", ["a", "b"], { include: ["t"] }).indexes;
+
+export type IndexFates = { readonly [N in RowIndex]?: "dropped" | "redefined" };
+
+/** `rowsDef` as another version of the app declares it. */
+export function rowsDefWith(fates: IndexFates): CollectionDecl<Row, any> {
+  const indexes = Object.entries(rowsDef.indexes).filter(([name]) => fates[name as RowIndex] !== "dropped");
+  return { ...rowsDef, indexes: Object.fromEntries(indexes.map(([name, options]) => [name, fates[name as RowIndex] === "redefined" ? REDEFINED[name as RowIndex] : options])) };
+}
 
 /** U+FFFF sorts before U+1F600 by code point and after it by UTF-16 unit. */
 const SCALARS: Scalar[] = [null, false, true, -1, 0, 1, 1.5, 2, "", "a", "b", "é", "￿", "\u{1F600}"];

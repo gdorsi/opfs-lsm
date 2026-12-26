@@ -87,35 +87,35 @@ export class QueryImpl implements Query<JsonDoc> {
   readonly #source: Source;
   readonly #spec: QuerySpec;
 
-  constructor(source: Source, spec: QuerySpec = [[], []]) {
+  constructor(source: Source, spec: QuerySpec = { where: [], order: [] }) {
     this.#source = source;
     this.#spec = spec;
   }
 
+  #with(change: Partial<QuerySpec>): QueryImpl {
+    return new QueryImpl(this.#source, { ...this.#spec, ...change });
+  }
+
   where(where: object): QueryImpl {
-    const [w, o, l, f] = this.#spec;
-    return new QueryImpl(this.#source, [[...w, ...parseWhere(where)], o, l, f]);
+    return this.#with({ where: [...this.#spec.where, ...parseWhere(where)] });
   }
 
   orderBy(field: string, dir: Dir = "asc"): QueryImpl {
     if (typeof field !== "string" || (dir !== "asc" && dir !== "desc")) badQuery("bad orderBy");
-    const [w, o, l, f] = this.#spec;
-    return new QueryImpl(this.#source, [w, [...o, [field, dir]], l, f]);
+    return this.#with({ order: [...this.#spec.order, [field, dir]] });
   }
 
   limit(n: number): QueryImpl {
-    const [w, o, , f] = this.#spec;
-    return new QueryImpl(this.#source, [w, o, intAtLeast(n, 0, "limit"), f]);
+    return this.#with({ limit: intAtLeast(n, 0, "limit") });
   }
 
   offset(n: number): QueryImpl {
-    const [w, o, l] = this.#spec;
-    return new QueryImpl(this.#source, [w, o, l, intAtLeast(n, 0, "offset")]);
+    return this.#with({ offset: intAtLeast(n, 0, "offset") });
   }
 
   #compiled(indexes: Reads["indexes"]): Compiled {
-    const order = orderKey(this.#spec[1]);
-    return [this.#spec, planQuery(this.#spec, order, indexes, false), matcher(this.#spec[0]), comparator(order)];
+    const order = orderKey(this.#spec.order);
+    return [this.#spec, planQuery(this.#spec, order, indexes, false), matcher(this.#spec.where), comparator(order)];
   }
 
   #countPlan(indexes: Reads["indexes"]): ReadPlan {
@@ -127,11 +127,11 @@ export class QueryImpl implements Query<JsonDoc> {
   }
 
   async first(): Promise<JsonDoc | undefined> {
-    return (await this.limit(Math.min(this.#spec[2] ?? 1, 1)).docs())[0];
+    return (await this.limit(Math.min(this.#spec.limit ?? 1, 1)).docs())[0];
   }
 
   count(): Promise<number> {
-    return this.#source[1]((snap) => readCount(snap, this.#countPlan(snap.indexes), matcher(this.#spec[0])), true);
+    return this.#source[1]((snap) => readCount(snap, this.#countPlan(snap.indexes), matcher(this.#spec.where)), true);
   }
 
   watch(next: (docs: JsonDoc[]) => void, error?: (err: unknown) => void): () => void {
@@ -139,7 +139,7 @@ export class QueryImpl implements Query<JsonDoc> {
   }
 
   watchCount(next: (n: number) => void, error?: (err: unknown) => void): () => void {
-    return watchCount(this.#source, (indexes) => this.#countPlan(indexes), matcher(this.#spec[0]), next, error);
+    return watchCount(this.#source, (indexes) => this.#countPlan(indexes), matcher(this.#spec.where), next, error);
   }
 
   explain(): { docs: Plan; count: Plan } {

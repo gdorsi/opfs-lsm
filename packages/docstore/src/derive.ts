@@ -182,8 +182,8 @@ export function isObject(v: unknown): v is Record<string, unknown> {
 /** Why `v` cannot be one value of a key, or undefined if it can. Numbers from `JSON.parse` are finite. */
 function unindexable(v: unknown): string | undefined {
   if (v === null || typeof v === "boolean" || typeof v === "number") return undefined;
-  if (typeof v === "string") return v.isWellFormed() ? undefined : "surrogate";
-  return "scalar";
+  if (typeof v === "string") return v.isWellFormed() ? undefined : "lone surrogate";
+  return "not a scalar";
 }
 
 const MAX_ENTRIES_PER_INDEX = 1_000;
@@ -263,7 +263,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
       if (v.length === 0) return NONE;
       for (const e of v) why ??= unindexable(e);
       firsts = [...new Set(v as Scalar[])];
-      if (firsts.length > MAX_ENTRIES_PER_INDEX) why ??= "entries";
+      if (firsts.length > MAX_ENTRIES_PER_INDEX) why ??= "too many elements";
       values.push(null);
     } else {
       why = unindexable(v);
@@ -277,7 +277,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
   let tail: Uint8Array | undefined = id;
   if (ix.text) {
     const text = readPath(doc, ix.text) ?? null;
-    if (text !== null && typeof text !== "string") return `${ix.text.join(".")} (text)`;
+    if (text !== null && typeof text !== "string") return `${ix.text.join(".")} (not a string)`;
     value = textValue(text ?? "");
   } else if (target.unique) tail = undefined;
   else value = target.include ? fieldsValue(doc, target.include, side) : EMPTY;
@@ -285,7 +285,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
   const n = firsts?.length ?? 1;
   // A UTF-16 unit is at most 3 UTF-8 bytes, so only long text is encoded to be counted.
   if (target.include && value.length * 3 * n > MAX_FIELDS_BYTES && bytesOf(value).length * n > MAX_FIELDS_BYTES) {
-    return `${ix.name} (fields)`;
+    return `${ix.name} (fields too large)`;
   }
 
   const prefix = target.prefix;
@@ -293,7 +293,7 @@ export function indexEntries(ix: BoundIndex, id: Uint8Array, doc: StoredDoc, sid
   for (const first of firsts ?? [values[0]!]) {
     values[0] = first;
     const key = encodeTuple(values, prefix, tail);
-    if (key.length > LIMITS.keyBytes) return `${ix.name} (key)`;
+    if (key.length > LIMITS.keyBytes) return `${ix.name} (key too long)`;
     out.push({ key, value });
   }
   return out;

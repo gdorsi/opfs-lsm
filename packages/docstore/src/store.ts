@@ -79,7 +79,7 @@ export async function openDocStore<S extends DocStoreOptions>(options: S): Promi
         return next ? [storeEdit(tx, next), next.catalog] : [stored!, current!];
       }));
     const store = new DocStoreImpl<S>(kv, !db, declared, bind(bytes, catalog, declared));
-    await DocStoreImpl.start(store);
+    await store.start();
     return store;
   } catch (err) {
     if (!db) await kv.close();
@@ -121,7 +121,7 @@ export type StoreCore = readonly [
   /** The collection in this handle's latest catalog, or undefined when it has none. */
   collectionNow: (name: string) => BoundCollection | undefined,
   /** The collection in catalog `bytes`, which a record or a snapshot holds. */
-  collectionIn: (bytes: Uint8Array | undefined, name: string) => BoundCollection,
+  collectionIn: (bytes: Uint8Array, name: string) => BoundCollection,
   /** One kv `update`, planned against this handle's catalog and planned again whenever the stored catalog differs. */
   write: <R>(name: string, planner: Planner<R>) => Promise<R>,
   clear: (name: string) => Promise<void>,
@@ -161,13 +161,13 @@ function building(bound: BoundCatalog, { lineage, collection, index }: IndexRef)
 
 /** Resolves when the background backfills of `store` have finished. */
 export async function whenIdle<S extends Schema>(store: DocStore<S>): Promise<void> {
-  const jobs = DocStoreImpl.jobs(store as DocStoreImpl<S>);
+  const { jobs } = store as DocStoreImpl<S>;
   while (jobs.size > 0) await Promise.all(jobs);
 }
 
 class DocStoreImpl<S extends Schema> implements DocStore<S> {
   /** The backfills this handle runs, which `whenIdle` waits for. */
-  readonly #jobs = new Set<Promise<void>>();
+  readonly jobs = new Set<Promise<void>>();
   readonly #feeds = new Set<FeedWait>();
   #head = 0;
   /**
@@ -184,14 +184,6 @@ class DocStoreImpl<S extends Schema> implements DocStore<S> {
   readonly #declared: DeclaredSchema;
   #bound: BoundCatalog;
   readonly #core: StoreCore;
-
-  static jobs(store: DocStoreImpl<Schema>): Set<Promise<void>> {
-    return store.#jobs;
-  }
-
-  static start(store: DocStoreImpl<Schema>): Promise<unknown> {
-    return store.#startBackfills();
-  }
 
   constructor(
     readonly db: Db,
@@ -385,7 +377,7 @@ class DocStoreImpl<S extends Schema> implements DocStore<S> {
   }
 
   /** Start a backfill for every building index. Resolves once the declared ones are ready. */
-  #startBackfills(): Promise<unknown> {
+  start(): Promise<unknown> {
     const waited: Promise<void>[] = [];
     const { lineage } = this.#bound.catalog;
     for (const coll of this.#bound.collections.values()) {
@@ -396,9 +388,9 @@ class DocStoreImpl<S extends Schema> implements DocStore<S> {
         // bounds at once, which would otherwise run inside `openDocStore`'s call.
         const job: Promise<void> = new Promise((r) => setTimeout(r))
           .then(() => this.#backfill(ref))
-          .finally(() => this.#jobs.delete(job));
+          .finally(() => this.jobs.delete(job));
         job.catch(() => undefined);
-        this.#jobs.add(job);
+        this.jobs.add(job);
         if (coll.declared.get(ix.name) === ix) waited.push(job);
       }
     }

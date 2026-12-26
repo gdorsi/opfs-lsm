@@ -167,19 +167,23 @@ describe("unique and text entries", () => {
 });
 
 describe("values an index cannot hold", () => {
-  const cases: [string, object, JsonDoc][] = [
-    ["an object", { by: "a" }, { id: "1", a: { b: 1 } }],
-    ["an array on a non-multi index", { by: "a" }, { id: "1", a: [1] }],
-    ["a non-scalar element of a multi index", { by: "tags[]" }, { id: "1", tags: ["a", { b: 1 }] }],
-    ["an array after the first field of a multi index", { by: ["tags[]", "at"] }, { id: "1", tags: ["a"], at: [1, 2] }],
-    ["a string with a lone surrogate", { by: "a" }, { id: "1", a: "x\ud800" }],
-    ["a multi element with a lone surrogate", { by: "tags[]" }, { id: "1", tags: ["a", "\udc00"] }],
-    ["a non-string text", { by: "at", text: "title" }, { id: "1", at: 1, title: 5 }],
-    ["a key longer than 8 KiB", { by: "a" }, { id: "1", a: "x".repeat(9000) }],
+  const cases: [what: string, index: object, doc: JsonDoc, why: string][] = [
+    ["an object", { by: "a" }, { id: "1", a: { b: 1 } }, "a (not a scalar)"],
+    ["an array on a non-multi index", { by: "a" }, { id: "1", a: [1] }, "a (not a scalar)"],
+    ["a non-scalar element of a multi index", { by: "tags[]" }, { id: "1", tags: ["a", { b: 1 }] }, "tags (not a scalar)"],
+    ["an array after the first field of a multi index", { by: ["tags[]", "at"] }, { id: "1", tags: ["a"], at: [1, 2] }, "at (not a scalar)"],
+    ["a string with a lone surrogate", { by: "a" }, { id: "1", a: "x\ud800" }, "a (lone surrogate)"],
+    ["a multi element with a lone surrogate", { by: "tags[]" }, { id: "1", tags: ["a", "\udc00"] }, "tags (lone surrogate)"],
+    ["a non-string text", { by: "at", text: "title" }, { id: "1", at: 1, title: 5 }, "title (not a string)"],
+    ["a key longer than 8 KiB", { by: "a" }, { id: "1", a: "x".repeat(9000) }, "x (key too long)"],
+    ["more than 1,000 elements", { by: "tags[]" }, { id: "1", tags: Array.from({ length: 1_001 }, (_, i) => i) }, "tags (too many elements)"],
+    ["more than 1 MiB of included fields", { by: "a", include: ["b"] }, { id: "1", a: 1, b: "x".repeat(1 << 20) }, "x (fields too large)"],
   ];
 
-  it.each(cases)("throws document for %s being written", (_, index, doc) => {
-    expect(codeOf(() => entries(coll({ x: index }), doc))).toBe("document");
+  it.each(cases)("throws document for %s being written, and says which field and why", (_, index, doc, why) => {
+    const write = () => entries(coll({ x: index }), doc);
+    expect(codeOf(write)).toBe("document");
+    expect(write).toThrow(`"c.x": ${why}`);
   });
 
   it.each(cases)("gives no entry for %s already stored", (_, index, doc) => {

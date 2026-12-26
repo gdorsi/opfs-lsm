@@ -2,7 +2,7 @@
  * `watch` and `watchCount`: a result that follows the collection's changes.
  */
 import { ClosedError } from "@opfs-lsm/kv";
-import type { Change, FeedEvent } from "./changes.js";
+import { BEFORE, type Change, type FeedEvent } from "./changes.js";
 import { sameJson } from "./derive.js";
 import { closedError } from "./errors.js";
 import { entryInRanges, type Ranges, type ReadPlan } from "./plan.js";
@@ -30,8 +30,10 @@ function call(callback: () => void): void {
  * reads become one more read, not a queue of them.
  *
  * A newer schema in another tab can drop or redefine an index between two
- * reads, so a read plans again when its snapshot has other indexes. `apply`
- * gets the plan of the last read.
+ * reads, so a read plans again when its snapshot has other indexes.
+ *
+ * `apply` brings the result past the changes of one record, with the plan of
+ * the last read. False when only a read can tell the result after them.
  */
 function watcher<P, R>(
   [, view, follow]: Source,
@@ -121,9 +123,9 @@ function watcher<P, R>(
 
 /** Whether the document had an entry in the plan's ranges before the change. True when the change cannot tell. */
 function wasInRanges(plan: Ranges, change: Change): boolean {
-  const index = plan[1];
+  const { index } = plan;
   if (!keyOnly(index?.[1])) return true;
-  return change.before(index![0]).some((entry) => entryInRanges(plan, entry.values));
+  return change[BEFORE](index![0]).some((entry) => entryInRanges(plan, entry.values));
 }
 
 export function watchDocs(source: Source, compile: (indexes: Reads["indexes"]) => Compiled, next: (docs: JsonDoc[]) => void, error: OnError): () => void {
@@ -147,11 +149,11 @@ export function watchDocs(source: Source, compile: (indexes: Reads["indexes"]) =
     },
     (changes, [spec, plan, matches]) =>
       !changes.some((change) => {
-        if (!plan || plan[0] === 0) return !!plan && plan[1].includes(change.id);
-        if (change.doc !== undefined && matches(change.doc)) return true;
+        if (!plan || plan.kind === "ids") return !!plan && plan.ids.includes(change.id);
+        if (!change.deleted && matches(change.doc)) return true;
         // A result that starts at the first match holds every match up to its end, so a document outside it that stops
         // matching leaves it as it is. Past an offset, a document that leaves the matches before the result shifts it.
-        return spec[3] ? wasInRanges(plan, change) : byId.has(change.id);
+        return spec.offset ? wasInRanges(plan, change) : byId.has(change.id);
       }),
     error,
   );
@@ -165,7 +167,7 @@ export function watchCount(source: Source, planOver: (indexes: Reads["indexes"])
     told = n;
     call(() => next(n));
   };
-  const hits = (c: Change) => c.doc !== undefined && matches(c.doc);
+  const hits = (c: Change) => !c.deleted && matches(c.doc);
   return watcher(
     source,
     planOver,
@@ -175,10 +177,10 @@ export function watchCount(source: Source, planOver: (indexes: Reads["indexes"])
       tell();
     },
     (changes, plan) => {
-      if (!plan || plan[0] === 0) return !plan || !changes.some((change) => plan[1].includes(change.id));
+      if (!plan || plan.kind === "ids") return !plan || !changes.some((change) => plan.ids.includes(change.id));
       // On an exact plan over a sorted index whose entries are their key, a document is counted iff its one entry lies in
       // the ranges, and a change says the entry before it: the count moves with no read.
-      const patch = plan[6] && plan[1]?.[1].kind === "sorted" && keyOnly(plan[1][1]);
+      const patch = plan.exact && plan.index?.[1].kind === "sorted" && keyOnly(plan.index[1]);
       // A change can move the count when its document passes the `where` now, or was in the ranges before.
       if (!patch) return !changes.some((change) => hits(change) || wasInRanges(plan, change));
       // A record that writes one document twice says the entry before it of neither write.

@@ -7,7 +7,7 @@ import "fake-indexeddb/auto";
 import type { Db } from "@opfs-lsm/kv";
 import { ingest, openHarnessDb } from "@opfs-lsm/kv/testing";
 import { decodeTuple } from "@opfs-lsm/kv/tuple";
-import type { Change } from "../../../src/changes.js";
+import { BEFORE, type Change } from "../../../src/changes.js";
 import { openDocStore, type CollectionChange, type DocStore } from "../../../src/index.js";
 import { whenIdle } from "../../../src/internal.js";
 import { compareTuple, oracleEntries, entryOf, entryValue, results, stored, uniqueClash, type Doc } from "./oracle.js";
@@ -120,7 +120,7 @@ export class World {
         if (this.catalog.get(index) !== "ready" || !this.names.includes(index)) continue;
         let got: unknown;
         try {
-          got = (ch as Change<Doc>).before(index);
+          got = (ch as Change<Doc>)[BEFORE](index);
         } catch (err) {
           got = { threw: String(err) };
         }

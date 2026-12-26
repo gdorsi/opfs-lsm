@@ -3,37 +3,51 @@ import fc from "fast-check";
 import { expect, it } from "vitest";
 import { defineSchema, openDocStore } from "../src/index.js";
 import { freshName, openKv, until } from "./harness.js";
-import { anyId, build, expected, patchArb, patched, rowArb, rowsArb, rowsDef, runs, specArb, type Patch, type Row } from "./query-model.js";
+import { anyId, build, expected, patchArb, patched, rowArb, rowsArb, rowsDef, rowsDefWith, runs, specArb, type IndexFates, type Patch, type Row, type RowIndex } from "./query-model.js";
 
-/** `via` picks the handle that writes: the one the watchers read, or a second one on the same database. */
-type Write = { readonly via: 0 | 1 } & (
-  | { readonly kind: "put"; readonly rows: readonly Row[] }
-  | { readonly kind: "modify"; readonly id: string; readonly patch: Patch }
-  | { readonly kind: "delete"; readonly ids: readonly string[] }
-  | { readonly kind: "clear" }
+/**
+ * A step of one tab. `via` picks the handle that writes: the one the watchers read, or a second one on the same
+ * database. A schema step opens the next version on the second one, and the steps after it do not wait for it.
+ */
+type Step =
+  | ({ readonly via: 0 | 1 } & (
+      | { readonly kind: "put"; readonly rows: readonly Row[] }
+      | { readonly kind: "modify"; readonly id: string; readonly patch: Patch }
+      | { readonly kind: "delete"; readonly ids: readonly string[] }
+      | { readonly kind: "clear" }
+    ))
+  /** An index with no fate has the definition the watching handle declares, so a later step restores what an earlier one dropped or redefined. */
+  | { readonly kind: "schema"; readonly fates: IndexFates };
+
+const fate = fc.constantFrom("dropped" as const, "redefined" as const);
+const fatesArb: fc.Arbitrary<IndexFates> = fc.record(
+  Object.fromEntries(Object.keys(rowsDef.indexes).map((name) => [name, fate])) as Record<RowIndex, typeof fate>,
+  { requiredKeys: [], noNullPrototype: true },
 );
 
 const via = fc.constantFrom<0 | 1>(0, 0, 1);
-const writeArb: fc.Arbitrary<Write> = fc.oneof(
+const stepArb: fc.Arbitrary<Step> = fc.oneof(
   { weight: 3, arbitrary: fc.record({ via, kind: fc.constant("put" as const), rows: rowsArb(3) }) },
   { weight: 2, arbitrary: fc.record({ via, kind: fc.constant("put" as const), rows: rowArb().map((row) => [row]) }) },
   { weight: 6, arbitrary: fc.record({ via, kind: fc.constant("modify" as const), id: anyId, patch: patchArb }) },
   { weight: 4, arbitrary: fc.record({ via, kind: fc.constant("delete" as const), ids: fc.array(anyId, { minLength: 1, maxLength: 3 }) }) },
   { weight: 1, arbitrary: fc.record({ via, kind: fc.constant("clear" as const) }) },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant("schema" as const), fates: fatesArb }) },
 );
 
-it("a watcher ends on the result of a fresh read after every write, is never called twice with one result, and keeps the rows that did not change", async () => {
-  const totals = { watchers: 0, writes: 0, calls: 0 };
+it("a watcher ends on the result of a fresh read after every write and schema change, is never called twice with one result, and keeps the rows that did not change", async () => {
+  const totals = { watchers: 0, writes: 0, schemas: 0, calls: 0 };
   await fc.assert(
     fc.asyncProperty(
       rowsArb(16),
       fc.array(specArb, { minLength: 1, maxLength: 6 }),
-      fc.array(fc.array(writeArb, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 10 }),
+      fc.array(fc.array(stepArb, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 10 }),
       async (initial, specs, bursts) => {
         const name = freshName();
         const kvs = [await openKv(name), await openKv(name)];
         try {
-          const schema = defineSchema({ version: 1, collections: { rows: rowsDef } });
+          let version = 1;
+          const schema = defineSchema({ version, collections: { rows: rowsDef } });
           const [rows, other] = await Promise.all(kvs.map(async (kv) => (await openDocStore({ db: kv, ...schema })).collection("rows")));
           const model = new Map(initial.map((row) => [row.id, row]));
           await rows!.putMany(initial);
@@ -74,25 +88,33 @@ it("a watcher ends on the result of a fresh read after every write, is never cal
           await settled("the first read");
 
           for (const burst of bursts) {
-            for (const write of burst) {
-              const c = write.via === 0 ? rows! : other!;
-              if (write.kind === "put") {
-                await c.putMany(write.rows);
-                for (const row of write.rows) model.set(row.id, row);
-              } else if (write.kind === "modify") {
-                const { patch } = write;
-                await c.modify(write.id, (row) => patched(row, patch));
-                const had = model.get(write.id);
-                if (had) model.set(write.id, patched(had, patch));
-              } else if (write.kind === "delete") {
-                await c.deleteMany(write.ids);
-                for (const id of write.ids) model.delete(id);
+            let opening: Promise<unknown> = Promise.resolve();
+            for (const step of burst) {
+              if (step.kind === "schema") {
+                await opening;
+                opening = openDocStore({ db: kvs[1]!, version: ++version, collections: { rows: rowsDefWith(step.fates) } });
+                totals.schemas++;
+                continue;
+              }
+              const c = step.via === 0 ? rows! : other!;
+              if (step.kind === "put") {
+                await c.putMany(step.rows);
+                for (const row of step.rows) model.set(row.id, row);
+              } else if (step.kind === "modify") {
+                const { patch } = step;
+                await c.modify(step.id, (row) => patched(row, patch));
+                const had = model.get(step.id);
+                if (had) model.set(step.id, patched(had, patch));
+              } else if (step.kind === "delete") {
+                await c.deleteMany(step.ids);
+                for (const id of step.ids) model.delete(id);
               } else {
                 await c.clear();
                 model.clear();
               }
               totals.writes++;
             }
+            await opening;
             await settled(JSON.stringify(burst));
           }
           for (const w of watchers) {

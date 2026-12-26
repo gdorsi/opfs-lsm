@@ -77,7 +77,7 @@ type Validator = StandardSchemaV1<unknown, JsonDoc>;
  * followed by the rest of `by`.
  */
 export interface CollectionDecl<T extends JsonDoc, Ix = {}, In = T> {
-  /** The indexes declared so far, by name, as the stored catalog reads them. */
+  /** The indexes declared so far, by name, each as the options its method took. */
   readonly indexes: Ix;
   /** The validator `collection` took. It is not stored: a change to it needs no new `version`. */
   readonly validator?: Validator | undefined;
@@ -177,15 +177,23 @@ export type IndexesOf<S extends Schema, C extends CollectionName<S>> = S["collec
 
 /** What a declared index is, for layers that plan queries. */
 export type IndexInfo = {
-  readonly kind: "sorted" | "multi" | "text";
   /** The fields the index orders by, as declared. The first field of a multi index ends in `[]`. */
   readonly by: readonly string[];
-  readonly unique: boolean;
-  /** The field whose words a text index carries. */
-  readonly text?: string;
-  /** The top-level fields a sorted or multi index holds in its entries. */
-  readonly include?: readonly string[];
-};
+} & (
+  | {
+      readonly kind: "sorted" | "multi";
+      readonly unique: boolean;
+      /** The top-level fields the index holds in its entries. */
+      readonly include?: readonly string[];
+    }
+  | {
+      readonly kind: "text";
+      readonly unique: false;
+      /** The field whose words the index carries. */
+      readonly text: string;
+      readonly include?: undefined;
+    }
+);
 
 declare const cursorBrand: unique symbol;
 

@@ -33,9 +33,8 @@ type Stored = { readonly values: Scalar[]; readonly id: string };
 type Ix = { readonly kind: "sorted" | "unique" | "text"; readonly arity: number; readonly entries: Stored[] };
 
 const indexTarget = (ix: Ix): IndexTarget => ({
-  kind: ix.kind === "unique" ? "sorted" : ix.kind,
+  ...(ix.kind === "text" ? { kind: "text", unique: false, text: "t" } : { kind: "sorted", unique: ix.kind === "unique" }),
   by: Array.from({ length: ix.arity }, (_, i) => `f${i}`),
-  unique: ix.kind === "unique",
   prefix: indexPrefix(COLLECTION, INDEX),
   rowPrefix: rowPrefix(COLLECTION),
 });
@@ -232,7 +231,7 @@ describe("scanPlan", () => {
   });
 
   it("reads a match with no words as no filter", () => {
-    const text: ScanTarget = { ...two, kind: "text", text: "t" };
+    const text: ScanTarget = { by: two.by, prefix: two.prefix, rowPrefix: two.rowPrefix, kind: "text", unique: false, text: "t" };
     expect(scanPlan(text, { match: "  ,. " })).toEqual(scanPlan(text, {}));
     expect(scanPlan(text, { match: "x" }).ranges[0]!.range.valueContains).toEqual([utf8.encode("x")]);
   });
