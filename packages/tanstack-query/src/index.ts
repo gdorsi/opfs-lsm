@@ -1,7 +1,7 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
+  CancelledError,
   hashKey,
-  notifyManager,
   type FetchQueryOptions,
   type Query,
   type QueryClient,
@@ -60,7 +60,10 @@ export type QueryPersister = {
   persister<S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
   /** `persister`, with the result stored under `key` instead of the query key. */
   persisterAs<S extends StandardSchemaV1>(key: QueryKey, schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
-  /** `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. */
+  /**
+   * `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. When the query shows a
+   * stored or invalidated result, it waits for the refetch, and rejects with a `CancelledError` if that is cancelled.
+   */
   fetchCurrent<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
     queryClient: QueryClient,
     options: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
@@ -313,8 +316,29 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     return data;
   }
 
-  // The refetch a restore starts, picked up when TanStack calls the persister again.
-  const started = new WeakMap<Query, Promise<unknown>>();
+  /**
+   * A stored result given to a query, which holds it while its data and update count are these. `landing` settles once
+   * the query holds it, or never will, and the count is known from then on. `request` runs behind it for `scope`, until
+   * a fetch of the query takes it.
+   */
+  type Shown = { data: unknown; count?: number; scope: Scope; landing?: Promise<void> | undefined; request?: Promise<unknown> | undefined };
+  const shown = new WeakMap<object, Shown>();
+  type Held = { state: { data: unknown; dataUpdateCount: number } };
+  const holds = ({ state }: Held, { data, count }: Pick<Shown, "data" | "count">) => state.data === data && state.dataUpdateCount === count;
+  const shownBy = (query: Held) => {
+    const last = shown.get(query);
+    return last && holds(query, last) ? last : undefined;
+  };
+  /**
+   * Takes the request behind the stored result for a new fetch of the query, as TanStack joins a running fetch, also
+   * when the app wrote over that result. After a reset or in another scope nobody gets it.
+   */
+  const takeRequest = (query: Held) => {
+    const last = shown.get(query);
+    const request = query.state.data !== undefined && last?.scope === active ? last?.request : undefined;
+    if (last) last.request = undefined;
+    return request;
+  };
 
   async function persistUnder<T, K extends QueryKey>(
     slot: string,
@@ -325,12 +349,10 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   ): Promise<T> {
     const scope = active;
     if (!scope) return run(context);
-    const pending = started.get(query);
-    if (pending) {
-      started.delete(query);
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
-      return pending as Promise<T>;
-    }
+    const running = takeRequest(query);
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
+    if (running) return running as Promise<T>;
+    const fetching = query.promise;
     const state: Completion = {};
     const request = fetchAndKeep(slot, run, context, query, scope, state);
     if (query.state.data !== undefined) return request;
@@ -341,15 +363,35 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       () => NEVER,
     );
     const stored = await Promise.race([load(scope, slot, schema, true), answered]);
-    if (!stored) return request;
+    // A cancelled fetch leaves the query to the fetch after it.
+    if (!stored || query.promise !== fetching) return request;
     request.catch(() => {});
-    started.set(query, request);
     if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
-    // After the stored result is on the query: its update time is when it was
-    // stored, and the query fetches the current one whatever its staleTime.
-    notifyManager.schedule(() => {
-      query.setState({ dataUpdatedAt: stored.storedAt });
-      query.fetch().catch(() => {});
+    // TanStack puts the result on the query before this runs. A `structuralSharing` function can put a copy there.
+    const landing = Promise.resolve(fetching).then(
+      () => {
+        given.data = query.state.data;
+        given.count = query.state.dataUpdateCount;
+        given.landing = undefined;
+      },
+      // Cancelled.
+      () => {
+        given.landing = given.request = undefined;
+      },
+    );
+    const given: Shown = { data: stored.data, scope, landing, request };
+    shown.set(query, given);
+    // Then its update time is when it was stored, and the query fetches the current one whatever its staleTime. Not on
+    // notifyManager, whose scheduler can run too soon. Queued now, before a `gcTime` of 0 removes the query.
+    setTimeout(async () => {
+      await landing;
+      const behind = given.request ? query.state.data !== undefined : shownBy(query) === given;
+      if (behind && context.client.getQueryCache().get(query.queryHash) === query) {
+        query.setState({ dataUpdatedAt: stored.storedAt });
+        // An app's own persister can reach this one later in the refetch, which takes the request then.
+        await query.fetch().catch(() => {});
+      }
+      given.request = undefined;
     });
     // oxlint-disable-next-line typescript/consistent-type-assertions -- stored by a query with this key
     return stored.data as T;
@@ -373,22 +415,46 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   ): Promise<T> => {
     // oxlint-disable-next-line typescript/consistent-type-assertions -- TanStack hands a persister the context built for this queryFn
     const run = queryFn as Run<T, K>;
+    takeRequest(query);
     return active ? fetchAndKeep(query.queryHash, run, context, query, active) : run(context);
   };
+
+  async function fetchCurrent<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
+    queryClient: QueryClient,
+    fetchOptions: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
+  ): Promise<TData> {
+    const query = queryClient.getQueryCache().build(queryClient, queryClient.defaultQueryOptions(fetchOptions));
+    const last = shown.get(query);
+    if (last?.landing) {
+      await last.landing;
+      // The app can have removed the query meanwhile.
+      return fetchCurrent(queryClient, fetchOptions);
+    }
+    const before = { data: query.state.data, count: query.state.dataUpdateCount };
+    // `restore` marks what it puts in the client as invalidated.
+    const stored = query.state.isInvalidated || shownBy(query) !== undefined;
+    // The refetch is about to start. It starts now, with the query's own options, so the query keeps its retries.
+    if (shownBy(query)?.request) query.fetch().catch(() => {});
+    const data = await queryClient.fetchQuery<TQueryFnData, TError, TData, TQueryKey>({
+      ...fetchOptions,
+      // Always stale. "static" returns an invalidated result, and 0 one whose update time is in the future.
+      ...(stored && { staleTime: -Infinity }),
+      persister: persistFetched,
+    });
+    // The query's first fetch was running, and gave the stored result.
+    if (shown.get(query) !== last) return fetchCurrent(queryClient, fetchOptions);
+    // A cancelled fetch resolves with the data from before it. An answer can be the same value, such as `null`: then the
+    // query holds it as a new update.
+    if (stored && data === before.data && (query.state.data !== data || holds(query, before))) throw new CancelledError();
+    return data;
+  }
 
   return {
     persister: persisterFor(),
 
     persisterAs: (key, schema) => persisterFor(hashKey(key))(schema),
 
-    fetchCurrent: <TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
-      queryClient: QueryClient,
-      fetchOptions: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
-    ) =>
-      queryClient.fetchQuery<TQueryFnData, TError, TData, TQueryKey>({
-        ...fetchOptions,
-        persister: persistFetched,
-      }),
+    fetchCurrent,
 
     scope(scope) {
       // Server module state is shared by every request.

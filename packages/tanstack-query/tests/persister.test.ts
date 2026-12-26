@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
+import { CancelledError, defaultScheduler, notifyManager, QueryCache, QueryClient } from "@tanstack/query-core";
+import { z } from "zod";
 import { DAY_MS } from "../src/store.js";
 import {
+  age,
   client,
   deferred,
   later,
@@ -20,6 +23,27 @@ import {
   wipeAsAnotherTab,
   waitFor,
 } from "./helpers.js";
+
+/** The next visit of a page that stored `["stored"]` under `listKey`. */
+async function storedList() {
+  const { cache, name } = setup();
+  cache.scope(scope);
+  await visit(cache, ["stored"]);
+  return { cache, name, queryClient: client() };
+}
+
+/** A `queryFn` whose nth request answers `["answer n"]`, or fails while n is at most `failures`. */
+function answers({ failures = 0 } = {}) {
+  let calls = 0;
+  const queryFn = () => {
+    const call = ++calls;
+    return later((): string[] => {
+      if (call <= failures) throw new Error("offline");
+      return [`answer ${call}`];
+    });
+  };
+  return { queryFn, calls: () => calls };
+}
 
 describe("a query with a scope", () => {
   test("shows the stored result while it fetches the current one, then the fetched one", async () => {
@@ -248,6 +272,335 @@ describe("a query with a scope", () => {
     assert.deepEqual(await cache.get(listKey, strings), ["newer"]);
   });
 
+  test("returns the answer of its own request after another fetch replaced the refetch of a stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    await queryClient.fetchQuery<string[]>(options);
+    await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn });
+    await settle();
+
+    const list = await queryClient.fetchQuery<string[]>(options);
+
+    assert.deepEqual(list, [`answer ${calls()}`]);
+  });
+
+  test("returns the answer of its own request after the scope was off", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    await queryClient.fetchQuery<string[]>(options);
+    cache.scope(undefined);
+    await later(settle);
+
+    cache.scope(scope);
+    const list = await queryClient.fetchQuery<string[]>(options);
+
+    assert.deepEqual(list, [`answer ${calls()}`]);
+  });
+
+  test("sends one request when it answers before the refetch of the stored result starts", async () => {
+    const { cache, queryClient } = await storedList();
+    const answer = deferred<string[]>();
+    let calls = 0;
+    const options = { queryKey: listKey, queryFn: () => (calls++, answer.promise), persister: cache.persister(strings) };
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+
+    answer.resolve(["current"]);
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["current"]);
+    await settle();
+
+    assert.equal(calls, 1);
+  });
+
+  test("never shows the answer of a fetch cancelled while it read the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    let calls = 0;
+    // The first request ignores its signal and answers after the second.
+    const queryFn = () => (++calls === 1 ? later(() => ["cancelled"]) : Promise.resolve(["current"]));
+    const cancelled = queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) }).catch(() => {});
+    await queryClient.cancelQueries({ queryKey: listKey });
+    await cancelled;
+
+    await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn });
+    await later(settle);
+
+    assert.deepEqual(queryClient.getQueryData(listKey), ["current"]);
+    assert.equal(calls, 2);
+  });
+
+  for (const [name, scheduler] of [["synchronous", (callback: () => void) => callback()], ["microtask", queueMicrotask]] as const) {
+    test(`replaces the stored result with one request, with a ${name} notifyManager scheduler`, async () => {
+      const { cache, queryClient } = await storedList();
+      const { queryFn, calls } = answers();
+      notifyManager.setScheduler(scheduler);
+      onCleanup(() => notifyManager.setScheduler(defaultScheduler));
+
+      const { latest } = observe(queryClient, { queryKey: listKey, queryFn, staleTime: 60_000, persister: cache.persister(strings) });
+
+      await waitFor(() => assert.deepEqual(latest().data, ["answer 1"]));
+      assert.equal(calls(), 1);
+    });
+  }
+
+  test("gives fetchQuery the stored result within its staleTime, while the refetch runs and after it is cancelled", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, staleTime: 60_000, persister: cache.persister(strings) };
+    await queryClient.fetchQuery<string[]>(options);
+
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    await queryClient.cancelQueries({ queryKey: listKey });
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    assert.equal(calls(), 1);
+  });
+
+  for (const failures of [0, 1]) {
+    test(`gives two loaders in a row an old stored result, with the server ${failures ? "down" : "up"}`, async () => {
+      const { cache, name, queryClient } = await storedList();
+      await age(name, DAY_MS);
+      const { queryFn } = answers({ failures });
+      const options = { queryKey: listKey, queryFn, staleTime: 60_000, persister: cache.persister(strings) };
+
+      assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+      assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+      for (let i = 0; i < 20; i++) await undefined;
+      assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    });
+  }
+
+  test("sends one request when a QueryCache callback refetches as the stored result lands", async () => {
+    const { cache } = await storedList();
+    const { queryFn, calls } = answers();
+    let refetched = false;
+    const queryClient: QueryClient = new QueryClient({
+      queryCache: new QueryCache({
+        onSuccess() {
+          if (refetched) return;
+          refetched = true;
+          void queryClient.invalidateQueries();
+        },
+      }),
+    });
+
+    const { latest } = observe(queryClient, { queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    await waitFor(() => assert.deepEqual(latest().data, ["answer 1"]));
+    await settle();
+    assert.equal(calls(), 1);
+  });
+
+  test("puts the answer of the running request over what setQueryData wrote right after the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    await queryClient.fetchQuery<string[]>(options);
+
+    queryClient.setQueryData(listKey, ["written"]);
+    await later(settle);
+
+    assert.deepEqual(queryClient.getQueryData(listKey), ["answer 1"]);
+    assert.equal(calls(), 1);
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["answer 2"]);
+  });
+
+  test("fetches behind the stored result of a query that is removed as soon as nothing uses it", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, gcTime: 0, persister: cache.persister(strings) };
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    await settle();
+
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["answer 1"]);
+    assert.equal(calls(), 1);
+  });
+
+  test("starts no refetch for a query reset right after the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    await queryClient.resetQueries({ queryKey: listKey });
+    await later(settle);
+
+    assert.equal(queryClient.getQueryData(listKey), undefined);
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+    assert.equal(calls(), 2);
+  });
+
+  for (const [when, land] of [
+    ["just", (landing: () => void) => queueMicrotask(landing)],
+    ["long", (landing: () => void) => void setTimeout(landing, 20)],
+  ] as const) {
+    test(`replaces a stored result that lands ${when} after the app wrote the query`, async () => {
+      const { cache, queryClient } = await storedList();
+      const { queryFn, calls } = answers();
+      const options = { queryKey: listKey, queryFn, staleTime: 60_000 };
+      const persister = cache.persister(strings);
+      let current: Promise<string[]> | undefined;
+      // The persister has read the stored result, and the query does not hold it yet.
+      const wrapped: typeof persister = async (...args) => {
+        const data = await persister(...args);
+        if (!current) {
+          queryClient.setQueryData(listKey, ["written"]);
+          current = cache.fetchCurrent(queryClient, options);
+          await new Promise<void>(land);
+        }
+        return data;
+      };
+      assert.deepEqual(await queryClient.fetchQuery<string[]>({ ...options, persister: wrapped }), ["stored"]);
+
+      assert.deepEqual(await current, ["answer 1"]);
+      assert.deepEqual(queryClient.getQueryData(listKey), ["answer 1"]);
+      assert.equal(calls(), 1);
+    });
+  }
+
+  for (const waitMs of [0, 5]) {
+    test(`sends one request behind an app's own persister that waits ${waitMs} ms first`, async () => {
+      const { cache, queryClient } = await storedList();
+      const { queryFn, calls } = answers();
+      const persister = cache.persister(strings);
+      const wrapped: typeof persister = async (...args) => {
+        await (waitMs && new Promise((resolve) => setTimeout(resolve, waitMs)));
+        return persister(...args);
+      };
+      assert.deepEqual(await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: wrapped }), ["stored"]);
+
+      await waitFor(() => assert.deepEqual(queryClient.getQueryData(listKey), ["answer 1"]));
+      assert.equal(calls(), 1);
+    });
+  }
+
+  test("never returns the stored result of a query that was removed and fetched again as it landed", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    const options = { queryKey: listKey, queryFn };
+    const persister = cache.persister(strings);
+    const landing = deferred<undefined>();
+    let current: Promise<string[]> | undefined;
+    const wrapped: typeof persister = async (...args) => {
+      const data = await persister(...args);
+      current = cache.fetchCurrent(queryClient, options);
+      landing.resolve(undefined);
+      return data;
+    };
+    const first = queryClient.fetchQuery<string[]>({ ...options, persister: wrapped }).catch(() => {});
+    await landing.promise;
+    queryClient.removeQueries({ queryKey: listKey });
+    await Promise.all([first, queryClient.fetchQuery<string[]>({ ...options, persister })]);
+
+    assert.deepEqual(await current, ["answer 2"]);
+  });
+
+  test("sends a new request for another owner, not the one behind the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    cache.scope({ ...scope, owner: ["user-2", "org-a"] });
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+  });
+
+  test("sends one more request when the first fetch is cancelled just before the stored result lands", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const persister = cache.persister(strings);
+    let current: Promise<string[]> | undefined;
+    const wrapped: typeof persister = async (...args) => {
+      const data = await persister(...args);
+      current = cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn });
+      void queryClient.cancelQueries({ queryKey: listKey });
+      return data;
+    };
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: wrapped }).catch(() => {});
+
+    assert.deepEqual(await current, ["answer 2"]);
+    assert.equal(calls(), 2);
+  });
+
+  test("keeps what the app wrote after it cancelled a first fetch whose stored result was about to land", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const persister = cache.persister(strings);
+    const wrapped: typeof persister = async (...args) => {
+      const data = await persister(...args);
+      if (!queryClient.getQueryData(listKey)) {
+        void queryClient.cancelQueries({ queryKey: listKey });
+        queryClient.setQueryData(listKey, ["written"]);
+      }
+      return data;
+    };
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: wrapped }).catch(() => {});
+    await later(settle);
+
+    assert.deepEqual(queryClient.getQueryData(listKey), ["written"]);
+    assert.equal(calls(), 1);
+  });
+
+  for (const [change, next] of [
+    ["the app wrote over it", "fetchCurrent"],
+    ["a reset", "fetchQuery"],
+  ] as const) {
+    test(`never puts the answer behind a stored result over the one ${next} got after ${change}`, async () => {
+      const { cache, queryClient } = await storedList();
+      let calls = 0;
+      const queryFn = () => (++calls === 1 ? later(() => ["answer 1"]) : Promise.resolve(["answer 2"]));
+      const options = { queryKey: listKey, queryFn };
+      const persister = cache.persister(strings);
+      await queryClient.fetchQuery<string[]>({ ...options, persister });
+
+      if (next === "fetchCurrent") {
+        queryClient.setQueryData(listKey, ["written"]);
+        assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 2"]);
+      } else {
+        void queryClient.resetQueries({ queryKey: listKey });
+        assert.deepEqual(await queryClient.fetchQuery<string[]>({ ...options, persister }), ["answer 2"]);
+      }
+      await later(settle);
+
+      assert.deepEqual(queryClient.getQueryData(listKey), ["answer 2"]);
+      assert.equal(calls, 2);
+    });
+  }
+
+  test("starts no refetch for a client cleared right after the stored result", async () => {
+    const { cache } = await storedList();
+    const { queryFn } = answers();
+    const landed: unknown[] = [];
+    const queryClient = new QueryClient({ queryCache: new QueryCache({ onSuccess: (data) => void landed.push(data) }) });
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    queryClient.clear();
+    await later(settle);
+
+    assert.deepEqual(landed, [["stored"]]);
+  });
+
+  test("sends a new request when the one behind the stored result failed at once", async () => {
+    const { cache, queryClient } = await storedList();
+    let calls = 0;
+    const queryFn = () => (++calls === 1 ? Promise.reject(new Error("offline")) : Promise.resolve(["answer"]));
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+
+    await assert.rejects(queryClient.fetchQuery<string[]>(options), new Error("offline"));
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["answer"]);
+  });
+
+  test("replaces a stored result that structuralSharing copies", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, staleTime: 60_000, structuralSharing: (_: unknown, next: unknown) => structuredClone(next) };
+    const { latest } = observe(queryClient, { ...options, persister: cache.persister(strings) });
+    await waitFor(() => assert.deepEqual(latest().data, ["stored"]));
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 1"]);
+    assert.deepEqual(latest().data, ["answer 1"]);
+    assert.equal(calls(), 1);
+  });
+
   test("stores a result whose scope was set again to the same owner", async () => {
     const { cache } = setup();
     cache.scope(scope);
@@ -346,6 +699,208 @@ describe("fetchCurrent", () => {
 
     cache.scope(scope);
     assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
+  });
+
+  test("waits for the request of a first fetch that shows the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+
+    const first = queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+    const current = await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn });
+
+    assert.deepEqual(current, ["answer 1"]);
+    assert.deepEqual(queryClient.getQueryData(listKey), ["answer 1"]);
+    assert.deepEqual(await first, ["stored"]);
+    await settle();
+    assert.equal(calls(), 1);
+  });
+
+  for (const staleTime of [60_000, "static"] as const) {
+    test(`waits for the refetch of a stored result, with staleTime ${staleTime}`, async () => {
+      const { cache, queryClient } = await storedList();
+      const { queryFn, calls } = answers();
+      const options = { queryKey: listKey, queryFn, staleTime };
+      await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+      await settle();
+
+      assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 1"]);
+      assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 1"]);
+      assert.equal(calls(), 1);
+    });
+  }
+
+  test("takes the running request right after a loader got the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+
+    assert.deepEqual(await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) }), ["stored"]);
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 1"]);
+
+    await settle();
+    assert.equal(calls(), 1);
+  });
+
+  test("gets the retry of a request that failed behind a stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers({ failures: 1 });
+    observe(queryClient, { queryKey: listKey, queryFn, retry: 1, retryDelay: 0, persister: cache.persister(strings) });
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+    assert.equal(calls(), 2);
+  });
+
+  test("rejects when the request behind a stored result fails", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers({ failures: 1 });
+    void queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    await assert.rejects(cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), new Error("offline"));
+  });
+
+  test("never returns the stored result when the app cancels the refetch and writes the query at once", async () => {
+    for (let ticks = 0; ticks < 12; ticks++) {
+      const { cache, queryClient } = await storedList();
+      const { queryFn } = answers();
+      const options = { queryKey: listKey, queryFn };
+      await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+
+      const current = cache.fetchCurrent(queryClient, options).catch((error: unknown) => error);
+      void queryClient.cancelQueries({ queryKey: listKey });
+      for (let i = 0; i < ticks; i++) await undefined;
+      queryClient.setQueryData(listKey, ["written"]);
+
+      const got = await current;
+      if (!(got instanceof CancelledError)) assert.deepEqual(got, ["written"], `write ${ticks} microtasks after the cancel`);
+      assert.deepEqual(queryClient.getQueryData(listKey), ["written"]);
+    }
+  });
+
+  test("returns an answer that is the same value as the stored result", async () => {
+    const { cache } = setup();
+    cache.scope(scope);
+    const nothing = z.null();
+    const options = { queryKey: listKey, queryFn: () => later(() => null) };
+    await client().fetchQuery({ ...options, persister: cache.persister(nothing) });
+    await waitFor(async () => assert.equal(await cache.get(listKey, nothing), null));
+    await settle();
+    const queryClient = client();
+    assert.equal(await queryClient.fetchQuery({ ...options, persister: cache.persister(nothing) }), null);
+
+    assert.equal(await cache.fetchCurrent(queryClient, { ...options, staleTime: Infinity }), null);
+  });
+
+  test("rejects when a refetch that it started right after the stored result is cancelled later", async () => {
+    const { cache, name, queryClient } = await storedList();
+    await age(name, DAY_MS);
+    const { queryFn } = answers();
+    const options = { queryKey: listKey, queryFn, staleTime: Infinity };
+    await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+
+    const rejected = assert.rejects(cache.fetchCurrent(queryClient, options), CancelledError);
+    await settle();
+    await queryClient.cancelQueries({ queryKey: listKey });
+    await rejected;
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 2"]);
+  });
+
+  test("returns an answer equal to the stored result, and sends one request", async () => {
+    const { cache, queryClient } = await storedList();
+    let calls = 0;
+    const options = { queryKey: listKey, queryFn: () => (calls++, later(() => ["stored"])), staleTime: Infinity };
+    await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["stored"]);
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["stored"]);
+    assert.equal(calls, 1);
+  });
+
+  test("waits for the refetch when it starts just before the query holds the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const persister = cache.persister(strings);
+    const current = new Promise<string[]>((resolve) => {
+      const wrapped: typeof persister = async (...args) => {
+        const data = await persister(...args);
+        queueMicrotask(() => resolve(cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn })));
+        return data;
+      };
+      void queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: wrapped });
+    });
+
+    assert.deepEqual(await current, ["answer 1"]);
+    assert.equal(calls(), 1);
+  });
+
+  test("sends one request after a first fetch that was cancelled while it read the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    const cancelled = queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) }).catch(() => {});
+    await queryClient.cancelQueries({ queryKey: listKey });
+    await cancelled;
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+  });
+
+  test("fetches when an optimistic update replaces the stored result of the first fetch", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    const first = queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    const current = cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn });
+    await first;
+    void queryClient.cancelQueries({ queryKey: listKey });
+    queryClient.setQueryData(listKey, ["optimistic"]);
+
+    assert.deepEqual(await current, ["answer 2"]);
+  });
+
+  test("returns an answer that is invalidated as it lands", async () => {
+    const { cache } = await storedList();
+    const queryClient: QueryClient = new QueryClient({
+      queryCache: new QueryCache({ onSuccess: () => void queryClient.invalidateQueries({ refetchType: "none" }) }),
+    });
+    const { queryFn } = answers();
+    const options = { queryKey: listKey, queryFn };
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 1"]);
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 2"]);
+  });
+
+  test("returns the answer to a query that was reset after it showed a stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+    await later(settle);
+    await queryClient.resetQueries({ queryKey: listKey });
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+  });
+
+  for (const [clock, elapsed] of [["stands still", 0], ["went back", -60_000]] as const) {
+    test(`returns the answer when the clock ${clock} after the result was stored`, async () => {
+      const { cache, name, queryClient } = await storedList();
+      const { queryFn } = answers();
+      const options = { queryKey: listKey, queryFn };
+      const [storedAt = 0] = await storedTimes(name);
+      mock.timers.enable({ apis: ["Date"], now: storedAt + elapsed });
+      await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+
+      assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 1"]);
+    });
+  }
+
+  test("rejects when the refetch of a stored result is cancelled", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    const rejected = assert.rejects(cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), CancelledError);
+    await settle();
+    await queryClient.cancelQueries({ queryKey: listKey });
+
+    await rejected;
+    assert.deepEqual(queryClient.getQueryData(listKey), ["stored"]);
   });
 });
 
