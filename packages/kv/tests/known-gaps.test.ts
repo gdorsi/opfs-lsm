@@ -22,6 +22,6 @@ describe("formal models", () => {
   it.todo("delivers changes() to a listener that throws or closes the handle mid-delivery (GenSwitch hands events over in one step)");
   it.todo("loses power during a flush that publishes a manifest and no run, or a file removal that fails");
   it.todo("catches a broken variant of WalOverSst");
-  it.todo("models pendingBytes in EngineHost and a tab's head lookup past its own appliedThrough");
+  it.todo("models the pending bytes of EngineHost and a tab's head lookup past its own appliedThrough");
   it.todo("fails when boot stops waiting for the open's load before its fallback sync");
 });

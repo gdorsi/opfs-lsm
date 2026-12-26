@@ -65,20 +65,20 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const hostSource = fs.readFileSync(path.join(here, "../../../../src/host/engine-host.ts"), "utf8");
 const guards: readonly [string, RegExp][] = [
   ["early skip", /if \(event\.kind !== "refused" && event\.kind !== "done" && \(await unmoved\(event\)\)\) return false;\s*return exclusive\(\(\) => moveReserve\(event\)\);/],
-  ["unmoved reads the saved state", /const state = await withWal\(readReserve, \(\) => undefined\);\s*if \(!state\) return true;\s*const moved = step\(state, event\);\s*return moved\.next === state && moved\.effect\.kind === "none";/],
+  ["unmoved reads the saved state", /const state = await withWal\(readReserve, \(\) => undefined\);\s*if \(!state\) return true;\s*const moved = step\(state, event, reserveBytes\);\s*return moved\.next === state && moved\.effect\.kind === "none";/],
   ["section reads the saved state", /const saved = await readReserve\(wal\);\s*let state = saved;/],
   ["no reserve, no event", /async function onReserve\(event: ReserveEvent\): Promise<boolean> \{\s*if \(!reserveBytes\) return false;/],
   [
     "chain loop, offer, then save",
-    /let state = saved;\s*let offer = false;\s*for \(let next: ReserveEvent \| undefined = event; next; \) \{\s*const moved = step\(state, next\);\s*state = moved\.next;\s*offer \|\|= moved\.effect\.kind === "release" \|\| moved\.effect\.kind === "offer";\s*next = await act\(fs, moved\.effect\);\s*\}\s*if \(offer\) announce\(name, await offerOf\(fs, wal\)\);\s*if \(state !== saved\) await saveReserve\(wal, state\)/,
+    /let state = saved;\s*let offer = false;\s*for \(let next: ReserveEvent \| undefined = event; next; \) \{\s*const moved = step\(state, next, reserveBytes\);\s*state = moved\.next;\s*offer \|\|= moved\.effect\.kind === "release" \|\| moved\.effect\.kind === "offer";\s*next = await act\(fs, moved\.effect\);\s*\}\s*if \(offer\) announce\(name, await offerOf\(fs, wal\)\);\s*if \(state !== saved\) await saveReserve\(wal, state\)/,
   ],
-  ["session start", /exclusive\(async \(\) => \{\s*if \(watchId === wid && \(await shareLock\(watchLock\(name\), watchEnded\)\)\) await moveReserve\(\{ kind: "first-watch" \}\);/],
-  ["unwatch", /watchId = 0;\s*watchEnd\(\);/],
+  ["session start", /exclusive\(async \(\) => \{\s*if \(watching === watch && \(await shareLock\(watchLock\(name\), ended\)\)\) await moveReserve\(\{ kind: "first-watch" \}\);/],
+  ["unwatch", /watching = undefined;\s*end\(\);/],
   ["pull", /msg\.kind === "full-pull"\) \{\s*void onReserve\(\{ kind: "pull", id: msg\.id \}\)/],
   ["done", /msg\.kind === "full-done"\) \{\s*void answered\(\)[\s\S]*?async function answered\(\): Promise<void> \{\s*const meta = await walMeta\(\);\s*if \(meta\) await onReserve\(\{ kind: "done", head: meta\.head, ingestedThrough: meta\.ingestedThrough \}\);/],
-  ["settle target", /onReserve\(\{ kind: "settle", ingestedThrough, head, target: reserveBytes \}\)/],
-  ["inspect", /case "inspect":\s*return \{ kind: "found", bytes: await inspectReserve\(fs\), head: effect\.head, target: effect\.target \};/],
-  ["fill", /case "fill":\s*return \(await fillReserve\(fs, effect\.target\)\) === "ok"\s*\? \{ kind: "filled", bytes: effect\.target \}\s*: \{ kind: "fill-refused", head: effect\.head \};/],
+  ["settle", /onReserve\(\{ kind: "settle", ingestedThrough, head \}\)/],
+  ["inspect", /case "inspect":\s*return \{ kind: "found", bytes: await inspectReserve\(fs\), head: effect\.head \};/],
+  ["fill", /case "fill":\s*return \(await fillReserve\(fs, reserveBytes\)\) === "ok"\s*\? \{ kind: "filled", bytes: reserveBytes \}\s*: \{ kind: "fill-refused", head: effect\.head \};/],
   ["release", /case "release":\s*await removeReserve\(fs\);\s*return undefined;/],
 ];
 const problems: string[] = [];
@@ -147,7 +147,7 @@ const setHost = (w: World, i: number, host: Host): World => ({ ...w, hosts: w.ho
 
 /** One `step` in the chain, with the monitor. */
 function stepIn(w: World, chain: Chain, event: ReserveEvent): World {
-  const moved = step(chain.state, event);
+  const moved = step(chain.state, event, R);
   let monitor = w.monitor;
   if (event.kind === "settle" && monitor.kind === "answered" && event.ingestedThrough >= monitor.s) monitor = { kind: "free" };
   if (event.kind === "first-watch") monitor = { kind: "free" };
@@ -179,7 +179,7 @@ function enter(w: World, job: Job): World {
 /** A host's event reaching `onReserve`: the early skip against the saved state, or a wait for the section. */
 function arrive(w: World, host: number, event: ReserveEvent): World | undefined {
   if (event.kind !== "refused" && event.kind !== "done") {
-    const moved = step(w.saved, event);
+    const moved = step(w.saved, event, R);
     if (moved.next === w.saved && moved.effect.kind === "none") return w;
   }
   if (w.waiting.length >= MAX_WAITING) return undefined;
@@ -218,10 +218,10 @@ function successors(w: World): Edge[] {
     } else {
       switch (effect.kind) {
         case "inspect":
-          add(stepIn(w, chain, { kind: "found", bytes: w.file, head: effect.head, target: effect.target }), "act inspect", true);
+          add(stepIn(w, chain, { kind: "found", bytes: w.file, head: effect.head }), "act inspect", true);
           break;
         case "fill":
-          add(stepIn({ ...w, file: effect.target }, chain, { kind: "filled", bytes: effect.target }), "act fill ok", true);
+          add(stepIn({ ...w, file: R }, chain, { kind: "filled", bytes: R }), "act fill ok", true);
           add(stepIn(w, chain, { kind: "fill-refused", head: effect.head }), "act fill refused", false);
           break;
         case "release":
@@ -247,7 +247,7 @@ function successors(w: World): Edge[] {
   const watching = w.hosts.flatMap((h, i) => (h.watching ? [i] : []));
   const meta = { head: seq(w.head), ingestedThrough: seq(w.ingested) };
   for (const i of watching) {
-    add(arrive(w, i, { kind: "settle", ...meta, target: R }), `settle@${i}`, true);
+    add(arrive(w, i, { kind: "settle", ...meta }), `settle@${i}`, true);
   }
   for (let i = 0; i < HOSTS; i++) add(arrive(w, i, { kind: "refused", head: seq(w.head) }), `refused@${i}`, false);
   if (watching.length > 0) {
@@ -279,7 +279,7 @@ const encReserve = (r: Reserve): string =>
 function encEvent(e: ReserveEvent): string {
   switch (e.kind) {
     case "settle":
-      return `s${e.head}${e.ingestedThrough}${e.target}`;
+      return `s${e.head}${e.ingestedThrough}`;
     case "refused":
       return `r${e.head}`;
     case "pull":
@@ -290,7 +290,7 @@ function encEvent(e: ReserveEvent): string {
       return JSON.stringify(e);
   }
 }
-const encEffect = (e: Chain["effect"]): string => (e === "save" ? "v" : e === "announce" ? "A" : e.kind === "inspect" || e.kind === "fill" ? `${e.kind[0]}${e.head}${e.target}` : e.kind);
+const encEffect = (e: Chain["effect"]): string => (e === "save" ? "v" : e === "announce" ? "A" : e.kind === "inspect" || e.kind === "fill" ? `${e.kind[0]}${e.head}` : e.kind);
 /** A short key: the explored space runs to millions of states. */
 function key(w: World): string {
   const c = w.chain;

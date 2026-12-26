@@ -164,6 +164,38 @@ export class EngineHost implements HostCalls {
   }
 }
 
+/** What a host keeps from the first tab that watches a database until the last one leaves. */
+type Watch = {
+  /** Lets go of the watch lock. */
+  readonly end: () => void;
+  /**
+   * The layers channel, where tabs post rows and generations, and the
+   * released channel, where read workers say they let go of a run file. Empty
+   * where there is no `BroadcastChannel`.
+   */
+  readonly channels: BroadcastChannel[];
+  /** Open tabs that asked for this watch. It ends at zero. */
+  tabs: number;
+  /** `flushBytes` of the ops heard or measured and not yet folded into a run. */
+  pending: number;
+  /**
+   * The range deletes heard or measured since the last ingest started or
+   * failed. The quiet pass counts the runs they cover whole (`hiddenBytes`).
+   */
+  marks: Mark[];
+  /**
+   * The `pending` level that starts an ingest. A failure raises it by
+   * `maxWalBytes`, so a retry waits for more writes instead of looping.
+   */
+  trigger: number;
+  /** An ingest this watch started has not ended. */
+  ingesting: boolean;
+  /** Fires `idleFlushMs` after the last row, release or new generation heard, and after a sweep a tab's reclaim lock stopped. */
+  idle?: ReturnType<typeof setTimeout>;
+  /** Fires `idleFlushDueMs` after the first row heard since it last fired or an ingest started, however busy the database. */
+  due?: ReturnType<typeof setTimeout> | undefined;
+};
+
 /**
  * What the host holds for one database.
  *
@@ -176,7 +208,7 @@ export class EngineHost implements HostCalls {
  * What it holds in memory is this host's own. After another host
  * published, `trusted` names an older generation, which costs one check of
  * the recorded manifest, `swept` names an older one too, which costs one
- * sweep, and `pendingBytes` counts records that host folded, which costs
+ * sweep, and `watching.pending` counts records that host folded, which costs
  * one flush that finds nothing. The reserve's state is
  * not in memory: every host reads it from the WAL database, and moves it
  * in the exclusive section.
@@ -207,23 +239,10 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   const foldTurn = serial();
   /** A flush waits on a full L0 for the next compaction install. */
   let stopped = false;
-  /** Settles at the next compaction install, for a flush that waits on a full L0. */
-  let installSettled: Promise<void> | undefined;
-  let installResolve: (() => void) | undefined;
-  // Watch state: `watchId === 0` when no tab watches; increments on each new watch so stale async callbacks ignore it.
-  let watchSeq = 0;
-  let watchId = 0;
-  let watchEnded!: Promise<void>;
-  let watchEnd!: () => void;
-  let pendingBytes = 0;
-  let heardMarks: Mark[] = [];
-  let triggerAt = 0;
-  let ingesting = false;
-  let watchers = 0;
-  let bus: BroadcastChannel | undefined;
-  let released: BroadcastChannel | undefined;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let dueTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Tells the running fold that a compaction step installed. `foldTurn` runs one fold at a time, so at most one waits. */
+  let installLanded: (() => void) | undefined;
+  /** Undefined while no tab watches. A callback keeps the watch it started under, and starts nothing once this is another. */
+  let watching: Watch | undefined;
   /**
    * The generation this host last published or found intact, so `reconcile`
    * checks a recorded manifest's runs once, not on every flush. A tab that
@@ -243,12 +262,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   const compact = coalesced(() => withLock(compactLock(name), compactPass, "exclusive"));
   /**
    * What the database recorded at this host's last sweep that left no run
-   * file. A destroy records generation 0 again, so `sweptDestroyedTop` tells
-   * two of them apart. While the database records anything else, the host owes
-   * a sweep.
+   * file. A destroy records generation 0 again, so `destroyedTop` tells two
+   * of them apart. While this is undefined or the database records anything
+   * else, the host owes a sweep.
    */
-  let sweptGen: Generation | undefined;
-  let sweptDestroyedTop: Generation = 0 as Generation;
+  let swept: { readonly generation: Generation; readonly destroyedTop: Generation } | undefined;
 
   function failed(what: string, err: unknown): void {
     console.error(`opfs-lsm: ${what} of ${name} failed`, err);
@@ -299,14 +317,14 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     return foldTurn(async () => {
       const { head } = await walMetaOrDestroyed();
       // A tab posts a row once it commits, so every byte heard by now is of a seq at or below `head`.
-      const wid = watchId;
-      const heard = wid ? pendingBytes : 0;
+      const watch = watching;
+      const heard = watch?.pending ?? 0;
       let foldedBytes = 0;
       let pastStop = false;
       try {
         for (;;) {
           // Taken before the attempt, so an install that lands during it is not missed.
-          const installed = installSignal();
+          const installed = new Promise<void>((resolve) => (installLanded = resolve));
           const chunk = await withRoom(() =>
             exclusive(() =>
               withStores(
@@ -333,15 +351,15 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
             continue;
           }
           foldedBytes += chunk.foldedBytes;
-          if (watchId) {
-            pendingBytes = Math.max(0, pendingBytes - chunk.foldedBytes);
-            triggerAt = maxWalBytes;
+          if (watching) {
+            watching.pending = Math.max(0, watching.pending - chunk.foldedBytes);
+            watching.trigger = maxWalBytes;
           }
           if (chunk.kind === "empty" || chunk.ingestedThrough >= head) {
             // Nothing up to `head` was waiting, so the count was ahead of the WAL
             // by what it heard before. Without this, it would stay over the
             // trigger and ingest in a loop.
-            if (foldedBytes === 0 && wid && watchId === wid) pendingBytes = Math.max(0, pendingBytes - heard);
+            if (foldedBytes === 0 && watch) watch.pending = Math.max(0, watch.pending - heard);
             return chunk.generation;
           }
         }
@@ -349,18 +367,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         if (foldedBytes > 0) announce(name, { kind: "generation" });
       }
     });
-  }
-
-  /** A promise for the next compaction install. */
-  function installSignal(): Promise<void> {
-    if (!installSettled) installSettled = new Promise<void>((r) => (installResolve = r));
-    return installSettled;
-  }
-
-  function installLanded(): void {
-    const resolve = installResolve;
-    installSettled = installResolve = undefined;
-    resolve?.();
   }
 
   /**
@@ -380,20 +386,19 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   /** Ignored by a host that writes no run file: it has nothing to flush and no reserve to keep. */
   function addWatcher(): void {
     if (!writes) return;
-    if (!watchId) startWatch();
-    const wid = watchId;
-    watchers += 1;
-    triggerAt = maxWalBytes;
+    const watch = watching ?? startWatch();
+    watch.tabs += 1;
+    watch.trigger = maxWalBytes;
     void withWal(
       (wal) => measureUningested(wal, maxWalBytes),
       () => ({ bytes: 0, records: [] }),
     ).then(
       ({ bytes, records }) => {
-        if (watchId !== wid) return;
-        pendingBytes = Math.max(pendingBytes, bytes);
-        heardMarks.push(...marksOf(records));
-        maybeIngest(wid);
-        quiet(wid);
+        if (watching !== watch) return;
+        watch.pending = Math.max(watch.pending, bytes);
+        watch.marks.push(...marksOf(records));
+        maybeIngest(watch);
+        quiet(watch);
         // A tab that only reads starts no flush: the values an earlier host left unreferenced start their wait here.
         freeAfter(valueGraceMs);
       },
@@ -406,53 +411,52 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   }
 
   function removeWatcher(): void {
-    if (!watchId || --watchers > 0) return;
-    bus?.close();
-    released?.close();
-    clearTimeout(idleTimer);
-    clearTimeout(dueTimer);
+    if (!watching || --watching.tabs > 0) return;
+    const { channels, idle, due, end } = watching;
+    for (const channel of channels) channel.close();
+    clearTimeout(idle);
+    clearTimeout(due);
     clearTimeout(valuesDue);
-    bus = released = idleTimer = dueTimer = valuesDue = undefined;
-    watchId = 0;
-    watchEnd();
+    valuesDue = undefined;
+    watching = undefined;
+    end();
   }
 
-  function startWatch(): void {
-    const wid = ++watchSeq;
-    watchId = wid;
-    watchEnded = new Promise<void>((resolve) => (watchEnd = resolve));
-    pendingBytes = 0;
-    heardMarks = [];
-    triggerAt = maxWalBytes;
-    ingesting = isQuiet = false;
-    watchers = 0;
+  function startWatch(): Watch {
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const watch: Watch = { end, channels: [], tabs: 0, pending: 0, marks: [], trigger: maxWalBytes, ingesting: false };
+    watching = watch;
+    isQuiet = false;
     if (typeof BroadcastChannel !== "undefined") {
-      bus = new BroadcastChannel(layersChannel(name));
+      const bus = new BroadcastChannel(layersChannel(name));
       bus.onmessage = (ev: MessageEvent<BusMessage>) => {
         const msg = ev.data;
         if (msg.kind === "rows") {
           isQuiet = false;
           const records = msg.rows.map((row) => ({ seq: row.seq, ops: decodeOps(row.record, row.seq) }));
-          for (const { ops } of records) pendingBytes += flushBytes(ops);
-          heardMarks.push(...marksOf(records));
-          maybeIngest(wid);
-          quiet(wid);
+          for (const { ops } of records) watch.pending += flushBytes(ops);
+          watch.marks.push(...marksOf(records));
+          maybeIngest(watch);
+          quiet(watch);
         } else if (msg.kind === "full-pull") {
           void onReserve({ kind: "pull", id: msg.id }).catch(() => undefined);
         } else if (msg.kind === "full-done") {
           void answered().catch(() => undefined);
         } else if (msg.kind === "generation") {
-          quiet(wid);
+          quiet(watch);
         }
       };
-      released = new BroadcastChannel(releasedChannel(name));
-      released.onmessage = () => quiet(wid);
+      const released = new BroadcastChannel(releasedChannel(name));
+      released.onmessage = () => quiet(watch);
+      watch.channels.push(bus, released);
     }
-    sweptGen = undefined;
+    swept = undefined;
     // In the exclusive section, so of hosts that start at once, one finds the lock free and the others wait for its reset.
     exclusive(async () => {
-      if (watchId === wid && (await shareLock(watchLock(name), watchEnded))) await moveReserve({ kind: "first-watch" });
+      if (watching === watch && (await shareLock(watchLock(name), ended))) await moveReserve({ kind: "first-watch" });
     }).catch(() => undefined);
+    return watch;
   }
 
   /**
@@ -461,19 +465,18 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * tail even after a writer that never paused. Each row restarts the quiet
    * wait, not the due one, and a watch the last tab left gets neither.
    */
-  function quiet(wid: number): void {
-    clearTimeout(idleTimer);
-    if (watchId !== wid) return;
-    idleTimer = setTimeout(() => {
+  function quiet(watch: Watch): void {
+    if (watching !== watch) return;
+    clearTimeout(watch.idle);
+    watch.idle = setTimeout(() => {
       isQuiet = true;
-      maybeIngest(wid, true);
+      maybeIngest(watch, true);
       // A flush's compaction pass writes the reserve and sweeps. Without a flush, the quiet pass does.
-      if (watchId === wid && !ingesting) settleQuiet(wid).catch(() => undefined);
+      if (watching === watch && !watch.ingesting) settleQuiet(watch).catch(() => undefined);
     }, idleFlushMs);
-    dueTimer ??= setTimeout(() => {
-      if (watchId !== wid) return;
-      dueTimer = undefined;
-      maybeIngest(wid, true);
+    watch.due ??= setTimeout(() => {
+      watch.due = undefined;
+      maybeIngest(watch, true);
     }, idleFlushDueMs);
   }
 
@@ -483,14 +486,14 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * failed flush raised the trigger. `hidden` counts toward it the runs the
    * heard range deletes cover whole (`settleQuiet`).
    */
-  function maybeIngest(wid: number, idle = false, hidden = 0): void {
-    if (watchId !== wid || ingesting) return;
-    const trigger = idle && triggerAt === maxWalBytes ? maxWalBytes / IDLE_FLUSH_SHARE : triggerAt;
-    if (pendingBytes + hidden < trigger) return;
-    ingesting = true;
-    heardMarks = [];
-    clearTimeout(dueTimer);
-    dueTimer = undefined;
+  function maybeIngest(watch: Watch, idle = false, hidden = 0): void {
+    if (watching !== watch || watch.ingesting) return;
+    const trigger = idle && watch.trigger === maxWalBytes ? maxWalBytes / IDLE_FLUSH_SHARE : watch.trigger;
+    if (watch.pending + hidden < trigger) return;
+    watch.ingesting = true;
+    watch.marks = [];
+    clearTimeout(watch.due);
+    watch.due = undefined;
     void (async () => {
       try {
         await fold();
@@ -498,18 +501,13 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       } catch (err) {
         // A database `destroyDb` removed is not a failure.
         if (!(err instanceof ClosedError)) failed("ingest", err);
-        if (watchId === wid) {
-          triggerAt = pendingBytes + maxWalBytes;
-          heardMarks = [];
-        }
-      } finally {
-        if (watchId === wid) ingesting = false;
+        watch.trigger = watch.pending + maxWalBytes;
+        watch.marks = [];
       }
-      if (watchId === wid) {
-        maybeIngest(wid);
-        // What arrived during the ingest waits for the next quiet stretch.
-        quiet(wid);
-      }
+      watch.ingesting = false;
+      maybeIngest(watch);
+      // What arrived during the ingest waits for the next quiet stretch.
+      quiet(watch);
     })();
   }
 
@@ -561,7 +559,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function compactPass(): Promise<"done" | "more"> {
     const fs = await folder();
     if (!fs) return "done";
-    let installed = false;
     let steps = 0;
     try {
       for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
@@ -590,10 +587,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           ),
         );
         if (!landed) return "done";
-        installed = true;
         steps += 1;
         meter.compacted(name);
-        installLanded();
+        installLanded?.();
         announce(name, { kind: "generation" });
       }
       return steps === MAX_COMPACTION_STEPS ? "more" : "done";
@@ -601,7 +597,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       // A pass that installed nothing sweeps once, for the files an earlier
       // pass had to leave. Last, so it never delays a merge that a full L0
       // waits for, and best-effort: the next pass sweeps again.
-      if (!installed) {
+      if (steps === 0) {
         await exclusive(() => withWal((wal) => sweepIdle(fs, wal), () => undefined)).catch(() => undefined);
       }
     }
@@ -636,9 +632,9 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * wrote and compaction has dropped what it could.
    */
   async function settle({ head, ingestedThrough }: WalMeta): Promise<void> {
-    if (!watchId) return;
+    if (!watching) return;
     try {
-      await onReserve({ kind: "settle", ingestedThrough, head, target: reserveBytes });
+      await onReserve({ kind: "settle", ingestedThrough, head });
     } catch (err) {
       failed("writing the reserve", err);
     }
@@ -652,15 +648,15 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * one left `quietL0Runs` runs in L0, the host owes a sweep or the settle would
    * move the reserve.
    */
-  async function settleQuiet(wid: number): Promise<void> {
+  async function settleQuiet(watch: Watch): Promise<void> {
     const meta = await walMeta();
-    if (!meta || watchId !== wid) return;
-    if (heardMarks.length > 0) {
-      maybeIngest(wid, true, await hiddenBytes(wid, meta));
-      if (watchId !== wid || ingesting) return;
+    if (!meta || watching !== watch) return;
+    if (watch.marks.length > 0) {
+      maybeIngest(watch, true, await hiddenBytes(watch, meta));
+      if (watching !== watch || watch.ingesting) return;
     }
-    const owed = l0Left >= quietL0Runs || sweptGen === undefined || sweptGen !== meta.generation || sweptDestroyedTop !== meta.destroyedTop;
-    const settled = !reserveBytes || (await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: reserveBytes }));
+    const owed = l0Left >= quietL0Runs || !swept || swept.generation !== meta.generation || swept.destroyedTop !== meta.destroyedTop;
+    const settled = !reserveBytes || (await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head }));
     if (owed || !settled) await compact();
   }
 
@@ -673,11 +669,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    * are read after the manifest, so a flush that began or failed meanwhile
    * is seen.
    */
-  async function hiddenBytes(wid: number, meta: WalMeta): Promise<number> {
+  async function hiddenBytes(watch: Watch, meta: WalMeta): Promise<number> {
     const fs = await folder();
     const base = fs && (await loadGeneration(fs, recordedGeneration(meta)));
-    if (!base || watchId !== wid || triggerAt !== maxWalBytes) return 0;
-    const waiting = heardMarks.filter((m) => m.at > base.through);
+    if (!base || watch.trigger !== maxWalBytes) return 0;
+    const waiting = watch.marks.filter((m) => m.at > base.through);
     let bytes = 0;
     for (const { range, marksThrough, bytes: size, refs } of base.runs) {
       if (range && coversRun(waiting, { range, marksThrough })) bytes += size + (refs.length / REF_BYTES) * FLUSH_LARGE_BYTES;
@@ -695,7 +691,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function unmoved(event: ReserveEvent): Promise<boolean> {
     const state = await withWal(readReserve, () => undefined);
     if (!state) return true;
-    const moved = step(state, event);
+    const moved = step(state, event, reserveBytes);
     return moved.next === state && moved.effect.kind === "none";
   }
 
@@ -731,7 +727,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         let state = saved;
         let offer = false;
         for (let next: ReserveEvent | undefined = event; next; ) {
-          const moved = step(state, next);
+          const moved = step(state, next, reserveBytes);
           state = moved.next;
           offer ||= moved.effect.kind === "release" || moved.effect.kind === "offer";
           next = await act(fs, moved.effect);
@@ -751,10 +747,10 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       case "offer":
         return undefined;
       case "inspect":
-        return { kind: "found", bytes: await inspectReserve(fs), head: effect.head, target: effect.target };
+        return { kind: "found", bytes: await inspectReserve(fs), head: effect.head };
       case "fill":
-        return (await fillReserve(fs, effect.target)) === "ok"
-          ? { kind: "filled", bytes: effect.target }
+        return (await fillReserve(fs, reserveBytes)) === "ok"
+          ? { kind: "filled", bytes: reserveBytes }
           : { kind: "fill-refused", head: effect.head };
       case "release":
         await removeReserve(fs);
@@ -805,7 +801,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       await sweep(fs, generation, (await wal.meta()).destroyedTop);
       await freeValues(fs, wal);
     };
-    if (!(await unlessHeld(name, removal)) && watchId) quiet(watchId);
+    if (!(await unlessHeld(name, removal)) && watching) quiet(watching);
   }
 
   /** Reads the manifest of `generation` first, so a missing one throws before any file goes. */
@@ -813,8 +809,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     const live = await liveRuns(fs, generation, destroyedTop);
     await reclaimManifests(fs, generation);
     if (!(await reclaimRuns(fs, await listRuns(fs), live))) {
-      sweptGen = generation;
-      sweptDestroyedTop = destroyedTop;
+      swept = { generation, destroyedTop };
     }
   }
 
@@ -835,7 +830,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
    */
   function freeAfter(wait: number): void {
     const at = performance.now() + wait;
-    if (!watchId || (valuesDue !== undefined && valuesDueAt <= at)) return;
+    if (!watching || (valuesDue !== undefined && valuesDueAt <= at)) return;
     clearTimeout(valuesDue);
     valuesDueAt = at;
     valuesDue = setTimeout(() => {

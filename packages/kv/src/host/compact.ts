@@ -124,7 +124,6 @@ export async function pumpMerge(
 ): Promise<MergedRun[]> {
   const outputs: MergedRun[] = [];
   const created: string[] = [];
-  let outPath: string | undefined;
   let outWriter: FileWriter | undefined;
   let writing: Promise<void> | undefined;
   // The bytes read ahead: `size` of them at `at` in `from`.
@@ -157,9 +156,9 @@ export async function pumpMerge(
         }
         case WRITE:
           if (!outWriter) {
-            outPath = name(outputs.length);
-            created.push(outPath);
-            outWriter = await fs.create(outPath);
+            const path = name(outputs.length);
+            created.push(path);
+            outWriter = await fs.create(path);
           }
           await writing;
           // It throws at the next write or at the end of the run.
@@ -170,7 +169,7 @@ export async function pumpMerge(
           // A run ends in its footer, so a write came first and opened the file.
           await writing;
           await outWriter!.finish();
-          outputs.push({ path: outPath!, ...got });
+          outputs.push({ path: name(outputs.length), ...got });
           outWriter = undefined;
           break;
         case YIELD:
@@ -192,7 +191,7 @@ export async function pumpMerge(
  * Swap the step's inputs for its output in the recorded generation and
  * record the result in IDB. The inputs and the old manifests stay on
  * disk: tabs may still read them, so the host retires them (see
- * `HostedDb.reclaim`). Run under the ingest lock.
+ * `reclaim` in engine-host.ts). Run under the ingest lock.
  */
 export async function installStep(
   fs: AsyncFs,

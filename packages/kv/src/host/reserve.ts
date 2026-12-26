@@ -32,8 +32,8 @@ export type Reserve =
   | { readonly kind: "released"; readonly ask: Ask };
 
 export type ReserveEvent =
-  /** A compaction pass found nothing to plan, with the log ingested through `ingestedThrough`. `target` is the size the host keeps, over 0. */
-  | { readonly kind: "settle"; readonly ingestedThrough: Seq; readonly head: Seq; readonly target: number }
+  /** A compaction pass found nothing to plan, with the log ingested through `ingestedThrough`. */
+  | { readonly kind: "settle"; readonly ingestedThrough: Seq; readonly head: Seq }
   /** The browser refused a write of the host or of a tab. */
   | { readonly kind: "refused"; readonly head: Seq }
   /** A handle took the lock that answers offers. Every host hears the pull `id`, and offers once for it. */
@@ -43,7 +43,7 @@ export type ReserveEvent =
   /** A host started to watch the database while no other host did: what an earlier session saved is not trusted. */
   | { readonly kind: "first-watch" }
   /** The outcome of `inspect`: the file holds `bytes`, 0 when there is none. */
-  | { readonly kind: "found"; readonly bytes: number; readonly head: Seq; readonly target: number }
+  | { readonly kind: "found"; readonly bytes: number; readonly head: Seq }
   /** The outcomes of `fill`. */
   | { readonly kind: "filled"; readonly bytes: number }
   | { readonly kind: "fill-refused"; readonly head: Seq };
@@ -51,8 +51,8 @@ export type ReserveEvent =
 /** What the host does for a transition. `inspect` and `fill` answer with an event. */
 export type ReserveEffect =
   | { readonly kind: "none" }
-  | { readonly kind: "inspect"; readonly head: Seq; readonly target: number }
-  | { readonly kind: "fill"; readonly head: Seq; readonly target: number }
+  | { readonly kind: "inspect"; readonly head: Seq }
+  | { readonly kind: "fill"; readonly head: Seq }
   /** Remove the file, then post the offer. The refused write can run again. */
   | { readonly kind: "release" }
   /** Post the offer. */
@@ -68,9 +68,9 @@ const OFFER: ReserveEffect = { kind: "offer" };
 const FLUSH: ReserveEffect = { kind: "flush" };
 const UNKNOWN: Reserve = { kind: "unknown" };
 
-const mv = (next: Reserve, effect: ReserveEffect = NONE): Moved => ({ next, effect });
+const moved = (next: Reserve, effect: ReserveEffect = NONE): Moved => ({ next, effect });
 const held = (bytes: number): Reserve => ({ kind: "held", bytes });
-const fill = (event: { readonly head: Seq; readonly target: number }): ReserveEffect => ({ kind: "fill", head: event.head, target: event.target });
+const fill = ({ head }: { readonly head: Seq }): ReserveEffect => ({ kind: "fill", head });
 
 function offered(head: Seq): Reserve {
   return { kind: "released", ask: { kind: "offered", head } };
@@ -81,40 +81,41 @@ function offered(head: Seq): Reserve {
  * asks the handlers again, only at a `settle` that has ingested what they
  * wrote last time, so an answer that freed nothing is never asked in a loop.
  * A pair with no row changes nothing, which makes a duplicate event harmless.
+ * `target` is the size the host keeps, over 0.
  */
-export function step(state: Reserve, event: ReserveEvent): Moved {
-  if (event.kind === "first-watch" && state.kind !== "unknown") return mv(UNKNOWN);
+export function step(state: Reserve, event: ReserveEvent, target: number): Moved {
+  if (event.kind === "first-watch" && state.kind !== "unknown") return moved(UNKNOWN);
   switch (state.kind) {
     case "unknown":
       switch (event.kind) {
         case "settle":
-          return mv(state, { kind: "inspect", head: event.head, target: event.target });
+          return moved(state, { kind: "inspect", head: event.head });
         case "found":
-          return mv(held(event.bytes), event.bytes === event.target ? NONE : fill(event));
+          return moved(held(event.bytes), event.bytes === target ? NONE : fill(event));
         case "refused":
-          return mv(offered(event.head), RELEASE);
+          return moved(offered(event.head), RELEASE);
       }
       break;
     case "held":
       switch (event.kind) {
         case "settle":
-          if (state.bytes < event.target) return mv(state, fill(event));
+          if (state.bytes < target) return moved(state, fill(event));
           break;
         case "filled":
-          return mv(held(event.bytes));
+          return moved(held(event.bytes));
         case "fill-refused":
           // A refused rewrite leaves the smaller file in place.
-          if (state.bytes === 0) return mv(offered(event.head), OFFER);
+          if (state.bytes === 0) return moved(offered(event.head), OFFER);
           break;
         case "refused":
-          return mv(offered(event.head), state.bytes > 0 ? RELEASE : OFFER);
+          return moved(offered(event.head), state.bytes > 0 ? RELEASE : OFFER);
       }
       break;
     case "released":
       if (state.ask.kind === "offered") {
-        if (event.kind === "pull" && event.id !== state.ask.pull) return mv({ kind: "released", ask: { ...state.ask, pull: event.id } }, OFFER);
+        if (event.kind === "pull" && event.id !== state.ask.pull) return moved({ kind: "released", ask: { ...state.ask, pull: event.id } }, OFFER);
         if (event.kind === "done") {
-          return mv(
+          return moved(
             { kind: "released", ask: { kind: "after", seq: event.head } },
             event.head > state.ask.head || event.head > event.ingestedThrough ? FLUSH : NONE,
           );
@@ -123,16 +124,16 @@ export function step(state: Reserve, event: ReserveEvent): Moved {
       }
       switch (event.kind) {
         case "settle":
-          if (event.ingestedThrough >= state.ask.seq) return mv(state, fill(event));
+          if (event.ingestedThrough >= state.ask.seq) return moved(state, fill(event));
           break;
         case "filled":
-          return mv(held(event.bytes));
+          return moved(held(event.bytes));
         case "fill-refused":
-          return mv(offered(event.head), OFFER);
+          return moved(offered(event.head), OFFER);
       }
       break;
   }
-  return mv(state);
+  return moved(state);
 }
 
 async function removeQuietly(fs: AsyncFs, path: string): Promise<void> {
