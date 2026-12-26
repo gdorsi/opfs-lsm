@@ -7,7 +7,7 @@ import {
   ingest,
   type AsyncFs,
   type RemovableFs,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../../src/testing.js";
@@ -71,7 +71,7 @@ export const SIM_HOST_LIMITS = { flushRunBytes: 8 * 1024, l0StopRuns: Number.POS
 export class Sut {
   /** While set, the host's run opens wait: a compaction stalls before its merge. */
   private gate: { readonly opened: Promise<void>; readonly open: () => void } | undefined;
-  readonly host: EngineHost;
+  readonly host: MeteredHost;
   db!: Db;
   /** Appends `changes` announced. The handle is the only writer, so each is one of its own. */
   readonly appended: Extract<ChangeEvent, { kind: "append" }>[] = [];
@@ -81,7 +81,7 @@ export class Sut {
     private readonly maxWalBytes: number,
     readonly fs: RemovableFs = new MemoryFs(),
   ) {
-    this.host = new EngineHost(() => this.hostFs(), { maxWalBytes, ...SIM_HOST_LIMITS });
+    this.host = new MeteredHost(() => this.hostFs(), { maxWalBytes, ...SIM_HOST_LIMITS });
   }
 
   /** The host ingests on its own once the WAL passes `maxWalBytes`, racing every command. */

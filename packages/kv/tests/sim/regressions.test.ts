@@ -3,7 +3,7 @@ import {
   openHarnessDb,
   ingest as ingestDb,
   type AsyncFs,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../../src/testing.js";
@@ -22,7 +22,7 @@ afterEach(() => deleteWal(NAME));
 
 async function open() {
   const fs = new MemoryFs();
-  return openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+  return openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
 }
 
 describe("model suite regressions", () => {
@@ -55,7 +55,7 @@ describe("model suite regressions", () => {
   // Reduced below: the stale `sync` installs generation 1 over generation 2.
   it("a stale catch-up never installs an older generation", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     // Without BroadcastChannel, nothing but these calls moves either tab.
     const g = globalThis as { BroadcastChannel?: unknown };
     const channel = g.BroadcastChannel;

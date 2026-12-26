@@ -6,7 +6,7 @@ import { watchMemtables, type Memtable, type MemtableSnapshot } from "../../src/
 
 const memStates = new WeakMap<Memtable, () => MemtableSnapshot>();
 watchMemtables((mem, read) => memStates.set(mem, read));
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
 import { compactHost } from "../compact-host.js";
 
 /**
@@ -80,7 +80,7 @@ async function run(seed: number): Promise<void> {
   const pad = cold ? "p".repeat(400) : "";
   // Every third seed lets the host flush on its own, racing the commands.
   const maxWalBytes = seed % 3 === 0 ? (cold ? 1024 : 96) * 1024 : 1 << 30;
-  const host = new EngineHost(() => fs, { maxWalBytes, flushRunBytes: (cold ? 256 : 16) * 1024, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
+  const host = new MeteredHost(() => fs, { maxWalBytes, flushRunBytes: (cold ? 256 : 16) * 1024, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
   const name = `memtable-chunks-${process.pid}-${++n}`;
   const options = { name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0, ...(cold ? { cacheBytes: 1 << 20 } : {}) };
   const d = await openHarnessDb({ ...options });

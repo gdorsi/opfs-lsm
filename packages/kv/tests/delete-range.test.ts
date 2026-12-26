@@ -5,7 +5,7 @@ import { decodeSst } from "./oracle/sst-ref.js";
 import {
   __resetMemoryFsForTests,
   createLocalIngestClient,
-  EngineHost,
+  MeteredHost,
   ingest,
   MemoryFs,
   openHarnessDb,
@@ -237,7 +237,7 @@ describe("a flush that a range delete overtakes", () => {
         return fs.create(path);
       },
     };
-    const host = new EngineHost(() => gated, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => gated, { maxWalBytes: 1 << 30 });
     const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host) });
     opened.push(db);
     await writeRows(db);
@@ -260,7 +260,7 @@ describe("a scan over a range delete", () => {
 
   it("reads no page of a run the delete covers within the scan, and reads a run it covers in part", async () => {
     const { fs: gated, gate } = compactionGate(fs);
-    const host = new EngineHost(() => gated, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => gated, { maxWalBytes: 1 << 30 });
     const tab = async () => {
       const db = await openHarnessDb({ name: NAME, fs: gated, ingest: createLocalIngestClient(host) });
       opened.push(db);

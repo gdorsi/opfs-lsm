@@ -8,7 +8,7 @@
  *
  *   ?auto=1&role=a     leader tab
  *   ?auto=1&role=b     peer tab
- *   ?local=1           one page, two handles, one EngineHost
+ *   ?local=1           one page, two handles, one MeteredHost
  *   ?nobc=1            drop BroadcastChannel messages before openDb
  *   ?scenario=quota    databases with a reserve under an origin limit the script sets, with a handler in each tab and with none
  *   ?scenario=destroy  destroyDb with other tabs open: one live, one crashed, one frozen, one navigated away
@@ -758,7 +758,7 @@ async function report(payload: { error?: string; log: string }): Promise<void> {
 }
 
 function modeLabel(): string {
-  const base = LOCAL ? "local EngineHost" : hostLabel();
+  const base = LOCAL ? "local MeteredHost" : hostLabel();
   return NOBC ? `${base} nobc` : base;
 }
 
@@ -1325,7 +1325,7 @@ async function run(): Promise<void> {
       return fs;
     };
     // As the SharedWorker does: the host looks up the folder per operation and never creates it.
-    const host = new testing.EngineHost(testing.findBrowserFs, { maxWalBytes });
+    const host = new testing.MeteredHost(testing.findBrowserFs, { maxWalBytes });
     const shared = { folder, ingest: testing.createLocalIngestClient(host) };
     const open = (name: string) => openHandle(mod, testing, name, shared);
     const self = await open(DB_NAME);

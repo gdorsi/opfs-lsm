@@ -1,5 +1,5 @@
 import { containsAllIn, viewOf } from "../bytes.js";
-import { corrupt } from "../errors.js";
+import { throwCorrupt } from "../errors.js";
 import type { Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
 import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
@@ -96,7 +96,7 @@ export type RunEnd = {
 export function decodeIndex(blob: Uint8Array, bytes: number): BlockIndex {
   const view = viewOf(blob);
   const end = blob.length - 4;
-  const bad = (): never => corrupt("sst index");
+  const bad = (): never => throwCorrupt("sst index");
   if (end < 4 || crc32(blob.subarray(0, end)) !== view.getUint32(end, true)) bad();
   const blocks = view.getUint32(0, true);
   // A block takes two bytes at least, so a count the bytes cannot hold sizes no array.
@@ -157,7 +157,7 @@ export class RecordWalker {
 
   /** One block: u32 count, varint prefix length, prefix, then records. */
   constructor(b: BlockBytes) {
-    if (b.end - b.start < 4) corrupt("sst block short");
+    if (b.end - b.start < 4) throwCorrupt("sst block short");
     this.#buf = b.buf;
     this.#view = b.view;
     this.#largeOf = b.large;
@@ -167,13 +167,13 @@ export class RecordWalker {
     this.end = b.end - offsetTableBytes(this.count);
     this.prefixLen = this.#len();
     this.prefixAt = this.o;
-    if ((this.o += this.prefixLen) > this.end) corrupt("sst prefix OOB");
+    if ((this.o += this.prefixLen) > this.end) throwCorrupt("sst prefix OOB");
   }
 
   /** Where record `j * OFFSET_STRIDE` starts, for `j >= 1`, from the block's offset table. */
   sampleAt(j: number): number {
     const o = this.#start + this.#view.getUint16(this.end + 2 * (j - 1), true);
-    if (o <= this.prefixAt + this.prefixLen) corrupt("sst offset OOB");
+    if (o <= this.prefixAt + this.prefixLen) throwCorrupt("sst offset OOB");
     return o;
   }
 
@@ -209,8 +209,8 @@ export class RecordWalker {
       this.#valLen = 0;
     }
     // A large put's value is its u32 `at`, which `large` reads.
-    if (tag > TAG_LARGE || !tag || (tag === TAG_LARGE && n !== 4)) corrupt(`bad sst tag ${tag}`);
-    if (o > this.end) corrupt("sst record OOB");
+    if (tag > TAG_LARGE || !tag || (tag === TAG_LARGE && n !== 4)) throwCorrupt(`bad sst tag ${tag}`);
+    if (o > this.end) throwCorrupt("sst record OOB");
     this.tag = tag;
     this.o = o;
   }
@@ -263,7 +263,7 @@ export class RecordWalker {
       v += (b & 0x7f) * 2 ** shift;
       if (b < 0x80) return v;
     }
-    return corrupt("sst bad varint");
+    throwCorrupt("sst bad varint");
   }
 
   #matches(patterns: readonly Uint8Array[]): boolean {
@@ -380,17 +380,17 @@ export type SstFooter = {
  * caller checks that the data ends where its block index says.
  */
 export function readFooter(tail: Uint8Array): SstFooter {
-  if (tail.length < SST_FOOTER_BYTES) corrupt("sst too short");
+  if (tail.length < SST_FOOTER_BYTES) throwCorrupt("sst too short");
   const view = viewOf(tail);
   const magic = view.getUint32(tail.length - 4, true);
-  if (magic !== SST_MAGIC) corrupt(`bad sst magic ${magic.toString(16)}`);
+  if (magic !== SST_MAGIC) throwCorrupt(`bad sst magic ${magic.toString(16)}`);
   const version = view.getUint32(tail.length - 8, true);
-  if (version !== VERSION) corrupt(`unsupported sst version ${version}`);
+  if (version !== VERSION) throwCorrupt(`unsupported sst version ${version}`);
   const at = tail.length - SST_FOOTER_BYTES;
   // The first field, the entry count, is for a merge, which reads every entry.
   const dataLen = view.getUint32(at + 4, true);
   const bloomHashCount = view.getUint32(at + 8, true);
-  if (bloomHashCount > MAX_BLOOM_HASHES) corrupt(`sst bloom hash count ${bloomHashCount}`);
+  if (bloomHashCount > MAX_BLOOM_HASHES) throwCorrupt(`sst bloom hash count ${bloomHashCount}`);
   return { dataLen, bloomHashCount };
 }
 

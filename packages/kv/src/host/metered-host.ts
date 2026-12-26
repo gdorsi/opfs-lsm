@@ -56,7 +56,7 @@ function countingMeter(counted: Map<DbName, Counts>): Meter {
 /**
  * The host of tests, benches and the metered SharedWorker: the shipped host
  * with a meter, so `stats` answers. It keeps no reserve unless given
- * `reserveBytes`, so a test or a bench writes no file it did not ask for. `@opfs-lsm/kv/testing` exports it as `EngineHost`.
+ * `reserveBytes`, so a test or a bench writes no file it did not ask for.
  */
 export class MeteredHost extends EngineHost {
   private readonly counted: Map<DbName, Counts>;

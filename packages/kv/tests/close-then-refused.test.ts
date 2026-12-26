@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openOn } from "../src/db.js";
 import type { Db } from "../src/index.js";
-import { attachEngineHostPort, createPortIngestClient, EngineHost, MemoryFs, type IngestClient } from "../src/testing.js";
+import { attachEngineHostPort, createPortIngestClient, MeteredHost, MemoryFs, type IngestClient } from "../src/testing.js";
 import { BudgetFs, refuseWalAppends } from "./sim/byte-budget.js";
 
 /**
@@ -23,7 +23,7 @@ afterEach(async () => {
   });
 });
 
-function portClient(host: EngineHost): IngestClient {
+function portClient(host: MeteredHost): IngestClient {
   const { port1, port2 } = new MessageChannel();
   attachEngineHostPort(port1, host);
   cleanups.push(() => port1.close());
@@ -39,7 +39,7 @@ describe("a handle that owns its port client", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fs = new MemoryFs();
     const budget = new BudgetFs(fs, 1 << 20);
-    const host = new EngineHost(() => budget);
+    const host = new MeteredHost(() => budget);
     const db: Db = await openOn({ name: NAME }, () => () => ({ fs, ingest: portClient(host) }));
     await db.put(utf("first"), utf("row"));
 

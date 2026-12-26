@@ -1,6 +1,6 @@
 import { ON_HEAP_BYTES, pooledCopier } from "./bytes.js";
 import type { KeyBounds } from "./db.js";
-import { corrupt as throwCorrupt } from "./errors.js";
+import { throwCorrupt } from "./errors.js";
 
 export type TupleValue = null | boolean | number | string;
 
@@ -154,7 +154,7 @@ export function tupleBounds(prefix: Uint8Array): TupleBounds {
   return { start: prefix, endExclusive };
 }
 
-function corrupt(at: number): never {
+function throwBadTuple(at: number): never {
   throwCorrupt(`bad tuple at ${at}`);
 }
 
@@ -175,7 +175,7 @@ function fieldEnd(key: Uint8Array, at: number): number {
       }
       break;
   }
-  return corrupt(at);
+  throwBadTuple(at);
 }
 
 /** Where `count` fields from `from` end. It finds where each field ends and does not check what the field holds. */
@@ -218,7 +218,7 @@ function valueAt(key: Uint8Array, at: number, end: number): TupleValue {
     flipF64(~f64.getInt32(0) >> 31);
     const v = f64.getFloat64(0);
     // `encodeTuple` writes neither a number that is not finite nor -0.
-    return Number.isFinite(v) && !Object.is(v, -0) ? v : corrupt(at);
+    return Number.isFinite(v) && !Object.is(v, -0) ? v : throwBadTuple(at);
   }
   const ascii = asciiAt(key, at + 1, end - 1);
   if (ascii !== undefined) return ascii;
@@ -235,7 +235,7 @@ function valueAt(key: Uint8Array, at: number, end: number): TupleValue {
   try {
     return fromUtf8.decode(body);
   } catch {
-    return corrupt(at);
+    throwBadTuple(at);
   }
 }
 
@@ -255,6 +255,6 @@ export function decodeTuple(key: Uint8Array, count?: number, from = 0, values: T
     values.push(valueAt(key, at, end));
     at = end;
   }
-  if (stop < Infinity && values.length < stop) corrupt(at);
+  if (stop < Infinity && values.length < stop) throwBadTuple(at);
   return { values, end: at };
 }

@@ -8,7 +8,7 @@ export {
   type HarnessOpenOptions,
 } from "./harness.js";
 export { attachEngineHostPort, createLocalIngestClient } from "./host/engine-host.js";
-export { MeteredHost as EngineHost } from "./host/metered-host.js";
+export { MeteredHost } from "./host/metered-host.js";
 export { createPortIngestClient } from "./host/port-client.js";
 export type { IngestClient } from "./host/protocol.js";
 export {

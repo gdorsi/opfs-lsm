@@ -1,6 +1,6 @@
 /**
  * README "Testing" and `HarnessOpenOptions.ingest`: without `ingest`,
- * `openHarnessDb` flushes through an in-process EngineHost on the fs it was
+ * `openHarnessDb` flushes through an in-process MeteredHost on the fs it was
  * given. A suite that gives each test a fresh `MemoryFs` and a fresh
  * IndexedDB under one database name relies on it.
  */

@@ -14,7 +14,7 @@ import { decodeGeneration, type GenerationMeta } from "../src/store/generation.j
 import {
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
@@ -486,7 +486,7 @@ describe("the next write after adopt empties the wal", () => {
     const db = await openHarnessDb({
       name: dbName,
       fs,
-      ingest: createLocalIngestClient(new EngineHost(() => fs)),
+      ingest: createLocalIngestClient(new MeteredHost(() => fs)),
     });
     return { fs, dbName, db };
   }
@@ -543,7 +543,7 @@ describe("a deleted WAL", () => {
   it("reopens to the ingested prefix", async () => {
     name = `recover-${++n}`;
     const fs = new MemoryFs();
-    const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     await (await seeded(open)).close();
     await deleteWal(name);
     const db = await open();
@@ -560,7 +560,7 @@ describe("a deleted WAL", () => {
   it("under an open handle: the handle closes, a new one reads the prefix", async () => {
     name = `recover-${++n}`;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     const old = await seeded(open);
     const events: ChangeEvent[] = [];
@@ -585,7 +585,7 @@ describe("range deletes across a fallback to an older manifest", () => {
   it("step back with the manifest, and the kept WAL records bring them back", async () => {
     name = `recover-${++n}`;
     const fs = new MemoryFs();
-    const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     const text = (v: Uint8Array | undefined) => v && new TextDecoder().decode(v);
     let db = await open();
     await db.batch((tx) => {
@@ -624,7 +624,7 @@ describe("a database written before manifests held marks", () => {
   it("is refused at open and left as it was", async () => {
     name = `recover-${++n}`;
     const fs = new MemoryFs();
-    const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     const db = await open();
     await db.put(enc.encode("a"), enc.encode("1"));
     await ingest(db);

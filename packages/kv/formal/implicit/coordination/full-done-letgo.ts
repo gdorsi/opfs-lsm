@@ -17,7 +17,7 @@
 import { deleteWal } from "./support/env.js";
 import type { Db } from "../../../src/index.js";
 import { RESERVE_PATH } from "../../../src/host/reserve.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../../../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../../../src/testing.js";
 import { BudgetFs } from "../../../tests/sim/byte-budget.js";
 
 const MiB = 1024 * 1024;
@@ -32,7 +32,7 @@ async function run(name: string, once: boolean): Promise<Outcome> {
   await deleteWal(name);
   const fs = new MemoryFs();
   const budget = new BudgetFs(fs, RESERVE / 2);
-  const host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, idleFlushMs: 20 });
+  const host = new MeteredHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, idleFlushMs: 20 });
   const db: Db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   let calls = 0;
   const off = db.onStorageFull(async () => {

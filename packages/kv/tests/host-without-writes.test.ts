@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorageFullError, type ChangeEvent, type Db } from "../src/index.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
-import { createLocalIngestClient, destroyHarnessDb, EngineHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, destroyHarnessDb, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
 import { refuseWalAppends } from "./sim/byte-budget.js";
 
 const MiB = 1024 * 1024;
@@ -32,12 +32,12 @@ afterEach(async () => {
 type Open = { memtableBytes?: number; reserveBytes?: number; bus?: false };
 
 /** The hosts of a test, one per way to write and reserve. */
-const hosts = new Map<string, EngineHost>();
+const hosts = new Map<string, MeteredHost>();
 
 async function openOn(writes: "none" | "writable", options: Open = {}): Promise<Db> {
   const reserveBytes = options.reserveBytes ?? 0;
   const key = `${writes} ${reserveBytes}`;
-  const host = hosts.get(key) ?? new EngineHost(() => fs, { writes, reserveBytes });
+  const host = hosts.get(key) ?? new MeteredHost(() => fs, { writes, reserveBytes });
   hosts.set(key, host);
   if (options.bus === false) vi.stubGlobal("BroadcastChannel", undefined);
   try {

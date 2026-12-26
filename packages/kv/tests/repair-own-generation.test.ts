@@ -6,7 +6,7 @@ import { createPortIngestClient } from "../src/host/port-client.js";
 import type { IngestClient } from "../src/host/protocol.js";
 import { CorruptDatabaseError, StorageUnavailableError, type Db } from "../src/index.js";
 import { loadGeneration } from "../src/store/generation.js";
-import { attachEngineHostPort, createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { attachEngineHostPort, createLocalIngestClient, MeteredHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 
 /** A tab that finds the recorded generation broken has the host recover, and what the app hears when that cannot finish. */
 const enc = new TextEncoder();
@@ -41,7 +41,7 @@ afterEach(async () => {
 /** A database, its host, and `open`, whose handles `afterEach` closes. */
 function hosted(name: string) {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
   const open = async (ingest: IngestClient = createLocalIngestClient(host)) => {
     const db = await openHarnessDb({ name, fs, ingest });
     opened.push(db);
@@ -55,7 +55,7 @@ function hosted(name: string) {
  * its runs are on disk and hold the same rows. `broken` is a handle, over `client`, that has not read the run yet.
  * With `damaged` the run is there, and its first block does not decode.
  */
-async function lostRun(name: string, client?: (host: EngineHost) => IngestClient, damaged = false) {
+async function lostRun(name: string, client?: (host: MeteredHost) => IngestClient, damaged = false) {
   const { fs, host, open } = hosted(name);
   const first = await open();
 

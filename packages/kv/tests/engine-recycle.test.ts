@@ -15,7 +15,7 @@ import {
   openHarnessDb,
   readStats,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
@@ -110,7 +110,7 @@ describe("the host's recycle points", () => {
     recycleEngine(0);
     const recyclesBefore = engineMemory().recycles;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, ...overrides });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30, ...overrides });
     const db = await openHarnessDb({
       name: NAME,
       fs,

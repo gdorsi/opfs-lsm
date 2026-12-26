@@ -1,6 +1,6 @@
 import { viewOf } from "../bytes.js";
 import type { FolderFs } from "../opfs/async-fs.js";
-import { corrupt, CorruptDatabaseError } from "../errors.js";
+import { throwCorrupt, CorruptDatabaseError } from "../errors.js";
 import { asGeneration, GENERATION_NONE, SEQ_ZERO, type Generation, type Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
 import { seqIn } from "./cursor.js";
@@ -138,16 +138,16 @@ function decode<R>(
   run: (head: RunHead, indexAt: number, indexEnd: number, refsEnd: number) => R,
   whole: boolean,
 ): Omit<GenerationMeta, "runs"> & { runs: R[] } {
-  if (buf.length < 40) corrupt("generation too short");
+  if (buf.length < 40) throwCorrupt("generation too short");
   const view = viewOf(buf);
-  if (view.getUint32(0, true) !== GEN_MAGIC) corrupt("bad generation magic");
-  if (view.getUint32(4, true) !== GEN_VERSION) corrupt("bad generation version");
+  if (view.getUint32(0, true) !== GEN_MAGIC) throwCorrupt("bad generation magic");
+  if (view.getUint32(4, true) !== GEN_VERSION) throwCorrupt("bad generation version");
   const generation = asGeneration(seqIn(buf, 8));
   const through = seqIn(buf, 16);
   let indexAt = view.getUint32(HEAD_BYTES_AT, true);
-  if (indexAt < 40 || indexAt > buf.length) corrupt("generation truncated");
+  if (indexAt < 40 || indexAt > buf.length) throwCorrupt("generation truncated");
   const crcOff = indexAt - 4;
-  if (crc32(buf.subarray(0, crcOff)) !== view.getUint32(crcOff, true)) corrupt("generation crc mismatch");
+  if (crc32(buf.subarray(0, crcOff)) !== view.getUint32(crcOff, true)) throwCorrupt("generation crc mismatch");
   const { marks, end } = decodeMarks(buf, HEAD_BYTES_AT + 4);
   let o = end;
   const runs: R[] = [];
@@ -172,7 +172,7 @@ function decode<R>(
     runs.push(run(range ? { ...head, range } : head, indexAt, (indexAt += u32()), (indexAt += REF_BYTES * u32())));
   }
   // The file's length is outside the CRC: a whole file ends where its last run's references do.
-  if (whole && indexAt !== buf.length) corrupt("generation trailing");
+  if (whole && indexAt !== buf.length) throwCorrupt("generation trailing");
   return { generation, runs, through, marks };
 }
 
@@ -252,7 +252,7 @@ export async function loadGeneration(
 
 /** `loadGeneration` of a recorded generation, which nothing may remove: a manifest that is gone throws. */
 export async function loadRecorded(fs: FolderFs, recorded: Generation): Promise<GenerationMeta> {
-  return (await loadGeneration(fs, recorded)) ?? corrupt(`manifest ${recorded} is gone`);
+  return (await loadGeneration(fs, recorded)) ?? throwCorrupt(`manifest ${recorded} is gone`);
 }
 
 /** The key `[seq, at]` of every large value the runs refer to (`RunEnd.refs`). */

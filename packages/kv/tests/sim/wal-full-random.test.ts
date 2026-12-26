@@ -22,7 +22,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClosedError, StorageFullError, type Db } from "../../src/index.js";
-import { createLocalIngestClient, destroyHarnessDb, EngineHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
+import { createLocalIngestClient, destroyHarnessDb, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
 import { BudgetFs } from "./byte-budget.js";
 import { Oracle, type OracleOp } from "./oracle.js";
 
@@ -126,7 +126,7 @@ async function run(seed: number): Promise<void> {
   const name = `wal-full-random-${seed}`;
   const fs = new MemoryFs();
   const budget = new BudgetFs(fs, 1 << 30);
-  const host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  const host = new MeteredHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
   restore = refuseWalAppends(name, budget);
   const open = () =>
     openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });

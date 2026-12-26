@@ -4,7 +4,7 @@ import { openExistingWal } from "../src/idb/wal.js";
 import { holdingFiles } from "../src/locks.js";
 import { CorruptDatabaseError, type Db } from "../src/index.js";
 import { loadGeneration } from "../src/store/generation.js";
-import { createLocalIngestClient, destroyHarnessDb, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, destroyHarnessDb, MeteredHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 
 const NAME = "sweep-untrusted";
 const enc = new TextEncoder();
@@ -25,7 +25,7 @@ afterEach(async () => {
  */
 it("an idle pass of a host that never checked the recorded generation keeps the manifest that can stand in for it", async () => {
   const fs = new MemoryFs();
-  const writer = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const writer = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
   const first = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(writer) });
 
   // A tab holds the reclaim lock while the writing host flushes four runs and merges them, so every older manifest stays.
@@ -61,7 +61,7 @@ it("an idle pass of a host that never checked the recorded generation keeps the 
       return (...args: unknown[]) => (calls++, (member as (...a: unknown[]) => unknown).apply(target, args));
     },
   });
-  const idle = new EngineHost(() => counted, { maxWalBytes: 1 << 30, idleFlushMs: 5 });
+  const idle = new MeteredHost(() => counted, { maxWalBytes: 1 << 30, idleFlushMs: 5 });
   const client = createLocalIngestClient(idle);
   client.watch(NAME);
   // The pass reads the folder, then sweeps or not: wait for the reads, then until the host is quiet.

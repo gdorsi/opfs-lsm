@@ -8,7 +8,7 @@ import { NO_BLOCKS } from "./runs.js";
 import {
   __resetMemoryFsForTests,
   openHarnessDb,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
@@ -100,7 +100,7 @@ async function database(name: string) {
       return inner.create(path);
     },
   };
-  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
   const db = await openHarnessDb({
     name,
     fs: inner,

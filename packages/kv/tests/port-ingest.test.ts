@@ -3,7 +3,7 @@ import {
   openHarnessDb,
   __resetMemoryFsForTests,
   ingest as ingestDb,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   attachEngineHostPort,
   createLocalIngestClient,
@@ -41,7 +41,7 @@ afterEach(async () => {
 describe("MessagePort ingest host (SharedWorker protocol)", () => {
   it("a host error crosses the port as the same error class", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     await db.put(utf("k"), utf("v"));
     await ingestDb(db);
     await db.close();
@@ -53,7 +53,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     await w.write(body);
     await w.finish();
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => fs));
+    attachEngineHostPort(port1, new MeteredHost(() => fs));
     const client = createPortIngestClient(port2);
     const err = await client.ingest("port-db").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CorruptDatabaseError);
@@ -65,7 +65,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
   /** A database whose flush OPFS kept and whose WAL database the browser threw away. */
   async function flushedThenWalLost(): Promise<MemoryFs> {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     await db.put(utf("k"), utf("v"));
     await ingestDb(db);
     await db.close();
@@ -76,7 +76,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
   it("an open has the host repair over the port, and reads what the repair recorded", async () => {
     const fs = await flushedThenWalLost();
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => fs));
+    attachEngineHostPort(port1, new MeteredHost(() => fs));
     const posted = vi.spyOn(port2, "postMessage");
     const db = await openHarnessDb({ name: "port-db", fs, ingest: createPortIngestClient(port2) });
     expect(posted.mock.calls.filter(([msg]) => (msg as { method: string }).method === "repair")).toHaveLength(1);
@@ -95,7 +95,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     await w.write(body);
     await w.finish();
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => fs));
+    attachEngineHostPort(port1, new MeteredHost(() => fs));
     const client = createPortIngestClient(port2);
     await expect(openHarnessDb({ name: "port-db", fs, ingest: client })).rejects.toThrow(CorruptDatabaseError);
     client.close();
@@ -104,7 +104,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("answers a request it does not know, so a newer tab does not wait forever", async () => {
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => new MemoryFs()));
+    attachEngineHostPort(port1, new MeteredHost(() => new MemoryFs()));
     const reply = new Promise<{ id: number; code?: string }>((resolve) => {
       port2.onmessage = (ev) => resolve(ev.data);
     });
@@ -116,7 +116,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("ignores a message that is not a call, and answers the next one", async () => {
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => new MemoryFs()));
+    attachEngineHostPort(port1, new MeteredHost(() => new MemoryFs()));
     const replies: unknown[] = [];
     const reply = new Promise<{ id: number; code?: string }>((resolve) => {
       port2.onmessage = (ev) => {
@@ -145,7 +145,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
     const fs = new MemoryFs();
     const { port1, port2 } = new MessageChannel();
     // An idle pass 10 ms after a watch: it would write the reserve of a database that existed.
-    attachEngineHostPort(port1, new EngineHost(() => fs, { maxWalBytes: 1 << 30, reserveBytes: 4096, idleFlushMs: 10 }));
+    attachEngineHostPort(port1, new MeteredHost(() => fs, { maxWalBytes: 1 << 30, reserveBytes: 4096, idleFlushMs: 10 }));
     const client = createPortIngestClient(port2);
     try {
       client.watch("port-db");
@@ -177,7 +177,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("ingests via port so a second writer sees SST data", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, host);
     const ingest = createPortIngestClient(port2);
@@ -208,7 +208,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("the host behind the port ingests once the WAL passes maxWalBytes", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 100 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 100 });
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, host);
     const ingest = createPortIngestClient(port2);
@@ -234,13 +234,13 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("a host error crosses the port with its class, whatever its code", async () => {
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const db = await openHarnessDb({ name: "port-db", fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     await db.put(utf("k"), utf("v"));
     await db.close();
     // A row with an op no encoder writes: the host's flush cannot decode it.
     await walStore("port-db", "readwrite", (wal) => wal.put(new Uint8Array([9, 0, 0, 0, 0]).buffer, 1));
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => fs));
+    attachEngineHostPort(port1, new MeteredHost(() => fs));
     const client = createPortIngestClient(port2);
     const cases = [
       { what: "a WAL row the host cannot decode", call: () => client.ingest("port-db"), error: CommitError },
@@ -259,7 +259,7 @@ describe("MessagePort ingest host (SharedWorker protocol)", () => {
 
   it("serializes concurrent ingest calls on one host", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const a = await openHarnessDb({
       name: "port-db",
       fs,

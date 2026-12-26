@@ -7,7 +7,7 @@ import { SST_FOOTER_BYTES, type SstEntry } from "../../src/store/sst.js";
 import {
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../../src/testing.js";
@@ -72,7 +72,7 @@ async function standard(): Promise<Fixture> {
   const name = `corrupt-${++dbs}`;
   const fs = new MemoryFs();
   const state = new Map<string, string>();
-  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+  const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
   for (let round = 0; round < 6; round++) {
     await db.batch((tx) => {
       for (let i = round; i < 40; i += 2) {
@@ -163,7 +163,7 @@ async function step(r: Report, name: string, fn: () => Promise<Outcome>): Promis
 /** Open, read, write, flush, compact and reopen, recording each step. */
 async function exercise(f: Fixture): Promise<Report> {
   const r: Report = {};
-  const host = new EngineHost(() => f.fs);
+  const host = new MeteredHost(() => f.fs);
   const open = () => openHarnessDb({ name: f.name, fs: f.fs, ingest: createLocalIngestClient(host) });
   const want = (k: string) => f.state.get(k);
   const keys = [...f.state.keys()].sort();
@@ -362,7 +362,7 @@ describe("a corrupt manifest: CRC-checked everywhere", () => {
 describe("recovery never turns corruption into data loss", () => {
   /** How many keys a reopened database still reads right. */
   async function survivors(f: Fixture): Promise<number> {
-    const db = await openHarnessDb({ name: f.name, fs: f.fs, ingest: createLocalIngestClient(new EngineHost(() => f.fs)) });
+    const db = await openHarnessDb({ name: f.name, fs: f.fs, ingest: createLocalIngestClient(new MeteredHost(() => f.fs)) });
     try {
       let n = 0;
       for (const [k, v] of f.state) if (str(await db.get(utf(k))) === v) n++;
@@ -385,7 +385,7 @@ describe("recovery never turns corruption into data loss", () => {
   /** A flush that has a seq to fold, and the compaction after it, on a host that never saw the database. */
   async function hostFlushAndCompact(f: Fixture): Promise<Outcome> {
     try {
-      await new EngineHost(() => f.fs).ingest(f.name, true);
+      await new MeteredHost(() => f.fs).ingest(f.name, true);
       return "ok";
     } catch (err) {
       return err instanceof CorruptDatabaseError ? "corrupt" : `THREW ${String(err)}`;
@@ -441,7 +441,7 @@ describe("recovery never turns corruption into data loss", () => {
     const f = await standard();
     await standIn(f, await l1(f));
     const before = await snapshot(f);
-    const host = new EngineHost(() => f.fs, { maxWalBytes: 1e12, reserveBytes: 1024, idleFlushMs: 1 });
+    const host = new MeteredHost(() => f.fs, { maxWalBytes: 1e12, reserveBytes: 1024, idleFlushMs: 1 });
     host.watch(f.name);
     await vi.waitFor(async () => expect(await f.fs.read("reserve", 0, 1)).toBeDefined());
     await navigator.locks.request(`opfs-lsm-compact/${f.name}`, async () => undefined);
@@ -482,7 +482,7 @@ describe("recovery never turns corruption into data loss", () => {
   it("R2: the host that published the recorded manifest sweeps nothing once it is gone", async () => {
     const name = `corrupt-${++dbs}`;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
     const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     for (let i = 0; i < 5; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));
@@ -573,7 +573,7 @@ describe("open handles follow a repair to an older manifest", () => {
   async function afterLosing(lose: (fs: MemoryFs, first: Uint8Array) => Promise<void>) {
     const name = `corrupt-${++dbs}`;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     // Without BroadcastChannel a handle moves only on its own calls.
     const g = globalThis as { BroadcastChannel?: unknown };
@@ -619,7 +619,7 @@ describe("open handles follow a repair to an older manifest", () => {
   it("when a handle has applied every seq the repair drops", async () => {
     const name = `corrupt-${++dbs}`;
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     const a = await open();
     await a.put(utf("a"), utf("1"));

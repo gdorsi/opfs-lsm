@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/index.js";
-import { createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 
 const enc = new TextEncoder();
@@ -17,7 +17,7 @@ describe("the flushes the host starts on its own", () => {
     const name = "host-flush-compacts";
     const fs = new MemoryFs();
     // No idle pass during the test: only a flush can start one.
-    const host = new EngineHost(() => fs, { maxWalBytes: 200, idleFlushMs: 600_000, idleFlushDueMs: 600_000 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 200, idleFlushMs: 600_000, idleFlushDueMs: 600_000 });
     const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     opened.push(db);
 

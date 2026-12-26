@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/index.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../../src/testing.js";
 import { checkDatabase } from "./check-database.js";
 
 const SEEDS = Number(process.env.KV_TWOHOSTS_SEEDS ?? 12);
@@ -69,7 +69,7 @@ async function run(seed: number): Promise<void> {
   const name = `two-hosts-${seed}`;
   const fs = new MemoryFs();
   const open = () =>
-    openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 24 * 1024, ...HOST })) });
+    openHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 24 * 1024, ...HOST })) });
   const dbs = [await open(), await open()];
   const model = new Map<string, string>();
   let head = 0;

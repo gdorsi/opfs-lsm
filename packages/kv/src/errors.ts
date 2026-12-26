@@ -77,15 +77,15 @@ export function codeOfError(err: unknown): ErrorCode | undefined {
   return undefined;
 }
 
-export function corrupt(message: string): never {
+export function throwCorrupt(message: string): never {
   throw new CorruptDatabaseError(message);
 }
 
-export function constraint(message: string): never {
+export function throwConstraint(message: string): never {
   throw new ConstraintError(message);
 }
 
-export function closed(message = "database is closed"): never {
+export function throwClosed(message = "database is closed"): never {
   throw new ClosedError(message);
 }
 

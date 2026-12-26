@@ -5,7 +5,7 @@ import { holdingFiles } from "../src/locks.js";
 import { openExistingWal, type WalMeta } from "../src/idb/wal.js";
 import { ClosedError, CorruptDatabaseError, type ChangeEvent, type Db } from "../src/index.js";
 import {
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   type AsyncFs,
   type RemovableFs,
@@ -29,7 +29,7 @@ afterEach(async () => {
 
 function storage(hostFs?: (fs: MemoryFs) => AsyncFs, name = NAME) {
   const fs = new MemoryFs();
-  const client = createLocalIngestClient(new EngineHost(() => hostFs?.(fs) ?? fs, { maxWalBytes: 1 << 30 }));
+  const client = createLocalIngestClient(new MeteredHost(() => hostFs?.(fs) ?? fs, { maxWalBytes: 1 << 30 }));
   const options = { name, fs, ingest: client };
   const open = async () => {
     const db = await openHarnessDb(options);
@@ -310,7 +310,7 @@ describe("destroyDb", () => {
         await mem.removeFolder();
       },
     };
-    const options = { name: "view-gone", fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30 })) };
+    const options = { name: "view-gone", fs, ingest: createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1 << 30 })) };
     const db = await openHarnessDb(options);
     opened.push(db);
     await fill(db, "k", 20);
@@ -332,7 +332,7 @@ describe("destroyDb", () => {
     ];
     for (const [what, read] of reads) {
       const folder = gatedFolder();
-      const options = { name: `${what}-gone`, fs: folder.fs, ingest: createLocalIngestClient(new EngineHost(() => folder.fs, { maxWalBytes: 1 << 30 })) };
+      const options = { name: `${what}-gone`, fs: folder.fs, ingest: createLocalIngestClient(new MeteredHost(() => folder.fs, { maxWalBytes: 1 << 30 })) };
       const db = await openHarnessDb(options);
       opened.push(db);
       await fill(db, "k", 20);
@@ -563,7 +563,7 @@ describe("destroyDb", () => {
   it("leaves the host nothing to recreate", async () => {
     const name = "host-gone";
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1, reserveBytes: 1 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1, reserveBytes: 1 });
     const options = { name, fs, ingest: createLocalIngestClient(host) };
     const db = await openHarnessDb(options);
     opened.push(db);

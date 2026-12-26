@@ -4,7 +4,7 @@ import { holdingFiles } from "../../src/locks.js";
 import {
   openHarnessDb,
   ingest as ingestDb,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
   type AsyncFs,
@@ -433,7 +433,7 @@ describe("risks to target first: false corruption", () => {
   it("risk 4: a healthy database never reports GENERATION_GONE under compaction churn", async () => {
     const enc = new TextEncoder();
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const g = globalThis as { BroadcastChannel?: unknown };
     const channel = g.BroadcastChannel;
     // No broadcasts: only these calls move either handle.
@@ -502,7 +502,7 @@ describe("generation loads under churn", () => {
     const enc = new TextEncoder();
     const dec = new TextDecoder();
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const g = globalThis as { BroadcastChannel?: unknown };
     const channel = g.BroadcastChannel;
     g.BroadcastChannel = undefined;
@@ -565,7 +565,7 @@ describe("generation loads under churn", () => {
   it("a tab that keeps the reclaim lock stalls no flush or compaction", async () => {
     const enc = new TextEncoder();
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const name = `held-forever-${++runs}`;
     const a = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     let n = 0;

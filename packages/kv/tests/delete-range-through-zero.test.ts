@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import type { ChangeEvent, Db } from "../src/index.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, type IngestClient } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb, type IngestClient } from "../src/testing.js";
 
 // A manifest mark with `through` 0 fails to decode, so one that reached a flush would make every later open throw.
 const enc = new TextEncoder();
@@ -13,7 +13,7 @@ afterEach(async () => {
 let n = 0;
 function backing() {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
   return { fs, host, ingest: createLocalIngestClient(host) as IngestClient, name: `db-${process.pid}-${n++}` };
 }
 async function open(b: ReturnType<typeof backing>): Promise<Db> {

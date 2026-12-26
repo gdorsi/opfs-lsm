@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ClosedError, ConstraintError, type Db, type Entry } from "../src/index.js";
-import { EngineHost, MemoryFs, createLocalIngestClient, ingest, openHarnessDb } from "../src/testing.js";
+import { MeteredHost, MemoryFs, createLocalIngestClient, ingest, openHarnessDb } from "../src/testing.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
 
 const enc = new TextEncoder();
@@ -75,7 +75,7 @@ async function seeded(cold = false) {
   const options = {
     name: `range-iterator-${names++}`,
     fs: folder.fs,
-    ingest: createLocalIngestClient(new EngineHost(() => folder.fs, { maxWalBytes: 1e12 })),
+    ingest: createLocalIngestClient(new MeteredHost(() => folder.fs, { maxWalBytes: 1e12 })),
   };
   const writer = await openHarnessDb({ ...options });
   opened.push(writer);

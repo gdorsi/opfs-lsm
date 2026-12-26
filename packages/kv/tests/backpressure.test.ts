@@ -4,7 +4,7 @@ import type { Db } from "../src/index.js";
 import { GENERATION_NONE } from "../src/seq.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import {
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
   openHarnessDb,
@@ -190,7 +190,7 @@ function tabLink(
   fs: MemoryFs,
   ingest: (call: Call, host: IngestClient) => ReturnType<IngestClient["ingest"]>,
 ) {
-  const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
+  const host = createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1e12 }));
   const calls: Call[] = [];
   const client: IngestClient = {
     ...host,

@@ -5,7 +5,7 @@ import { readDestroyed } from "../src/idb/destroyed.js";
 import { ClosedError, type ChangeEvent, type Db, type Entry } from "../src/index.js";
 import { compactLock, fullLock, ingestLock, openLock, reclaimLock, runLock } from "../src/locks.js";
 import {
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
   destroyHarnessDb,
@@ -67,7 +67,7 @@ function origin(maxWalBytes = 1e12) {
     if (!fs) folders.set(name, (fs = new MemoryFs()));
     return fs;
   };
-  const host = new EngineHost(folder, { maxWalBytes });
+  const host = new MeteredHost(folder, { maxWalBytes });
   const client = createLocalIngestClient(host);
   const options = (name: string, ingest = client) => ({
     name,
@@ -84,7 +84,7 @@ function origin(maxWalBytes = 1e12) {
     folder,
     /** A handle on `name`. By default the host flushes nothing on its own. */
     open: (name: string) => openWith(name),
-    reopen: (name: string) => openWith(name, createLocalIngestClient(new EngineHost(folder, { maxWalBytes }))),
+    reopen: (name: string) => openWith(name, createLocalIngestClient(new MeteredHost(folder, { maxWalBytes }))),
     destroy: (name: string) => destroyHarnessDb(options(name)),
   };
 }
@@ -193,7 +193,7 @@ const walDatabases = async () => (await indexedDB.databases()).map((db) => db.na
 const destroyedRow = (name: string) => readDestroyed(checkDbName(name));
 const closedByDestroy = { kind: "closed", reason: "destroyed" };
 
-const levels = async (host: EngineHost, name: string) => (await host.stats(name)).layout;
+const levels = async (host: MeteredHost, name: string) => (await host.stats(name)).layout;
 const lowLevels = (layout: { level: number }[]) => layout.filter((l) => l.level > 0);
 
 describe("two databases served by one host", () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/index.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -90,7 +90,7 @@ describe("a scan whose earlier values the app transferred", () => {
     { way: "backward", lone: "a", reverse: true },
   ])("yields every key in order, $way", async ({ lone, reverse }) => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, l0StopRuns: Number.POSITIVE_INFINITY });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30, l0StopRuns: Number.POSITIVE_INFINITY });
     db = await openHarnessDb({ name: `copy-out-transfer-${process.pid}-${lone}`, fs, ingest: createLocalIngestClient(host) });
     // Two runs: `lone`, in the older, waits in the merge while every key of the newer passes it.
     await db.put(pooled(lone), pooled(lone));

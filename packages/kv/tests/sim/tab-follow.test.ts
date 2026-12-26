@@ -41,7 +41,7 @@ import { compareBytes } from "../../src/bytes.js";
 import { Memtable, type WalRecord } from "../../src/store/memtable.js";
 import type { ChangeEvent, Db, ViewSnapshot } from "../../src/index.js";
 import * as walModule from "../../src/idb/wal.js";
-import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb } from "../../src/testing.js";
+import { MeteredHost, MemoryFs, createLocalIngestClient, openHarnessDb } from "../../src/testing.js";
 import { checkDatabase, deleteWal } from "./check-database.js";
 import { keyToString, Oracle, show, type OracleEntry, type OracleOp } from "./oracle.js";
 
@@ -192,7 +192,7 @@ class World {
   readonly name = `tab-follow-${World.count++}`;
   readonly fs = new MemoryFs();
   // No flush or compaction pass on a timer: only the `flush` command starts one.
-  readonly host = new EngineHost(() => this.fs, { maxWalBytes: 1 << 30, idleFlushMs: 1_000_000_000, idleFlushDueMs: 1_000_000_000 });
+  readonly host = new MeteredHost(() => this.fs, { maxWalBytes: 1 << 30, idleFlushMs: 1_000_000_000, idleFlushDueMs: 1_000_000_000 });
   readonly oracle = new Oracle();
   readonly tabs = new Map<"A" | "B", Tab>();
   private nextValue = 1;

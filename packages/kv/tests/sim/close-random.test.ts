@@ -23,7 +23,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ClosedError, type ChangeEvent, type Db } from "../../src/index.js";
-import { createLocalIngestClient, destroyHarnessDb, EngineHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
+import { createLocalIngestClient, destroyHarnessDb, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
 
 const SEEDS = Number(process.env.KV_CLOSE_SEEDS ?? 40);
 const FIRST = Number(process.env.KV_CLOSE_FIRST ?? (process.env.KV_CLOSE_SEEDS ? 1 + Math.floor(Math.random() * 2 ** 30) : 1));
@@ -84,7 +84,7 @@ async function run(seed: number): Promise<void> {
   const name = `close-random-${seed}`;
   const fs = new MemoryFs();
   const maxWalBytes = pick([256, 4096, 1 << 30]);
-  const host = new EngineHost(() => fs, { maxWalBytes });
+  const host = new MeteredHost(() => fs, { maxWalBytes });
   const options = { name, fs, ingest: createLocalIngestClient(host) };
   const open = async (): Promise<Handle> => {
     const db = await openHarnessDb(options);

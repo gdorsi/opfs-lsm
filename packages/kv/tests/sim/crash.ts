@@ -6,7 +6,7 @@ import {
   openHarnessDb,
   destroyHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../../src/testing.js";
@@ -52,7 +52,7 @@ export class Traced {
   readonly destroys: Destroyed[] = [];
   readonly mem = new MemoryFs();
   readonly fs = new FaultFs(this.mem, this.faults);
-  host: EngineHost;
+  host: MeteredHost;
   /** The host's clock for the wait before a large value is freed. Only a `free` step moves it. */
   clock = 0;
   private unregister: () => void;
@@ -62,7 +62,7 @@ export class Traced {
     readonly name: string,
     flushRunBytes?: number,
   ) {
-    this.host = new EngineHost(() => this.fs, { maxWalBytes: 1 << 30, now: () => this.clock, ...(flushRunBytes === undefined ? {} : { flushRunBytes }) });
+    this.host = new MeteredHost(() => this.fs, { maxWalBytes: 1 << 30, now: () => this.clock, ...(flushRunBytes === undefined ? {} : { flushRunBytes }) });
     this.unregister = traceWal(name, this.faults);
   }
 
@@ -398,7 +398,7 @@ export async function checkCrashState(
 async function removeLeavesNothing(name: string, ops: readonly DurableOp[], cut: Cut): Promise<void> {
   await materializeWal(name, ops, cut.idb);
   const fs = await materializeFs(ops, cut.opfs);
-  await destroyHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+  await destroyHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
   const left = fs.publishedPaths();
   if (left.length > 0) throw new Error(`destroyDb left ${left.join(", ")}`);
   if ((await indexedDB.databases()).some((d) => d.name === `opfs-lsm-wal/${name}`)) throw new Error("destroyDb left the WAL database");
@@ -408,7 +408,7 @@ async function recover(name: string, ops: readonly DurableOp[], oracle: Oracle, 
   await materializeWal(name, ops, cut.idb);
   const fs = await materializeFs(ops, cut.opfs);
   const head = headAt(ops, cut.idb);
-  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
   const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
 
   // 1. It opens, and reads one log prefix: exactly `head` after a process crash.

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ClosedError, type Db } from "../src/index.js";
 import {
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
   openHarnessDb,
@@ -38,7 +38,7 @@ describe("two puts of one key from one handle at the memtable limit", () => {
     const fs = new MemoryFs();
     // One host. The tab's own flush requests wait at a gate, the way a busy
     // SharedWorker answers them late; the host flushes meanwhile for another reason.
-    const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
+    const host = createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1e12 }));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let asked = 0;
@@ -86,7 +86,7 @@ describe("two puts of one key from one handle at the memtable limit", () => {
   it("a put that waits at the limit rejects with ClosedError once the handle closes", async () => {
     await wipe();
     const fs = new MemoryFs();
-    const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
+    const host = createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1e12 }));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let asked = 0;

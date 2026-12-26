@@ -1,5 +1,5 @@
 import { assertBuffer, checkBound, checkKey } from "./check.js";
-import { closed, constraint } from "./errors.js";
+import { throwClosed, throwConstraint } from "./errors.js";
 import type { Range } from "./db.js";
 import type { MemRows } from "./store/memtable.js";
 import { entryOf, keyOf, Miss, untilHit, valueOf, type Entry, type LayerEntry, type ScanBounds } from "./store/cursor.js";
@@ -73,7 +73,7 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
   const limit = range?.limit ?? Infinity;
   let skip = range?.offset ?? 0;
   // A whole number or Infinity, which has no remainder to compare.
-  for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) constraint(`invalid limit/offset: ${n}`);
+  for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) throwConstraint(`invalid limit/offset: ${n}`);
   if (limit === Infinity && skip === 0) return step;
   let n = 0;
   return () => {
@@ -204,7 +204,7 @@ export function viewSnapshot(
   let isClosed = false;
 
   const ensureOpen = (): void => {
-    if (isClosed) closed("view closed");
+    if (isClosed) throwClosed("view closed");
   };
 
   async function read<T>(keys: readonly Uint8Array[], decode: Decode<T> | undefined): Promise<(T | undefined)[]> {

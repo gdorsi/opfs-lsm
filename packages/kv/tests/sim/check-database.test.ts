@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../../src/testing.js";
@@ -19,7 +19,7 @@ afterEach(() => deleteWal(NAME));
 /** Four flushes so one compaction ran, then a tail left in the WAL. */
 async function seeded() {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
   const db = await openHarnessDb({
     name: NAME,
     fs,
@@ -79,7 +79,7 @@ describe("checkDatabase", () => {
     const generation = await recordedGeneration();
     const meta = (await loadGeneration(fs, asGeneration(generation)))!;
     // One L0 run after compaction; flush another so there are two.
-    const db = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const db = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     await db.put(utf("k5"), utf("newest"));
     await ingest(db);
     await db.close();
@@ -105,7 +105,7 @@ describe("checkDatabase", () => {
 
   it("reports a gap in the WAL", async () => {
     const { fs } = await seeded();
-    const db = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const db = await openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     await db.put(utf("x"), utf("1"));
     await db.put(utf("y"), utf("2"));
     await db.close();

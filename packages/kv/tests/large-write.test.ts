@@ -3,7 +3,7 @@ import { ConstraintError, type ChangeEvent, type Db } from "../src/index.js";
 import { CheckedBatch, checkDbName, flushBytes } from "../src/check.js";
 import { decodeOps, encodeOps, openTabWal } from "../src/idb/wal.js";
 import { asSeq } from "../src/seq.js";
-import { createLocalIngestClient, EngineHost, MemoryFs } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, MemoryFs } from "../src/testing.js";
 import { refuseWalAppends } from "./sim/byte-budget.js";
 import { bytesOf, freshName, INLINE_MAX, MiB, openLarge, recordSeqs, same, utf, valueKeys, withWalStore } from "./large.js";
 
@@ -153,7 +153,7 @@ describe("a large put the browser refuses", () => {
   async function openRefusing(name: string, makeRoom: () => void): Promise<Db> {
     const fs = new MemoryFs();
     cleanups.push(refuseWalAppends(name, origin));
-    const client = createLocalIngestClient(new EngineHost(() => fs));
+    const client = createLocalIngestClient(new MeteredHost(() => fs));
     const db = await openLarge(name, fs, { ingest: { ...client, makeRoom: async () => makeRoom() } });
     opened.push(db);
     return db;

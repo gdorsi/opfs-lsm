@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CorruptDatabaseError, type Db } from "../src/index.js";
 import { manifestNumbers, manifestPath } from "../src/store/generation.js";
-import { createLocalIngestClient, destroyHarnessDb, EngineHost, ingest, MemoryFs } from "../src/testing.js";
+import { createLocalIngestClient, destroyHarnessDb, MeteredHost, ingest, MemoryFs } from "../src/testing.js";
 import { deleteWal } from "./sim/check-database.js";
 import { publish } from "./runs.js";
 import { bytesOf, freshName, INLINE_MAX, openLarge, same, utf, valueKeys, withWalStore } from "./large.js";
@@ -21,7 +21,7 @@ function setup() {
   const fs = new MemoryFs();
   const clock = { now: 0 };
   const open = async (): Promise<Db> => {
-    const host = new EngineHost(() => fs, { now: () => clock.now, valueGraceMs: GRACE });
+    const host = new MeteredHost(() => fs, { now: () => clock.now, valueGraceMs: GRACE });
     const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
     opened.push(db);
     return db;
@@ -129,14 +129,14 @@ describe("destroyDb over large values", () => {
   it("removes them with the database: a new one under the name stores none", async () => {
     const name = freshName("large-destroy");
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs);
+    const host = new MeteredHost(() => fs);
     const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
     await db.put(utf("flushed"), bytesOf(LARGE, 1));
     await ingest(db);
     await db.put(utf("waiting"), bytesOf(LARGE, 2));
     await db.close();
     await destroyHarnessDb({ name, fs });
-    const again = await openLarge(name, fs, { ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30 })) });
+    const again = await openLarge(name, fs, { ingest: createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1 << 30 })) });
     opened.push(again);
     expect(await valueKeys(name)).toEqual([]);
     expect(await again.get(utf("flushed"))).toBeUndefined();

@@ -69,7 +69,7 @@ type RunOptions = {
 
 /** The query every page of the run carries for its host mode, and the mode line a page logs for it. */
 function hostMode(options: RunOptions): { query: Record<string, string>; label: string } {
-  if (options.local) return { query: {}, label: "mode=local EngineHost" };
+  if (options.local) return { query: {}, label: "mode=local MeteredHost" };
   if (!options.dedicated) return { query: {}, label: "mode=SharedWorker" };
   return options.staged
     ? { query: { staged: "1" }, label: "mode=dedicated Worker staged" }

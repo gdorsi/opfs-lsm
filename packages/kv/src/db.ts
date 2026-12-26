@@ -14,9 +14,9 @@ import {
   OpfsLsmError,
   StorageFullError,
   StorageUnavailableError,
-  closed as throwClosed,
-  constraint,
-  corrupt,
+  throwClosed,
+  throwConstraint,
+  throwCorrupt,
   isQuota,
   unavailable,
 } from "./errors.js";
@@ -428,7 +428,7 @@ function collectBatch(build: (tx: BatchTx, live: () => void) => unknown): Batch 
   // A build that catches a check error still rejects the whole batch.
   let failure: { readonly error: unknown } | undefined;
   const live = () => {
-    if (!open) constraint("tx closed");
+    if (!open) throwConstraint("tx closed");
   };
   const add = (op: BatchOp) => {
     live();
@@ -453,7 +453,7 @@ function collectBatch(build: (tx: BatchTx, live: () => void) => unknown): Batch 
   } finally {
     open = false;
   }
-  if (typeof (ret as { then?: unknown } | undefined)?.then === "function") constraint("sync callback required");
+  if (typeof (ret as { then?: unknown } | undefined)?.then === "function") throwConstraint("sync callback required");
   if (failure) throw failure.error;
   return batch;
 }
@@ -886,7 +886,7 @@ function createDb(
         const step = await attempt();
         if (finished(step)) return step;
         if (step === "gone") {
-          if (++gone >= GENERATION_RETRIES) corrupt(GENERATION_GONE);
+          if (++gone >= GENERATION_RETRIES) throwCorrupt(GENERATION_GONE);
           // After a power loss the files can be gone for good: the host's `reconcile` records a
           // generation that pairs with the WAL (design.md, "Recovery"), and changes nothing while
           // IndexedDB names another generation than the one found broken.

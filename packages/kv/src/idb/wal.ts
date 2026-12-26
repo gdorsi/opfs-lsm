@@ -7,7 +7,7 @@ import {
   type ResolvedOp,
   type ResolvedSeq,
 } from "../check.js";
-import { closed, CommitError, corrupt, isQuota, StorageFullError, unavailable } from "../errors.js";
+import { throwClosed, CommitError, throwCorrupt, isQuota, StorageFullError, unavailable } from "../errors.js";
 import {
   asGeneration,
   asSeq,
@@ -674,7 +674,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
 
   async function reconnect(): Promise<void> {
     const fresh = await openDatabase(idbName(dbName), { onAskedToClose });
-    if (!fresh) closed("database was destroyed");
+    if (!fresh) throwClosed("database was destroyed");
     const spent = connection;
     connection = fresh;
     // Its transactions in flight still finish.
@@ -696,7 +696,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     try {
       return connection.transaction(stores, mode);
     } catch {
-      closed();
+      throwClosed();
     }
   }
 
@@ -764,7 +764,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
 
   async function large(seq: Seq, at: number): Promise<{ readonly value: Uint8Array; readonly bytes: number }> {
     const value = await reqToPromise<Uint8Array | undefined>(storeOf(transaction(WAL_STORE, "readonly")).get([seq, at]));
-    if (!value) corrupt("large value missing");
+    if (!value) throwCorrupt("large value missing");
     return { value, bytes: Infinity };
   }
 

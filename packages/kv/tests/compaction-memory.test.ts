@@ -3,7 +3,7 @@ import {
   __resetMemoryFsForTests,
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   attachEngineHostPort,
   createLocalIngestClient,
@@ -30,13 +30,13 @@ afterEach(async () => {
  */
 async function runsFlushed(
   compactionMemoryBytes: number | undefined,
-  connect: (host: EngineHost) => { client: IngestClient; close: () => void } = (host) => ({
+  connect: (host: MeteredHost) => { client: IngestClient; close: () => void } = (host) => ({
     client: createLocalIngestClient(host),
     close: () => undefined,
   }),
 ): Promise<number> {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1e12, ...(compactionMemoryBytes !== undefined && { compactionMemoryBytes }) });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1e12, ...(compactionMemoryBytes !== undefined && { compactionMemoryBytes }) });
   const { client, close } = connect(host);
   const db = await openHarnessDb({ name: NAME, fs, ingest: client });
   const value = new Uint8Array(40_000);
