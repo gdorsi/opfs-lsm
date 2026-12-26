@@ -108,8 +108,6 @@ function changeOf({ scope, slot, at, outcome }: Job): Change | undefined {
   return undefined;
 }
 
-// TanStack hands a persister the context it built for this queryFn.
-
 /**
  * Keeps the last result of a query in `store`, the one `preload` and `restore` get,
  * so the next visit shows it while the query fetches the current one.
@@ -140,7 +138,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   // Page lists: the keys of the `persister` queries read per URL on this page under the scope `listed`, written to
   // localStorage.
   const recorded = new Map<string, Map<string, QueryKey>>();
-  const unwritten = new Set<string>();
+  const unwritten = new Map<string, Map<string, QueryKey>>();
   let listed: string | undefined;
   let listening = false;
 
@@ -165,8 +163,8 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     const map = stored.pages;
     const now = Date.now();
     let changed = false;
-    for (const url of unwritten) {
-      const list = [...recorded.get(url)!.values()];
+    for (const [url, keys] of unwritten) {
+      const list = [...keys.values()];
       const prior = map[url];
       if (prior && Object.values(map).every((page) => page.at <= prior.at) && JSON.stringify(prior.keys) === JSON.stringify(list)) continue;
       map[url] = { at: now, keys: list };
@@ -185,7 +183,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     recorded.set(url, keys);
     if (keys.has(query.queryHash)) return;
     keys.set(query.queryHash, query.queryKey);
-    unwritten.add(url);
+    unwritten.set(url, keys);
     if (listening || typeof addEventListener !== "function") return;
     listening = true;
     addEventListener("pagehide", flushPages);
