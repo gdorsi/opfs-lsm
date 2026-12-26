@@ -149,24 +149,31 @@ where `ingestedThrough` is that of the installed generation, folded to one row p
 MemRow = { key, seq, kind: "put" | "del", value? }
 ```
 
-Rows are kept in key order, in chunks of up to 1024 rows, split at 512. Records apply in seq
-order with no gaps. A record that skips a seq is refused, and the tab reads the WAL tail instead.
-The memtable is therefore always one exact prefix of the log. Every read depends on this.
+Records apply in seq order with no gaps. A record that skips a seq is refused, and the tab reads
+the WAL tail instead. So the memtable is one exact prefix of the log, and every read depends on it.
+
+A group is the keys that share their first four bytes, which in docstore name one index. A write
+appends its rows to the unsorted list of their group. A read first sorts the lists of the groups it
+touches into chunks of rows in key order, up to 1024 a chunk, split at 512. Until the next install,
+a write puts the rows of those groups in their place. Rows of a group that nothing read are dropped
+unsorted. Past 256 groups, the table sorts every row as it comes.
 
 The memtable also holds the marks of the range deletes in its records. Applying a range delete
 removes the rows it covers at once, so a row the memtable holds is never covered.
 
-A `view` pins the memtable, and a scan the chunks in its bounds, by copying the array of chunk
-references and marking those chunks shared. The live table copies a shared chunk before its next
-write to it, and a range delete replaces each chunk it changes and drops each it empties.
+Every `view` opened between two writes shares one pin. It reads the live table until the next
+write, which gives it the chunk references, marked shared, and a copy of the unsorted lists. When it
+sorts a list after that, the live table sorts its own too, for the next pin. A scan shares the
+chunks in its bounds. The live table copies a shared chunk before it writes to it, and a range
+delete replaces each chunk it changes and drops each it empties.
 
 When the installed generation moves forward, the memtable drops the rows that the newly ingested
 seqs wrote, and the marks of the newly ingested records.
 
 ### Backpressure
 
-`bytes` is the sum over live rows of the key bytes, the value bytes and 256 bytes for the row.
-A limit of 16 MiB per tab bounds it, with two thresholds:
+`bytes` sums key bytes, value bytes and 256 bytes over the rows held, an overwritten one until a
+read sorts its key in. A limit of 16 MiB per tab bounds it, with two thresholds:
 
 | State | Entered | Effect |
 |---|---|---|

@@ -16,13 +16,19 @@
  *       chunk passes 1024 rows, `bytes` is the sum of its rows' sizes, the
  *       held marks are in `at` order inside (ingestedThrough, appliedThrough],
  *       no held mark covers a row, and every read matches a sorted-map model.
+ *   MT4 Deferred: a write leaves its rows unsorted until a read touches their
+ *       group. With reads between writes few and narrow, every read of the
+ *       live table and of a pin, taken at any time and read at any later one,
+ *       matches the sorted-map model of its moment, over key layouts that
+ *       keep rows unsorted and one that makes too many groups for it.
  *
  * Bounds: MT1 exhaustive over every sorted array of up to 4 distinct keys and
  * every query key, keys of length 0 to 3 over bytes {00, 7f, ff} (40 keys).
  * MT2 exhaustive over every layout of up to 4 chunks over the 7 keys of length
  * 0 to 2 over {00, ff}, every (start, endExclusive) pair of those keys or
  * none. MT3 a fast-check property (evidence) whose records carry up to 800
- * ops, so chunks split.
+ * ops, so chunks split. MT4 a fast-check property (evidence) of up to 60
+ * steps over 8 groups, 5,000 groups, and keys shorter than a group's bytes.
  */
 import fc from "fast-check";
 import { compareBytes } from "../../../src/bytes.js";
@@ -249,6 +255,92 @@ function mt3(seed: number, runs: number): void {
   );
 }
 
+type LazyStep =
+  | { readonly t: "rec"; readonly keys: readonly number[]; readonly del: boolean; readonly cut: readonly [number, number] | undefined }
+  | { readonly t: "advance"; readonly back: number }
+  | { readonly t: "pin" }
+  /** Reads a key and a range, of a pin when there is one at `pin`, else of the live table. */
+  | { readonly t: "read"; readonly pin: number; readonly k: number; readonly a: number; readonly n: number };
+
+const LAYOUTS: Readonly<Record<string, (i: number) => Uint8Array>> = {
+  "a group per index": (i) => Uint8Array.of(0x64, 0, 1 + (i >> 10), (i >> 9) & 1, (i >> 8) & 1, i & 0xff),
+  "a group per key": (i) => Uint8Array.of(i >> 8, i & 0xff, 0, 0, 1),
+  "short keys": (i) => (i % 3 === 0 ? Uint8Array.of(i >> 8) : i % 3 === 1 ? Uint8Array.of(i >> 8, i & 0xff) : Uint8Array.of(i >> 8, i & 0xff, 0, 0, 7)),
+};
+let lazyReads = 0;
+
+function mt4(seed: number, runs: number, layout: string): void {
+  const KEYS = 5000;
+  const at = LAYOUTS[layout]!;
+  const key = fc.nat(KEYS - 1);
+  const stepArb: fc.Arbitrary<LazyStep> = fc.oneof(
+    {
+      weight: 10,
+      arbitrary: fc.record({
+        t: fc.constant("rec" as const),
+        keys: fc.array(key, { minLength: 1, maxLength: 60 }),
+        del: fc.boolean(),
+        cut: fc.option(fc.tuple(key, fc.nat(400)), { nil: undefined, freq: 8 }),
+      }),
+    },
+    { weight: 1, arbitrary: fc.record({ t: fc.constant("advance" as const), back: fc.integer({ min: -2, max: 8 }) }) },
+    { weight: 3, arbitrary: fc.record({ t: fc.constant("pin" as const) }) },
+    { weight: 4, arbitrary: fc.record({ t: fc.constant("read" as const), pin: fc.nat(12), k: key, a: key, n: fc.nat(600) }) },
+  );
+  type Model = Map<string, MemRow>;
+  const check = (rows: { get(k: Uint8Array): MemRow | undefined; range(b?: ScanBounds): MemRange }, model: Model, k: Uint8Array, bounds: ScanBounds | undefined) => {
+    lazyReads++;
+    const one = rows.get(k);
+    if (one?.seq !== model.get(hex(k))?.seq) throw new Error(`MT4: get ${hex(k)} reads seq ${one?.seq}, the model ${model.get(hex(k))?.seq}`);
+    const want = [...model.values()].filter((r) => !bounds || inside(r.key, bounds)).sort((a, b) => compareBytes(a.key, b.key));
+    const range = rows.range(bounds);
+    const got = drain(range, false);
+    if (got.length !== want.length || got.some((g, i) => compareBytes(g, want[i]!.key) !== 0 || range.get(g)?.seq !== want[i]!.seq)) {
+      throw new Error(`MT4: range ${hex(bounds?.start)}..${hex(bounds?.endExclusive)} reads ${got.length} rows, the model ${want.length}`);
+    }
+  };
+  fc.assert(
+    fc.property(fc.array(stepArb, { minLength: 10, maxLength: 60, size: "max" }), (steps) => {
+      const m = new Memtable(noLarge);
+      const model: Model = new Map();
+      const pins: { rows: ReturnType<Memtable["pin"]>; model: Model }[] = [];
+      let seq = 0;
+      for (const s of steps) {
+        if (s.t === "rec") {
+          seq++;
+          const ops: ResolvedOp[] = s.keys.map((k) => (s.del && k % 5 === 0 ? { type: "del", key: at(k) } : { type: "put", key: at(k), value: Uint8Array.of(seq & 0xff) }) as ResolvedOp);
+          if (s.cut) {
+            const [a, b] = [at(s.cut[0]), at(Math.min(KEYS - 1, s.cut[0] + s.cut[1]))].sort(compareBytes) as [Uint8Array, Uint8Array];
+            ops.splice(ops.length >> 1, 0, { type: "deleteRange", start: a, endExclusive: b, through: seq - 1 } as unknown as ResolvedOp);
+          }
+          m.apply({ seq: asSeq(seq), ops });
+          for (const op of ops) {
+            if (op.type === "deleteRange") {
+              for (const [h, r] of model) if (inside(r.key, op) && r.seq <= op.through) model.delete(h);
+            } else if (op.type !== "putLarge") model.set(hex(op.key), { key: op.key, seq: asSeq(seq), kind: op.type });
+          }
+        } else if (s.t === "advance") {
+          const through = Math.max(0, seq - s.back);
+          m.advanceTo(asSeq(through));
+          seq = Math.max(seq, through);
+          for (const [h, r] of model) if (r.seq <= m.ingestedThrough) model.delete(h);
+        } else if (s.t === "pin") pins.push({ rows: m.pin(), model: new Map(model) });
+        else {
+          const pin = pins[s.pin];
+          const [a, b] = [at(s.a), at(Math.min(KEYS - 1, s.a + s.n))].sort(compareBytes) as [Uint8Array, Uint8Array];
+          check(pin?.rows ?? m, pin?.model ?? model, at(s.k), { start: a, endExclusive: b });
+        }
+      }
+      for (const p of pins) check(p.rows, p.model, at(0), undefined);
+      check(m, model, at(0), undefined);
+      let bytes = 0;
+      for (const r of model.values()) bytes += ROW_OVERHEAD + r.key.length + (r.kind === "put" ? 1 : 0);
+      if (m.bytes !== bytes) throw new Error(`MT4: bytes reads ${m.bytes} once every row is sorted in, the rows hold ${bytes}`);
+    }),
+    { seed, numRuns: runs },
+  );
+}
+
 const started = Date.now();
 const n1 = mt1();
 console.log(`MT1 LowerBound: ${n1} searches`);
@@ -258,8 +350,10 @@ const seed = Number(process.env.FORMAL_MEMTABLE_SEED ?? 20261129);
 const runs = Number(process.env.FORMAL_MEMTABLE_RUNS ?? 150);
 try {
   mt3(seed, runs);
+  for (const layout of Object.keys(LAYOUTS)) mt4(seed, runs, layout);
 } catch (err) {
   fail(String(err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : err));
 }
 console.log(`MT3 Structure: ${runs} runs, seed ${seed}, ${checked} states checked, up to ${maxChunks} chunks`);
-console.log(`memtable-chunks: MT1-MT3 hold (${((Date.now() - started) / 1000).toFixed(1)} s)`);
+console.log(`MT4 Deferred: ${runs} runs for each of ${Object.keys(LAYOUTS).length} key layouts, ${lazyReads} reads`);
+console.log(`memtable-chunks: MT1-MT4 hold (${((Date.now() - started) / 1000).toFixed(1)} s)`);

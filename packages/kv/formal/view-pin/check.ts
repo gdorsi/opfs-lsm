@@ -334,10 +334,14 @@ const broken: [string, By, Layout, Table][] = [
     "pin",
     "one",
     class extends Memtable {
-      override pin(): MemRows {
-        const pin = super.pin();
-        stateOf(this).owned.fill(true);
-        return pin;
+      override apply(record: Parameters<Memtable["apply"]>[0]): ReturnType<Memtable["apply"]> {
+        const before = stateOf(this).chunks.slice();
+        const out = super.apply(record);
+        if (record.ops[0]?.type !== "put") return out;
+        // The pin holds the chunks of `before`: the put also lands in the one it changed.
+        const { chunks } = stateOf(this);
+        for (const [c, rows] of before.entries()) if (chunks[c] !== rows) rows.splice(0, rows.length, ...chunks[c]!);
+        return out;
       }
     },
   ],

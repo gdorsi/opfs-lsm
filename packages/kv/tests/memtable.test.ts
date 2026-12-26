@@ -82,7 +82,8 @@ describe("Memtable", () => {
         mem.advanceTo(asSeq(through));
         for (const [k, row] of model) if (row.seq <= through) model.delete(k);
       } else {
-        expect(mem.bytes).toBe(modelBytes());
+        // An overwritten row counts until a read sorts its key in.
+        expect(mem.bytes).toBeGreaterThanOrEqual(modelBytes());
         const k = rand(6000);
         expect(mem.get(keyOf(k))?.seq).toBe(model.get(k)?.seq);
         const lo = rand(6000);
@@ -107,6 +108,38 @@ describe("Memtable", () => {
       const probe = pin.want[pin.want.length >> 1];
       if (probe) expect(pin.rows.get(probe.key)?.seq).toBe(probe.seq);
     }
+  });
+
+  it("sorts in only the groups a read asked for, and keeps those sorted until the next install", () => {
+    const mem = new Memtable(noLarge);
+    let seq = 0;
+    const write = (...keys: string[]) =>
+      mem.apply(record(++seq, keys.map((k) => ({ type: "put", key: enc.encode(k) as CheckedKey, value: new Uint8Array(0) as CheckedValue }))));
+    // Two groups: a key's first four bytes name its group. An unsorted table counts an overwritten row.
+    write("aaaa1", "bbbb1");
+    write("aaaa1", "bbbb1");
+    const row = rowOverhead() + 5;
+    expect(mem.bytes).toBe(4 * row);
+    expect(mem.get(enc.encode("aaaa1"))?.seq).toBe(2);
+    expect(mem.bytes).toBe(3 * row);
+    write("aaaa1", "bbbb1");
+    expect(mem.bytes).toBe(4 * row);
+    expect(seqs(mem.range())).toEqual([3, 3]);
+    expect(mem.bytes).toBe(2 * row);
+
+    mem.advanceTo(asSeq(2));
+    write("aaaa1", "bbbb1");
+    write("aaaa1", "bbbb1");
+    expect(mem.bytes).toBe(6 * row);
+
+    // A pin first read after a write sorts the group in for the table too, so the next pin finds it sorted.
+    const pin = mem.pin();
+    write("aaaa1", "bbbb1");
+    expect(mem.bytes).toBe(8 * row);
+    expect(pin.get(enc.encode("aaaa1"))?.seq).toBe(5);
+    expect(mem.bytes).toBe(5 * row);
+    expect(seqs(mem.range())).toEqual([6, 6]);
+    expect(seqs(pin.range())).toEqual([5, 5]);
   });
 
   it("finds and orders keys that share long prefixes or are prefixes of each other", () => {
@@ -202,11 +235,15 @@ describe("Memtable", () => {
     // An overwrite swaps the row's bytes for the new row's, even while a pin holds the old one.
     const pin = mem.pin();
     mem.apply(record(2, [put("a", "123456789")]));
+    // The table holds both rows until a read asks for the key.
+    expect(mem.bytes).toBe(rows([1, 4], [1, 9], [1, 2]));
+    mem.get(enc.encode("a"));
     expect(mem.bytes).toBe(rows([1, 9], [1, 2]));
     expect(pin.get(enc.encode("a"))?.value?.byteLength).toBe(4);
 
     // A delete keeps the key and drops the value.
     mem.apply(record(3, [{ type: "del", key: enc.encode("b") as CheckedKey }]));
+    mem.range();
     expect(mem.bytes).toBe(rows([1, 9], [1, 0]));
 
     // Rows the installed generation covers leave.
