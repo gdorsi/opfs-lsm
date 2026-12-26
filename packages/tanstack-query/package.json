@@ -52,7 +52,7 @@
     "@standard-schema/spec": "^1.1.0"
   },
   "peerDependencies": {
-    "@tanstack/query-core": "^5.80.0"
+    "@tanstack/query-core": "^5.85.3"
   },
   "devDependencies": {
     "@tanstack/query-core": "5.108.4",

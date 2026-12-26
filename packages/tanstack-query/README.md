@@ -129,6 +129,8 @@ A loader that redirects from a result must not act on a stored one:
 const runbook = await cache.fetchCurrent(queryClient, runbookOptions(id)); // fetches, then stores
 ```
 
+When the query shows a stored or invalidated result and its refetch is cancelled, `fetchCurrent` rejects with a `CancelledError`.
+
 ## Where results live
 
 | Where | Holds |

@@ -3,6 +3,7 @@ import { describe, mock, test } from "node:test";
 import { CancelledError, defaultScheduler, notifyManager, QueryCache, QueryClient } from "@tanstack/query-core";
 import { DAY_MS } from "../src/store.js";
 import {
+  age,
   client,
   deferred,
   later,
@@ -353,6 +354,93 @@ describe("a query with a scope", () => {
     assert.equal(calls(), 1);
   });
 
+  for (const failures of [0, 1]) {
+    test(`gives two loaders in a row an old stored result, with the server ${failures ? "down" : "up"}`, async () => {
+      const { cache, name, queryClient } = await storedList();
+      await age(name, DAY_MS);
+      const { queryFn } = answers({ failures });
+      const options = { queryKey: listKey, queryFn, staleTime: 60_000, persister: cache.persister(strings) };
+
+      assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+      assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+      for (let i = 0; i < 20; i++) await undefined;
+      assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    });
+  }
+
+  test("sends one request when a QueryCache callback refetches as the stored result lands", async () => {
+    const { cache } = await storedList();
+    const { queryFn, calls } = answers();
+    let refetched = false;
+    const queryClient: QueryClient = new QueryClient({
+      queryCache: new QueryCache({
+        onSuccess() {
+          if (refetched) return;
+          refetched = true;
+          void queryClient.invalidateQueries();
+        },
+      }),
+    });
+
+    const { latest } = observe(queryClient, { queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    await waitFor(() => assert.deepEqual(latest().data, ["answer 1"]));
+    await settle();
+    assert.equal(calls(), 1);
+  });
+
+  test("keeps what setQueryData wrote right after the stored result", async () => {
+    const { cache, name, queryClient } = await storedList();
+    await age(name, DAY_MS);
+    const { queryFn, calls } = answers();
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    queryClient.setQueryData(listKey, ["written"]);
+    await later(settle);
+
+    assert.deepEqual(queryClient.getQueryData(listKey), ["written"]);
+    assert.ok(Date.now() - (queryClient.getQueryState(listKey)?.dataUpdatedAt ?? 0) < DAY_MS / 2);
+    assert.equal(calls(), 1);
+    await queryClient.resetQueries({ queryKey: listKey });
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
+  });
+
+  test("starts no refetch for a client cleared right after the stored result", async () => {
+    const { cache } = await storedList();
+    const { queryFn } = answers();
+    const landed: unknown[] = [];
+    const queryClient = new QueryClient({ queryCache: new QueryCache({ onSuccess: (data) => void landed.push(data) }) });
+    await queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
+
+    queryClient.clear();
+    await later(settle);
+
+    assert.deepEqual(landed, [["stored"]]);
+  });
+
+  test("sends a new request when the one behind the stored result failed at once", async () => {
+    const { cache, queryClient } = await storedList();
+    let calls = 0;
+    const queryFn = () => (++calls === 1 ? Promise.reject(new Error("offline")) : Promise.resolve(["answer"]));
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+
+    await assert.rejects(queryClient.fetchQuery<string[]>(options), new Error("offline"));
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["answer"]);
+  });
+
+  test("replaces a stored result that structuralSharing copies", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const options = { queryKey: listKey, queryFn, staleTime: 60_000, structuralSharing: (_: unknown, next: unknown) => structuredClone(next) };
+    const { latest } = observe(queryClient, { ...options, persister: cache.persister(strings) });
+    await waitFor(() => assert.deepEqual(latest().data, ["stored"]));
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 1"]);
+    assert.deepEqual(latest().data, ["answer 1"]);
+    assert.equal(calls(), 1);
+  });
+
   test("stores a result whose scope was set again to the same owner", async () => {
     const { cache } = setup();
     cache.scope(scope);
@@ -507,6 +595,59 @@ describe("fetchCurrent", () => {
     void queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) });
 
     await assert.rejects(cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), new Error("offline"));
+  });
+
+  test("rejects when a refetch that it started right after the stored result is cancelled later", async () => {
+    const { cache, name, queryClient } = await storedList();
+    await age(name, DAY_MS);
+    const { queryFn } = answers();
+    const options = { queryKey: listKey, queryFn, staleTime: Infinity };
+    await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+
+    const rejected = assert.rejects(cache.fetchCurrent(queryClient, options), CancelledError);
+    await settle();
+    await queryClient.cancelQueries({ queryKey: listKey });
+    await rejected;
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["answer 2"]);
+  });
+
+  test("returns an answer equal to the stored result, and sends one request", async () => {
+    const { cache, queryClient } = await storedList();
+    let calls = 0;
+    const options = { queryKey: listKey, queryFn: () => (calls++, later(() => ["stored"])), staleTime: Infinity };
+    await queryClient.fetchQuery<string[]>({ ...options, persister: cache.persister(strings) });
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["stored"]);
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["stored"]);
+    assert.equal(calls, 1);
+  });
+
+  test("waits for the refetch when it starts just before the query holds the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn, calls } = answers();
+    const persister = cache.persister(strings);
+    const current = new Promise<string[]>((resolve) => {
+      const wrapped: typeof persister = async (...args) => {
+        const data = await persister(...args);
+        queueMicrotask(() => resolve(cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn })));
+        return data;
+      };
+      void queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: wrapped });
+    });
+
+    assert.deepEqual(await current, ["answer 1"]);
+    assert.equal(calls(), 1);
+  });
+
+  test("sends one request after a first fetch that was cancelled while it read the stored result", async () => {
+    const { cache, queryClient } = await storedList();
+    const { queryFn } = answers();
+    const cancelled = queryClient.fetchQuery<string[]>({ queryKey: listKey, queryFn, persister: cache.persister(strings) }).catch(() => {});
+    await queryClient.cancelQueries({ queryKey: listKey });
+    await cancelled;
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, { queryKey: listKey, queryFn }), ["answer 2"]);
   });
 
   test("fetches when an optimistic update replaces the stored result of the first fetch", async () => {

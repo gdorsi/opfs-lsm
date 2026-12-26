@@ -170,6 +170,15 @@ export async function lastVisit(list = ["checkout", "web"], options: Parameters<
   return setup({ name: await reloaded(earlier.name), ...options });
 }
 
+/** Makes every stored result `ms` older. */
+export async function age(name: string, ms: number) {
+  const { db } = await open(name);
+  const [keys, times] = await Promise.all([request(db.transaction("t").objectStore("t").getAllKeys()), storedTimes(name)]);
+  const tx = db.transaction("t", "readwrite");
+  keys.forEach((key, i) => tx.objectStore("t").put(times[i]! - ms, key));
+  await new Promise((resolve) => (tx.oncomplete = resolve));
+}
+
 /** Replaces the text of every stored result, as an older build or a damaged store would leave it. */
 export async function overwriteStored(name: string, text: string) {
   const { db } = await open(name);
