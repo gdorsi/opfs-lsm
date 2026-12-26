@@ -106,15 +106,18 @@ type Preloaded = {
 };
 export const preloaded = new Map<string, Preloaded>();
 
-/** The scope of a database name, and the query keys each of its pages used. In localStorage, under `<name>.pages`. */
-type Pages = { scope: string; pages: Record<string, { at: number; keys: QueryKey[] }> };
+/**
+ * The scope of a database name, and the query keys each of its URLs used. In localStorage, under `<name>.pages`.
+ * Up to 0.6.0 the list was `pages`, and could be of the owner before. Such an entry reads as none.
+ */
+type Pages = { scope: string; urls: Record<string, { at: number; keys: QueryKey[] }> };
 
 /** localStorage may be off, full or hold something else. */
 export function readPages(name: string): Pages | undefined {
   try {
     // oxlint-disable-next-line typescript/consistent-type-assertions -- written by writePages
     const stored = JSON.parse(localStorage.getItem(`${name}.pages`) ?? "null") as Partial<Pages> | null;
-    if (stored?.scope && stored.pages) return stored as Pages;
+    if (stored?.scope && stored.urls) return stored as Pages;
   } catch {}
   return undefined;
 }

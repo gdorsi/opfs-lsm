@@ -14,9 +14,9 @@ export function preload(store: QueryStore, href?: string): void {
   const { name } = store;
   const stored = readPages(name);
   if (!stored) return;
-  const { scope, pages } = stored;
+  const { scope, urls } = stored;
   const url = href ? new URL(href, location.href) : location;
-  const keys = pages[url.pathname + url.search]?.keys ?? [];
+  const keys = urls[url.pathname + url.search]?.keys ?? [];
   let early = preloaded.get(name);
   if (early?.scope !== scope) preloaded.set(name, (early = { scope, hits: new Map() }));
   const listed = early.hits;

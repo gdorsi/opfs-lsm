@@ -141,7 +141,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   function adopt(id: string | undefined) {
     if (preloaded.get(name)?.scope !== id) preloaded.delete(name);
-    if (readPages(name)?.scope !== id) writePages(name, id ? { scope: id, pages: {} } : undefined);
+    if (readPages(name)?.scope !== id) writePages(name, id ? { scope: id, urls: {} } : undefined);
   }
 
   function flushPages() {
@@ -149,7 +149,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     const stored = readPages(name);
     // Another tab can have moved to another scope since.
     if (!stored || stored.scope !== active?.id) return;
-    const map = stored.pages;
+    const map = stored.urls;
     const now = Date.now();
     let changed = false;
     for (const [url, keys] of unwritten) {
@@ -161,7 +161,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     }
     unwritten.clear();
     if (!changed) return;
-    stored.pages = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, PAGES));
+    stored.urls = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, PAGES));
     writePages(name, stored);
   }
 
