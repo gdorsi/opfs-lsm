@@ -114,8 +114,7 @@ const keyUnit = fc.constantFrom(..."ab/0129".split(""));
 /**
  * Sorted, unique entries for a run: short keys under a shared head so
  * blocks store a prefix, puts and tombstones, values that sometimes hold
- * " hot", now and then one value larger than a block, and large puts, whose
- * value is the u32 `at` of a reference.
+ * " hot", now and then one value larger than a block, and large puts.
  */
 export const entriesArb: fc.Arbitrary<SstEntry[]> = fc
   .uniqueArray(
@@ -136,7 +135,7 @@ export const entriesArb: fc.Arbitrary<SstEntry[]> = fc
     rows.map((r): SstEntry => {
       const key = new TextEncoder().encode(`t/${r.key}`);
       if (r.del) return { kind: "del", key, seq: r.seq };
-      if (r.large !== undefined) return { kind: "put", key, value: Uint8Array.of(r.large, 0, 0, 0), seq: r.seq, large: true };
+      if (r.large !== undefined) return { kind: "putLarge", key, at: r.large, seq: r.seq };
       return { kind: "put", key, value: r.value, seq: r.seq };
     }),
   );

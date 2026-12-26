@@ -10,8 +10,8 @@ import { NO_MARKS, type Marks } from "../src/store/marks.js";
 import type { LargeOf, MemRow } from "../src/store/memtable.js";
 import type { ScanStep } from "../src/store/read.js";
 import { ADMIT_META, DEFAULT_CACHE_BYTES, PageCache, watchPageCaches, type CacheState } from "../src/store/page-cache.js";
-import { TAG_LARGE, type EncodedRun, type RecordWalker, type RunEnd, type SstEntry } from "../src/store/sst.js";
-import { indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
+import type { EncodedRun, RecordWalker, RunEnd, SstEntry } from "../src/store/sst.js";
+import { entryAt, indexBlob, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader, type RunFile } from "../src/store/sst-reader.js";
 
 /** A run file whose bytes are already in memory. */
@@ -60,10 +60,7 @@ export function readerOfBytes(buf: Uint8Array, cache = new PageCache(DEFAULT_CAC
 
 /** What a run's `get` found, as an entry that owns its value. A Miss passes through. */
 export function ownedEntry(at: Maybe<RecordWalker | undefined>, key: Uint8Array): Maybe<SstEntry | undefined> {
-  if (at === undefined || at instanceof Miss) return at;
-  if (!at.isPut()) return { kind: "del", key, seq: at.seq() };
-  const put = { kind: "put" as const, key, value: at.valueInPlace().slice(), seq: at.seq() };
-  return at.tag === TAG_LARGE ? { ...put, large: true } : put;
+  return at === undefined || at instanceof Miss ? at : entryAt(at, key);
 }
 
 /** `reader.get(key, hash)` once its bytes are loaded, as `ownedEntry` gives it. */

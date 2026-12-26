@@ -38,14 +38,9 @@ function offsetTableBytes(count: number): number {
 
 /** `seq` is the WAL seq that wrote the entry. Seqs start at 1. */
 export type SstEntry =
-  | {
-      readonly kind: "put";
-      readonly key: Uint8Array;
-      /** For a large put, the u32 `at` of its reference. */
-      readonly value: Uint8Array;
-      readonly seq: Seq;
-      readonly large?: true;
-    }
+  | { readonly kind: "put"; readonly key: Uint8Array; readonly value: Uint8Array; readonly seq: Seq }
+  /** A put whose value is stored apart, under the reference `[seq, at]`. */
+  | { readonly kind: "putLarge"; readonly key: Uint8Array; readonly at: number; readonly seq: Seq }
   | { readonly kind: "del"; readonly key: Uint8Array; readonly seq: Seq };
 
 /** The smallest and largest key of a run. */

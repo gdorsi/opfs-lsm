@@ -67,8 +67,8 @@ async function encodeRun(r: { entries: SstEntry[]; encoder: Encoder; blockTarget
   return r.encoder === "reference" ? encodeSstRef(r.entries, r.blockTarget) : encodeWasmRun(r.entries).then((run) => run.body);
 }
 
-const plain = (es: readonly { kind: string; key: Uint8Array; value?: Uint8Array; seq?: number; large?: true }[]) =>
-  es.map((e) => ({ kind: e.kind, key: [...e.key], value: e.value ? [...e.value] : undefined, seq: e.seq ?? 0, large: e.large ?? false }));
+const plain = (es: readonly { kind: string; key: Uint8Array; value?: Uint8Array; at?: number; seq?: number }[]) =>
+  es.map((e) => ({ kind: e.kind, key: [...e.key], value: e.value ? [...e.value] : undefined, at: e.at, seq: e.seq ?? 0 }));
 
 /** Both block scans of one block: filtered `blockEntries` and unfiltered `blockEntries` + reference `contains`. */
 async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" | "differ" | "rejected"> {
@@ -101,7 +101,7 @@ async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" 
 
 /** Whether the record of `e` in `block` has the tag of a large put: the byte before its seq. */
 function isLarge(block: Uint8Array, e: LayerEntry): boolean {
-  return decodeBlock(block).some((d) => d.kind === "put" && d.large === true && compareBytes(d.key, e.key) === 0);
+  return decodeBlock(block).some((d) => d.kind === "putLarge" && compareBytes(d.key, e.key) === 0);
 }
 
 function contains(hay: Uint8Array, needle: Uint8Array): boolean {

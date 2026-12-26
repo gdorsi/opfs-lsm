@@ -199,9 +199,7 @@ export function engineScan(data: Uint8Array): void {
     if (kind === 1) {
       entries.push({ kind: "del", key, seq: asSeq(seq++) });
     } else if (kind === 2) {
-      const ref = new Uint8Array(4);
-      new DataView(ref.buffer).setUint32(0, seq, true);
-      entries.push({ kind: "put", key, value: ref, seq: asSeq(seq++), large: true });
+      entries.push({ kind: "putLarge", key, at: seq, seq: asSeq(seq++) });
     } else {
       entries.push({ kind: "put", key, value: take(63), seq: asSeq(seq++) });
     }

@@ -77,8 +77,8 @@ describe("manifest", () => {
           marksThrough: asSeq(5),
           index: indexBlob(edges),
           refs: entryRefs([
-            { kind: "put", key: utf("k"), value: Uint8Array.of(1, 0, 0, 0), seq: asSeq(2 ** 40), large: true },
-            { kind: "put", key: utf("l"), value: Uint8Array.of(62, 0, 0, 0), seq: asSeq(5), large: true },
+            { kind: "putLarge", key: utf("k"), at: 1, seq: asSeq(2 ** 40) },
+            { kind: "putLarge", key: utf("l"), at: 62, seq: asSeq(5) },
           ]),
         },
       ],
