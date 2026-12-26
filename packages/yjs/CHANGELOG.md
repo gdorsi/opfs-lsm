@@ -1,5 +1,30 @@
 # @opfs-lsm/yjs
 
+## 0.7.0
+
+### Minor Changes
+
+- 02e550e: `KvPersistence.loadedUpdates` is gone. Only tests used it.
+
+### Patch Changes
+
+- Updated dependencies [50faa8e]
+- Updated dependencies [a1a7163]
+- Updated dependencies [8651851]
+- Updated dependencies [38cdb86]
+- Updated dependencies [29c6bef]
+- Updated dependencies [d27cb9e]
+- Updated dependencies [ee57751]
+- Updated dependencies [81d46a4]
+- Updated dependencies [bc77527]
+- Updated dependencies [10e8a63]
+- Updated dependencies [d8aaa3e]
+- Updated dependencies [f2ddc1e]
+- Updated dependencies [8b94007]
+- Updated dependencies [a69e290]
+- Updated dependencies [4703859]
+  - @opfs-lsm/kv@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
