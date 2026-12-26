@@ -371,13 +371,13 @@ async function openStores(
   const caps = memtableCaps(options.memtableBytes);
   // What the catch below closes: the Db once it exists, else the WAL and an owned port.
   let heldWal: TabWal | undefined;
-  let heldDb: OpenedDb | undefined;
+  let closeDb: ((reason: CloseReason) => Promise<void>) | undefined;
   const head: HeadStart = { files: new Map() };
   headStart(tabFs, head).catch(() => undefined);
   try {
     const wal = await openTabWal(
       name,
-      () => (heldDb ? heldDb[3]("destroyed") : tabFs.quiesce?.()),
+      () => (closeDb ? closeDb("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -388,7 +388,7 @@ async function openStores(
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
     // A comparison, not Math.max: NaN gets the minimum too.
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
-    const opened = createDb(
+    const [db, boot, watch, closeWith] = createDb(
       name,
       wal,
       tabFs,
@@ -397,12 +397,12 @@ async function openStores(
       caps,
       options.rowPostMs ?? ROW_POST_MS,
     );
-    heldDb = opened;
-    await opened[1](recovering, head);
-    opened[2]();
-    return opened[0];
+    closeDb = closeWith;
+    await boot(recovering, head);
+    watch();
+    return db;
   } catch (err) {
-    if (heldDb) await heldDb[0].close();
+    if (closeDb) await closeDb("close");
     else {
       ingest.close();
       heldWal?.close();
