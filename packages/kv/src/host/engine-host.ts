@@ -561,7 +561,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function compactPass(): Promise<"done" | "more"> {
     const fs = await folder();
     if (!fs) return "done";
-    let installed = false;
     let steps = 0;
     try {
       for (let i = 0; i < MAX_COMPACTION_STEPS; i++) {
@@ -590,7 +589,6 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
           ),
         );
         if (!landed) return "done";
-        installed = true;
         steps += 1;
         meter.compacted(name);
         installLanded();
@@ -601,7 +599,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       // A pass that installed nothing sweeps once, for the files an earlier
       // pass had to leave. Last, so it never delays a merge that a full L0
       // waits for, and best-effort: the next pass sweeps again.
-      if (!installed) {
+      if (steps === 0) {
         await exclusive(() => withWal((wal) => sweepIdle(fs, wal), () => undefined)).catch(() => undefined);
       }
     }
