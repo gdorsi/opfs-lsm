@@ -35,7 +35,7 @@ const BOUNDS = ["gt", "gte", "lt", "lte"] as const;
 
 function boundOf(cond: Record<string, unknown>, open: "gt" | "lt", closed: "gte" | "lte"): Bound | undefined {
   const inclusive = cond[closed] !== undefined;
-  if (inclusive && cond[open] !== undefined) badQuery(`${open} and ${closed}`);
+  if (inclusive && cond[open] !== undefined) badQuery(`${open} and ${closed} together`);
   const value = cond[inclusive ? closed : open];
   if (value === undefined) return undefined;
   if (value === null) badQuery("null bound");
