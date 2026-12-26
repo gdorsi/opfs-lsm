@@ -87,40 +87,19 @@ function getIn(chunks: readonly MemRow[][], firsts: readonly Uint8Array[], key: 
   return row && compareBytes(row.key, key) === 0 ? row : undefined;
 }
 
-/** A slice of `chunks` covering `bounds`, calling `onShare` for each chunk handed out. */
-function rangeOf(
-  chunks: readonly MemRow[][],
-  firsts: readonly Uint8Array[],
-  bounds?: ScanBounds,
-  onShare?: (c: number, d: number) => void,
-): MemRange {
-  const start = bounds?.start;
-  const end = bounds?.endExclusive;
-  const c = start ? chunkFor(firsts, start) : 0;
-  let d = end ? chunkFor(firsts, end) : chunks.length - 1;
-  const lo = start ? lowerBoundKeys(chunks[c]!, start) : 0;
-  let hi = end ? lowerBoundKeys(chunks[d]!, end) : chunks[d]!.length;
-  // An end at the first key of a chunk reads none of it, so the range does not share it.
-  if (hi === 0 && d > c) hi = chunks[--d]!.length;
-  if (d < c || (d === c && hi <= lo)) return NO_ROWS;
-  onShare?.(c, d);
-  return memRange(chunks.slice(c, d + 1), firsts.slice(c, d + 1), lo, hi);
-}
-
 /**
  * The rows of chunks that are never written again, from `lo` in the first
  * to `hi` in the last. A scan reads them in place, so `range({ limit })`
  * copies chunk references, not rows. `get` answers for keys inside the
  * bounds it was taken with.
  */
-export type MemRange = MemRows & {
+export type MemRange = Pick<MemRows, "get"> & {
   cursor(reverse?: boolean): LayerCursor;
 };
 
 function memRange(chunks: MemRow[][], firsts: Uint8Array[], lo: number, hi: number): MemRange {
   return {
     get: (key) => getIn(chunks, firsts, key),
-    range: (bounds) => rangeOf(chunks, firsts, bounds),
     cursor(reverse = false): LayerCursor {
       const last = chunks.length - 1;
       const step = reverse ? -1 : 1;
@@ -244,7 +223,19 @@ export class Memtable implements MemRows {
     const live = this.#live;
     if (live && live.#pin === this) return live.range(bounds);
     this.#sortIn(bounds?.start, bounds?.endExclusive);
-    return rangeOf(this.#chunks, this.#firsts, bounds, (c, d) => this.#owned.fill(false, c, d + 1));
+    const chunks = this.#chunks;
+    const firsts = this.#firsts;
+    const start = bounds?.start;
+    const end = bounds?.endExclusive;
+    const c = start ? chunkFor(firsts, start) : 0;
+    let d = end ? chunkFor(firsts, end) : chunks.length - 1;
+    const lo = start ? lowerBoundKeys(chunks[c]!, start) : 0;
+    let hi = end ? lowerBoundKeys(chunks[d]!, end) : chunks[d]!.length;
+    // An end at the first key of a chunk reads none of it, so the range does not share it.
+    if (hi === 0 && d > c) hi = chunks[--d]!.length;
+    if (d < c || (d === c && hi <= lo)) return NO_ROWS;
+    this.#owned.fill(false, c, d + 1);
+    return memRange(chunks.slice(c, d + 1), firsts.slice(c, d + 1), lo, hi);
   }
 
   /** The rows as they are now. Later writes don't change what it reads. */

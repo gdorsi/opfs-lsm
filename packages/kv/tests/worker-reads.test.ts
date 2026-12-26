@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkDbName } from "../src/check.js";
 import { ClosedError, CorruptDatabaseError, StorageUnavailableError } from "../src/errors.js";
@@ -8,8 +9,8 @@ import { openWorkerReadFs, preloadReadWorker } from "../src/opfs/worker-reads.js
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, type InProcessReadWorker, readWorkers, workerGlobal } from "./read-worker-in-process.js";
 
-/** A run file of the fake OPFS. `handles` counts the sync access handles open on it. */
-type FakeFile = { bytes: Uint8Array<ArrayBuffer>; handles: number; failAt?: number };
+/** A run file of the fake OPFS. `handles` counts the sync access handles open on it. With `sizeFails`, they cannot tell the size. */
+type FakeFile = { bytes: Uint8Array<ArrayBuffer>; handles: number; failAt?: number; sizeFails?: boolean };
 
 /** An OPFS folder held in memory, with the read-only sync access handles of Chromium. */
 class FakeDir {
@@ -39,7 +40,10 @@ class FakeDir {
             into.set(part);
             return part.byteLength;
           },
-          getSize: () => file.bytes.byteLength,
+          getSize() {
+            if (file.sizeFails) throw new DOMException("the disk failed", "InvalidStateError");
+            return file.bytes.byteLength;
+          },
           close() {
             if (open) file.handles--;
             open = false;
@@ -131,6 +135,22 @@ describe("a read fs over the read worker", () => {
     expect(await file.read(1, 3)).toEqual(bytes(2, 3, 4));
     expect(await fs.open("r/2.run")).toBeUndefined();
     expect(await fs.open("gone/2.run")).toBeUndefined();
+    file.close();
+    await fs.quiesce?.();
+  });
+
+  it("closes the sync access handle of a file whose size it cannot read, so the host can remove the file", async () => {
+    const run = await put("l0/a.run", bytes(1, 2, 3));
+    run.sizeFails = true;
+    const fs = readFs();
+    await expect(fs.open("l0/a.run")).rejects.toThrow("the disk failed");
+    // Opened with its size known, the file loads later, and each failed read loads it again.
+    const file = (await fs.open("l0/a.run", 3))!;
+    await expect(file.read(0, 3)).rejects.toThrow("the disk failed");
+    await expect(file.read(0, 3)).rejects.toThrow("the disk failed");
+    expect(run.handles).toBe(0);
+    run.sizeFails = false;
+    expect(await file.read(0, 3)).toEqual(bytes(1, 2, 3));
     file.close();
     await fs.quiesce?.();
   });
@@ -405,18 +425,94 @@ describe("a read fs over the read worker", () => {
     fs.quiesce?.();
   });
 
-  it("reads nearby reads of a batch through getFile() as one span, each into a buffer of its own", async () => {
-    syncAccessHandles(false);
-    await put("r/1.run", Uint8Array.from({ length: 64 }, (_, i) => i));
-    const slice = vi.spyOn(BrowserFile.prototype, "slice");
-    const fs = readFs();
-    const file = await opened(fs, "r/1.run");
-    const got = await Promise.all([file.read(0, 8), file.read(8, 8), file.read(40, 8)]);
-    expect(got).toEqual([0, 8, 40].map((at) => Uint8Array.from({ length: 8 }, (_, i) => at + i)));
-    expect(got.map((b) => b.buffer.byteLength)).toEqual([8, 8, 8]);
-    expect(slice).toHaveBeenCalledTimes(1);
-    file.close();
-    fs.quiesce?.();
+  describe("through getFile(), one span of the file per run of nearby reads", () => {
+    const KiB = 1024;
+    const MiB = 1024 * KiB;
+    const content = Uint8Array.from({ length: 4 * MiB }, (_, i) => i % 251);
+    let file: OpenFile;
+    /** Each span the worker read, as offset and length. */
+    let spans: [offset: number, length: number][];
+    /** The span that holds this offset fails. */
+    let failAt: number | undefined;
+
+    beforeEach(async () => {
+      syncAccessHandles(false);
+      await put("r/1.run", content);
+      file = await opened(readFs(), "r/1.run");
+      spans = [];
+      failAt = undefined;
+      const slice = BrowserFile.prototype.slice;
+      vi.spyOn(BrowserFile.prototype, "slice").mockImplementation(function (this: BrowserFile, from = 0, to = content.length) {
+        spans.push([from, to - from]);
+        const blob = slice.call(this, from, to);
+        if (failAt !== undefined && from <= failAt && failAt < to) {
+          // Fails last, so an error put on another span's reads would stay.
+          blob.arrayBuffer = () => new Promise((_, reject) => setTimeout(reject, 20, new DOMException("the disk failed", "NotReadableError")));
+        }
+        return blob;
+      });
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Whether `got` is the `length` bytes at `offset`, in a buffer of its own. */
+    const isAt = (got: Uint8Array, offset: number, length: number) =>
+      got.byteLength === length && got.buffer.byteLength === length && got.every((b, i) => b === content[offset + i]);
+
+    /** The spans that serve `reads`, issued together. */
+    async function spansOf(...reads: [offset: number, length: number][]): Promise<typeof spans> {
+      spans = [];
+      const got = await Promise.all(reads.map(([offset, length]) => file.read(offset, length)));
+      expect(got.map((b, i) => isAt(b, ...reads[i]!))).toEqual(reads.map(() => true));
+      return spans;
+    }
+
+    it("reads through a small gap, in any order, and reads far-apart ranges alone", async () => {
+      expect(await spansOf([64 * KiB, 100], [0, 100], [100, 100])).toEqual([[0, 64 * KiB + 100]]);
+      expect(await spansOf([0, 100], [128 * KiB + 100, 100])).toEqual([[0, 128 * KiB + 200]]);
+      expect(await spansOf([0, 100], [128 * KiB + 101, 100])).toEqual([[0, 100], [128 * KiB + 101, 100]]);
+    });
+
+    it("splits a long run of pages so that no span passes 1 MiB, and reads a longer range whole", async () => {
+      const pages = Array.from({ length: 96 }, (_, p): [number, number] => [p * 32 * KiB, 32 * KiB]);
+      expect(await spansOf(...pages)).toEqual([[0, MiB], [MiB, MiB], [2 * MiB, MiB]]);
+      expect(await spansOf([5, 3 * MiB])).toEqual([[5, 3 * MiB]]);
+    });
+
+    it("joins the reads of callers that wake on the same promise a few turns apart", async () => {
+      const woke = Promise.resolve();
+      const caller = async (at: number, turns: number) => {
+        await woke;
+        for (let i = 0; i < turns; i++) await null;
+        return file.read(at, 100);
+      };
+      await Promise.all([caller(0, 0), caller(100, 1), caller(200, 2)]);
+      expect(spans).toEqual([[0, 300]]);
+    });
+
+    it("gives every read of a batch the bytes it gets alone, however the ranges overlap or nest", async () => {
+      const want = fc.record({
+        offset: fc.oneof(fc.integer({ min: 0, max: 512 }), fc.integer({ min: 0, max: (3 * MiB) / 2 })),
+        length: fc.oneof(fc.integer({ min: 0, max: 512 }), fc.integer({ min: 0, max: 160 * KiB })),
+      });
+      await fc.assert(
+        fc.asyncProperty(fc.array(want, { minLength: 1, maxLength: 8 }), async (wants) => {
+          const got = await Promise.all(wants.map((w) => file.read(w.offset, w.length)));
+          expect(wants.findIndex((w, i) => !isAt(got[i]!, w.offset, w.length))).toBe(-1);
+        }),
+        { numRuns: 100 },
+      );
+    });
+
+    it("rejects the reads of a failed span and no others", async () => {
+      failAt = 3 * MiB;
+      const settled = await Promise.allSettled([file.read(0, 100), file.read(3 * MiB, 100), file.read(3 * MiB + 100, 100)]);
+      expect(settled).toMatchObject([
+        { status: "fulfilled" },
+        { status: "rejected", reason: { name: "StorageUnavailableError", cause: { name: "NotReadableError" } } },
+        { status: "rejected" },
+      ]);
+    });
   });
 
   it("ends the worker once the last fs quiesced and its last file closed, and starts another for the next fs", async () => {

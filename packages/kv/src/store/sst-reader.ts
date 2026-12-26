@@ -100,24 +100,11 @@ export class SstReader {
    * `reverse`. With `patterns`, only the puts whose value holds every
    * pattern, and every large put, whose bytes the caller loads and judges.
    * Each block is walked in place, so a record left out allocates nothing.
+   *
+   * Scans admit blocks to probation. Only entering a block can miss, and a
+   * miss leaves the cursor where it was.
    */
   cursor(bounds?: ScanBounds, reverse = false, patterns?: readonly Uint8Array[]): LayerCursor {
-    return this.#blocks(bounds, reverse, patterns);
-  }
-
-  /** Drops this run's cached bytes. */
-  close(): void {
-    this.#cache.dropRun(this.#runId);
-  }
-
-  /**
-   * A cursor over the blocks that may hold keys in `bounds`, in key order or
-   * from the last block back. `seek` is where the first block starts: `start`,
-   * or `endExclusive` going back. `stop` is the other bound, given only for a
-   * block that may hold a key past it. Scans admit blocks to probation. Only
-   * entering a block can miss, and a miss leaves the cursor where it was.
-   */
-  #blocks(bounds: ScanBounds | undefined, reverse: boolean, patterns?: readonly Uint8Array[]): LayerCursor {
     const range = this.range;
     const index = this.#index;
     if (!range) return NO_ENTRIES;
@@ -125,8 +112,10 @@ export class SstReader {
     const blockCount = index.sepEnd.length;
     const start = bounds?.start;
     const end = bounds?.endExclusive;
+    /** The bound the scan ends at. */
     const stopAt = reverse ? start : end;
     const step = reverse ? -1 : 1;
+    /** Where the first block starts, undefined once the scan entered it. */
     let seek = reverse ? end : start;
     let b = reverse
       ? seek ? blockBelow(index, seek) : blockCount - 1
@@ -134,7 +123,7 @@ export class SstReader {
     let entered = false;
     let take: (() => BlockEntry | undefined) | undefined;
     let cur: BlockEntry | undefined | null = null;
-    let ahead: ReadAhead | undefined;
+    let ahead: ReturnType<typeof readAhead> | undefined;
     const peek = (): BlockEntry | undefined | Miss => {
       if (cur !== null) return cur;
       for (;;) {
@@ -181,6 +170,11 @@ export class SstReader {
         if (cur) cur = null;
       },
     };
+  }
+
+  /** Drops this run's cached bytes. */
+  close(): void {
+    this.#cache.dropRun(this.#runId);
   }
 
   /**
@@ -236,8 +230,6 @@ export class SstReader {
  * The scan keeps what arrives, so entering such a block is not a cache hit
  * and one pass over the data still shows no reuse.
  */
-type ReadAhead = ReturnType<typeof readAhead>;
-
 function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, step: 1 | -1): readonly [extend: (b: number) => void, take: (b: number) => BlockBytes | undefined] {
   const blocks = new Map<number, BlockBytes>();
   let windowSize = 0;

@@ -132,7 +132,7 @@ function sourceSync(): string[] {
   need("db.ts", /return await withLock\(openLock\(name\), \(\) => openStores\(name, options, connect\(name\)\), "shared"\);/, "openDb holds the open lock shared until it resolves");
   need(
     "opfs/read-worker.ts",
-    /\{ mode: "shared" \}, \(\) => \(granted\(\), held\)\)[\s\S]*?if \(m\.bytes === undefined\) await ready\(f\);\s*post\(/,
+    /\{ mode: "shared" \}, \(\) => \(granted\(\), held\)\)[\s\S]*?const size = m\.bytes \?\? \(await ready\(f\)\)\.size;\s*post\(\{ id: m\.id, size \}\);/,
     "the read worker takes the shared run lock, then checks that the file exists unless the tab knows it is there",
   );
   need("host/reclaim.ts", /if \(retained\.has\(path\)\) continue;\s*if \(!\(await fs\.removeUnlessOpen\(path\)/, "reclaimRuns removes a run only through removeUnlessOpen");

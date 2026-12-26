@@ -136,7 +136,7 @@ export type EncodedRun = {
 };
 
 /**
- * Walks the records of one block in place. `next` reads the record at `#o`
+ * Walks the records of one block in place. `next` reads the record at `o`
  * into the fields, so a reader copies out only what it keeps. Keys are the
  * block's `prefixLen` bytes at `prefixAt`, then the record's suffix.
  */

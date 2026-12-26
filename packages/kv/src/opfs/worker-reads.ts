@@ -162,8 +162,8 @@ export function openWorkerReadFs(name: DbName, parent: Promise<FileSystemDirecto
       hold(1);
       const m = await reader
         .ask({ kind: "open", id: file, fs: id, sync: !quiesced, db: name, path, bytes })
-        .catch((error: unknown) => ({ size: -1, error }));
-      if (m.size < 0) {
+        .catch((error: unknown) => ({ size: undefined, error }));
+      if (m.size === undefined) {
         hold(-1);
         if (m.error) throw m.error;
         return undefined;
