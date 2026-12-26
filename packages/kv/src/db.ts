@@ -11,6 +11,7 @@ import {
 import {
   CommitError,
   CorruptDatabaseError,
+  OpfsLsmError,
   StorageFullError,
   StorageUnavailableError,
   closed as throwClosed,
@@ -391,7 +392,7 @@ async function openStores(
     );
     heldWal = wal;
     // Pairs the WAL with a manifest before the first read or write resolves.
-    // Nothing checks that the recorded manifest's runs are there: a read finds one gone (`holding`).
+    // Nothing checks that the recorded manifest's runs are there: a read finds one gone (`readFailed`).
     const recovering = reconcileOpen(wal, tabFs, () => ingest.repair(name));
     recovering.catch(() => undefined);
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
@@ -534,6 +535,8 @@ async function headStart(fs: ReadFs, head: HeadStart): Promise<void> {
 
 /** Tries under the reclaim lock: each failure means files really are gone. */
 const GENERATION_RETRIES = 8;
+/** How long a failed read waits for the host. A worker that died after it loaded never answers. */
+const REPAIR_WAIT_MS = 5_000;
 /** Why a catch-up or write attempt must run again: "behind" when another load installed a newer generation, "gone" when a file of the tail's generation is missing. */
 type Retry = "behind" | "gone";
 
@@ -591,7 +594,7 @@ function createDb(
   };
   /** The newest generation loaded and not yet installed. */
   let loaded: Layers | undefined = undefined;
-  /** Settles once the host looked at the files, after a read found one broken (`holding`). */
+  /** Settles once the host looked at the files, after a read found one broken (`readFailed`). Unset when it could not look. */
   let repaired: Promise<void> | undefined = undefined;
   /** Open runs of every held generation by path. Paths are immutable, so a hit never goes stale. */
   const openRuns = new Map<string, Run>();
@@ -1033,24 +1036,56 @@ function createDb(
   ): Promise<T> {
     const layers = installed;
     const read = () => attempt(layers.levels);
-    const first = held ? held.attempt(read) : read();
+    let first: Maybe<T>;
+    try {
+      first = held ? held.attempt(read) : read();
+    } catch (err) {
+      return readFailed(err);
+    }
     if (!(first instanceof Miss)) return first;
     return holding(layers, () => (held ?? new ReadSet()).settle(read, first));
   }
 
   /**
-   * Runs `read` holding `layers`. A read that fails on a handle closed
-   * meanwhile throws ClosedError. One that meets corruption has the host
-   * look first: a manifest that can stand in is recorded, for the next open.
+   * How every failed read rejects, of the handle, a view or a `range`. On a
+   * handle closed meanwhile it throws ClosedError. One that met corruption
+   * has the host look first: a manifest that can stand in is recorded, for
+   * the next open. It says CorruptDatabaseError only once the host answered.
+   * A host that could not look proves nothing about the data: the read
+   * rejects with that failure, and the next failed read asks again.
    */
+  async function readFailed(err: unknown): Promise<never> {
+    ensureOpen();
+    if (err instanceof CorruptDatabaseError) await (repaired ??= hostLook());
+    throw err;
+  }
+
+  /** Has the host look at the files. Resolves once it answered, and rejects when it could not look. */
+  async function hostLook(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const silent = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new StorageUnavailableError("the host did not answer")), REPAIR_WAIT_MS);
+    });
+    try {
+      await Promise.race([ingestClient.repair(name), silent]);
+    } catch (failure) {
+      // The host's refusal. The read's own error names the file.
+      if (failure instanceof CorruptDatabaseError) return;
+      repaired = undefined;
+      // A browser error in the host crosses the port as a plain Error.
+      throw failure instanceof OpfsLsmError ? failure : unavailable("the repair", failure);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Runs `read` holding `layers`. */
   async function holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
     retain(layers);
     try {
       return await read();
     } catch (err) {
-      ensureOpen();
-      if (err instanceof CorruptDatabaseError) await (repaired ??= ingestClient.repair(name).catch(() => undefined));
-      throw err;
+      return await readFailed(err);
     } finally {
       release(layers);
     }
@@ -1280,6 +1315,7 @@ function createDb(
           return [step, () => release(layers)];
         },
         ensureOpen,
+        readFailed,
       ),
     async view(body) {
       ensureOpen();
@@ -1294,7 +1330,7 @@ function createDb(
           retain(layers);
           return () => release(layers);
         },
-        ensureOpen,
+        readFailed,
       );
       try {
         return await body(snap);

@@ -13,11 +13,13 @@
  * Differential: every scripted source run through `rangeScan` and through
  * an async generator written to the same rules must give each call the same
  * outcome (entry key, done, or error name and message), settle the calls in
- * the same order, and start and release the layers as many times. The host fails like `DbImpl.range`: once closed, `check` and
- * `failed` throw `ClosedError`.
+ * the same order, and start and release the layers as many times. The host
+ * fails like a handle's `range`: once closed, `check` throws `ClosedError`
+ * and `failed` rejects with it. Open, `failed` rejects with the scan's error.
  * Properties of `rangeScan` alone, in every run:
  * - SameAsGenerator: the logs agree;
  * - ReleaseOnce: a scan releases at most once, and only after a start;
+ * - FreedFirst: a failed scan lets go before `failed` runs, which can wait for the host;
  * - Lazy: nothing starts before the first `next()`;
  * - EndReleases: once a call settled with done or an error, a started scan
  *   has released.
@@ -41,7 +43,7 @@ type Script = { readonly items: readonly Item[]; readonly startThrows: boolean }
 type Action = "next" | "return" | "load" | "close";
 const ACTIONS: readonly Action[] = ["next", "return", "load", "close"];
 
-type Host = { start(): { step: ScanStep; release: () => void }; check(): void; failed(): void };
+type Host = { start(): { step: ScanStep; release: () => void }; check(): void; failed(err: unknown): Promise<never> };
 
 /** One run's source, host and log. Loads settle only on a "load" action, oldest first. */
 function world(script: Script) {
@@ -50,6 +52,7 @@ function world(script: Script) {
   let closed = false;
   let starts = 0;
   let releases = 0;
+  let heldAtFail = false;
   let i = 0;
   /** The Miss of item i while its load waits, and whether it loaded. */
   let pending: { miss: Miss; loaded: boolean } | undefined;
@@ -99,8 +102,10 @@ function world(script: Script) {
     check() {
       if (closed) throw new ClosedError("database is closed");
     },
-    failed() {
+    async failed(err) {
+      heldAtFail ||= releases < starts;
       if (closed) throw new ClosedError("database is closed");
+      throw err;
     },
   };
   return {
@@ -110,7 +115,7 @@ function world(script: Script) {
     close: () => {
       closed = true;
     },
-    counts: () => ({ starts, releases }),
+    counts: () => ({ starts, releases, heldAtFail }),
   };
 }
 
@@ -121,8 +126,7 @@ function generatorScan(host: Host): AsyncIterator<{ key: Uint8Array; value: Uint
     try {
       scan = host.start();
     } catch (err) {
-      host.failed();
-      throw err;
+      return await host.failed(err);
     }
     try {
       for (;;) {
@@ -133,8 +137,7 @@ function generatorScan(host: Host): AsyncIterator<{ key: Uint8Array; value: Uint
           host.check();
           yield entryOf(e);
         } catch (err) {
-          host.failed();
-          throw err;
+          return await host.failed(err);
         }
       }
     } finally {
@@ -186,8 +189,9 @@ async function run(script: Script, actions: readonly Action[], real: boolean): P
     else call(a);
     await drain();
     if (real) {
-      const { starts, releases } = w.counts();
+      const { starts, releases, heldAtFail } = w.counts();
       if (releases > starts || releases > 1) problems.push(`ReleaseOnce: ${releases} releases after ${starts} starts`);
+      if (heldAtFail) problems.push("FreedFirst: a failed scan still held its layers when `failed` ran");
       if (starts > 0 && !firstNext) problems.push("Lazy: the scan started before the first next()");
       if (ended.length > 0 && starts > 0 && releases === 0) problems.push(`EndReleases: call #${ended[0]} ended the scan and it holds its layers`);
     }
@@ -247,4 +251,4 @@ for (const script of all) {
     }
   }
 }
-console.log(`SameAsGenerator, ReleaseOnce, Lazy, EndReleases: hold over ${runs} runs (${all.length} sources of up to ${MAX_ITEMS} entries, every sequence of ${DEPTH} actions)`);
+console.log(`SameAsGenerator, ReleaseOnce, FreedFirst, Lazy, EndReleases: hold over ${runs} runs (${all.length} sources of up to ${MAX_ITEMS} entries, every sequence of ${DEPTH} actions)`);
