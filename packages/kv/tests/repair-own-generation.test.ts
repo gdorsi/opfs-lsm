@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkDbName } from "../src/check.js";
 import { holdingFiles } from "../src/locks.js";
 import { openExistingWal } from "../src/idb/wal.js";
-import { CorruptDatabaseError, type Db } from "../src/index.js";
+import { CorruptDatabaseError, StorageUnavailableError, type Db } from "../src/index.js";
 import { loadGeneration } from "../src/store/generation.js";
 import { createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 
-/** A host skips the check of a generation it published itself: a tab's request must make it look again. */
+/** A tab that finds the recorded generation broken has the host recover, and what the app hears when that cannot finish. */
 const enc = new TextEncoder();
 const utf = (s: string) => enc.encode(s);
 const opened: Db[] = [];
@@ -88,5 +88,37 @@ describe("a host that published the recorded generation itself", () => {
     await host.ingest(name, true);
     await second.sync();
     for (let i = 0; i < 5; i++) expect(await second.get(utf(`k${i}`))).toEqual(utf(`v${i}`));
+  });
+});
+
+describe("an open over a lost manifest, while another tab keeps writing", () => {
+  it("rejects as unavailable, not corrupt, and resolves once the writes pause", async () => {
+    const name = "repair-busy";
+    const fs = new MemoryFs();
+    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const open = async () => {
+      const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
+      opened.push(db);
+      return db;
+    };
+    const writer = await open();
+    await writer.put(utf("k"), utf("v"));
+    await host.ingest(name, true);
+    await writer.sync();
+    for (const path of fs.publishedPaths()) if (path.startsWith("m/")) await fs.remove(path);
+
+    // Recovery looks for the lost manifest between its read of the WAL and its write: a put lands there every time.
+    let puts = 0;
+    const read = fs.read.bind(fs);
+    const busy = vi.spyOn(fs, "read").mockImplementation(async (path, offset, length) => {
+      if (path.startsWith("m/")) await writer.put(utf("w"), utf(`${++puts}`));
+      return read(path, offset, length);
+    });
+    await expect(open()).rejects.toBeInstanceOf(StorageUnavailableError);
+    expect(puts).toBeGreaterThan(0);
+
+    busy.mockRestore();
+    const reopened = await open();
+    expect(await reopened.get(utf("w"))).toEqual(utf(`${puts}`));
   });
 });
