@@ -124,7 +124,6 @@ export async function pumpMerge(
 ): Promise<MergedRun[]> {
   const outputs: MergedRun[] = [];
   const created: string[] = [];
-  let outPath: string | undefined;
   let outWriter: FileWriter | undefined;
   let writing: Promise<void> | undefined;
   // The bytes read ahead: `size` of them at `at` in `from`.
@@ -157,9 +156,9 @@ export async function pumpMerge(
         }
         case WRITE:
           if (!outWriter) {
-            outPath = name(outputs.length);
-            created.push(outPath);
-            outWriter = await fs.create(outPath);
+            const path = name(outputs.length);
+            created.push(path);
+            outWriter = await fs.create(path);
           }
           await writing;
           // It throws at the next write or at the end of the run.
@@ -170,7 +169,7 @@ export async function pumpMerge(
           // A run ends in its footer, so a write came first and opened the file.
           await writing;
           await outWriter!.finish();
-          outputs.push({ path: outPath!, ...got });
+          outputs.push({ path: name(outputs.length), ...got });
           outWriter = undefined;
           break;
         case YIELD:
