@@ -42,8 +42,6 @@ function trimPage<H>(hits: H[], keyOf: (hit: H) => Uint8Array, limit: number | u
 
 const nothing = () => undefined;
 
-type Merge = readonly [ranges: ScanPlan["ranges"], repeats: boolean, reverse: boolean, offset: number, want: number | undefined];
-
 /**
  * Hands `each` the entries of every range in the order of the bytes after
  * each range's `skip`, past `offset` and at most `want`, and returns how
@@ -52,7 +50,7 @@ type Merge = readonly [ranges: ScanPlan["ranges"], repeats: boolean, reverse: bo
  * going back. The iterators hold the snapshot's readers until the last one
  * is returned.
  */
-async function merge(snap: ViewSnapshot, [ranges, repeats, reverse, offset, want]: Merge, each: (entry: Entry) => void): Promise<number> {
+async function merge(snap: ViewSnapshot, [ranges, repeats, reverse, offset, want]: Scan, each: (entry: Entry) => void): Promise<number> {
   const cap = want === undefined ? {} : { limit: offset + want };
   const iters = ranges.map(({ range }) => snap.range({ ...range, ...cap })[Symbol.asyncIterator]());
   const heads: (Entry | undefined)[] = [];
@@ -86,7 +84,7 @@ async function merge(snap: ViewSnapshot, [ranges, repeats, reverse, offset, want
 }
 
 /** The entries of a merge, each with `value` of its bytes. */
-async function mergeEntries<V>(snap: ViewSnapshot, plan: Merge, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
+async function mergeEntries<V>(snap: ViewSnapshot, plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
   const out: { key: Uint8Array; value: V }[] = [];
   await merge(snap, plan, (entry) => out.push({ key: entry.key, value: value(entry.value) }));
   return out;
@@ -106,7 +104,7 @@ type Scan = readonly [
 
 /** The entries of the query, each with `value` of its bytes. */
 function scan<V>(snap: ViewSnapshot, plan: Scan, value: Decode<V>): Promise<{ key: Uint8Array; value: V }[]> {
-  return plan[7] ? snap.rangeValues(plan[7], value) : mergeEntries(snap, plan as unknown as Merge, value);
+  return plan[7] ? snap.rangeValues(plan[7], value) : mergeEntries(snap, plan, value);
 }
 
 /** `peek` extra entries tell whether another page follows. `range` is the query's one range, when it has one. */
@@ -172,7 +170,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     }
     const rowOf = (h: Entry) => entryRowKey(target, h.key, h.value);
     if (!range) {
-      const page = await mergeEntries(this.snap, plan as unknown as Merge, (bytes) => bytes);
+      const page = await mergeEntries(this.snap, plan, (bytes) => bytes);
       next = trimPage(page, (h) => h.key, limit);
       slots = await this.snap.getMany(page.map(rowOf), add);
     } else {
@@ -218,7 +216,7 @@ export class SnapshotReader<T extends JsonDoc, Ix> implements CollectionSnapshot
     const plan = planOf(this.coll, q as QueryInput, 0);
     const [ranges, repeats, , offset, , , limit, range] = plan;
     if (range) return this.snap.count(range);
-    if (repeats) return merge(this.snap, plan as unknown as Merge, () => {});
+    if (repeats) return merge(this.snap, plan, () => {});
     // Each range counts at most what the page can hold, and the ranges share no document.
     const cap = limit === undefined ? {} : { limit: offset + limit };
     const counts = await Promise.all(ranges.map((r) => this.snap.count({ ...r.range, ...cap })));
