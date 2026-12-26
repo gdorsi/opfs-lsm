@@ -318,4 +318,30 @@ describe("BrowserFs folder lookup and removal", () => {
     await found.removeFolder();
     expect(await findBrowserFs(checkDbName("present"), "writable")).toBeUndefined();
   });
+
+  it("looks a folder up once for every call on it, and again after a lookup that found none", async () => {
+    const write = async (fs: AsyncFs, path: string) => {
+      const w = await fs.create(path);
+      await w.write(utf(path));
+      await w.finish();
+    };
+    const made = await openBrowserFs("lookups");
+    // The write runs beside lookups of the folders it makes.
+    const [early, listed] = await Promise.all([made.read("l1/deep/a.sst", 0, 1), made.list("l1"), write(made, "l1/deep/a.sst")]);
+    expect([early, listed]).toEqual([undefined, []]);
+    expect(await made.list("l1")).toEqual(["deep"]);
+    expect(await made.read("l1/deep/a.sst", 0, Number.POSITIVE_INFINITY)).toEqual(utf("l1/deep/a.sst"));
+
+    const fs = (await findBrowserFs(checkDbName("lookups"), "writable"))!;
+    const db = (root.children.get("opfs-lsm") as FakeDir).children.get("lookups") as FakeDir;
+    const lookUps = [db, db.children.get("l1") as FakeDir].map((dir) => vi.spyOn(dir, "getDirectoryHandle"));
+    await write(fs, "l1/deep/b.sst");
+    await Promise.all([fs.read("l1/deep/b.sst", 0, 1), fs.list("l1/deep"), fs.remove("l1/deep/b.sst")]);
+    expect(lookUps.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it("rejects a write when the root itself is not found", async () => {
+    const gone = Promise.reject<FileSystemDirectoryHandle>(new DOMException("the root is gone", "NotFoundError"));
+    await expect(new BrowserFs(gone, checkDbName("no-root"), "writable").create("l0/a.sst")).rejects.toThrow("the root is gone");
+  });
 });

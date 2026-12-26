@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bloomHash } from "../src/store/bloom.js";
 import { compareBytes } from "../src/bytes.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
@@ -6,7 +6,12 @@ import type { SstEntry } from "../src/store/sst.js";
 import type { MemRow } from "../src/store/memtable.js";
 import { decodeSst, encodeSstRef, SST_BLOCK_TARGET, sstBlockIndex, sstGet, sstRunEnd } from "./oracle/sst-ref.js";
 import { SstReader } from "../src/store/sst-reader.js";
-import { coalesceReads } from "../src/opfs/coalesce-reads.js";
+import type { OpenFile } from "../src/opfs/async-fs.js";
+import { openBrowserFs, openParent } from "../src/opfs/browser-fs.js";
+import { openWorkerReadFs } from "../src/opfs/worker-reads.js";
+import { checkDbName } from "../src/check.js";
+import { BrowserFile, fakeOpfs } from "./fake-opfs.js";
+import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 import { bytesFile, cacheUsage, drain, loadsDone, runGet, readerOf } from "./runs.js";
 import { cat, EDGE_CASES, indexWorkload, utf } from "./sst-workloads.js";
 import { asSeq } from "../src/seq.js";
@@ -189,7 +194,7 @@ describe("lazy sst reader", () => {
     expect(together.count).toBe(alone.count);
   });
 
-  describe("a cold scan through coalesced reads", () => {
+  describe("a cold scan through the read worker, without sync access handles", () => {
     const entries: SstEntry[] = Array.from({ length: 15_000 }, (_, i): SstEntry => ({
       kind: "put",
       key: utf(`k${String(i).padStart(6, "0")}`),
@@ -202,20 +207,43 @@ describe("lazy sst reader", () => {
     const blocks = index.sepEnd.length;
     const dataEnd = index.blockStart[blocks]!;
 
-    function coldRun(reads: Reads): SstReader {
-      const read = coalesceReads(async (offset, length) => {
+    let file: OpenFile;
+    /** What the worker read from the file. */
+    let reads: Reads;
+
+    beforeEach(async () => {
+      const root = fakeOpfs();
+      Object.defineProperty(navigator, "storage", { value: { getDirectory: async () => root }, configurable: true });
+      vi.stubGlobal("Worker", workerGlobal());
+      const writer = await (await openBrowserFs("cold-scan")).create("l1/a.sst");
+      await writer.write(body);
+      await writer.finish();
+      file = (await openWorkerReadFs(checkDbName("cold-scan"), openParent()).open("l1/a.sst"))!;
+      const slice = BrowserFile.prototype.slice;
+      vi.spyOn(BrowserFile.prototype, "slice").mockImplementation(function (this: BrowserFile, from = 0, to = body.length) {
         reads.count++;
-        reads.bytes += length;
-        if (offset + length > dataEnd) reads.tails++;
-        return body.slice(offset, offset + length).buffer;
+        reads.bytes += to - from;
+        if (to > dataEnd) reads.tails++;
+        return slice.call(this, from, to);
       });
-      return readerOf({ size: body.byteLength, read }, end);
+    });
+
+    afterEach(() => {
+      endReadWorkers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(navigator, "storage");
+    });
+
+    /** The run with nothing cached, and `reads` counted from zero. */
+    function coldRun(): SstReader {
+      reads = new Reads();
+      return readerOf(file, end);
     }
 
     for (const reverse of [false, true]) {
       it(`reads ${reverse ? "back" : "forward"} through every block in a few reads, and nothing past the blocks`, async () => {
-        const reads = new Reads();
-        const got = await drain(coldRun(reads).cursor(undefined, reverse));
+        const got = await drain(coldRun().cursor(undefined, reverse));
         const want = reverse ? [...entries].reverse() : entries;
         expect(got.map(show)).toEqual(want.map(show));
         expect(blocks).toBeGreaterThan(80);
@@ -226,7 +254,7 @@ describe("lazy sst reader", () => {
     }
 
     it("returns exactly the keys inside bounds that fall on, between and across block edges, both ways", async () => {
-      const reader = coldRun(new Reads());
+      const reader = coldRun();
       for (let i = 400; i < 700; i += 7) {
         for (const start of [entries[i]!.key, cat(entries[i]!.key, Uint8Array.of(0))]) {
           for (const width of [0, 1, 13, 160]) {
@@ -238,23 +266,21 @@ describe("lazy sst reader", () => {
           }
         }
       }
-    });
+    }, 30_000);
 
     it("reads no block past the one a short scan ends in", async () => {
-      const reads = new Reads();
-      expect(await drain(coldRun(reads).cursor({ start: utf("k000010"), endExclusive: utf("k000020") }))).toHaveLength(10);
+      expect(await drain(coldRun().cursor({ start: utf("k000010"), endExclusive: utf("k000020") }))).toHaveLength(10);
       expect(reads).toMatchObject({ count: 1, bytes: index.blockStart[1], tails: 0 });
     });
 
     it("reads no block that starts at a scan's end bound", async () => {
       // Blocks start every 150 or so keys, so some of these bounds are the first key of a block.
       for (let i = 400; i < 700; i++) {
-        const atKey = new Reads();
-        const beforeKey = new Reads();
-        expect(await drain(coldRun(atKey).cursor({ endExclusive: entries[i]!.key }))).toHaveLength(i);
-        expect(await drain(coldRun(beforeKey).cursor({ endExclusive: cat(entries[i - 1]!.key, Uint8Array.of(0)) }))).toHaveLength(i);
-        expect(atKey.bytes, `end bound ${i}`).toBe(beforeKey.bytes);
+        expect(await drain(coldRun().cursor({ endExclusive: entries[i]!.key }))).toHaveLength(i);
+        const atKey = reads.bytes;
+        expect(await drain(coldRun().cursor({ endExclusive: cat(entries[i - 1]!.key, Uint8Array.of(0)) }))).toHaveLength(i);
+        expect(atKey, `end bound ${i}`).toBe(reads.bytes);
       }
-    });
+    }, 30_000);
   });
 });

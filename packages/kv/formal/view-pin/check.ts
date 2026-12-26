@@ -168,7 +168,7 @@ const sameKey = (key: Uint8Array) => (r: MemRow) => r.key.length === key.length 
 /** What `taken` reads differs from what it read when taken, in words, or undefined. */
 function drift({ pin, range, want }: Taken): string | undefined {
   // A range answers `get` for the keys inside the bounds it was taken with, as a scan asks.
-  const reads: [string, MemRange, MemRows, readonly MemRow[], readonly Uint8Array[]][] = [];
+  const reads: [string, MemRange, Pick<MemRows, "get">, readonly MemRow[], readonly Uint8Array[]][] = [];
   if (range) {
     const keep = inBounds(range.bounds);
     reads.push([range.bounds ? "a bounded live range" : "a live range", range.range, range.range, want.filter((r) => keep(r.key)), PROBES.filter(keep)]);
