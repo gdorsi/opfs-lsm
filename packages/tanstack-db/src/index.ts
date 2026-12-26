@@ -228,7 +228,7 @@ class EagerRun {
       const writes: Message[] = [];
       for (const doc of snapshot?.docs ?? []) writes.push({ type: "update", value: doc });
       for (const event of events) {
-        for (const c of event.changes) writes.push(c.deleted ? { type: "delete", key: c.id } : { type: "update", value: c.doc! });
+        for (const c of event.changes) writes.push(c.deleted ? { type: "delete", key: c.id } : { type: "update", value: c.doc });
       }
       this.p.begin(snapshot ? { snapshot: true } : undefined);
       for (const write of writes) this.p.write(write);
@@ -439,7 +439,7 @@ class DemandRun {
     const row = live.synced.get(change.id);
     if (row ? row.seq >= seq : live.demands.size === 0) return;
     if (change.deleted) return batch.remove(change.id);
-    const doc = change.doc!;
+    const { doc } = change;
     if (this.wants(live, doc, row ? undefined : seq)) batch.put(doc, seq);
     else batch.remove(change.id);
   }

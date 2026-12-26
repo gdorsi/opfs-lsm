@@ -24,18 +24,18 @@ export type Clause =
 export type Dir = "asc" | "desc";
 
 /** A query, as data. `where` holds when every clause does. */
-export type QuerySpec = readonly [
-  where: readonly Clause[],
-  order: readonly (readonly [path: string, dir: Dir])[],
-  limit?: number | undefined,
-  offset?: number | undefined,
-];
+export type QuerySpec = {
+  readonly where: readonly Clause[];
+  readonly order: readonly (readonly [path: string, dir: Dir])[];
+  readonly limit?: number;
+  readonly offset?: number;
+};
 
 const BOUNDS = ["gt", "gte", "lt", "lte"] as const;
 
 function boundOf(cond: Record<string, unknown>, open: "gt" | "lt", closed: "gte" | "lte"): Bound | undefined {
   const inclusive = cond[closed] !== undefined;
-  if (inclusive && cond[open] !== undefined) badQuery(`${open} and ${closed}`);
+  if (inclusive && cond[open] !== undefined) badQuery(`${open} and ${closed} together`);
   const value = cond[inclusive ? closed : open];
   if (value === undefined) return undefined;
   if (value === null) badQuery("null bound");
@@ -150,7 +150,7 @@ export function matcher(where: readonly Clause[]): Matcher {
 export type OrderKey = readonly [paths: readonly string[], desc: readonly boolean[]];
 
 /** `id` follows the `orderBy` fields, descending only when every one of them is. A field named twice, or after `id`, orders nothing. */
-export function orderKey(order: QuerySpec[1]): OrderKey {
+export function orderKey(order: QuerySpec["order"]): OrderKey {
   const paths: string[] = [];
   const desc: boolean[] = [];
   for (const [path, dir] of order) {

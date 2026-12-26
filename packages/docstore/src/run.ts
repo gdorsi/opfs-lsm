@@ -39,7 +39,7 @@ const matching = (docs: readonly (JsonDoc | undefined)[], matches: Matcher) => d
  * `plan.or`.
  */
 async function resolve(snap: Reads, plan: Ranges): Promise<readonly [Ranges, QueryInput[]]> {
-  const [, index, planEq, , , , , or] = plan;
+  const { index, eq: planEq, or } = plan;
   const eq: Scalar[][] = [];
   let n = planEq.reduce((product, slot) => product * (slot?.length ?? 1), 1);
   for (const slot of planEq) {
@@ -60,16 +60,16 @@ async function resolve(snap: Reads, plan: Ranges): Promise<readonly [Ranges, Que
 
 /** The documents of the query, in its order, from `offset` and up to `limit`. */
 export async function readDocs(snap: Reads, [spec, plan, matches, compare]: Compiled): Promise<JsonDoc[]> {
-  const [, , limit, offset = 0] = spec;
+  const { limit, offset = 0 } = spec;
   if (!plan) return [];
-  // No plan but `none` has a limit of 0.
+  // A query with a limit of 0 has no plan.
   const end = limit && offset + limit;
-  let ids = plan[0] === 0 ? plan[1] : undefined;
+  let ids = plan.kind === "ids" ? plan.ids : undefined;
   let docs: JsonDoc[] = [];
-  if (plan[0] === 1) {
+  if (plan.kind === "ranges") {
     const [run, ranges] = await resolve(snap, plan);
-    const [, , , , , ordered, exact] = run;
-    let or = run[7];
+    const { ordered, exact } = run;
+    let { or } = run;
     if (exact && ordered) return window(snap, ranges, offset, limit);
     // A read in order stops at the window's end, so it reads in pages. The first holds four windows: while the
     // documents are not in memory, a second page costs more than they do.
@@ -106,8 +106,8 @@ export async function readDocs(snap: Reads, [spec, plan, matches, compare]: Comp
 /** How many documents pass the `where` of the plan. An exact plan counts index entries and reads no document. */
 export async function readCount(snap: Reads, plan: ReadPlan, matches: Matcher): Promise<number> {
   if (!plan) return 0;
-  if (plan[0] === 0) return matching(await snap.getMany(plan[1]), matches).length;
-  const [[, , , , , , exact], ranges] = await resolve(snap, plan);
+  if (plan.kind === "ids") return matching(await snap.getMany(plan.ids), matches).length;
+  const [{ exact }, ranges] = await resolve(snap, plan);
   let n = 0;
   for (const range of ranges) {
     if (exact) n += await snap.count(range);

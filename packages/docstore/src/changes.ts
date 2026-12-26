@@ -1,5 +1,5 @@
 import { ClosedError, type ChangeEvent, type ChangeOp } from "@opfs-lsm/kv";
-import { declaredIndex, parseCatalog, type BoundCollection } from "./catalog.js";
+import { declaredIndex, type BoundCollection } from "./catalog.js";
 import { decodeDocs, indexEntries, type StoredDoc } from "./derive.js";
 import {
   CATALOG_KEY,
@@ -10,10 +10,8 @@ import {
   idOf,
   keyId,
   keyString,
-  rowPrefix,
   touches,
   utf8Bytes,
-  type CollectionId,
 } from "./keys.js";
 import type { IndexEntry, JsonDoc } from "./schema.js";
 import type { StoreCore } from "./store.js";
@@ -22,12 +20,14 @@ import type { StoreCore } from "./store.js";
 export type ClosedReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
 
 /** The documents of an event are parsed together on the first access to any `doc`, so a listener that only needs `id` pays no JSON.parse. `deleted` tells a delete from a put without parsing. */
-export type DocChange<T extends JsonDoc> = {
-  readonly id: string;
-  readonly deleted: boolean;
-  /** The stored form after the change. Undefined for a delete. */
-  readonly doc: T | undefined;
-};
+export type DocChange<T extends JsonDoc> =
+  | {
+      readonly id: string;
+      readonly deleted: false;
+      /** The stored form after the change. */
+      readonly doc: T;
+    }
+  | { readonly id: string; readonly deleted: true; readonly doc: undefined };
 
 export type CollectionChange<T extends JsonDoc> =
   | { readonly kind: "append"; readonly seq: number; readonly changes: readonly DocChange<T>[] }
@@ -45,6 +45,8 @@ export type FeedEvent<T extends JsonDoc = JsonDoc> =
 type EntryOps = Map<string, readonly [removed: Uint8Array[], added: Uint8Array[]]>;
 
 type Run = readonly [
+  /** The prefix of the collection's rows. */
+  prefix: Uint8Array,
   puts: Uint8Array[],
   /** The record's other puts and dels: grouped by index prefix on demand. */
   entries: Exclude<ChangeOp, { readonly type: "deleteRange" }>[],
@@ -56,19 +58,19 @@ type Run = readonly [
  * The ops of one kv record that one catalog describes: the rows, parsed
  * together on the first access to any document, since a listener reads every
  * document of an event or none, and the collection's index entries, grouped
- * by index on the first `before` that asks for one.
+ * by index on the first `before` that asks for one. None without a collection.
  */
-function createRun(bound: () => BoundCollection): Run {
+function createRun(coll: BoundCollection | undefined): Run | undefined {
+  if (!coll) return undefined;
   const puts: Uint8Array[] = [];
   const entries: Exclude<ChangeOp, { readonly type: "deleteRange" }>[] = [];
   let docs: (StoredDoc | undefined)[] | undefined;
-  let coll: BoundCollection | undefined;
   const byIndex = new Map<string, EntryOps>();
   const doc = (slot: number): StoredDoc => (docs ??= decodeDocs(puts))[slot]!;
 
   const before = (index: string, id: string, slot: number | undefined): IndexEntry[] => {
     // A building index is written like a ready one, so before reads it too.
-    const ix = declaredIndex((coll ??= bound()), index);
+    const ix = declaredIndex(coll, index);
     let ops = byIndex.get(index);
     if (!ops) {
       ops = new Map();
@@ -92,30 +94,13 @@ function createRun(bound: () => BoundCollection): Run {
     return decodeEntries(ix.target, keys.map((key) => ({ key, value: undefined })), 0);
   };
 
-  return [puts, entries, doc, before];
+  return [coll.rows.prefix, puts, entries, doc, before];
 }
 
-export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
-  readonly deleted: boolean;
-  declare readonly doc: T | undefined;
-  readonly #slot: number | undefined;
-  readonly #run: Run;
+/** Names what a change tells live queries only. A symbol, so a copy of the change, such as `postMessage` or JSON makes, leaves it out. */
+export const BEFORE: unique symbol = Symbol();
 
-  /** `slot` is the change's place in the run's rows. `doc` is an own getter, so a copy of the change, such as `postMessage` makes, keeps it. */
-  constructor(
-    readonly id: string,
-    slot: number | undefined,
-    run: Run,
-  ) {
-    this.deleted = slot === undefined;
-    this.#slot = slot;
-    this.#run = run;
-    Object.defineProperty(this, "doc", {
-      enumerable: true,
-      get: () => (slot === undefined ? undefined : (run[2](slot) as unknown as T)),
-    });
-  }
-
+export type Change<T extends JsonDoc = JsonDoc> = DocChange<T> & {
   /**
    * The entries the document had in `index` before the change, in index
    * order, as `queryEntries` gives them: none when it did not exist or was
@@ -124,19 +109,21 @@ export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
    * read. `index` is a sorted or multi index that is not unique and includes
    * no field.
    */
-  before(index: string): IndexEntry[] {
-    return this.#run[3](index, this.id, this.#slot);
-  }
-}
+  readonly [BEFORE]: (index: string) => IndexEntry[];
+};
 
-/** The id of collection `name` in catalog `bytes`, or undefined when the catalog lacks it or this library cannot read it. */
-function collectionIdIn(bytes: Uint8Array | undefined, name: string): CollectionId | undefined {
-  if (!bytes) return undefined;
-  try {
-    return parseCatalog(bytes).collections[name]?.id;
-  } catch {
-    return undefined;
-  }
+/** `slot` is the change's place in the run's rows, or undefined for a delete. */
+function createChange<T extends JsonDoc>(id: string, slot: number | undefined, [, , , doc, before]: Run): Change<T> {
+  const entries = (index: string) => before(index, id, slot);
+  if (slot === undefined) return { id, deleted: true, doc: undefined, [BEFORE]: entries };
+  return {
+    id,
+    deleted: false,
+    get doc() {
+      return doc(slot) as unknown as T;
+    },
+    [BEFORE]: entries,
+  };
 }
 
 /**
@@ -159,10 +146,8 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
   const [kv, head, feeds, , , collectionIn] = store;
   let live = true;
   let held: ChangeEvent[] | undefined;
-  let id: CollectionId | undefined;
-  let prefix: Uint8Array | undefined;
-  /** The catalog that gives `id`, for the index entries of the changes. */
-  let catalog: Uint8Array | undefined;
+  /** The collection in the catalog as of the events sent, or undefined while that catalog lacks it. */
+  let coll: BoundCollection | undefined;
   /** Events at or below this seq are reflected in what the feed already knows. */
   let through = 0;
   /** The last catalog read failed, so events may have been missed. */
@@ -190,58 +175,50 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
     }
   };
 
-  const follow = (next: CollectionId | undefined, bytes: Uint8Array | undefined) => {
-    id = next;
-    prefix = next === undefined ? undefined : rowPrefix(next);
-    catalog = bytes;
-  };
-
-  const newRun = () => {
-    const bytes = catalog;
-    return createRun(() => collectionIn(bytes, name));
+  /** The collection in catalog `bytes`, or undefined when the catalog lacks it or this library cannot read it. */
+  const locate = (bytes: Uint8Array | undefined) => {
+    try {
+      return bytes && collectionIn(bytes, name);
+    } catch {
+      return undefined;
+    }
   };
 
   const append = (seq: number, ops: readonly ChangeOp[]) => {
     shown = seq;
     let changes: Change<T>[] = [];
-    let run = newRun();
+    let run = createRun(coll);
     /** Send the changes so far, then a gap. */
     const gap = () => {
       if (changes.length > 0) emit({ kind: "append", seq, changes });
       changes = [];
-      run = newRun();
+      run = createRun(coll);
       emit({ kind: "gap" });
     };
     for (const op of ops) {
       if (op.type === "deleteRange") {
         const overCatalog = touches(op, CATALOG_KEY);
         // A clear, or another layer's delete. The op says which rows are gone only by their seqs, which the feed does not keep.
-        if (overCatalog || (prefix && touches(op, prefix))) gap();
+        if (overCatalog || (run && touches(op, run[0]))) gap();
         // Where the collection is now, the next catalog read says.
         if (overCatalog) return resync();
-      } else if (prefix && hasPrefix(op.key, prefix)) {
+      } else if (run && hasPrefix(op.key, run[0])) {
         if (op.type === "putLarge") gap();
         else {
-          const slot = op.type === "put" ? run[0].push(op.value) - 1 : undefined;
-          changes.push(new Change<T>(idOf(op.key, prefix.length), slot, run));
+          const slot = op.type === "put" ? run[1].push(op.value) - 1 : undefined;
+          changes.push(createChange<T>(idOf(op.key, run[0].length), slot, run));
         }
       } else if (bytesEqual(op.key, CATALOG_KEY)) {
         if (op.type === "putLarge") {
           gap();
           return resync();
         }
-        // Copied: the bytes are a view of a memtable chunk.
-        const bytes = op.type === "put" ? op.value.slice() : undefined;
-        const next = collectionIdIn(bytes, name);
-        if (next === id) {
-          catalog = bytes;
-          run = newRun();
-          continue;
-        }
-        follow(next, bytes);
-        gap();
-      } else if (prefix) {
-        run[1].push(op);
+        const id = coll?.id;
+        coll = locate(op.type === "put" ? op.value : undefined);
+        if (coll?.id === id) run = createRun(coll);
+        else gap();
+      } else if (run) {
+        run[2].push(op);
       }
     }
     if (changes.length > 0) emit({ kind: "append", seq, changes });
@@ -279,8 +256,9 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
       case "append": {
         if (event.seq <= through) return;
         through = event.seq;
-        const rows = prefix && event.ops.flatMap((op) => (op.type === "putLarge" && hasPrefix(op.key, prefix!) ? [op.key] : []));
-        return rows && rows.length > 0 ? load(event.seq, event.ops, rows) : append(event.seq, event.ops);
+        const prefix = coll?.rows.prefix;
+        const rows = prefix ? event.ops.flatMap((op) => (op.type === "putLarge" && hasPrefix(op.key, prefix) ? [op.key] : [])) : [];
+        return rows.length > 0 ? load(event.seq, event.ops, rows) : append(event.seq, event.ops);
       }
       case "gap":
         if (event.through <= through) return;
@@ -308,13 +286,13 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
         .then(
           ([seq, cat]) => {
             shown = through = seq;
-            follow(collectionIdIn(cat, name), cat);
+            coll = locate(cat);
             if (stale) emit({ kind: "gap" });
             stale = false;
             return held!;
           },
           (err: unknown) => {
-            follow(undefined, undefined);
+            coll = undefined;
             if (err instanceof ClosedError) return held!;
             console.error("docstore catalog", err);
             stale = true;
