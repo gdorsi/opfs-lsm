@@ -26,21 +26,27 @@ const scope = globalThis as unknown as {
 const post = scope.postMessage.bind(scope);
 const exit = scope.close.bind(scope);
 
+/** A file that is open to read. */
+type Loaded = {
+  readonly handle: FileHandle;
+  readonly size: number;
+  /** Where the file can hold one, until its fs quiesces. */
+  sync: SyncHandle | undefined;
+  /** What reads go through without `sync`, taken when first needed. */
+  file: Promise<File> | undefined;
+};
+
+/** A file whose run lock is held. */
 type Open = {
   /** The read fs the file is open for. */
   readonly fs: number;
-  /** Opens the file: sets `sync` where it can hold one, else `file`. */
-  readonly load: () => Promise<void>;
+  readonly load: () => Promise<Loaded>;
   /** The `load` that runs or succeeded (`ready`). */
-  loaded?: Promise<void> | undefined;
+  loaded?: Promise<Loaded> | undefined;
   /** Lets go of the run lock. Settles once the hosts were told it is free. */
   readonly release: () => Promise<void>;
-  handle?: FileHandle;
-  sync?: SyncHandle | undefined;
-  file?: Promise<File>;
-  size?: number;
   /** Its fs quiesced: it may hold no sync access handle. */
-  quiet?: boolean;
+  quiet: boolean;
 };
 
 /** Files by number. A promise while the file opens, undefined when it is gone. */
@@ -133,17 +139,17 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
       quiet: !m.sync,
       release,
       async load() {
-        const h = (f.handle = await (early ?? lookUp()));
-        if (syncReads && !f.quiet) f.sync = await h.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined);
-        f.size = f.sync ? f.sync.getSize() : (await (f.file = h.getFile())).size;
-        if (f.size === (m.bytes ?? f.size)) return;
-        f.sync?.close();
-        f.sync = undefined;
+        const handle = await (early ?? lookUp());
+        const sync = syncReads && !f.quiet ? await handle.createSyncAccessHandle({ mode: "read-only" }).catch(() => undefined) : undefined;
+        let file: Promise<File> | undefined;
+        const size = sync ? sync.getSize() : (await (file = handle.getFile())).size;
+        if (size === (m.bytes ?? size)) return { handle, size, sync, file };
+        sync?.close();
         throw new DOMException(m.path, "NotFoundError");
       },
     };
-    if (m.bytes === undefined) await ready(f);
-    post({ id: m.id, size: m.bytes ?? f.size! });
+    const size = m.bytes ?? (await ready(f)).size;
+    post({ id: m.id, size });
     return f;
   } catch (err) {
     // The tab sends no close for a file that did not open.
@@ -157,7 +163,7 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
 }
 
 /** Loads `f` once. After a load that failed, the next call tries again. */
-function ready(f: Open): Promise<void> {
+function ready(f: Open): Promise<Loaded> {
   return (f.loaded ??= f.load().catch((err: unknown) => {
     f.loaded = undefined;
     throw err;
@@ -179,9 +185,9 @@ type Read = { readonly i: number; readonly offset: number; readonly length: numb
 
 async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]): Promise<void> {
   if (!f) throw new DOMException("file is not open", "InvalidStateError");
-  await ready(f);
+  const loaded = await ready(f);
   // Used in the turn that takes it: a quiesce closes it.
-  const { sync } = f;
+  const { sync } = loaded;
   if (sync) {
     for (const r of reads) {
       try {
@@ -193,7 +199,7 @@ async function readFile(f: Open | undefined, reads: Read[], answers: unknown[]):
     }
     return;
   }
-  const file = await (f.file ??= f.handle!.getFile());
+  const file = await (loaded.file ??= loaded.handle.getFile());
   await Promise.all(
     spans(reads.sort((a, b) => a.offset - b.offset)).map(({ ranges, from, to }) =>
       file
@@ -240,8 +246,8 @@ function close(file: number): void {
   files.delete(file);
   track(
     closing.then(async (f) => {
-      await f?.loaded?.catch(() => undefined);
-      f?.sync?.close();
+      const loaded = await f?.loaded?.catch(() => undefined);
+      loaded?.sync?.close();
       return f?.release();
     }),
   );
@@ -253,9 +259,10 @@ function quiesce({ id, fs }: Extract<ToReader, { kind: "quiesce" }>): Promise<vo
       const f = await file;
       if (f?.fs !== fs) return;
       f.quiet = true;
-      await f.loaded?.catch(() => undefined);
-      f.sync?.close();
-      f.sync = undefined;
+      const loaded = await f.loaded?.catch(() => undefined);
+      if (!loaded) return;
+      loaded.sync?.close();
+      loaded.sync = undefined;
     }),
   ).then(() => post({ id }));
 }
