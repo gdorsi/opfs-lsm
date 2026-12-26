@@ -2,4 +2,4 @@
 "@opfs-lsm/kv": patch
 ---
 
-`openDb` rejects with `StorageUnavailableError`, not `CorruptDatabaseError`, when another tab keeps writing while it recovers the database. Nothing is corrupt: retry `openDb`.
+`openDb` and reads reject with `CorruptDatabaseError` only when kv checked the files and found the database corrupt. When another tab keeps writing during the check, or the host worker failed, they reject with `StorageUnavailableError`: retry `openDb`. A read whose check failed for another reason rejects with that error, such as `StorageFullError`. The next failed read checks again.

@@ -11,6 +11,7 @@ import {
 import {
   CommitError,
   CorruptDatabaseError,
+  OpfsLsmError,
   StorageFullError,
   StorageUnavailableError,
   closed as throwClosed,
@@ -591,7 +592,7 @@ function createDb(
   };
   /** The newest generation loaded and not yet installed. */
   let loaded: Layers | undefined = undefined;
-  /** Settles once the host looked at the files, after a read found one broken (`holding`). */
+  /** Settles once the host looked at the files, after a read found one broken (`readFailed`). Unset when it could not look. */
   let repaired: Promise<void> | undefined = undefined;
   /** Open runs of every held generation by path. Paths are immutable, so a hit never goes stale. */
   const openRuns = new Map<string, Run>();
@@ -1042,11 +1043,21 @@ function createDb(
    * How every failed read rejects, of the handle, a view or a `range`. On a
    * handle closed meanwhile it throws ClosedError. One that met corruption
    * has the host look first: a manifest that can stand in is recorded, for
-   * the next open.
+   * the next open. It says CorruptDatabaseError only once the host answered.
+   * A host that could not look proves nothing about the data: the read
+   * rejects with that failure, and the next failed read asks again.
    */
   async function readFailed(err: unknown): Promise<never> {
     ensureOpen();
-    if (err instanceof CorruptDatabaseError) await (repaired ??= ingestClient.repair(name).catch(() => undefined));
+    if (err instanceof CorruptDatabaseError) {
+      await (repaired ??= ingestClient.repair(name).catch((failure: unknown) => {
+        // The host's refusal. The read's own error names the file.
+        if (failure instanceof CorruptDatabaseError) return;
+        repaired = undefined;
+        // A browser error in the host crosses the port as a plain Error.
+        throw failure instanceof OpfsLsmError ? failure : unavailable("the repair", failure);
+      }));
+    }
     throw err;
   }
 

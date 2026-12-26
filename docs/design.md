@@ -603,10 +603,10 @@ writes nothing, so the database stays as it is on disk. An `openDb` that throws 
 it opened, so `destroyDb` can run next.
 
 * The recorded manifest does not decode: refuse.
-* The recorded manifest lists a run that is gone: an intact manifest whose `through` is at or
-  past `ingestedThrough` may stand in. Otherwise refuse. An open does not look for the runs, so it
-  resolves. A read that needs the run has the host reconcile, then rejects with
-  `CorruptDatabaseError`. The next open reads the stand-in, if there is one.
+* The recorded manifest lists a run that is gone: an intact manifest whose `through` is at or past
+  `ingestedThrough` may stand in, for the next open. Otherwise refuse. An open does not look for the
+  runs. A read that needs the run has the host reconcile, then rejects with `CorruptDatabaseError`, or
+  with what kept the host from finishing: then the next failed read asks again.
 * Rule 3 meets a manifest that does not decode before it meets an intact one: refuse.
 
 ### Who reconciles
