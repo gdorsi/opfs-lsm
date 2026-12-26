@@ -17,15 +17,14 @@ test("doc.destroy() destroys the persistence: a merge waiting for the doc to go 
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
   const doc = new Y.Doc();
-  const p = new KvPersistence(db, "doc", doc, 10);
-  p.trimDelayMs = 20;
+  const p = new KvPersistence(db, "doc", doc, { trimSize: 10, trimDelayMs: 20 });
   await p.whenSynced;
   for (let i = 0; i < 12; i++) doc.getText("t").insert(i, "x");
   doc.destroy();
   await sleep(60);
   await p.destroy();
 
-  const again = new KvPersistence(db, "doc", new Y.Doc(), 1000);
+  const again = new KvPersistence(db, "doc", new Y.Doc(), { trimSize: 1000 });
   await again.whenSynced;
   assert.equal(await storedUpdates(db, "doc"), 12);
   assert.equal(again.doc.getText("t").toString(), "x".repeat(12));

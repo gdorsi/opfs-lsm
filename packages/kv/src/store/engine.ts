@@ -136,7 +136,7 @@ export function flatEngine(instance: { readonly exports: WebAssembly.Exports }):
 export function encodeRunIn([ex]: FlatEngine, entries: readonly SstEntry[]): EncodedRun {
   let size = 0;
   for (const e of entries) {
-    size += 13 + e.key.length + (e.kind === "put" ? 4 + e.value.length : 0);
+    size += 13 + e.key.length + (e.kind === "del" ? 0 : e.kind === "put" ? 4 + e.value.length : 8);
   }
   const ptr = ex.input_ptr(size) >>> 0;
   if (ptr === 0 && size > 0) throw new EngineOutOfMemoryError("encode_sst", size);
@@ -145,7 +145,7 @@ export function encodeRunIn([ex]: FlatEngine, entries: readonly SstEntry[]): Enc
   let o = 0;
   for (const e of entries) {
     const seq = e.seq;
-    into[o] = e.kind === "del" ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT;
+    into[o] = e.kind === "del" ? TAG_DEL : e.kind === "put" ? TAG_PUT : TAG_LARGE;
     view.setUint32(o + 1, seq % TWO_32, true);
     view.setUint32(o + 5, Math.floor(seq / TWO_32), true);
     view.setUint32(o + 9, e.key.length, true);
@@ -155,6 +155,10 @@ export function encodeRunIn([ex]: FlatEngine, entries: readonly SstEntry[]): Enc
       view.setUint32(o, e.value.length, true);
       into.set(e.value, o + 4);
       o += 4 + e.value.length;
+    } else if (e.kind === "putLarge") {
+      view.setUint32(o, 4, true);
+      view.setUint32(o + 4, e.at, true);
+      o += 8;
     }
   }
   const code = ex.encode_sst(ptr, size);

@@ -5,7 +5,8 @@ import { decodeKey, encodeKey } from "./key.js";
 /**
  * kv-backed automerge storage. No queues, no sync on the read path, and no
  * cache but the incrementals a snapshot read hands to the read after it. The
- * adapter owns `db`; `close` closes it.
+ * caller owns `db` and closes it, so other packages can share it. The adapter
+ * has no `close` for `Repo.shutdown()` to call.
  *
  * automerge-repo loads a document with two `loadRange` calls, its snapshots
  * and then its incrementals. A tab that compacts the document between two
@@ -15,7 +16,7 @@ import { decodeKey, encodeKey } from "./key.js";
  * handoff, or the one a snapshot read in flight would make, since its view
  * predates the write, so a read after the write sees it.
  */
-export function kvStorage(db: Db): StorageAdapterInterface & { close(): Promise<void> } {
+export function kvStorage(db: Db): StorageAdapterInterface {
   const handoffs = new Map<string, Chunk[]>();
   /** Documents with a snapshot read in flight that no write has passed. */
   const reading = new Map<string, object>();
@@ -66,9 +67,6 @@ export function kvStorage(db: Db): StorageAdapterInterface & { close(): Promise<
     async removeRange(prefix) {
       await db.batch((tx) => tx.deleteRange(rangeOf(prefix)));
       wrote(prefix);
-    },
-    close() {
-      return db.close();
     },
   };
 }

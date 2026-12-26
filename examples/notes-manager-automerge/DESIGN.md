@@ -26,7 +26,7 @@ it unchanged. It resolves once the list doc is found or seeded and never waits o
 - The list doc has one fixed DocumentId in every database. A page's id is its body's DocumentId.
 - Storage is one kv database named by `?db=`. Keys are automerge-repo's, `[docId, "snapshot" | "incremental", hash]`
   and `[docId, "sync-state", storageId]`, so a page's body is every key under its id. The model wraps storage in a
-  filter that never closes it, tracks the saves in flight per doc and drops every save of a removed id.
+  filter that tracks the saves in flight per doc and drops every save of a removed id.
 - The BroadcastChannel is `notes:<db>`, so tabs on different databases never share a doc.
 
 ## The list

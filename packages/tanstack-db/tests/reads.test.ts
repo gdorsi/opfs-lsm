@@ -52,6 +52,7 @@ function counting(issues: Collection<Issue, any>, log: ReadLog): Collection<Issu
       return page;
     },
     queryIds: (q) => snap.queryIds(q),
+    queryEntries: (q) => snap.queryEntries(q),
     count: (q) => snap.count(q),
   });
   return new Proxy(issues, {

@@ -50,7 +50,7 @@ async function check(entries: SstEntry[], what: string): Promise<void> {
         got.kind === want.kind &&
         got.seq === want.seq &&
         compareBytes(got.key, want.key) === 0 &&
-        (want.kind === "del" || (got.kind === "put" && compareBytes(got.value, want.value) === 0));
+        (want.kind === "del" || (want.kind === "put" && got.kind === "put" && compareBytes(got.value, want.value) === 0));
       if (!same) fail(`S-LEN: ${what}`, { entry: i, keyLength: want.key.length, got: got && { kind: got.kind, keyLength: got.key.length, seq: got.seq } });
     }
   }

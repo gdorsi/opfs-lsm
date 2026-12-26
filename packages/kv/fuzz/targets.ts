@@ -25,7 +25,7 @@ import { decodeGeneration, type GenerationMeta } from "../src/store/generation.j
 import { bloomHash } from "../src/store/bloom.js";
 import { DEFAULT_CACHE_BYTES, PageCache } from "../src/store/page-cache.js";
 import { decodeIndex, SST_FOOTER_BYTES, type RunEnd, type SstEntry } from "../src/store/sst.js";
-import { blockLength, decodeSst } from "../tests/oracle/sst-ref.js";
+import { blockLength, decodeSst, valueBytes } from "../tests/oracle/sst-ref.js";
 import { bytesFile, loadsDone, ownedEntry, readerOf } from "../tests/runs.js";
 import { asSeq } from "../src/seq.js";
 
@@ -252,7 +252,7 @@ export async function checkRunRead(buf: Uint8Array, probe: ReadProbe): Promise<R
 export function expectedRead(entries: readonly SstEntry[], probe: ReadProbe): ReadResult {
   const sorted = [...entries].sort((a, b) => compareBytes(a.key, b.key));
   const layer = (e: SstEntry): LayerEntry =>
-    e.kind === "put" ? { key: e.key, kind: "put", value: e.value, seq: e.seq } : { key: e.key, kind: "del", seq: e.seq };
+    e.kind === "del" ? e : { key: e.key, kind: "put", value: valueBytes(e), seq: e.seq };
   const mid = probe.keys[probe.keys.length >> 1];
   const holds = (v: Uint8Array) => {
     const p = probe.pattern;
@@ -264,7 +264,7 @@ export function expectedRead(entries: readonly SstEntry[], probe: ReadProbe): Re
     return false;
   };
   // A run's scan cannot judge a large put, whose bytes are stored apart: it is a candidate whatever the pattern.
-  const contains = sorted.filter((e) => e.kind === "put" && (e.large || holds(e.value))).map(layer);
+  const contains = sorted.filter((e) => e.kind === "putLarge" || (e.kind === "put" && holds(e.value))).map(layer);
   const gets = probe.keys.map((k) => sorted.find((e) => compareBytes(e.key, k) === 0));
   return {
     first: gets,

@@ -170,7 +170,7 @@ function flush(s: State, cfg: Config): State {
   const last = s.waiting[s.waiting.length - 1]!.seq;
   // The encoder keeps the last write of each key.
   const content = new Map<number, Version>();
-  for (const e of folded.entries) content.set(keyIndex(e.key), { seq: e.seq, kind: e.kind });
+  for (const e of folded.entries) content.set(keyIndex(e.key), { seq: e.seq, kind: e.kind === "del" ? "del" : "put" });
   const runs = content.size > 0 ? [makeRun(0, content, last, cfg), ...s.meta.runs] : s.meta.runs;
   const meta: GenerationMeta = {
     generation: asGeneration(s.meta.generation + 1),

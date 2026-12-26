@@ -171,6 +171,16 @@ describe("the engine on its checked twin", () => {
     expect({ found, reports: takeCheckedReports() }).toEqual({ found: [], reports: [] });
   });
 
+  it("refuses a large put whose value is not 4 bytes", () => {
+    const found: string[] = [];
+    const refused = refuser(found);
+    for (const bytes of [0, 3, 5]) {
+      const input = pack([{ del: false, large: true, key: Uint8Array.of(107), value: new Uint8Array(bytes), seq: 1n }]);
+      refused(`a value of ${bytes} bytes`, { input }, driveEncode, status(-6));
+    }
+    expect({ found, reports: takeCheckedReports() }).toEqual({ found: [], reports: [] });
+  });
+
   it("refuses a malformed run or block with the status Rust gave", () => {
     const es = randomEntries(xorshift(1), 100, 1).sort((a, b) => Buffer.compare(a.key, b.key));
     const run = encoded(shipped, es);

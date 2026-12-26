@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
-import { KvPersistence } from "../src/index.ts";
+import { KvPersistence, type KvPersistenceOptions } from "../src/index.ts";
 import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
@@ -14,9 +14,9 @@ function dbName(): string {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function reopen(db: Db, name: string, trim?: number) {
+async function reopen(db: Db, name: string, options?: KvPersistenceOptions) {
   const doc = new Y.Doc();
-  const p = new KvPersistence(db, name, doc, trim);
+  const p = new KvPersistence(db, name, doc, options);
   await p.whenSynced;
   return { doc, p };
 }
@@ -93,18 +93,17 @@ test("an update made while the persistence loads is stored next to the loaded on
 
 test("a doc loaded at the trim size merges its updates into one once it goes quiet", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
-  const first = await reopen(db, "doc", 10);
+  const first = await reopen(db, "doc", { trimSize: 10 });
   for (let i = 0; i < 12; i++) first.doc.getText("t").insert(i, "x");
   await first.p.destroy();
   assert.equal(await storedUpdates(db, "doc"), 12);
 
   const doc = new Y.Doc();
-  const second = new KvPersistence(db, "doc", doc, 10);
-  second.trimDelayMs = 20;
+  const second = new KvPersistence(db, "doc", doc, { trimSize: 10, trimDelayMs: 20 });
   await second.whenSynced;
   await sleep(40);
   await second.flush();
-  const third = await reopen(db, "doc", 10);
+  const third = await reopen(db, "doc", { trimSize: 10 });
   assert.equal(await storedUpdates(db, "doc"), 1);
   assert.equal(third.doc.getText("t").toString(), "x".repeat(12));
   await db.close();
@@ -112,8 +111,7 @@ test("a doc loaded at the trim size merges its updates into one once it goes qui
 
 test("an open doc merges its updates once it has trimSize of them and goes quiet", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
-  const open = await reopen(db, "doc", 10);
-  open.p.trimDelayMs = 20;
+  const open = await reopen(db, "doc", { trimSize: 10, trimDelayMs: 20 });
   for (let i = 0; i < 12; i++) open.doc.getText("t").insert(i, "x");
   await open.p.flush();
   await sleep(40);
@@ -121,7 +119,7 @@ test("an open doc merges its updates once it has trimSize of them and goes quiet
   open.doc.getText("t").insert(12, "y");
   await open.p.destroy();
 
-  const again = await reopen(db, "doc", 10);
+  const again = await reopen(db, "doc", { trimSize: 10 });
   assert.equal(await storedUpdates(db, "doc"), 2, "the merged state and the update after it");
   assert.equal(again.doc.getText("t").toString(), "x".repeat(12) + "y");
   await db.close();
@@ -131,12 +129,10 @@ test("a merge that starts while this doc's own updates are in flight replaces ev
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   // Closed even when an assert fails: an open db keeps the test process alive.
   t.after(() => db.close());
-  const open = await reopen(db, "doc", 10);
-  open.p.trimDelayMs = 1_000_000;
+  const open = await reopen(db, "doc", { trimSize: 1000, trimDelayMs: 0 });
   for (let i = 0; i < 500; i++) open.doc.getText("t").insert(i, "x");
   await open.p.flush();
-  // The merge fires on the next macrotask, before the next 500 puts land.
-  open.p.trimDelayMs = 0;
+  // The last update makes the merge due. It fires on the next macrotask, before these 500 puts land.
   for (let i = 500; i < 1000; i++) open.doc.getText("t").insert(i, "x");
   // This timer is set after the merge's, so it fires after the merge started. The flush then waits for the merge,
   // which a destroy would cut off.
@@ -144,16 +140,15 @@ test("a merge that starts while this doc's own updates are in flight replaces ev
   await open.p.flush();
   await open.p.destroy();
 
-  const again = await reopen(db, "doc", 1_000_000);
+  const again = await reopen(db, "doc", { trimSize: 1_000_000 });
   assert.equal(await storedUpdates(db, "doc"), 1, "only the merged state");
   assert.equal(again.doc.getText("t").toString(), "x".repeat(1000));
 });
 
 test("a merge while open keeps the updates another tab stored after this one loaded", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
-  const mine = await reopen(db, "doc", 10);
-  const theirs = await reopen(db, "doc", 10);
-  mine.p.trimDelayMs = 20;
+  const mine = await reopen(db, "doc", { trimSize: 10, trimDelayMs: 20 });
+  const theirs = await reopen(db, "doc", { trimSize: 10 });
   theirs.doc.getMap("m").set("theirs", 1);
   await theirs.p.flush();
   for (let i = 0; i < 10; i++) mine.doc.getMap("m").set(`k${i}`, i);
@@ -163,7 +158,7 @@ test("a merge while open keeps the updates another tab stored after this one loa
   await mine.p.destroy();
   await theirs.p.destroy();
 
-  const again = await reopen(db, "doc", 10);
+  const again = await reopen(db, "doc", { trimSize: 10 });
   assert.equal(await storedUpdates(db, "doc"), 1, "the merge replaced both tabs' updates");
   assert.equal(again.doc.getMap("m").get("theirs"), 1);
   assert.equal(again.doc.getMap("m").size, 11);
@@ -172,11 +167,11 @@ test("a merge while open keeps the updates another tab stored after this one loa
 
 test("a merge keeps an update another tab stores between the merge's read and its write", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
-  const seed = await reopen(db, "doc", 1000);
+  const seed = await reopen(db, "doc", { trimSize: 1000 });
   for (let i = 0; i < 12; i++) seed.doc.getText("t").insert(i, "x");
   await seed.p.destroy();
 
-  const theirs = await reopen(db, "doc", 1000);
+  const theirs = await reopen(db, "doc", { trimSize: 1000 });
   const late = async () => {
     theirs.doc.getMap("m").set("late", 1);
     await theirs.p.flush();
@@ -188,15 +183,14 @@ test("a merge keeps an update another tab stores between the merge's read and it
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  const mine = new KvPersistence(racing, "doc", new Y.Doc(), 10);
-  mine.trimDelayMs = 20;
+  const mine = new KvPersistence(racing, "doc", new Y.Doc(), { trimSize: 10, trimDelayMs: 20 });
   await mine.whenSynced;
   await sleep(40);
   await mine.flush();
   await mine.destroy();
   await theirs.p.destroy();
 
-  const again = await reopen(db, "doc", 1000);
+  const again = await reopen(db, "doc", { trimSize: 1000 });
   assert.equal(await storedUpdates(db, "doc"), 2, "the merged state and the update stored during the merge");
   assert.equal(again.doc.getText("t").toString(), "x".repeat(12));
   assert.equal(again.doc.getMap("m").get("late"), 1);
@@ -205,8 +199,7 @@ test("a merge keeps an update another tab stores between the merge's read and it
 
 test("destroy cancels a merge that is waiting for the doc to go quiet", async () => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
-  const open = await reopen(db, "doc", 10);
-  open.p.trimDelayMs = 20;
+  const open = await reopen(db, "doc", { trimSize: 10, trimDelayMs: 20 });
   for (let i = 0; i < 12; i++) open.doc.getText("t").insert(i, "x");
   await open.p.destroy();
   await sleep(40);
@@ -274,7 +267,7 @@ test("a doc whose state is over 8 MiB stores an update whose write failed once",
   t.after(() => db.close());
   let fail = false;
   const doc = new Y.Doc();
-  const p = new KvPersistence(flaky(db, () => fail), "big", doc, 1_000_000);
+  const p = new KvPersistence(flaky(db, () => fail), "big", doc, { trimSize: 1_000_000 });
   await p.whenSynced;
   for (let i = 0; i < 9; i++) doc.getText("t").insert(0, String(i).repeat(1 << 20));
   await p.flush();
@@ -284,7 +277,7 @@ test("a doc whose state is over 8 MiB stores an update whose write failed once",
   await p.flush();
   await p.destroy();
 
-  const again = await reopen(db, "big", 1_000_000);
+  const again = await reopen(db, "big", { trimSize: 1_000_000 });
   assert.equal(again.doc.getText("t").length, 9 << 20);
   assert.equal(again.doc.getMap("m").get("edit"), "kept");
 });
@@ -399,19 +392,18 @@ test("clearData after a failed write removes the update its final flush stores a
 test("clearData while the doc loads leaves nothing stored, though its stored updates reached the trim size", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  const seed = await reopen(db, "doc", 1000);
+  const seed = await reopen(db, "doc", { trimSize: 1000 });
   for (let i = 0; i < 12; i++) seed.doc.getText("t").insert(i, "x");
   await seed.p.destroy();
 
   const doc = new Y.Doc();
-  const p = new KvPersistence(db, "doc", doc, 10);
-  p.trimDelayMs = 0;
+  const p = new KvPersistence(db, "doc", doc, { trimSize: 10, trimDelayMs: 0 });
   await p.clearData();
   await p.whenSynced;
   await sleep(20);
   assert.equal(doc.getText("t").toString(), "", "a destroyed persistence applies nothing");
 
-  const again = await reopen(db, "doc", 1000);
+  const again = await reopen(db, "doc", { trimSize: 1000 });
   assert.equal(await storedUpdates(db, "doc"), 0);
   assert.equal(again.doc.getText("t").toString(), "");
 });

@@ -61,7 +61,7 @@ const entryArb: fc.Arbitrary<SstEntry> = fc
   );
 
 const sameEntry = (a: SstEntry, b: { kind: string; key: Uint8Array; seq: number; value?: Uint8Array }): boolean =>
-  a.kind === b.kind && compareBytes(a.key, b.key) === 0 && a.seq === b.seq && (a.kind === "del" || compareBytes(a.value, b.value!) === 0);
+  a.kind === b.kind && compareBytes(a.key, b.key) === 0 && a.seq === b.seq && (a.kind === "del" || (a.kind === "put" && compareBytes(a.value, b.value!) === 0));
 
 const show = (e: SstEntry) => ({ kind: e.kind, key: hex(e.key), seq: e.seq, valueLength: e.kind === "put" ? e.value.length : undefined });
 

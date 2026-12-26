@@ -17,7 +17,7 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";
+import { collection, defineSchema, openDocStore, type Collection as Docs, type CollectionSnapshot, type JsonDoc } from "@opfs-lsm/docstore";
 import type { Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import {
@@ -265,11 +265,11 @@ let dbs = 0;
 let cases = 0;
 
 /** `docs` whose snapshot reads wait `ticks` turns of the event loop, so writes land while a load reads. */
-function slowViews<C extends { view: (body: (snap: never) => Promise<unknown>) => Promise<unknown> }>(docs: C, ticks: number): C {
+function slowViews<T extends JsonDoc, Ix>(docs: Docs<T, Ix>, ticks: number): Docs<T, Ix> {
   return new Proxy(docs, {
     get(target, prop) {
       if (prop === "view") {
-        return (body: (snap: never) => Promise<unknown>) =>
+        return <R>(body: (snap: CollectionSnapshot<T, Ix>) => Promise<R>) =>
           target.view(async (snap) => {
             for (let i = 0; i < ticks; i++) await new Promise((r) => setImmediate(r));
             return body(snap);
@@ -306,7 +306,7 @@ async function check(docs: readonly Doc[], specs: readonly Spec[], writes: reado
     spec,
     got: liveQuery(target, spec),
     want: liveQuery(reference, spec),
-    ...(spec.window && { full: liveQuery(reference, { ...spec, window: undefined, moves: [] }), window: spec.window }),
+    ...(spec.window && { full: liveQuery(reference, { conds: spec.conds, order: spec.order, moves: [] }), window: spec.window }),
   }));
   try {
     if (concurrent) {

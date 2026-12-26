@@ -452,8 +452,8 @@ function sourceSync(): string[] {
   // Large values (design.md, "Large values").
   need("idb/wal.ts", /records\.add\(record, seq\);\s*decision\.large\.forEach\(\(value, at\) => records\.add\(value, \[seq, at\]\)\);/, "an update's commit stores its large values with its record");
   need("idb/wal.ts", /if \(large\.length\) add\.onsuccess = \(\) => large\.forEach\(\(value, at\) => records\.add\(value, \[add\.result, at\]\)\);/, "an append's commit stores its large values with its record");
-  need("store/fold.ts", /: \{ kind: "put", key: op\.key, value: u32\(op\.at\), seq: rec\.seq, large: true \},/, "a flush folds a large put into an entry that refers to its value");
-  need("host/ingest.ts", /if \(folded\.entries\.some\(\(e\) => e\.kind === "put" && e\.large\)\) await syncAppends\(wal, last\);[\s\S]*?publishL0\(/, "a flush whose run refers to a large value first has the appends put on disk");
+  need("store/fold.ts", /: \{ kind: "putLarge", key: op\.key, at: op\.at, seq: rec\.seq \},/, "a flush folds a large put into an entry that refers to its value");
+  need("host/ingest.ts", /if \(folded\.entries\.some\(\(e\) => e\.kind === "putLarge"\)\) await syncAppends\(wal, last\);[\s\S]*?publishL0\(/, "a flush whose run refers to a large value first has the appends put on disk");
   need("idb/wal.ts", /export async function syncAppends[\s\S]*?wal\.db\.transaction\(META_STORE, "readwrite", \{ durability: "strict" \}\);\s*storeOf\(tx, META_STORE\)\.put\(through, META_VALUES_SYNCED\);/, "that commit is strict, and writes");
   need("recover.ts", /const intact = async \(m: GenerationMeta\) => \(await isIntact\(fs, m\)\) && \(await hasValues\(wal, refsOf\(m\.runs\)\)\);/, "a manifest other than the recorded one is intact only with the values its runs refer to stored");
   need("recover.ts", /if \(m !== "missing"\) \{\s*if \(await isIntact\(fs, m\)\) return undefined;/, "the recorded manifest is intact by its runs alone");

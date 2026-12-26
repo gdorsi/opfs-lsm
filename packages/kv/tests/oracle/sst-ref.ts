@@ -1,4 +1,4 @@
-import { compareBytes } from "../../src/bytes.js";
+import { compareBytes, viewOf } from "../../src/bytes.js";
 import { CorruptDatabaseError } from "../../src/errors.js";
 import type { BloomFilter } from "../../src/store/bloom.js";
 import { crc32 } from "../../src/store/crc32.js";
@@ -78,6 +78,14 @@ export function indexBlob(index: BlockIndex): Uint8Array {
   return out;
 }
 
+/** What a put's record holds as its value: for a large put, the u32 `at` of its reference. */
+export function valueBytes(e: Exclude<SstEntry, { kind: "del" }>): Uint8Array {
+  if (e.kind === "put") return e.value;
+  const at = new Uint8Array(4);
+  new DataView(at.buffer).setUint32(0, e.at, true);
+  return at;
+}
+
 /**
  * Upper bound on an encoded record: tag, seq, and u32 lengths. On-disk
  * records use varints and a shared prefix, so they are never larger.
@@ -85,7 +93,7 @@ export function indexBlob(index: BlockIndex): Uint8Array {
  */
 export function entryRecordSize(e: SstEntry): number {
   let n = 1 + 8 + 4 + e.key.byteLength;
-  if (e.kind === "put") n += 4 + e.value.byteLength;
+  if (e.kind !== "del") n += 4 + valueBytes(e).byteLength;
   return n;
 }
 
@@ -122,7 +130,9 @@ function commonPrefix(a: Uint8Array, b: Uint8Array): number {
  */
 function recordOverhead(e: SstEntry): number {
   const n = 1 + 8 + varintLen(e.key.byteLength);
-  return e.kind === "put" ? n + varintLen(e.value.byteLength) + e.value.byteLength : n;
+  if (e.kind === "del") return n;
+  const { byteLength } = valueBytes(e);
+  return n + varintLen(byteLength) + byteLength;
 }
 
 /**
@@ -170,7 +180,10 @@ function encodeBlock(block: readonly SstEntry[]): Uint8Array {
   for (const e of block) {
     const s = e.key.byteLength - p;
     size += 1 + 8 + varintLen(s) + s;
-    if (e.kind === "put") size += varintLen(e.value.byteLength) + e.value.byteLength;
+    if (e.kind !== "del") {
+      const { byteLength } = valueBytes(e);
+      size += varintLen(byteLength) + byteLength;
+    }
   }
   const out = new Uint8Array(size);
   const view = new DataView(out.buffer);
@@ -191,15 +204,16 @@ function encodeBlock(block: readonly SstEntry[]): Uint8Array {
 
 /** u8 tag | u64 seq | varint suffixLen | suffix | (puts) varint valLen | value */
 function writeRecord(out: Uint8Array, view: DataView, o: number, e: SstEntry, prefixLen: number): number {
-  out[o++] = e.kind === "del" ? TAG_DEL : e.large ? TAG_LARGE : TAG_PUT;
+  out[o++] = e.kind === "del" ? TAG_DEL : e.kind === "putLarge" ? TAG_LARGE : TAG_PUT;
   view.setBigUint64(o, BigInt(e.seq), true);
   o = writeVarint(out, o + 8, e.key.byteLength - prefixLen);
   out.set(e.key.subarray(prefixLen), o);
   o += e.key.byteLength - prefixLen;
-  if (e.kind === "put") {
-    o = writeVarint(out, o, e.value.byteLength);
-    out.set(e.value, o);
-    o += e.value.byteLength;
+  if (e.kind !== "del") {
+    const value = valueBytes(e);
+    o = writeVarint(out, o, value.byteLength);
+    out.set(value, o);
+    o += value.byteLength;
   }
   return o;
 }
@@ -271,12 +285,12 @@ export function encodeRunRef(
 
 /** The references of the large puts of `entries`, in their order, as `RunEnd.refs` holds them: u64 seq, u32 `at`. */
 export function entryRefs(entries: readonly SstEntry[]): Uint8Array {
-  const large = entries.filter((e) => e.kind === "put" && e.large);
+  const large = entries.filter((e) => e.kind === "putLarge");
   const out = new Uint8Array(12 * large.length);
   const view = new DataView(out.buffer);
   large.forEach((e, i) => {
     view.setBigUint64(12 * i, BigInt(e.seq), true);
-    out.set((e as { value: Uint8Array }).value, 12 * i + 8);
+    view.setUint32(12 * i + 8, e.at, true);
   });
   return out;
 }
@@ -361,16 +375,21 @@ function readBlocks(buf: Uint8Array, view: DataView, dataLen: number): Block[] {
   return blocks;
 }
 
+/** The record `w` stands on, as an entry under `key` that owns its value. */
+export function entryAt(w: RecordWalker, key: Uint8Array): SstEntry {
+  const seq = w.seq();
+  if (w.tag === TAG_DEL) return { kind: "del", key, seq };
+  const value = w.valueInPlace();
+  return w.tag === TAG_LARGE ? { kind: "putLarge", key, at: viewOf(value).getUint32(0, true), seq } : { kind: "put", key, value: value.slice(), seq };
+}
+
 /** Every record of one block, checking the block holds nothing after them. */
 function walkBlock(b: BlockBytes): SstEntry[] {
   const w = new RecordWalker(b);
   const out: SstEntry[] = new Array(w.count);
   for (let i = 0; i < w.count; i++) {
     w.next();
-    const key = w.inPlace().key;
-    const seq = w.seq();
-    const value = w.valueInPlace().slice();
-    out[i] = w.tag === TAG_DEL ? { kind: "del", key, seq } : w.tag === TAG_LARGE ? { kind: "put", key, value, seq, large: true } : { kind: "put", key, value, seq };
+    out[i] = entryAt(w, w.inPlace().key);
   }
   if (w.o !== w.end) throw new CorruptDatabaseError("sst block trailing");
   return out;
