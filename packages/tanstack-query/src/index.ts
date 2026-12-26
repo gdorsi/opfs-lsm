@@ -135,16 +135,13 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   let swept = false;
   let channel: BroadcastChannel | undefined;
 
-  // Page lists: the keys of the `persister` queries read per URL on this page under the scope `listed`, written to
-  // localStorage.
+  // Page lists: the keys of the `persister` queries read per URL on this page under `active`, written to localStorage.
   const recorded = new Map<string, Map<string, QueryKey>>();
   const unwritten = new Map<string, Map<string, QueryKey>>();
-  let listed: string | undefined;
   let listening = false;
 
-  // Drops the page lists of the scope before. `next` names the new scope.
-  function forget(next?: string) {
-    listed = next;
+  // Drops the page lists of the scope before.
+  function forget() {
     recorded.clear();
     unwritten.clear();
   }
@@ -466,7 +463,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       }
       const id = JSON.stringify([scope.version, scope.owner]);
       if (active?.id === id) return;
-      if (id !== listed) forget(id);
+      forget();
       active = { id, generation };
       adopt(id);
       if (swept) return;
