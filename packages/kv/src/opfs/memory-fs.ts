@@ -1,4 +1,4 @@
-import { corrupt, CorruptDatabaseError } from "../errors.js";
+import { throwCorrupt, CorruptDatabaseError } from "../errors.js";
 import type { FileWriter, OpenFile, RemovableFs } from "./async-fs.js";
 
 /**
@@ -41,7 +41,7 @@ export class MemoryFs implements RemovableFs {
     return {
       size: bytes ?? file!.byteLength,
       read: async (offset, length) => {
-        if (!file || file.byteLength !== (bytes ?? file.byteLength)) corrupt("run is gone");
+        if (!file || file.byteLength !== (bytes ?? file.byteLength)) throwCorrupt("run is gone");
         if (this.published.get(path) !== file) {
           throw new DOMException(`${path} was removed`, "NotFoundError");
         }

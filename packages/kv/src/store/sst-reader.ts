@@ -1,5 +1,5 @@
 import { compareBytes, viewOf } from "../bytes.js";
-import { corrupt } from "../errors.js";
+import { throwCorrupt } from "../errors.js";
 import type { Seq } from "../seq.js";
 import { bloomMightContain, type BloomFilter } from "./bloom.js";
 import { Miss, NO_ENTRIES, type BlockEntry, type LayerCursor, type Maybe, type ScanBounds } from "./cursor.js";
@@ -190,7 +190,7 @@ export class SstReader {
       const from = this.#index.blockStart[this.#index.sepEnd.length]!;
       const tail = await this.#read(from, size - from);
       const { dataLen, bloomHashCount: hashCount } = readFooter(tail);
-      if (dataLen !== from) corrupt("sst bloom OOB");
+      if (dataLen !== from) throwCorrupt("sst bloom OOB");
       // A copy: the read may share its buffer with blocks, which the filter would keep alive past their eviction.
       const bits = tail.slice(0, tail.length - SST_FOOTER_BYTES);
       return { value: { bits, hashCount }, bytes: bits.length };
@@ -216,7 +216,7 @@ export class SstReader {
    * past its end would fail the reads that share its span.
    */
   #read(offset: number, length: number): Promise<Uint8Array> {
-    if (!this.#sized) corrupt("sst size");
+    if (!this.#sized) throwCorrupt("sst size");
     return this.#file.read(offset, length);
   }
 }

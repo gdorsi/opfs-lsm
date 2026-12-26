@@ -1,5 +1,5 @@
 import type { DbName } from "../check.js";
-import { ClosedError, corrupt, hasErrorName, StorageUnavailableError, unavailable } from "../errors.js";
+import { ClosedError, throwCorrupt, hasErrorName, StorageUnavailableError, unavailable } from "../errors.js";
 import type { OpenFile, ReadFs } from "./async-fs.js";
 import { readFolder } from "./browser-fs.js";
 import type { DoneReply, FromReader, OpenedReply, ReadReply, ToReader } from "./read-protocol.js";
@@ -98,7 +98,7 @@ function startReader() {
         const b = m.bytes[i];
         if (b instanceof Uint8Array) return b;
         // Nothing removes a run that a tab holds, so it was gone, or another file, before the hold.
-        throw hasErrorName(b, "NotFoundError") ? corrupt("run is gone") : unavailable("a read of a run", b);
+        throw hasErrorName(b, "NotFoundError") ? throwCorrupt("run is gone") : unavailable("a read of a run", b);
       });
     },
     close(file: number): void {
