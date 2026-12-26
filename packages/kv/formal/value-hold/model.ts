@@ -17,7 +17,7 @@
  * intact rule). It records a generation again past other seqs, which moves
  * a tab's layers of it to a new pin (`repin`).
  *
- * The tab (`DbImpl` in src/db.ts) holds a pin, a shared Web Lock, for each
+ * The tab (`createDb` in src/db.ts) holds a pin, a shared Web Lock, for each
  * state it can read (`holdPin` in src/locks.ts). It never waits for one: a
  * pin counts from the moment it is asked for.
  * - `openDb` holds the open lock, which is granted before it touches a

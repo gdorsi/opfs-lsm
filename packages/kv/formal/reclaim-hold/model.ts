@@ -4,7 +4,7 @@
  * views, against one host that records generations and removes the files they
  * replaced.
  *
- * The tab (`DbImpl` in src/db.ts):
+ * The tab (`createDb` in src/db.ts):
  * - `retrying`: the first attempt takes no reclaim lock. After one finds a
  *   file missing, every later attempt holds the reclaim lock shared
  *   (`holdingFiles` in src/locks.ts) from before its tail read to

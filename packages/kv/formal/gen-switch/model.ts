@@ -4,7 +4,7 @@
  * tab that appends puts and full-range deletes, and a host that flushes,
  * compacts and repairs.
  *
- * The tab (`DbImpl` in src/db.ts) runs several calls at once, and every
+ * The tab (`createDb` in src/db.ts) runs several calls at once, and every
  * await is a step of its own:
  * - `sync` (`coalesced`, `retrying`, `catchUpToWal`, `follow`): read the tail,
  *   load its generation when the tab lacks it (`load`, with `has` before and

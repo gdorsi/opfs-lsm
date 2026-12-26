@@ -1,4 +1,4 @@
-import { compareFrom, containsAll, copyOut, ON_HEAP_BYTES } from "../bytes.js";
+import { compareBytes, containsAll, copyOut, ON_HEAP_BYTES } from "../bytes.js";
 import { asSeq, type Seq } from "../seq.js";
 import type { LoadLarge, MemRow } from "./memtable.js";
 
@@ -94,7 +94,7 @@ export class BlockEntry {
     return false;
   }
 
-  /** `compareFrom(this.key, key, from)`, on the bytes in the block. */
+  /** `compareBytes(this.key, key, from)`, on the bytes in the block. */
   compareKey(key: Uint8Array, from: number): number {
     const { block } = this;
     const prefix = this.#prefix;
@@ -113,7 +113,7 @@ export class BlockEntry {
     return length - key.length;
   }
 
-  /** `compareFrom(this.key, other.key, from)`, with no copy of this key and none of the other's the first time it is asked. */
+  /** `compareBytes(this.key, other.key, from)`, with no copy of this key and none of the other's the first time it is asked. */
   static cmp(self: BlockEntry, other: BlockEntry, from: number): number {
     if (other.#waits()) return self.compareKey(other.key, from);
     const aPrefix = self.#prefix.length;
@@ -154,11 +154,11 @@ export type LayerEntry =
   | (MemRow & { readonly block?: undefined })
   | BlockEntry;
 
-/** `compareFrom(a.key, b.key, from)`, without copying the key of a run's record. */
+/** `compareBytes(a.key, b.key, from)`, without copying the key of a run's record. */
 export function compareEntries(a: LayerEntry, b: LayerEntry, from: number): number {
   if (a.block) return b.block ? BlockEntry.cmp(a, b, from) : a.compareKey(b.key, from);
   if (b.block) return -b.compareKey(a.key, from);
-  return compareFrom(a.key, b.key, from);
+  return compareBytes(a.key, b.key, from);
 }
 
 /** A put's value, to read where it is. Not for a large put: a scan that hands out values loads those first (`withValues`). */

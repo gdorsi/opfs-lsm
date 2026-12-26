@@ -1048,21 +1048,17 @@ export async function deleteValues(wal: IdbWal, generation: Generation, ingested
   return same;
 }
 
-function getMeta<T>(wal: IdbWal, key: string): Promise<T | undefined> {
-  return reqToPromise<T | undefined>(storeOf(wal.db.transaction(META_STORE, "readonly"), META_STORE).get(key));
-}
-
-async function putMeta(wal: IdbWal, key: string, value: unknown): Promise<void> {
-  const tx = wal.db.transaction(META_STORE, "readwrite");
-  const done = txDone(tx);
-  storeOf(tx, META_STORE).put(value, key);
-  await done;
-}
-
 /** The reserve's state as a host last saved it. Unknown when none did. */
-export const readReserve = (wal: IdbWal): Promise<Reserve> => getMeta<Reserve>(wal, META_RESERVE).then((r) => r ?? { kind: "unknown" });
+export async function readReserve(wal: IdbWal): Promise<Reserve> {
+  const tx = wal.db.transaction(META_STORE, "readonly");
+  return (await reqToPromise<Reserve | undefined>(storeOf(tx, META_STORE).get(META_RESERVE))) ?? { kind: "unknown" };
+}
 
-export const saveReserve = (wal: IdbWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
+export async function saveReserve(wal: IdbWal, state: Reserve): Promise<void> {
+  const tx = wal.db.transaction(META_STORE, "readwrite");
+  storeOf(tx, META_STORE).put(state, META_RESERVE);
+  await txDone(tx);
+}
 
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */
 export async function raiseGeneration(wal: IdbWal, generation: Generation, manifest: Uint8Array): Promise<void> {

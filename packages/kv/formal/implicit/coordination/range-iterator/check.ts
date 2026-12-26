@@ -86,7 +86,7 @@ function world(script: Script) {
   };
   const host: Host = {
     start() {
-      // Like `DbImpl.range`: whatever throws comes before the layers are taken.
+      // Like `range` of the handle: whatever throws comes before the layers are taken.
       if (script.startThrows) throw new Error("start threw");
       if (closed) throw new ClosedError("database is closed");
       starts++;

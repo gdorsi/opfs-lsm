@@ -252,18 +252,8 @@ export function prefixBound(prefix: Uint8Array): {
   return end === undefined ? { start } : { start, endExclusive: end };
 }
 
-/** What `@opfs-lsm/kv/testing` reads from an open Db. */
-type DbInternals = {
-  readonly name: DbName;
-  readonly wal: TabWal;
-  readonly fs: ReadFs;
-  readonly ingestClient: IngestClient;
-  readonly cache: PageCache;
-  readonly mem: Memtable;
-  flush(waitForCompaction: boolean): Promise<{ generation: number }>;
-};
-
-type DbInternalsTuple = readonly [
+/** What `@opfs-lsm/kv/testing` reads from an open Db. A tuple, so an app's bundle carries no names for it. */
+type DbInternals = readonly [
   name: DbName,
   wal: TabWal,
   fs: ReadFs,
@@ -273,10 +263,10 @@ type DbInternalsTuple = readonly [
   flush: (waitForCompaction: boolean) => Promise<{ generation: number }>,
 ];
 
-const internals = new WeakMap<Db, DbInternalsTuple>();
+const internals = new WeakMap<Db, DbInternals>();
 
 /** Throws for a Db this package did not open. */
-export function dbInternals(db: Db): DbInternals {
+export function dbInternals(db: Db) {
   const own = internals.get(db);
   if (own) {
     const [name, wal, fs, ingestClient, cache, mem, flush] = own;

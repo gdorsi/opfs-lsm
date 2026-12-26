@@ -8,8 +8,8 @@
  *           and otherwise [p, successor(p)) holds exactly the keys that start
  *           with p; undefined means [p, end of keys) does (prefixBound)
  * B-SHARED  two keys inside [start, end) agree on their first
- *           sharedPrefix(start, end) bytes, so compareFrom from there is
- *           compareBytes (read.ts boundsPrefix)
+ *           sharedPrefix(start, end) bytes, so compareBytes from there is
+ *           compareBytes from 0 (read.ts boundsPrefix)
  * B-CONTAINS containsAll is the naive substring test (a scan's valueContains
  *           on memtable rows)
  * B-POOL    a pooled copy equals its source when made and after any later
@@ -19,7 +19,7 @@
  *   npx tsx formal/implicit/formats/bytes-lemmas.ts
  */
 import fc from "fast-check";
-import { compareBytes, compareFrom, containsAll, pooledCopier, sharedPrefix, successor } from "../../../src/bytes.js";
+import { compareBytes, containsAll, pooledCopier, sharedPrefix, successor } from "../../../src/bytes.js";
 import { fail, hex, holds, pass, sign } from "./lib.ts";
 
 function allStrings(alphabet: readonly number[], maxLen: number): Uint8Array[] {
@@ -59,8 +59,8 @@ const startsWith = (k: Uint8Array, p: Uint8Array): boolean => k.length >= p.leng
       const inside = keys.filter((k) => compareBytes(k, start) >= 0 && compareBytes(k, end) < 0);
       for (const a of inside) {
         for (const b of inside) {
-          if (sign(compareFrom(a, b, from)) !== sign(compareBytes(a, b))) {
-            fail("B-SHARED: compareFrom from the bounds' shared prefix is not compareBytes", { start: hex(start), end: hex(end), a: hex(a), b: hex(b), from });
+          if (sign(compareBytes(a, b, from)) !== sign(compareBytes(a, b))) {
+            fail("B-SHARED: compareBytes from the bounds' shared prefix is not compareBytes from 0", { start: hex(start), end: hex(end), a: hex(a), b: hex(b), from });
           }
           pairs++;
         }
