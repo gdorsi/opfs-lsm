@@ -138,8 +138,7 @@ When the query shows a stored or invalidated result and its refetch is cancelled
 | IndexedDB `r` | The JSON text of each result, by `[scope, query hash]`. |
 | IndexedDB `t` | When each result was stored, by the same key. A refetch that returns the same text writes only this. |
 | IndexedDB `meta` | A random epoch. `clear` replaces it, and a write from a tab that read an older one lands nothing. |
-| localStorage `<name>.dir` | The current scope, for `preload`. |
-| localStorage `<name>.pages` | The query keys each of the last 50 URLs used. |
+| localStorage `<name>.pages` | The current scope, and the query keys each of its last 50 URLs used, for `preload`. |
 
 ## Testing
 

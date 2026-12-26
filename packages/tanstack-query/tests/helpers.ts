@@ -140,10 +140,8 @@ export async function reloaded(name: string): Promise<string> {
   });
   await new Promise((resolve) => (into.oncomplete = resolve));
   copy.close();
-  for (const suffix of [".dir", ".pages"]) {
-    const value = storage.getItem(name + suffix);
-    if (value !== null) storage.setItem(next + suffix, value);
-  }
+  const pages = storage.getItem(`${name}.pages`);
+  if (pages !== null) storage.setItem(`${next}.pages`, pages);
   return next;
 }
 

@@ -13,6 +13,7 @@ import {
   local,
   observe,
   onCleanup,
+  reloaded,
   scope,
   setItem,
   setup,
@@ -243,7 +244,7 @@ describe("the page list", () => {
     await cache.fetchCurrent(queryClient, { queryKey: ["current"], queryFn: () => ["d"] });
 
     await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a", 1], ["b"]]));
-    assert.equal(local(`${name}.dir`), pagesOf(name).scope);
+    assert.equal(pagesOf(name).scope, JSON.stringify([scope.version, scope.owner]));
   });
 
   test("is written again on pagehide, only when it changed", async () => {
@@ -304,6 +305,31 @@ describe("the page list", () => {
 
     assert.deepEqual(pagesOf(name).pages["/dash?x=1"]?.keys, [["a"]]);
   });
+
+  for (const [what, next] of [
+    ["another owner", { ...scope, owner: ["user-2"] }],
+    ["no owner", undefined],
+  ] as const) {
+    test(`of a tab still on the owner before is not preloaded once another tab moved to ${what}`, async () => {
+      const { cache, name } = setup();
+      cache.scope(scope);
+      const queryClient = client();
+      const read = (key: string) => queryClient.fetchQuery<string[]>({ queryKey: [key], queryFn: () => [key], persister: cache.persister(strings) });
+      await read("a");
+      await waitFor(() => assert.deepEqual(pagesOf(name).pages["/dash?x=1"].keys, [["a"]]));
+
+      setup({ name }).cache.scope(next);
+      await read("b");
+      leavePage();
+      await waitFor(async () => assert.deepEqual(await cache.get(["b"], strings), ["b"]));
+
+      const { store } = setup({ name: await reloaded(name) });
+      const restored = client();
+      preload(store);
+      await restore(restored, store, { schemaFor: () => strings });
+      assert.deepEqual(restored.getQueryCache().getAll(), []);
+    });
+  }
 
   test("keeps what the page read when the scope is set again to the same values", async () => {
     const { cache, name } = setup();

@@ -663,13 +663,13 @@ describe("a query with a scope", () => {
   test("does not require crypto.subtle and skips redundant work when scope is set to the same values", async () => {
     const { cache, name } = setup();
     cache.scope(scope);
-    const before = local(`${name}.dir`);
+    const before = local(`${name}.pages`);
     assert.ok(before);
 
     cache.scope({ version: scope.version, owner: [...scope.owner] });
     await cache.set(listKey, ["checkout"]);
 
-    assert.equal(local(`${name}.dir`), before);
+    assert.equal(local(`${name}.pages`), before);
     assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
   });
 });
@@ -1087,7 +1087,6 @@ describe("clear", () => {
 
     await cache.clear();
 
-    assert.equal(local(`${name}.dir`), null);
     assert.equal(local(`${name}.pages`), null);
   });
 

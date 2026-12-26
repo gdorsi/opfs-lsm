@@ -11,18 +11,15 @@ import {
 } from "@tanstack/query-core";
 import {
   decode,
-  dirKey,
   fresh,
   known,
   knownKey,
   open,
-  pagesKey,
   preloaded,
   read,
   readEpoch,
-  readLocal,
   readPages,
-  writeLocal,
+  writePages,
   type Conn,
   type QueryStore,
 } from "./store.js";
@@ -115,8 +112,6 @@ function changeOf({ scope, slot, at, outcome }: Job): Change | undefined {
 export function createQueryPersister(store: QueryStore, options: QueryPersisterOptions = {}): QueryPersister {
   const { timeoutMs = 1000, maxResults = 1000 } = options;
   const { name, maxAgeMs } = store;
-  const dir = dirKey(name);
-  const pages = pagesKey(name);
 
   // A store that fails or never answers reads as nothing stored and drops the write.
   function safely<T>(operation: (conn: Conn) => Promise<T>): Promise<T | undefined> {
@@ -148,15 +143,14 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   function adopt(id: string | undefined) {
     if (preloaded.get(name)?.scope !== id) preloaded.delete(name);
-    if (readLocal(dir) === id) return;
-    writeLocal(dir, id);
-    writeLocal(pages, id && JSON.stringify({ scope: id, pages: {} }));
+    if (readPages(name)?.scope !== id) writePages(name, id ? { scope: id, pages: {} } : undefined);
   }
 
   function flushPages() {
-    const scope = active?.id;
-    if (unwritten.size === 0 || !scope) return;
-    const stored = readPages(name, scope);
+    if (unwritten.size === 0) return;
+    const stored = readPages(name);
+    // Another tab can have moved to another scope since.
+    if (!stored || stored.scope !== active?.id) return;
     const map = stored.pages;
     const now = Date.now();
     let changed = false;
@@ -170,7 +164,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     unwritten.clear();
     if (!changed) return;
     stored.pages = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, PAGES));
-    writeLocal(pages, JSON.stringify(stored));
+    writePages(name, stored);
   }
 
   function record(query: Query) {
@@ -477,8 +471,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       if (onServer()) return;
       listen();
       preloaded.delete(name);
-      writeLocal(dir, undefined);
-      writeLocal(pages, undefined);
+      writePages(name, undefined);
       await safely(wipe);
       channel?.postMessage("clear");
     },
