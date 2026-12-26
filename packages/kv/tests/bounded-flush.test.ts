@@ -289,6 +289,41 @@ describe("a flush with L0 full", () => {
     await t.db.close();
   });
 
+  it("goes on at the first install, while the pass merges on", async () => {
+    const t = await setup(350, 5);
+    const releaseFirst = await fullL0(t);
+    // Another host adds four runs, which the pass merges in a second step.
+    const other = new EngineHost(() => t.inner, { maxWalBytes: 1e12 });
+    for (let i = 4; i < 8; i++) {
+      await t.db.put(key(i), value(i, 100));
+      await other.ingest(NAME);
+    }
+    await t.db.put(key(8), value(8, 100));
+    const flush = t.host.ingest(NAME);
+    await vi.waitFor(async () => expect((await t.host.stats(NAME)).l0Stops).toBe(1));
+
+    const firstInputs = new Set(t.published.map((p) => p.path));
+    const holdFirst = t.hold.open!;
+    let secondStarted = false;
+    let releaseSecond!: () => void;
+    const second = new Promise<void>((r) => (releaseSecond = r));
+    t.hold.open = async (path) => {
+      if (firstInputs.has(path) || !path.endsWith(".sst")) return holdFirst(path);
+      secondStarted = true;
+      await second;
+    };
+    releaseFirst();
+    await vi.waitFor(() => expect(secondStarted).toBe(true));
+    // Resolves with the second step still held.
+    await flush;
+    expect(await walMeta()).toMatchObject({ ingestedThrough: 9 });
+
+    releaseSecond();
+    await ingest(t.db);
+    for (let i = 0; i < 9; i++) expect(await t.db.get(key(i))).toEqual(value(i, 100));
+    await t.db.close();
+  });
+
   it("goes on when no compaction can run", async () => {
     // Two runs are below the four that start a merge, so no step will ever install.
     const t = await setup(350, 2);

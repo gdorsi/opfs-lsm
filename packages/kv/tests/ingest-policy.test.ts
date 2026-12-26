@@ -800,27 +800,50 @@ describe("ingest policy", () => {
     await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([1]), WAIT);
   });
 
-  it("leaves no idle wait scheduled once the last tab has closed", async () => {
-    const idleFlushMs = 4321;
+  /** The timers of `ms` still scheduled. A failed test leaves none behind. */
+  function scheduled(ms: number): ReadonlySet<unknown> {
     const waiting = new Set<unknown>();
     const set = globalThis.setTimeout;
     const clear = globalThis.clearTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
-      const timer = set(fn, ms);
-      if (ms === idleFlushMs) waiting.add(timer);
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, wait?: number) => {
+      const timer = set(fn, wait);
+      if (wait === ms) waiting.add(timer);
       return timer;
     }) as typeof setTimeout);
     vi.spyOn(globalThis, "clearTimeout").mockImplementation((timer) => {
       waiting.delete(timer);
       clear(timer);
     });
+    onTestFinished(() => {
+      for (const timer of waiting) clear(timer as ReturnType<typeof setTimeout>);
+    });
+    return waiting;
+  }
+
+  it("leaves no idle wait scheduled once the last tab has closed", async () => {
+    const idleFlushMs = 4321;
+    const waiting = scheduled(idleFlushMs);
     const fs = new MemoryFs();
     const db = await open(new EngineHost(() => fs, { maxWalBytes: 800, idleFlushMs }), fs);
     // The host is still measuring the WAL when the tab leaves.
     await db.close();
     await settle();
-    const left = waiting.size;
-    for (const timer of waiting) clear(timer as ReturnType<typeof setTimeout>);
-    expect(left).toBe(0);
+    expect(waiting.size).toBe(0);
+  });
+
+  it("leaves no idle wait scheduled when the last tab closes during an ingest", async () => {
+    const idleFlushMs = 4321;
+    const waiting = scheduled(idleFlushMs);
+    const { fs, state } = l0Fs();
+    let release!: () => void;
+    state.hold = new Promise<void>((resolve) => (release = resolve));
+    const db = await open(new EngineHost(() => fs, { maxWalBytes: 100, idleFlushMs }), fs);
+    await db.put(utf("a"), new Uint8Array(120));
+    await vi.waitFor(() => expect(state.started).toBe(1), WAIT);
+    await db.close();
+    release();
+    await flushed(fs);
+    await settle();
+    expect(waiting.size).toBe(0);
   });
 });
