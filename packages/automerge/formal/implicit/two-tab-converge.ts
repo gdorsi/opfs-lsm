@@ -35,7 +35,12 @@ async function open(name: string) {
   const db = await openHarnessDb({ name, forceMemory: true });
   const storage = kvStorage(db);
   if (process.env.IMPLICIT_AM_MUTANT) storage.remove = (key) => storage.removeRange(key.slice(0, 2));
-  return { db, repo: new Repo({ storage, network: [] }) };
+  const repo = new Repo({ storage, network: [] });
+  const close = async () => {
+    await repo.shutdown();
+    await db.close();
+  };
+  return { db, repo, close };
 }
 
 const compactions = { saves: 0, compacted: 0 };
@@ -78,7 +83,7 @@ for (let run = 0; run < runs; run++) {
     }
   }
   await Promise.all(tabs.map((t) => t.tab.repo.flush()));
-  await Promise.all(tabs.map((t) => t.tab.repo.shutdown()));
+  await Promise.all(tabs.map((t) => t.tab.close()));
 
   const c = await open(name);
   await c.db.sync();
@@ -89,7 +94,7 @@ for (let run = 0; run < runs; run++) {
     console.error(`A3 violated on run ${run}: a reload found no document (${String(err)}); steps: ${steps.join("; ")}`);
     process.exit(1);
   }
-  await c.repo.shutdown();
+  await c.close();
   const lost = [...written].filter((i) => !items.has(i));
   if (lost.length > 0) {
     console.error(`A3 violated on run ${run}: a reload lost ${lost.length} items, first ${lost.slice(0, 5).join(", ")}; steps: ${steps.join("; ")}`);

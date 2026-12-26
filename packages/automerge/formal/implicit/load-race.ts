@@ -97,6 +97,7 @@ await dbC.sync();
 const repoC = new Repo({ storage: kvStorage(dbC), network: [] });
 const seenByC = (await repoC.find<Doc>(url)).doc()?.items.includes("x1") ?? false;
 await Promise.all([repoA.shutdown(), repoB.shutdown(), repoC.shutdown()]);
+await Promise.all([dbA.close(), dbB.close(), dbC.close()]);
 
 console.log(`chunks before B's load: ${JSON.stringify(before)}; after A's compaction: ${JSON.stringify(after)}`);
 console.log(`tab B, whose load began after x1 was stored, holds x1: ${seenByB}; a later load holds x1: ${seenByC}`);
