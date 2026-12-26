@@ -137,11 +137,10 @@ const noDupes = (ids: readonly string[]) => {
 };
 
 /**
- * The one transaction that writes rows. It reads the rows `ids`, takes from
- * `change` what each becomes, and writes the rows whose bytes differ with
- * the index entries that differ. `change` is the slots themselves when they
- * do not depend on the rows. With `blind` it reads no row: documents put
- * into a collection with no index have nothing to diff.
+ * The transaction of every write but `putRows`. It reads the rows `ids`,
+ * takes from `change` what each becomes, and writes the rows whose bytes
+ * differ with the index entries that differ. `change` is the slots
+ * themselves when they do not depend on the rows.
  *
  * A unique key belongs to the row its value names. A row takes a key that
  * is free, or that a row of this write lets go of, so every delete goes out
@@ -157,12 +156,10 @@ function planRows(
   coll: BoundCollection,
   ids: readonly DocId[],
   change: readonly Slot[] | ChangeRows,
-  blind = false,
 ): WritePlan<Written> {
   const indexed = coll.maintained.length > 0;
-  // A blind write derives no entry, so it needs no id apart from its row key.
-  const idbs = blind ? [] : ids.map(utf8Bytes);
-  const rowKeys = blind ? ids.map((id) => withUtf8(coll.rows.prefix, id)) : idbs.map((b) => concat(coll.rows.prefix, b));
+  const idbs = ids.map(utf8Bytes);
+  const rowKeys = idbs.map((b) => concat(coll.rows.prefix, b));
   const uniques = coll.maintained.filter((p) => p.target.unique);
   /** The unique index `key` is an entry of, if it is one. */
   const uniqueOf = (key: Uint8Array) => uniques.find((p) => p.id === indexIdOf(key));
@@ -182,7 +179,7 @@ function planRows(
   }
 
   return [
-    blind ? [] : asked.size > 0 ? [...rowKeys, ...Array.from(asked.keys(), (e) => e.key)] : rowKeys,
+    asked.size > 0 ? [...rowKeys, ...Array.from(asked.keys(), (e) => e.key)] : rowKeys,
     (rows, tx) => {
       const [next, before] = changeOf(rows, idbs);
       const changed: number[] = [];
@@ -260,7 +257,18 @@ export function putPlanner(encode: (docs: readonly unknown[]) => EncodedDoc[], d
   const encoded = encode(docs);
   const ids = encoded.map((e) => e.id);
   noDupes(ids);
-  return (coll) => planRows(coll, ids, encoded, coll.maintained.length === 0);
+  return (coll) => (coll.maintained.length > 0 ? planRows(coll, ids, encoded) : putRows(coll, encoded));
+}
+
+/** The transaction that puts `docs` into a collection with no index. There is no entry to diff, so it reads no row and counts none. */
+function putRows(coll: BoundCollection, docs: readonly EncodedDoc[]): WritePlan<Written> {
+  return [
+    [],
+    (_, tx) => {
+      for (const doc of docs) tx.put(withUtf8(coll.rows.prefix, doc.id), doc.bytes);
+      return [docs, 0];
+    },
+  ];
 }
 
 export function modifyPlanner<T, In>(
