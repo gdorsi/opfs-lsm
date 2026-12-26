@@ -287,7 +287,7 @@ const ROWS: Row[] = [
   { ...STAGED, files: [src("host/engine-host.ts"), src("host/metered-worker.ts"), src("host/shared-worker.ts")], symbols: w("fileWrites", "serveWorker") },
   { ...STAGED, files: [src("db.ts"), src("host/port-client.ts")], symbols: w("dedicatedHost", "createPortIngestClient") },
 
-  { ...TWO_HOSTS, files: [src("host/engine-host.ts"), src("host/reclaim.ts"), src("host/reserve.ts")], symbols: w("trusted", "swept", "pendingBytes", "l0Stop", "l0StopRuns", "saveReserve", "readReserve") },
+  { ...TWO_HOSTS, files: [src("host/engine-host.ts"), src("host/reclaim.ts"), src("host/reserve.ts")], symbols: w("trusted", "swept", "pending", "l0Stop", "l0StopRuns", "saveReserve", "readReserve") },
   { ...TWO_HOSTS, files: [src("locks.ts")], symbols: w("watchLock") },
   { ...TWO_HOSTS, files: [src("turns.ts")], symbols: w("coalesced") },
 
@@ -343,9 +343,9 @@ const ROWS: Row[] = [
   },
   { why: "The engine's checks", files: ["packages/kv/checked/**"], run: [kv("mutant-canary")] },
   {
-    why: "The ingest trigger: pendingBytes, the idle flush, the limit",
+    why: "The ingest trigger: the pending bytes, the idle flush, the limit",
     files: [src("host/engine-host.ts"), src("host/budget.ts"), src("backpressure.ts")],
-    symbols: w("pendingBytes", "IDLE_FLUSH_MS", "idleFlushMs", "maxWalBytes"),
+    symbols: w("pending", "trigger", "IDLE_FLUSH_MS", "idleFlushMs", "maxWalBytes"),
     run: [kvTest("tests/ingest-policy.test.ts"), kvTest("tests/backpressure.test.ts"), kvTest("tests/port-ingest.test.ts")],
   },
   { ...IMPLICIT, files: ["packages/*/formal/implicit/**"] },
