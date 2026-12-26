@@ -12,17 +12,17 @@ import { kvStorage } from "@opfs-lsm/automerge";
 import { openDb } from "@opfs-lsm/kv";
 
 const db = await openDb({ name: "automerge" });
-const storage = kvStorage(db);
-const repo = new Repo({ storage });
+const repo = new Repo({ storage: kvStorage(db) });
 ```
 
 ## Closing
 
-The adapter owns the db, and closing the storage closes it.
-
 ```ts
-await storage.close(); // closes db
+await repo.shutdown(); // saves what is pending, leaves db open
+await db.close();
 ```
+
+Many packages can share one db, so the app that opened it closes it.
 
 ## Limits
 

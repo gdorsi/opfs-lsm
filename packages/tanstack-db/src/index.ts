@@ -142,6 +142,7 @@ type Message = ChangeMessageOrDeleteKeyMessage<JsonDoc, string>;
 
 /** Reads in flight from one snapshot. The events that arrive meanwhile are replayed once it lands. */
 type Load = { readonly buffer: Append[]; readonly done: PromiseWithResolvers<void> };
+const newLoad = (): Load => ({ buffer: [], done: Promise.withResolvers() });
 
 type Loading = { readonly kind: "loading" } & Load;
 type Phase = Loading | { readonly kind: "live" } | { readonly kind: "stopped" };
@@ -248,8 +249,7 @@ type First = { readonly order: Order; readonly limit: number; readonly match: Ma
 
 type DemandState =
   | { readonly kind: "loading"; readonly load: Load }
-  | { readonly kind: "loaded"; readonly at: number; readonly boundary: Boundary | undefined }
-  | { readonly kind: "released" };
+  | { readonly kind: "loaded"; readonly at: number; readonly boundary: Boundary | undefined };
 
 /**
  * One `loadSubset` request. While it lives, it keeps the rows that pass
@@ -341,30 +341,24 @@ class DemandRun {
 
   load(options: LoadSubsetOptions): Promise<void> {
     if (this.phase.kind === "stopped") return Promise.reject(new Error("the sync run has stopped"));
+    const load = newLoad();
     let demand: Demand;
     try {
       const reads = loadReads(options).map((read) => ({ read, match: compile(read.where) }));
       const { match } = reads[0]!;
       const plan = planRead(reads[0]!.read, this.docs.indexes);
       const first = plan.kind === "ranges" && plan.first ? { ...plan.first, match } : undefined;
-      demand = { options, match: options.cursor ? compile(options.where) : match, reads, first, state: { kind: "released" } };
+      demand = { options, match: options.cursor ? compile(options.where) : match, reads, first, state: { kind: "loading", load } };
     } catch (err) {
       return Promise.reject(err);
     }
-    const replaced = this.phase.demands.get(options);
-    if (replaced) replaced.state = { kind: "released" };
     this.phase.demands.set(options, demand);
-    return this.fetch(this.phase, [demand], false);
+    return this.fetch(this.phase, load, [demand], false);
   }
 
   unload(options: LoadSubsetOptions): void {
     if (this.phase.kind === "stopped") return;
-    const { demands } = this.phase;
-    const demand = demands.get(options);
-    if (!demand) return;
-    demands.delete(options);
-    demand.state = { kind: "released" };
-    this.evict();
+    if (this.phase.demands.delete(options)) this.evict();
   }
 
   private onChange(event: CollectionChange<JsonDoc>): void {
@@ -380,16 +374,20 @@ class DemandRun {
         if (bounded) this.evict();
         return;
       }
-      case "gap":
+      case "gap": {
         // Writes may have been missed: read every demand again, and every row TanStack holds.
         // Rows that read fails to refresh could be stale, so the collection fails rather than keep them as ready.
         // A load in flight lacks the missed writes, so replaying its buffer could put back a row they changed.
         for (const load of this.phase.loads) load.buffer.length = 0;
-        void this.fetch(this.phase, [...this.phase.demands.values()], true).catch((err: unknown) => {
+        const reload = newLoad();
+        const demands = [...this.phase.demands.values()];
+        for (const d of demands) d.state = { kind: "loading", load: reload };
+        void this.fetch(this.phase, reload, demands, true).catch((err: unknown) => {
           if (this.phase.kind === "stopped") return;
           this.fail(err);
         });
         return;
+      }
       case "closed":
         this.fail(closedError(event.reason));
         return;
@@ -406,7 +404,7 @@ class DemandRun {
    */
   private wants(live: Live, doc: JsonDoc, seq?: number): boolean {
     for (const d of live.demands.values()) {
-      if (d.state.kind === "released" || !d.match(doc)) continue;
+      if (!d.match(doc)) continue;
       if (d.state.kind === "loading") return true;
       if (seq !== undefined && seq <= d.state.at) continue;
       if (!d.state.boundary || atOrBefore(doc, d.state.boundary)) return true;
@@ -445,18 +443,19 @@ class DemandRun {
   }
 
   /**
-   * Read `demands` from one snapshot and commit their rows. With `resync`,
-   * also read every row TanStack holds, which drops the rows deleted
-   * meanwhile. The rows no demand keeps any more are left to `evict`. A
-   * demand that a later fetch took over is left to it, and this fetch
-   * resolves once that one does.
+   * Read `demands`, which wait for `load`, from one snapshot and commit their
+   * rows. With `resync`, also read every row TanStack holds, which drops the
+   * rows deleted meanwhile. The rows no demand keeps any more are left to
+   * `evict`. A demand that a later fetch took over is left to it, and this
+   * fetch resolves once that one does.
    */
-  private fetch({ loads, synced }: Live, demands: readonly Demand[], resync: boolean): Promise<void> {
-    const load: Load = { buffer: [], done: Promise.withResolvers() };
+  private fetch(live: Live, load: Load, demands: readonly Demand[], resync: boolean): Promise<void> {
+    const { loads, synced } = live;
+    /** The load a demand waits for. Undefined once it has loaded, or once `live.demands` does not hold it. */
+    const loadOf = (d: Demand) => (live.demands.get(d.options) === d && d.state.kind === "loading" ? d.state.load : undefined);
     loads.add(load);
     this.unsettled++;
     void load.done.promise.then(this.settle, this.settle);
-    for (const d of demands) d.state = { kind: "loading", load };
     const held = resync ? [...synced.keys()] : [];
     void this.docs
       .view(async (snap) => {
@@ -466,14 +465,18 @@ class DemandRun {
       .then(({ at, found, current }) => {
         loads.delete(load);
         if (this.phase.kind === "stopped") return;
-        const live = this.phase;
-        const mine = demands.flatMap((d, i) => (d.state.kind === "loading" && d.state.load === load ? [i] : []));
-        const later = demands.flatMap((d) => (d.state.kind === "loading" && d.state.load !== load ? [d.state.load.done.promise] : []));
+        const later: Promise<void>[] = [];
         const batch = new Batch(synced);
-        for (const i of mine) {
-          demands[i]!.state = { kind: "loaded", at, boundary: found[i]!.boundary };
-          for (const doc of found[i]!.docs) if ((synced.get(doc.id)?.seq ?? -1) < at) batch.put(doc, at);
-        }
+        demands.forEach((d, i) => {
+          const waitsFor = loadOf(d);
+          if (waitsFor !== load) {
+            if (waitsFor) later.push(waitsFor.done.promise);
+            return;
+          }
+          const { docs, boundary } = found[i]!;
+          d.state = { kind: "loaded", at, boundary };
+          for (const doc of docs) if ((synced.get(doc.id)?.seq ?? -1) < at) batch.put(doc, at);
+        });
         held.forEach((id, i) => {
           if ((synced.get(id)?.seq ?? Infinity) >= at) return;
           const doc = current[i];
@@ -491,13 +494,7 @@ class DemandRun {
       })
       .catch((err: unknown) => {
         loads.delete(load);
-        if (this.phase.kind === "live") {
-          for (const d of demands) {
-            if (d.state.kind !== "loading" || d.state.load !== load) continue;
-            d.state = { kind: "released" };
-            if (this.phase.demands.get(d.options) === d) this.phase.demands.delete(d.options);
-          }
-        }
+        for (const d of demands) if (loadOf(d) === load) live.demands.delete(d.options);
         load.done.reject(err);
       });
     return load.done.promise;

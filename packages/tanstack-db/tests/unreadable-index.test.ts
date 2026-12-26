@@ -36,7 +36,7 @@ const openKv = (name: string) => openHarnessDb({ name, forceMemory: true, maxWal
  * `todos`, recording the index each of its snapshots' queries names: undefined reads every document.
  * While muted, its change feed drops appends; `gap` unmutes it and sends a gap.
  */
-function recorded(todos: Collection<Todo, unknown>) {
+function recorded<Ix>(todos: Collection<Todo, Ix>) {
   const read: (string | undefined)[] = [];
   const listeners = new Set<(event: CollectionChange<Todo>) => void>();
   let muted = false;
@@ -109,7 +109,7 @@ async function titled(tasks: Tasks<Todo, string, any>, title: string) {
   return ids;
 }
 
-async function shown(coll: Collection<Todo, unknown>, title: string, syncMode: "eager" | "on-demand" = "on-demand") {
+async function shown<Ix>(coll: Collection<Todo, Ix>, title: string, syncMode: "eager" | "on-demand" = "on-demand") {
   const tasks = createCollection(docstoreCollectionOptions({ collection: coll, syncMode }));
   const ids = await titled(tasks, title);
   await tasks.cleanup();
@@ -183,7 +183,7 @@ async function polled(done: () => boolean, what: string) {
 }
 
 /** Shows the 3 items with the lowest `n` from `coll`, puts one more, and waits for the TanStack collection to hold only those 3. */
-async function holdsOnlyTheWindow(coll: Collection<Item, unknown>) {
+async function holdsOnlyTheWindow<Ix>(coll: Collection<Item, Ix>) {
   const tasks = createCollection(docstoreCollectionOptions({ collection: coll, syncMode: "on-demand" }));
   const top = createLiveQueryCollection((q) => q.from({ i: tasks }).orderBy(({ i }) => i.n).limit(3));
   await top.preload();

@@ -167,7 +167,7 @@ function condition(c: Cond, d: any) {
       return not(eq(d.g, c.value));
     default: {
       const f = { eq, gt, gte, lt, lte }[c.op];
-      return c.flip ? f(c.value, d[c.field]) : f(d[c.field], c.value);
+      return "flip" in c && c.flip ? f(c.value, d[c.field]) : f(d[c.field], c.value);
     }
   }
 }

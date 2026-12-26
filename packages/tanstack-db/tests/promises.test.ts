@@ -17,7 +17,7 @@ import {
 } from "@tanstack/db";
 import { docstoreCollectionOptions } from "../src/index.ts";
 
-type Doc = { id: string; k?: boolean; n?: unknown; s?: unknown; t?: string | null; m?: { r?: number }; "m.r"?: number };
+type Doc = { id: string; k?: boolean; n?: number | null; s?: string | null; t?: string | null; m?: { r?: number }; "m.r"?: number };
 
 const schema = defineSchema({
   version: 1,
@@ -43,7 +43,7 @@ async function both(
   const kv = await openHarnessDb({ name: `promises${randomUUID().slice(0, 8)}`, forceMemory: true, maxWalBytes: 1 << 30 });
   try {
     const store = await openDocStore({ db: kv, ...schema });
-    await store.collection(name).putMany(docs as Doc[]);
+    await store.collection(name).putMany(docs);
     const target = createCollection(docstoreCollectionOptions({ collection: store.collection(name), syncMode: "on-demand" }));
     const reference = createCollection(localOnlyCollectionOptions({ getKey: (d: Doc) => d.id, initialData: [...docs] }));
     const got = build(target);

@@ -15,7 +15,12 @@ type Doc = { items: string[]; count?: number };
 
 async function openRepo(name: string) {
   const db = await openHarnessDb({ name, forceMemory: true });
-  return { db, repo: new Repo({ storage: kvStorage(db), network: [] }) };
+  const repo = new Repo({ storage: kvStorage(db), network: [] });
+  const close = async () => {
+    await repo.shutdown();
+    await db.close();
+  };
+  return { repo, close };
 }
 
 test("a document reloads in a new repo with the same heads and content", async () => {
@@ -26,15 +31,15 @@ test("a document reloads in a new repo with the same heads and content", async (
   const heads = handle.heads();
   const url = handle.url;
   await first.repo.flush();
-  await first.repo.shutdown();
+  await first.close();
 
   const second = await openRepo(name);
   try {
     const again = await second.repo.find<Doc>(url);
     assert.deepEqual(again.heads(), heads);
-    assert.deepEqual(again.doc().items, Array.from({ length: 50 }, (_, i) => `item ${i}`));
+    assert.deepEqual(again.doc()?.items, Array.from({ length: 50 }, (_, i) => `item ${i}`));
   } finally {
-    await second.repo.shutdown();
+    await second.close();
   }
 });
 
@@ -43,7 +48,7 @@ test("two tabs saving changes to one document both survive a reload", async () =
   const seed = await openRepo(name);
   const url: AutomergeUrl = seed.repo.create<Doc>({ items: [] }).url;
   await seed.repo.flush();
-  await seed.repo.shutdown();
+  await seed.close();
 
   const a = await openRepo(name);
   const b = await openRepo(name);
@@ -55,15 +60,15 @@ test("two tabs saving changes to one document both survive a reload", async () =
     if (i % 7 === 0) await Promise.all([a.repo.flush(), b.repo.flush()]);
   }
   await Promise.all([a.repo.flush(), b.repo.flush()]);
-  await Promise.all([a.repo.shutdown(), b.repo.shutdown()]);
+  await Promise.all([a.close(), b.close()]);
 
   const fresh = await openRepo(name);
   try {
-    const items = (await fresh.repo.find<Doc>(url)).doc().items;
+    const items = (await fresh.repo.find<Doc>(url)).doc()?.items ?? [];
     assert.equal(items.length, 60);
     assert.deepEqual(new Set(items), new Set([...Array.from({ length: 30 }, (_, i) => `a${i}`), ...Array.from({ length: 30 }, (_, i) => `b${i}`)]));
   } finally {
-    await fresh.repo.shutdown();
+    await fresh.close();
   }
 });
 
@@ -77,6 +82,6 @@ test("a chunk of 9 MiB saves and loads, and one over kv's 64 MiB of a value reje
     await assert.rejects(storage.save(["big"], new Uint8Array((64 << 20) + 1)), ConstraintError);
     assert.equal(await storage.load(["big"]), undefined);
   } finally {
-    await storage.close();
+    await db.close();
   }
 });

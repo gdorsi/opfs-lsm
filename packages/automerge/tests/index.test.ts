@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { ClosedError, ConstraintError } from "@opfs-lsm/kv";
+import { ConstraintError } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import { kvStorage } from "../src/index.ts";
 import { decodeKey, encodeKey } from "../src/key.ts";
@@ -54,7 +54,7 @@ function segment(rand: () => number, i: number): string {
   return text;
 }
 
-function assertPrefixIff(key: readonly string[], prefix: readonly string[]): void {
+function assertPrefixIff(key: string[], prefix: string[]): void {
   const encodedKey = encodeKey(key);
   const encodedPrefix = encodeKey(prefix);
   assert.equal(
@@ -144,7 +144,7 @@ test("save, load, loadRange, and caller-buffer alias", async () => {
       [["k"], ["alias"], ...saved].sort(compareKeys),
     );
   } finally {
-    await storage.close();
+    await db.close();
   }
 });
 
@@ -157,7 +157,8 @@ test("random saves, removes and range removes read back as a Map of keys holds t
     Array.from({ length: min + Math.floor(rand() * (max - min + 1)) }, () => pick(segments));
   const byKey = (a: { key: string[] }, b: { key: string[] }) => compareKeys(a.key, b.key);
   for (let run = 0; run < 20; run++) {
-    const storage = kvStorage(await openHarnessDb({ name: dbName(), forceMemory: true }));
+    const db = await openHarnessDb({ name: dbName(), forceMemory: true });
+    const storage = kvStorage(db);
     const model = new Map<string, { key: string[]; data: Uint8Array }>();
     const matching = (prefix: string[]) =>
       [...model.values()].filter((chunk) => segmentsStartWith(chunk.key, prefix)).sort(byKey);
@@ -195,7 +196,7 @@ test("random saves, removes and range removes read back as a Map of keys holds t
         }
       }
     } finally {
-      await storage.close();
+      await db.close();
     }
   }
 });
@@ -215,7 +216,7 @@ test("removeRange clears 2501 keys and a second call is a no-op", async () => {
     assert.deepEqual(await storage.loadRange(["batch"]), []);
     assert.deepEqual(await storage.load(["keep"]), Uint8Array.of(7));
   } finally {
-    await storage.close();
+    await db.close();
   }
 });
 
@@ -230,23 +231,8 @@ test("key over 8 KiB rejects ConstraintError and a sibling write lands", async (
     await storage.save(["sibling"], Uint8Array.of(2));
     assert.deepEqual(await storage.load(["sibling"]), Uint8Array.of(2));
   } finally {
-    await storage.close();
+    await db.close();
   }
-});
-
-test("close twice resolves and later calls reject ClosedError", async () => {
-  const db = await openHarnessDb({ name: dbName(), forceMemory: true });
-  const storage = kvStorage(db);
-  await storage.close();
-  await storage.close();
-  await assert.rejects(
-    () => storage.load(["a"]),
-    (err: unknown) => err instanceof ClosedError,
-  );
-  await assert.rejects(
-    () => storage.save(["a"], Uint8Array.of(1)),
-    (err: unknown) => err instanceof ClosedError,
-  );
 });
 
 test("second handle misses a save until it syncs", async () => {
@@ -264,8 +250,8 @@ test("second handle misses a save until it syncs", async () => {
     assert.deepEqual(seen[0]?.key, ["doc", "snapshot", "h"]);
     assert.deepEqual(seen[0]?.data, Uint8Array.of(3));
   } finally {
-    await storageA.close();
-    await storageB.close();
+    await a.close();
+    await b.close();
   }
 });
 
@@ -313,8 +299,8 @@ test("a load's incremental read sees the state its snapshot read saw, while anot
     assert.deepEqual((await storageB.loadRange(["doc", "incremental"])).map((c) => c.key), [["doc", "incremental", "i1"]]);
     assert.deepEqual((await storageB.loadRange(["doc"])).map((c) => c.key), [["doc", "snapshot", "s2"]], "a later read sees the compaction");
   } finally {
-    await storageA.close();
-    await storageB.close();
+    await a.close();
+    await b.close();
   }
 });
 
@@ -366,7 +352,7 @@ test("a save that resolves while the snapshot read runs reaches the incremental 
     ]);
   } finally {
     release();
-    await storage.close();
+    await db.close();
   }
 });
 
@@ -400,12 +386,13 @@ test("a second snapshot read does not hand on the first one's incrementals from 
     gates.shift()!();
     await second;
   } finally {
-    await storage.close();
+    await db.close();
   }
 });
 
 test("an incremental read in a later task than the snapshot read sees the writes between them", async () => {
-  const storage = kvStorage(await openHarnessDb({ name: dbName(), forceMemory: true }));
+  const db = await openHarnessDb({ name: dbName(), forceMemory: true });
+  const storage = kvStorage(db);
   try {
     await storage.save(["doc", "incremental", "i1"], Uint8Array.of(1));
     assert.deepEqual(await storage.loadRange(["doc", "snapshot"]), []);
@@ -416,7 +403,7 @@ test("an incremental read in a later task than the snapshot read sees the writes
       ["doc", "incremental", "i2"],
     ]);
   } finally {
-    await storage.close();
+    await db.close();
   }
 });
 

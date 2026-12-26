@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { ConstraintError, type Db } from "@opfs-lsm/kv";
 import { openHarnessDb } from "@opfs-lsm/kv/testing";
 import * as Y from "yjs";
-import { KvPersistence } from "../src/index.ts";
+import { KvPersistence, type KvPersistenceOptions } from "../src/index.ts";
 import { storedUpdates } from "./stored.ts";
 
 function dbName(): string {
@@ -14,9 +14,9 @@ function dbName(): string {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function reopen(db: Db, name: string, trim?: number) {
+async function reopen(db: Db, name: string, options?: KvPersistenceOptions) {
   const doc = new Y.Doc();
-  const p = new KvPersistence(db, name, doc, trim);
+  const p = new KvPersistence(db, name, doc, options);
   await p.whenSynced;
   return { doc, p };
 }
@@ -49,7 +49,7 @@ test("by default a doc merges once it has 500 entries and goes quiet for a secon
   await sleep(700);
   await open.p.flush();
   await open.p.destroy();
-  const merged = await reopen(db, "doc", 1_000_000);
+  const merged = await reopen(db, "doc", { trimSize: 1_000_000 });
   assert.equal(await storedUpdates(db, "doc"), 1);
   assert.equal(merged.doc.getText("t").toString(), "x".repeat(500));
 });
@@ -57,13 +57,11 @@ test("by default a doc merges once it has 500 entries and goes quiet for a secon
 test("whenSynced resolves without waiting for the merge a load schedules", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  const seed = await reopen(db, "doc", 10);
-  seed.p.trimDelayMs = 1_000_000;
+  const seed = await reopen(db, "doc", { trimSize: 10, trimDelayMs: 1_000_000 });
   for (let i = 0; i < 12; i++) seed.doc.getText("t").insert(i, "x");
   await seed.p.destroy();
 
-  const p = new KvPersistence(db, "doc", new Y.Doc(), 10);
-  p.trimDelayMs = 60_000;
+  const p = new KvPersistence(db, "doc", new Y.Doc(), { trimSize: 10, trimDelayMs: 60_000 });
   const synced = await Promise.race([p.whenSynced.then(() => "synced"), sleep(2000).then(() => "timeout")]);
   assert.equal(synced, "synced");
   await p.destroy();
@@ -88,9 +86,8 @@ test("synced turns true once whenSynced resolves with the stored updates applied
 test("a merge applies another tab's stored updates to this doc", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  const mine = await reopen(db, "doc", 10);
-  const theirs = await reopen(db, "doc", 10);
-  mine.p.trimDelayMs = 20;
+  const mine = await reopen(db, "doc", { trimSize: 10, trimDelayMs: 20 });
+  const theirs = await reopen(db, "doc", { trimSize: 10 });
   theirs.doc.getMap("m").set("theirs", 1);
   await theirs.p.flush();
   assert.equal(mine.doc.getMap("m").get("theirs"), undefined, "a persistence loads once");
@@ -105,8 +102,7 @@ test("a merge applies another tab's stored updates to this doc", async (t) => {
 test("every key the persistence stores starts with the byte y", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  const a = await reopen(db, "", 3);
-  a.p.trimDelayMs = 0;
+  const a = await reopen(db, "", { trimSize: 3, trimDelayMs: 0 });
   for (let i = 0; i < 5; i++) a.doc.getText("t").insert(i, "x");
   await sleep(20);
   await a.p.destroy();
@@ -133,7 +129,7 @@ test("an update of 9 MiB is stored and reloads, and one over kv's 64 MiB of a va
   await assert.rejects(p.destroy(), ConstraintError);
 });
 
-test("a name fits while its update keys fit 8 KiB, and one no stored key fits rejects whenSynced with ConstraintError", async (t) => {
+test("a name fits while its update keys fit 8 KiB, and the constructor throws ConstraintError for a longer one", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
   // A key is the 3-byte prefix, the name, then 12 bytes of session and seq.
@@ -141,20 +137,21 @@ test("a name fits while its update keys fit 8 KiB, and one no stored key fits re
   doc.getText("t").insert(0, "x");
   await p.flush();
   for (const length of [8178, 70_000]) {
-    await assert.rejects(new KvPersistence(db, "x".repeat(length), new Y.Doc()).whenSynced, ConstraintError);
+    const refused = new Y.Doc();
+    assert.throws(() => new KvPersistence(db, "x".repeat(length), refused), ConstraintError);
+    assert.deepEqual([...refused._observers.keys()], [...new Y.Doc()._observers.keys()], "the doc has only its own listeners");
   }
 });
 
 test("a doc whose merged state is over 8 MiB still flushes, and every update reloads", async (t) => {
   const db = await openHarnessDb({ name: dbName(), forceMemory: true });
   t.after(() => db.close());
-  const { doc, p } = await reopen(db, "big", 9);
-  p.trimDelayMs = 0;
+  const { doc, p } = await reopen(db, "big", { trimSize: 9, trimDelayMs: 0 });
   for (let i = 0; i < 9; i++) doc.getText("t").insert(0, String(i).repeat(1 << 20));
   await sleep(50);
   await p.flush();
   await p.destroy();
 
-  const again = await reopen(db, "big", 1_000_000);
+  const again = await reopen(db, "big", { trimSize: 1_000_000 });
   assert.equal(again.doc.getText("t").length, 9 << 20);
 });
