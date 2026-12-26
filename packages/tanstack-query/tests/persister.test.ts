@@ -16,6 +16,7 @@ import {
   scope,
   setup,
   settle,
+  slowOpen,
   storedEpoch,
   storedTimes,
   strings,
@@ -663,13 +664,13 @@ describe("a query with a scope", () => {
   test("does not require crypto.subtle and skips redundant work when scope is set to the same values", async () => {
     const { cache, name } = setup();
     cache.scope(scope);
-    const before = local(`${name}.dir`);
+    const before = local(`${name}.pages`);
     assert.ok(before);
 
     cache.scope({ version: scope.version, owner: [...scope.owner] });
     await cache.set(listKey, ["checkout"]);
 
-    assert.equal(local(`${name}.dir`), before);
+    assert.equal(local(`${name}.pages`), before);
     assert.deepEqual(await cache.get(listKey, strings), ["checkout"]);
   });
 });
@@ -948,6 +949,17 @@ describe("a store that fails", () => {
     assert.deepEqual(result, ["api"]);
     await cache.clear();
   });
+
+  test("stores a result whose write takes longer than timeoutMs, without waiting for it", async () => {
+    slowOpen(400);
+    const { cache } = setup({ timeoutMs: 20 });
+    cache.scope(scope);
+
+    await cache.set(listKey, ["checkout"]);
+    assert.equal(await cache.get(listKey, strings), undefined);
+
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["checkout"]));
+  });
 });
 
 describe("the first scope of a page", () => {
@@ -1079,6 +1091,22 @@ describe("clear", () => {
     assert.deepEqual(await keys(), []);
   });
 
+  test("drops a write that still waits for the tab to be idle once the store is empty", async () => {
+    const { cache, keys } = setup();
+    cache.scope(scope);
+    await cache.set(["other"], ["checkout"]);
+    const idle = deferred<undefined>();
+    Object.assign(globalThis, { requestIdleCallback: (callback: () => void) => void idle.promise.then(callback) });
+    onCleanup(() => Reflect.deleteProperty(globalThis, "requestIdleCallback"));
+    const write = cache.set(listKey, ["checkout"]);
+
+    await cache.clear();
+    idle.resolve(undefined);
+    await write;
+
+    assert.deepEqual(await keys(), []);
+  });
+
   test("removes the owner and the page lists from localStorage", async () => {
     const { cache, name } = setup();
     cache.scope(scope);
@@ -1087,7 +1115,6 @@ describe("clear", () => {
 
     await cache.clear();
 
-    assert.equal(local(`${name}.dir`), null);
     assert.equal(local(`${name}.pages`), null);
   });
 
@@ -1189,6 +1216,19 @@ describe("a result refetched unchanged", () => {
     await cache.set(listKey, ["checkout", "web"]);
 
     assert.deepEqual(puts, ["t", "r", "t"]);
+  });
+
+  test("stores the answer whole when the request before it failed, which deleted the result", async () => {
+    const { cache, name, queryClient } = await storedList();
+    let calls = 0;
+    const queryFn = () => (++calls === 1 ? Promise.reject(new Error("offline")) : Promise.resolve(["stored"]));
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    await waitFor(async () => assert.deepEqual(await storedTimes(name), []));
+
+    await waitFor(async () => assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]));
+
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["stored"]));
   });
 
   test("stores the answer whole when another tab stored another result since this one was read", async () => {

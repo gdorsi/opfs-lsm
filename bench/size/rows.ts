@@ -45,13 +45,13 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     id: "tanstack-query",
     source: `export { createQueryPersister, queryStore } from "@opfs-lsm/tanstack-query";`,
     note: "createQueryPersister and queryStore, with the query-core functions they call",
-    budget: 3_557, // 3,382 measured, plus the 175 bytes of headroom kv and docstore have
+    budget: 3_557, // 3,405 measured, plus 152 bytes of headroom
   },
   {
     id: "tanstack-query-preload",
     source: `export { preload, queryStore, restore } from "@opfs-lsm/tanstack-query/preload";`,
     note: "the preload entry an app's entry module imports",
-    budget: 3_318, // 3,143 measured, plus the 175 bytes of headroom kv and docstore have
+    budget: 3_318, // 3,156 measured, plus 162 bytes of headroom
   },
   { id: "dexie", source: `export { default } from "dexie";`, note: "Dexie" },
   {

@@ -8,11 +8,13 @@
  *   drops it when `end()` ran since its scope began, else hands it to `schedule`).
  * - the first request of a slot also runs `load`: one readonly transaction (`read`), then `decode`. A hit the schema
  *   rejects is "bad": `takeKnown`, and a `discard` that checks the generation, takes `conn.epoch` and then (`discTx`)
- *   deletes in one transaction if the stored text is still the rejected one. A good hit becomes `known` unless the
- *   request has answered.
+ *   deletes in one transaction if the stored text is still the rejected one. A good hit becomes `known` while the
+ *   request has not answered. Once it has, the query returns the answer and the hit is dropped, or the two came
+ *   together and the hit becomes `known` after the answer (`late`).
  * - `schedule` keeps one waiting job per slot, the latest, and starts it (`fire`) once the one that runs has ended
- *   and the tab is idle. `fire` checks the generation and takes `conn.epoch`; `commit` is the transaction of `apply`.
+ *   and the tab is idle. `fire` takes `conn.epoch`; `commit` is the transaction of `apply`.
  *   The product fires every waiting slot at once and commits them in one transaction: one of the orders modelled.
+ * - `end()` bumps the generation and drops the waiting jobs, so a job that waits is always of the current generation.
  * - `clear` (`clearStart`: `end()`, `wipe`: the transaction, `post`: the BroadcastChannel message) and, in every other
  *   tab, `recv` (`end()`) and `reread` (`conn.epoch = readEpoch(...)`). A message may come at any time after its post.
  * A readwrite transaction is one step: IndexedDB runs them one at a time, and each checks and changes in one go.
@@ -33,8 +35,10 @@ export type Variant = {
   readonly discardAny?: boolean;
   /** `apply` does not compare the epoch. */
   readonly noEpoch?: boolean;
-  /** A write whose generation is stale still runs (`fire` and `change` skip the generation check). */
+  /** A write whose generation is stale is still scheduled (`change` and `discard` skip the generation check). */
   readonly noGeneration?: boolean;
+  /** `end()` leaves the waiting jobs of the scope. */
+  readonly keepWaiting?: boolean;
 };
 
 export type Bounds = {
@@ -50,7 +54,7 @@ export type Bounds = {
 
 const BAD = -1;
 
-type Job = { ver: number; before: number | null; gen: number; era: number };
+type Job = { ver: number; before: number | null; era: number };
 type Req = {
   slot: number;
   /** Start order in the tab, for `isLatest`. */
@@ -122,6 +126,8 @@ export type Action = {
     | "reread";
   readonly slot?: number;
   readonly req?: number;
+  /** A `decode` whose hit won the race against an answer that is delivered by now. */
+  readonly late?: boolean;
 };
 
 /** Branches of the product the exploration took, so a pass shows it reached them. */
@@ -176,10 +182,15 @@ function fault(s: State, message: string) {
   s.fault ??= message;
 }
 
-/** `end()`: no request of the scope stores its result from now on. */
-function end(t: Tab) {
+/** `end()`: no request of the scope stores its result from now on, and what waits is dropped. */
+function end(t: Tab, v: Variant) {
   t.active = false;
   t.gen++;
+  if (v.keepWaiting) return;
+  for (const slot of t.slots) {
+    if (slot.queued) reached.add("a waiting write is dropped when its scope ends");
+    slot.queued = null;
+  }
 }
 
 /** A request or a discard of a stale scope stops at the generation check. */
@@ -193,6 +204,7 @@ export function enabled(s: State, b: Bounds): Action[] {
     t.reqs.forEach((q, req) => {
       if (q.load === "todo") out.push({ tab: i, type: "load", req });
       if (q.load === "read") out.push({ tab: i, type: "decode", req });
+      if (q.load === "read" && q.delivered && q.hit !== null && q.hit !== BAD) out.push({ tab: i, type: "decode", req, late: true });
       if (q.ans === null) out.push({ tab: i, type: "serve", req });
       if (q.ans !== null && !q.delivered) out.push({ tab: i, type: "deliver", req });
     });
@@ -253,10 +265,11 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
         t.discs.push({ slot: q0.slot, only: BAD, epoch: t.epoch });
         return `${who} decodes slot ${q0.slot}: the schema rejects it, known is cleared and a discard of it takes epoch ${t.epoch}`;
       }
-      if (q0.hit !== null && !q0.delivered) {
+      if (q0.hit !== null && (!q0.delivered || a.late)) {
         slot.known = q0.hit;
+        if (a.late) reached.add("a stored result is known after its request answered");
         done(t, a.req!);
-        return `${who} decodes slot ${q0.slot}: ${text(q0.hit)} is known, its refetch has not answered`;
+        return `${who} decodes slot ${q0.slot}: ${text(q0.hit)} is known, its refetch has ${a.late ? "just" : "not"} answered`;
       }
       done(t, a.req!);
       return `${who} decodes slot ${q0.slot}: ${q0.hit === null ? "nothing stored" : `${text(q0.hit)}, but request #${q0.n} answered first`}`;
@@ -282,17 +295,13 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
         return `${who} receives v${q0.ans} for request #${q0.n}: its scope has ended, the write is dropped`;
       }
       if (slot.queued) reached.add("a waiting write is replaced by a later one");
-      slot.queued = { ver: q0.ans!, before, gen: t.gen, era: q0.era };
+      slot.queued = { ver: q0.ans!, before, era: q0.era };
       return `${who} receives v${q0.ans} for request #${q0.n} of slot ${q0.slot}, known ${text(before)}, and schedules the write (${before === q0.ans ? "unchanged" : "changed"})`;
     }
     case "fire": {
       const slot = sl!;
       const job = slot.queued!;
       slot.queued = null;
-      if (stale(t, job.gen, v)) {
-        reached.add("a write is dropped by the generation");
-        return `${who}: the waiting write of slot ${a.slot} is from an ended scope and is dropped`;
-      }
       slot.running = { job, epoch: t.epoch };
       return `${who} starts the write of v${job.ver} to slot ${a.slot}, holding epoch ${t.epoch}`;
     }
@@ -326,7 +335,7 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
       return `${who} sets a scope again (it has seen ${s.wipes} wipes)`;
     }
     case "clearStart": {
-      end(t);
+      end(t, v);
       t.clearing = "wipe";
       return `${who} calls clear(): its scope ends`;
     }
@@ -346,7 +355,7 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
     }
     case "recv": {
       t.inbox--;
-      end(t);
+      end(t, v);
       t.reread = true;
       return `${who} receives the clear message: its scope ends`;
     }

@@ -72,7 +72,7 @@ export function open(name: string): Promise<Conn> {
  * Stored text to the value `schema` makes of it, or undefined when the text is not JSON or the schema rejects it.
  * The schema may answer later, so every caller awaits it.
  */
-export async function decode(schema: StandardSchemaV1, text: string): Promise<{ data: unknown } | undefined> {
+export async function decode<T>(schema: StandardSchemaV1<unknown, T>, text: string): Promise<{ data: T } | undefined> {
   try {
     const result = await schema["~standard"].validate(JSON.parse(text));
     return result.issues ? undefined : { data: result.value };
@@ -106,33 +106,25 @@ type Preloaded = {
 };
 export const preloaded = new Map<string, Preloaded>();
 
-/** The localStorage keys of a database name. */
-export const dirKey = (name: string) => `${name}.dir`;
-export const pagesKey = (name: string) => `${name}.pages`;
-
-type Pages = { scope: string; pages: Record<string, { at: number; keys: QueryKey[] }> };
+/**
+ * The scope of a database name, and the query keys each of its URLs used. In localStorage, under `<name>.pages`.
+ * Up to 0.6.0 the list was `pages`, and could be of the owner before. Such an entry reads as none.
+ */
+type Pages = { scope: string; urls: Record<string, { at: number; keys: QueryKey[] }> };
 
 /** localStorage may be off, full or hold something else. */
-export function readPages(name: string, scope: string): Pages {
+export function readPages(name: string): Pages | undefined {
   try {
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- written by the persister's flushPages
-    const stored = JSON.parse(readLocal(pagesKey(name)) ?? "null") as Partial<Pages> | null;
-    if (stored?.scope === scope && stored.pages) return stored as Pages;
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- written by writePages
+    const stored = JSON.parse(localStorage.getItem(`${name}.pages`) ?? "null") as Partial<Pages> | null;
+    if (stored?.scope && stored.urls) return stored as Pages;
   } catch {}
-  return { scope, pages: {} };
+  return undefined;
 }
 
-export function writeLocal(key: string, value: string | undefined) {
+export function writePages(name: string, stored: Pages | undefined) {
   try {
-    if (value === undefined) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    if (stored) localStorage.setItem(`${name}.pages`, JSON.stringify(stored));
+    else localStorage.removeItem(`${name}.pages`);
   } catch {}
 }
-
-export const readLocal = (key: string) => {
-  try {
-    return localStorage.getItem(key) ?? undefined;
-  } catch {
-    return undefined;
-  }
-};

@@ -35,7 +35,7 @@ queryStore({ name: "qc", maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
 
 | `createQueryPersister(store, options)` | Default | Meaning |
 | --- | --- | --- |
-| `timeoutMs` | 1000 | A read that takes longer counts as nothing stored, and a write is dropped. |
+| `timeoutMs` | 1000 | How long a query waits for a read, and the next write for the one before. |
 | `maxResults` | 1,000 | Once per page load, the oldest results above this are deleted. |
 
 ## What a query does
@@ -138,8 +138,7 @@ When the query shows a stored or invalidated result and its refetch is cancelled
 | IndexedDB `r` | The JSON text of each result, by `[scope, query hash]`. |
 | IndexedDB `t` | When each result was stored, by the same key. A refetch that returns the same text writes only this. |
 | IndexedDB `meta` | A random epoch. `clear` replaces it, and a write from a tab that read an older one lands nothing. |
-| localStorage `<name>.dir` | The current scope, for `preload`. |
-| localStorage `<name>.pages` | The query keys each of the last 50 URLs used. |
+| localStorage `<name>.pages` | The current scope, and the query keys each of its last 50 URLs used, for `preload`. |
 
 ## Testing
 
@@ -150,7 +149,7 @@ import { z } from "zod";
 globalThis.window = globalThis; // the persister is off without a window
 
 const cache = createQueryPersister(queryStore({ name: "test" }));
-cache.scope({ version: "test", owner: ["user"] });
+cache.scope({ version: "test", owner: ["user"] }); // its BroadcastChannel keeps Node running: node --test --test-force-exit
 await cache.set(["dashboard", "1"], { title: "Stored" }); // seed a stored result
 await cache.get(["dashboard", "1"], z.object({ title: z.string() })); // => { title: "Stored" }
 ```

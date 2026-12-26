@@ -16,7 +16,8 @@
  *   only the text it was made for.
  *
  * Broken variants must each fail: an unchanged write that never reads the stored text, a discard of whatever the slot
- * holds, a write that skips the epoch, and a write that skips the generation.
+ * holds, a write that skips the epoch, a write that skips the generation, and a scope that ends without dropping its
+ * waiting writes.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -106,15 +107,15 @@ function sourceSync(): string[] {
   need("index.ts", /\{ kind: "put", scope, slot, at, text, before: outcome\.before \}/, "a put carries the text `before` read, so apply finds it unchanged when the two match");
   need("index.ts", /waiting\.set\(`\$\{job\.scope\}\\0\$\{job\.slot\}`, job\);/, "schedule keeps one waiting job per slot, the latest");
   need("index.ts", /flush = written\.then\(idle\)/, "a job starts after the one that runs has ended and the tab is idle");
-  need("index.ts", /next\.generation === generation \? \(changeOf\(next\) \?\? \[\]\) : \[\]/, "a waiting job of an ended scope is dropped");
+  need("index.ts", /flush = undefined;\s*const changes = \[\.\.\.waiting\.values\(\)\]\.flatMap\(\(job\) => changeOf\(job\) \?\? \[\]\);\s*waiting\.clear\(\);/, "the jobs that start leave `waiting` in the same step");
   need("index.ts", /if \(scope\.generation !== generation\) return Promise\.resolve\(\);\s*return schedule\(/, "change drops a request of an ended scope");
   need("index.ts", /if \(scope\.generation !== generation\) return;\s*void safely\(\(conn\) => discardStored\(conn, scope\.id, slot, only\)\);/, "discard checks the generation, then deletes only the rejected text");
-  need("index.ts", /active = undefined;\s*generation\+\+;/, "end ends the scope and bumps the generation");
+  need("index.ts", /active = undefined;\s*generation\+\+;\s*waiting\.clear\(\);/, "end ends the scope, bumps the generation and drops the waiting jobs");
   need("index.ts", /channel\.onmessage = \(\) => \{\s*end\(\);[\s\S]*?conn\.epoch = readEpoch\(conn\.db\)/, "a clear message ends the scope and rereads the epoch");
   need("index.ts", /async clear\(\) \{\s*end\(\);[\s\S]*?await safely\(wipe\);\s*channel\?\.postMessage\("clear"\);/, "clear ends the scope, wipes, then posts the message");
   need("index.ts", /if \(request < \(lastAnswered\.get\(query\) \?\? 0\)\) return false;/, "an answer older than the last that arrived is not stored");
   need("index.ts", /const before = takeKnown\(scope, slot\);\s*if \(isLatest\(query, request\)\) void change\(scope, slot, \{ kind: "put", data, before \}\);/, "a delivered answer takes `known` as `before`");
-  need("index.ts", /if \(!state\.completed\) known\.set\(knownKey\(name, scope\.id, slot\), stored\.text\);/, "a stored result is known only while its refetch has not answered");
+  need("index.ts", /if \(!stored \|\| query\.promise !== fetching\) return request;\s*request\.catch\(\(\) => \{\}\);\s*known\.set\(knownKey\(name, scope\.id, slot\), stored\.text\);/, "a stored result is known when it won the race against the answer, also when that has arrived since");
   need("index.ts", /if \(!found\.decoded\) \{\s*takeKnown\(scope, slot\);\s*discard\(scope, slot, found\.hit\.text\);/, "a stored result the schema rejects clears `known` and is discarded");
   return out;
 }
@@ -138,6 +139,7 @@ const broken: [string, Variant, Scenario, string][] = [
   ["a discard deletes whatever the slot holds", { discardAny: true }, SCENARIOS[0]!, "Discard"],
   ["a write skips the epoch", { noEpoch: true }, SCENARIOS[1]!, "NoStaleWrite"],
   ["a write skips the generation", { noGeneration: true }, SCENARIOS[1]!, "NoStaleWrite"],
+  ["a scope ends and its waiting writes stay", { keepWaiting: true }, SCENARIOS[1]!, "NoStaleWrite"],
 ];
 let caught = 0;
 for (const [name, v, scenario, property] of broken) {
@@ -169,10 +171,12 @@ for (const { name, bounds: b } of scenarios) {
 if (failed) process.exit(1);
 const BRANCHES = [
   "a stored result fails the schema",
+  "a stored result is known after its request answered",
   "a discard finds another value and keeps it",
   "an answer is older than the last one that arrived",
   "a waiting write is replaced by a later one",
   "a write is dropped by the generation",
+  "a waiting write is dropped when its scope ends",
   "a write is dropped by the epoch",
   "an unchanged write finds the stored text replaced or deleted",
 ];

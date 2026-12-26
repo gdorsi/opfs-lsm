@@ -11,18 +11,15 @@ import {
 } from "@tanstack/query-core";
 import {
   decode,
-  dirKey,
   fresh,
   known,
   knownKey,
   open,
-  pagesKey,
   preloaded,
   read,
   readEpoch,
-  readLocal,
   readPages,
-  writeLocal,
+  writePages,
   type Conn,
   type QueryStore,
 } from "./store.js";
@@ -39,7 +36,7 @@ export type QueryPersisterScope = {
 export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
 
 export type QueryPersisterOptions = {
-  /** A read or write that takes longer counts as nothing stored, or is dropped. Default 1000. */
+  /** How long a query waits for a read, and the next write for the one before. Default 1000. */
   timeoutMs?: number;
   /** The most results kept, the oldest deleted first. Default 1,000. */
   maxResults?: number;
@@ -57,9 +54,9 @@ export type QueryPersister = {
    * The `persister` option of a query that starts from its stored result. A stored result that `schema` rejects
    * is deleted and counts as nothing stored. The query returns the schema's output.
    */
-  persister<S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
+  persister<T>(schema: StandardSchemaV1<unknown, T>): Persister<T>;
   /** `persister`, with the result stored under `key` instead of the query key. */
-  persisterAs<S extends StandardSchemaV1>(key: QueryKey, schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
+  persisterAs<T>(key: QueryKey, schema: StandardSchemaV1<unknown, T>): Persister<T>;
   /**
    * `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. When the query shows a
    * stored or invalidated result, it waits for the refetch, and rejects with a `CancelledError` if that is cancelled.
@@ -73,7 +70,7 @@ export type QueryPersister = {
   /** Deletes every stored result and turns the persister off in every tab. */
   clear(): Promise<void>;
   /** The result stored under `key` for the current scope, as `schema` reads it. A result it rejects is deleted. */
-  get<S extends StandardSchemaV1>(key: QueryKey, schema: S): Promise<StandardSchemaV1.InferOutput<S> | undefined>;
+  get<T>(key: QueryKey, schema: StandardSchemaV1<unknown, T>): Promise<T | undefined>;
   /** Stores `data` under `key` for the current scope. */
   set(key: QueryKey, data: unknown): Promise<void>;
 };
@@ -84,11 +81,9 @@ type Scope = {
   generation: number;
 };
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
-/** Set the moment a request answers, so a stored result read after it is not taken for what the request replaces. */
-type Completion = { completed?: boolean };
 /** What a request leaves: its data, stored as JSON, with the stored text it read as `before`, or no result. */
 type Outcome = { kind: "put"; data: unknown; before?: string | undefined } | { kind: "delete" };
-type Job = { generation: number; scope: string; slot: string; at: number; outcome: Outcome };
+type Job = { scope: string; slot: string; at: number; outcome: Outcome };
 
 const NEVER = new Promise<undefined>(() => {});
 const PAGES = 50;
@@ -108,8 +103,6 @@ function changeOf({ scope, slot, at, outcome }: Job): Change | undefined {
   return undefined;
 }
 
-// TanStack hands a persister the context it built for this queryFn.
-
 /**
  * Keeps the last result of a query in `store`, the one `preload` and `restore` get,
  * so the next visit shows it while the query fetches the current one.
@@ -117,10 +110,8 @@ function changeOf({ scope, slot, at, outcome }: Job): Change | undefined {
 export function createQueryPersister(store: QueryStore, options: QueryPersisterOptions = {}): QueryPersister {
   const { timeoutMs = 1000, maxResults = 1000 } = options;
   const { name, maxAgeMs } = store;
-  const dir = dirKey(name);
-  const pages = pagesKey(name);
 
-  // A store that fails or never answers reads as nothing stored and drops the write.
+  // Stops waiting after `timeoutMs`. A read that is late or fails counts as nothing stored. A late write still lands.
   function safely<T>(operation: (conn: Conn) => Promise<T>): Promise<T | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([
@@ -137,36 +128,32 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   let swept = false;
   let channel: BroadcastChannel | undefined;
 
-  // Page lists: the keys of the `persister` queries read per URL on this page under the scope `listed`, written to
-  // localStorage.
+  // Page lists: the keys of the `persister` queries read per URL on this page under `active`, written to localStorage.
   const recorded = new Map<string, Map<string, QueryKey>>();
-  const unwritten = new Set<string>();
-  let listed: string | undefined;
+  const unwritten = new Map<string, Map<string, QueryKey>>();
   let listening = false;
 
-  // Drops the page lists of the scope before. `next` names the new scope.
-  function forget(next?: string) {
-    listed = next;
+  // Drops the page lists of the scope before.
+  function forget() {
     recorded.clear();
     unwritten.clear();
   }
 
   function adopt(id: string | undefined) {
     if (preloaded.get(name)?.scope !== id) preloaded.delete(name);
-    if (readLocal(dir) === id) return;
-    writeLocal(dir, id);
-    writeLocal(pages, id && JSON.stringify({ scope: id, pages: {} }));
+    if (readPages(name)?.scope !== id) writePages(name, id ? { scope: id, urls: {} } : undefined);
   }
 
   function flushPages() {
-    const scope = active?.id;
-    if (unwritten.size === 0 || !scope) return;
-    const stored = readPages(name, scope);
-    const map = stored.pages;
+    if (unwritten.size === 0) return;
+    const stored = readPages(name);
+    // Another tab can have moved to another scope since.
+    if (!stored || stored.scope !== active?.id) return;
+    const map = stored.urls;
     const now = Date.now();
     let changed = false;
-    for (const url of unwritten) {
-      const list = [...recorded.get(url)!.values()];
+    for (const [url, keys] of unwritten) {
+      const list = [...keys.values()];
       const prior = map[url];
       if (prior && Object.values(map).every((page) => page.at <= prior.at) && JSON.stringify(prior.keys) === JSON.stringify(list)) continue;
       map[url] = { at: now, keys: list };
@@ -174,8 +161,8 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     }
     unwritten.clear();
     if (!changed) return;
-    stored.pages = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, PAGES));
-    writeLocal(pages, JSON.stringify(stored));
+    stored.urls = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, PAGES));
+    writePages(name, stored);
   }
 
   function record(query: Query) {
@@ -185,7 +172,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     recorded.set(url, keys);
     if (keys.has(query.queryHash)) return;
     keys.set(query.queryHash, query.queryKey);
-    unwritten.add(url);
+    unwritten.set(url, keys);
     if (listening || typeof addEventListener !== "function") return;
     listening = true;
     addEventListener("pagehide", flushPages);
@@ -208,7 +195,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   }
 
   /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
-  async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
+  async function load<T>(scope: Scope, slot: string, schema: StandardSchemaV1<unknown, T>, preloadedFirst: boolean) {
     const { id } = scope;
     const early = preloadedFirst ? preloaded.get(name) : undefined;
     const taken = early?.scope === id ? early.hits.get(slot) : undefined;
@@ -238,7 +225,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     if (flush) return flush;
     flush = written.then(idle).then(async () => {
       flush = undefined;
-      const changes = [...waiting.values()].flatMap((next) => (next.generation === generation ? (changeOf(next) ?? []) : []));
+      const changes = [...waiting.values()].flatMap((job) => changeOf(job) ?? []);
       waiting.clear();
       if (changes.length > 0) await safely((conn) => apply(conn, changes));
     });
@@ -255,7 +242,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   function change(scope: Scope, slot: string, outcome: Outcome): Promise<void> {
     if (scope.generation !== generation) return Promise.resolve();
-    return schedule({ generation, scope: scope.id, slot, at: Date.now(), outcome });
+    return schedule({ scope: scope.id, slot, at: Date.now(), outcome });
   }
 
   // Deletes a result that cannot be decoded, unless a request replaced it since it was read.
@@ -264,10 +251,11 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     void safely((conn) => discardStored(conn, scope.id, slot, only));
   }
 
-  // Ends the scope and stops every running request from storing its result.
+  // Ends the scope, drops its waiting changes and stops every running request from storing its result.
   function end() {
     active = undefined;
     generation++;
+    waiting.clear();
     forget();
   }
 
@@ -298,19 +286,16 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     context: QueryFunctionContext<K>,
     query: Query,
     scope: Scope,
-    state: Completion = {},
   ): Promise<T> {
     const request = ++requests;
     let data: T;
     try {
       data = await run(context);
     } catch (error) {
-      state.completed = true;
       takeKnown(scope, slot);
       if (!context.signal.aborted && isLatest(query, request)) void change(scope, slot, { kind: "delete" });
       throw error;
     }
-    state.completed = true;
     const before = takeKnown(scope, slot);
     if (isLatest(query, request)) void change(scope, slot, { kind: "put", data, before });
     return data;
@@ -342,7 +327,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   async function persistUnder<T, K extends QueryKey>(
     slot: string,
-    schema: StandardSchemaV1,
+    schema: StandardSchemaV1<unknown, T>,
     run: Run<T, K>,
     context: QueryFunctionContext<K>,
     query: Query,
@@ -353,8 +338,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
     if (running) return running as Promise<T>;
     const fetching = query.promise;
-    const state: Completion = {};
-    const request = fetchAndKeep(slot, run, context, query, scope, state);
+    const request = fetchAndKeep(slot, run, context, query, scope);
     if (query.state.data !== undefined) return request;
     // Only an answer beats the stored result. A failure waits for it, so the
     // page shows the stored result next to the error.
@@ -366,7 +350,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     // A cancelled fetch leaves the query to the fetch after it.
     if (!stored || query.promise !== fetching) return request;
     request.catch(() => {});
-    if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
+    known.set(knownKey(name, scope.id, slot), stored.text);
     // TanStack puts the result on the query before this runs. A `structuralSharing` function can put a copy there.
     const landing = Promise.resolve(fetching).then(
       () => {
@@ -393,18 +377,17 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       }
       given.request = undefined;
     });
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- stored by a query with this key
-    return stored.data as T;
+    return stored.data;
   }
 
   // Only queries stored under their own hash are recorded: preload finds a slot again by hashing the key.
   const persisterFor =
     (slot?: string) =>
-    <S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>> =>
+    <T>(schema: StandardSchemaV1<unknown, T>): Persister<T> =>
     (queryFn, context, query) => {
       if (slot === undefined) record(query);
       // oxlint-disable-next-line typescript/consistent-type-assertions -- TanStack hands a persister the context built for this queryFn
-      return persistUnder(slot ?? query.queryHash, schema, queryFn as Run<StandardSchemaV1.InferOutput<S>, typeof context.queryKey>, context, query);
+      return persistUnder(slot ?? query.queryHash, schema, queryFn as Run<T, typeof context.queryKey>, context, query);
     };
 
   // fetchCurrent's persister: never starts from the stored result.
@@ -468,7 +451,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       }
       const id = JSON.stringify([scope.version, scope.owner]);
       if (active?.id === id) return;
-      if (id !== listed) forget(id);
+      forget();
       active = { id, generation };
       adopt(id);
       if (swept) return;
@@ -482,14 +465,12 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       if (onServer()) return;
       listen();
       preloaded.delete(name);
-      writeLocal(dir, undefined);
-      writeLocal(pages, undefined);
+      writePages(name, undefined);
       await safely(wipe);
       channel?.postMessage("clear");
     },
 
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- the schema made the data
-    get: async (key, schema) => (active && (await load(active, hashKey(key), schema, false))?.data) as never,
+    get: async (key, schema) => active && (await load(active, hashKey(key), schema, false))?.data,
 
     async set(key, data) {
       if (active) await change(active, hashKey(key), { kind: "put", data });

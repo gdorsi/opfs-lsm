@@ -1,6 +1,6 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { hashKey, hydrate, type DehydratedState, type QueryClient, type QueryKey } from "@tanstack/query-core";
-import { decode, dirKey, fresh, known, knownKey, open, preloaded, read, readLocal, readPages, type QueryStore } from "./store.js";
+import { decode, fresh, known, knownKey, open, preloaded, read, readPages, type QueryStore } from "./store.js";
 
 export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
 
@@ -12,10 +12,11 @@ export function preload(store: QueryStore, href?: string): void {
   // Server module state is shared by every request.
   if (typeof window === "undefined") return;
   const { name } = store;
-  const scope = readLocal(dirKey(name));
-  if (!scope) return;
+  const stored = readPages(name);
+  if (!stored) return;
+  const { scope, urls } = stored;
   const url = href ? new URL(href, location.href) : location;
-  const keys = readPages(name, scope).pages[url.pathname + url.search]?.keys ?? [];
+  const keys = urls[url.pathname + url.search]?.keys ?? [];
   let early = preloaded.get(name);
   if (early?.scope !== scope) preloaded.set(name, (early = { scope, hits: new Map() }));
   const listed = early.hits;

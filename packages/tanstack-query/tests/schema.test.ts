@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
+import * as v from "valibot";
 import { z } from "zod";
-import { createQueryPersister, queryStore } from "../src/index.js";
+import { createQueryPersister, queryStore, type Persister } from "../src/index.js";
 import { preload, restore } from "../src/preload.js";
 import {
   client,
@@ -200,6 +201,50 @@ describe("the types", () => {
       });
       const stored: { title: string } | undefined = await cache.get(["dashboard"], dashboard);
       return [fetched, stored];
+    });
+  });
+
+  test("are the output of the schema, for each way a schema changes its input", () => {
+    type Equal<A, B> = (<X>() => X extends A ? 1 : 2) extends <X>() => X extends B ? 1 : 2 ? true : false;
+    const handWritten: StandardSchemaV1<string, URL> = {
+      "~standard": { version: 1, vendor: "test", validate: (value) => ({ value: new URL(String(value)) }) },
+    };
+    typeOnly(async () => {
+      const schemas = {
+        coerce: z.object({ at: z.coerce.date() }),
+        transform: z.string().transform((text) => text.length),
+        optional: z.object({ note: z.string().optional() }).optional(),
+        default: z.object({ page: z.number().default(1) }),
+        union: z.union([z.string(), z.object({ id: z.number() })]),
+        valibot: v.object({ at: v.pipe(v.string(), v.transform((text) => new Date(text))), note: v.optional(v.string()) }),
+        handWritten,
+      };
+      const persisters = {
+        coerce: cache.persister(schemas.coerce),
+        transform: cache.persister(schemas.transform),
+        optional: cache.persister(schemas.optional),
+        default: cache.persister(schemas.default),
+        union: cache.persister(schemas.union),
+        valibot: cache.persister(schemas.valibot),
+        handWritten: cache.persisterAs(["url"], schemas.handWritten),
+      };
+      const inferred: Equal<
+        typeof persisters,
+        {
+          coerce: Persister<{ at: Date }>;
+          transform: Persister<number>;
+          optional: Persister<{ note?: string | undefined } | undefined>;
+          default: Persister<{ page: number }>;
+          union: Persister<string | { id: number }>;
+          valibot: Persister<{ at: Date; note?: string | undefined }>;
+          handWritten: Persister<URL>;
+        }
+      > = true;
+      const read = await cache.get(["read"], schemas.coerce);
+      const inferredRead: Equal<typeof read, { at: Date } | undefined> = true;
+      // One of two schemas needs the type of their outputs spelled out.
+      const either = cache.persister<{ at: Date } | number>(Math.random() < 0.5 ? schemas.coerce : schemas.transform);
+      return [inferred, inferredRead, either];
     });
   });
 
