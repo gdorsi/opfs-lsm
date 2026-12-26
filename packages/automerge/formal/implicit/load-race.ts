@@ -27,7 +27,8 @@ const name = `amrace${process.pid}`;
 
 const dbA = await openHarnessDb({ name, forceMemory: true });
 const storageA = kvStorage(dbA);
-const repoA = new Repo({ storage: storageA, network: [] });
+// Tab A saves only in `flush`. A delayed save that ran while a flush compacts would write one more incremental chunk.
+const repoA = new Repo({ storage: storageA, network: [], saveDebounceRate: 60_000 });
 // A snapshot over 1 KiB, so automerge-repo saves the next small change as an incremental chunk.
 const handleA = repoA.create<Doc>({ items: Array.from({ length: 200 }, (_, i) => `seed item ${i}`) });
 const url: AutomergeUrl = handleA.url;
@@ -105,3 +106,5 @@ if (!seenByB) {
   process.exit(1);
 }
 console.log("A1 holds on this interleaving");
+// Tab A's delayed save still waits.
+process.exit();
