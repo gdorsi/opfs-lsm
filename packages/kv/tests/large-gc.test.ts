@@ -133,10 +133,11 @@ describe("freeing a large value nothing refers to", () => {
     const db = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
     opened.push(db);
     const { live } = await overwritten(db);
-    for (let i = 0; i < 12; i++) {
+    // A pass that meets a handle mid-open waits another grace. The pauses differ, so the opens cannot keep in step with the passes.
+    for (let i = 0; i < 40 && (await valueKeys(name)).length > 1; i++) {
       const other = await openLarge(name, fs, { ingest: createLocalIngestClient(host) });
       await other.close();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 20 + 13 * (i % 5)));
     }
     expect(await valueKeys(name)).toEqual([[live, 0]]);
   });
