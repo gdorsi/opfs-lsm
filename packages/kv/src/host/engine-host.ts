@@ -242,12 +242,11 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   const compact = coalesced(() => withLock(compactLock(name), compactPass, "exclusive"));
   /**
    * What the database recorded at this host's last sweep that left no run
-   * file. A destroy records generation 0 again, so `sweptDestroyedTop` tells
-   * two of them apart. While the database records anything else, the host owes
-   * a sweep.
+   * file. A destroy records generation 0 again, so `destroyedTop` tells two
+   * of them apart. While this is undefined or the database records anything
+   * else, the host owes a sweep.
    */
-  let sweptGen: Generation | undefined;
-  let sweptDestroyedTop: Generation = 0 as Generation;
+  let swept: { readonly generation: Generation; readonly destroyedTop: Generation } | undefined;
 
   function failed(what: string, err: unknown): void {
     console.error(`opfs-lsm: ${what} of ${name} failed`, err);
@@ -435,7 +434,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       released = new BroadcastChannel(releasedChannel(name));
       released.onmessage = () => quiet(wid);
     }
-    sweptGen = undefined;
+    swept = undefined;
     // In the exclusive section, so of hosts that start at once, one finds the lock free and the others wait for its reset.
     exclusive(async () => {
       if (watchId === wid && (await shareLock(watchLock(name), watchEnded))) await moveReserve({ kind: "first-watch" });
@@ -644,7 +643,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       maybeIngest(wid, true, await hiddenBytes(wid, meta));
       if (watchId !== wid || ingesting) return;
     }
-    const owed = l0Left >= quietL0Runs || sweptGen === undefined || sweptGen !== meta.generation || sweptDestroyedTop !== meta.destroyedTop;
+    const owed = l0Left >= quietL0Runs || !swept || swept.generation !== meta.generation || swept.destroyedTop !== meta.destroyedTop;
     const settled = !reserveBytes || (await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head }));
     if (owed || !settled) await compact();
   }
@@ -798,8 +797,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
     const live = await liveRuns(fs, generation, destroyedTop);
     await reclaimManifests(fs, generation);
     if (!(await reclaimRuns(fs, await listRuns(fs), live))) {
-      sweptGen = generation;
-      sweptDestroyedTop = destroyedTop;
+      swept = { generation, destroyedTop };
     }
   }
 
