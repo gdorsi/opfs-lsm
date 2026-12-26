@@ -27,8 +27,8 @@ those bytes stay unsorted per index until a query asks for that index.
 
 ## Writes
 
-The `tracker/goals` history at size `small`: 5 runs a side, and the median of each run's mean, base →
-branch.
+The `tracker/goals` history at size `small`, replayed by a page of its own through the benchmark's
+docstore contender: 5 runs a side, and the median of each run's mean, base → branch.
 
 | seed | sync batch of 50 events | whole load | bulk edit | single edit | list read again during the sync |
 |---:|---|---|---|---|---|
@@ -43,7 +43,20 @@ The list costs 0.04 to 0.07 ms more because the first read after a flush sorts t
 arrived since. The first query of each of six goals after the writes took 1.10 → 1.20 ms for the
 same reason, with ranges that overlap.
 
+The benchmark itself, seed 1, 5 runs a side in turn, gave the same picture. `replay` went from 40.1k
+to 43.6k ops/s, a sync batch from 1.52 to 1.35 ms, the bulk edit from 40.3 to 33.8 ms, and the list
+from 0.364 to 0.425 ms.
+
+```sh
+# one run per call, alternating base and branch checkouts, then:
+node bench/cli.ts run tracker/goals --contenders docstore --size small --reps 1
+node bench/cli.ts compare base.jsonl branch.jsonl
+```
+
 ## Reads
+
+In the benchmark runs above, no goal's `first` or `warm` separated. `open` was 1.05 to 1.08× faster
+in 4 phases and `cold` 1.02 to 1.08× slower in 3. The rest did not separate.
 
 Nine goals in fresh tabs, 7 rounds, seed 1, paired by tab and binding:
 
@@ -89,6 +102,3 @@ times a side.
 - Size `large`, a phone, and any browser but Chrome.
 - An app that overwrites the same keys without reading them. The rows it replaced count toward the
   limit until a read or a flush, so the tab can ask for a flush earlier.
-- The write table comes from a page that replays the history through the benchmark's docstore
-  contender, not from `node bench/cli.ts run tracker/goals`, whose `replay` phase does the same work
-  in a run of 4.5 minutes.
