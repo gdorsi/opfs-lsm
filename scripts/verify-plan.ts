@@ -263,7 +263,7 @@ const ROWS: Row[] = [
   { ...POWER_LOSS, files: [src("recover.ts"), src("host/ingest.ts"), src("destroy.ts"), src("idb/destroyed.ts")] },
   { ...POWER_LOSS, files: [src("idb/wal.ts")], symbols: w("adopt", "advanceIngested", "emptyWal") },
   { ...POWER_LOSS, files: [src("host/compact.ts")], symbols: w("installStep") },
-  { ...POWER_LOSS, files: [src("host/engine-host.ts")], symbols: w("reclaim", "sweepIdle", "fold", "sweep", "destroy", "openExistingWal") },
+  { ...POWER_LOSS, files: [src("host/engine-host.ts")], symbols: w("reclaim", "sweepIdle", "fold", "sweep", "openExistingWal") },
   { ...POWER_LOSS, files: [src("host/reclaim.ts")], symbols: w("reclaimManifests") },
   { ...POWER_LOSS, files: [src("locks.ts")], symbols: w("unlessHeld") },
   { ...POWER_LOSS, files: [src("db.ts")], symbols: w("openDb", "catchUpToWal") },

@@ -192,7 +192,7 @@ export async function pumpMerge(
  * Swap the step's inputs for its output in the recorded generation and
  * record the result in IDB. The inputs and the old manifests stay on
  * disk: tabs may still read them, so the host retires them (see
- * `HostedDb.reclaim`). Run under the ingest lock.
+ * `reclaim` in engine-host.ts). Run under the ingest lock.
  */
 export async function installStep(
   fs: AsyncFs,
