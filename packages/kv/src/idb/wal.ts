@@ -97,8 +97,16 @@ export function idbName(dbName: DbName): string {
   return `opfs-lsm-wal/${dbName}`;
 }
 
-function metaNum<T extends number>(meta: IDBObjectStore, key: string): Promise<T> {
-  return reqToPromise(meta.get(key)).then((raw) => (typeof raw === "number" ? raw : 0) as T);
+type MetaNumbers = {
+  readonly [META_INGESTED]: Seq;
+  readonly [META_GENERATION]: Generation;
+  readonly [META_TOP]: Generation;
+  readonly [META_DESTROYED_TOP]: Generation;
+};
+
+/** A number of `meta`, 0 when unset. */
+function metaNum<K extends keyof MetaNumbers>(meta: IDBObjectStore, key: K): Promise<MetaNumbers[K]> {
+  return reqToPromise(meta.get(key)).then((raw) => (typeof raw === "number" ? raw : 0) as MetaNumbers[K]);
 }
 
 /** A `meta` generation number, undefined when unset. */
@@ -337,10 +345,10 @@ async function headOf(tx: IDBTransaction, after: Seq): Promise<Seq> {
 async function readMeta(tx: IDBTransaction): Promise<WalMeta> {
   const meta = storeOf(tx, META_STORE);
   const [ingestedThrough, generation, top, destroyedTop] = await Promise.all([
-    metaNum<Seq>(meta, META_INGESTED),
+    metaNum(meta, META_INGESTED),
     metaGenerationOpt(meta, META_GENERATION),
-    metaNum<Generation>(meta, META_TOP),
-    metaNum<Generation>(meta, META_DESTROYED_TOP),
+    metaNum(meta, META_TOP),
+    metaNum(meta, META_DESTROYED_TOP),
   ]);
   return { head: await headOf(tx, ingestedThrough), ingestedThrough, generation, top, destroyedTop };
 }
@@ -434,8 +442,8 @@ type TailStart = (generation: Generation, ingestedThrough: Seq, manifest: Promis
 async function readTail(tx: IDBTransaction, since: Seq, held?: Generation, started?: TailStart): Promise<WalTail> {
   const meta = storeOf(tx, META_STORE);
   const [generation, ingestedThrough] = await Promise.all([
-    metaNum<Generation>(meta, META_GENERATION),
-    metaNum<Seq>(meta, META_INGESTED),
+    metaNum(meta, META_GENERATION),
+    metaNum(meta, META_INGESTED),
   ]);
   const copy = held === undefined || held === generation ? undefined : reqToPromise<Uint8Array | undefined>(meta.get(META_MANIFEST));
   // As with `txDone`: a failed record read rejects first, with the same failure.
@@ -1015,8 +1023,8 @@ export async function storedValues(wal: IdbWal): Promise<{ readonly generation: 
   const tx = wal.db.transaction(STORES, "readonly");
   const meta = storeOf(tx, META_STORE);
   const [generation, ingestedThrough, keys] = await Promise.all([
-    metaNum<Generation>(meta, META_GENERATION),
-    metaNum<Seq>(meta, META_INGESTED),
+    metaNum(meta, META_GENERATION),
+    metaNum(meta, META_INGESTED),
     // Every array key: they sort after the seqs of the records.
     reqToPromise(storeOf(tx).getAllKeys(IDBKeyRange.lowerBound([]))),
   ]);
@@ -1041,7 +1049,7 @@ export async function deleteValues(wal: IdbWal, generation: Generation, ingested
   const tx = wal.db.transaction(STORES, "readwrite");
   const done = txDone(tx);
   const meta = storeOf(tx, META_STORE);
-  const [recorded, through] = await Promise.all([metaNum<Generation>(meta, META_GENERATION), metaNum<Seq>(meta, META_INGESTED)]);
+  const [recorded, through] = await Promise.all([metaNum(meta, META_GENERATION), metaNum(meta, META_INGESTED)]);
   const same = recorded === generation && through === ingestedThrough;
   if (same) for (const key of keys) storeOf(tx).delete(key);
   await done;
@@ -1086,7 +1094,7 @@ export async function readUningested(
 ): Promise<{ readonly records: WalRecord[]; readonly bytes: number; readonly head: Seq; readonly through: Seq }> {
   const tx = wal.db.transaction(STORES, "readonly");
   const done = txDone(tx);
-  const through = await metaNum<Seq>(storeOf(tx, META_STORE), META_INGESTED);
+  const through = await metaNum(storeOf(tx, META_STORE), META_INGESTED);
   const head = await headOf(tx, through);
   const [records, bytes] =
     upTo === undefined || through < upTo
@@ -1126,8 +1134,8 @@ export async function advanceIngested(
   const done = txDone(tx);
   const meta = storeOf(tx, META_STORE);
   const [existing, prevGen] = await Promise.all([
-    metaNum<Seq>(meta, META_INGESTED),
-    metaNum<Generation>(meta, META_GENERATION),
+    metaNum(meta, META_INGESTED),
+    metaNum(meta, META_GENERATION),
   ]);
   if (through > existing) {
     storeOf(tx).delete(IDBKeyRange.upperBound(existing));
