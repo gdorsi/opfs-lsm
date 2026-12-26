@@ -1059,7 +1059,7 @@ function createDb(
     try {
       await Promise.race([ingestClient.repair(name), silent]);
     } catch (failure) {
-      // The host's refusal. The read's own error names the file.
+      // The host looked and refused. The read rejects with its own error.
       if (failure instanceof CorruptDatabaseError) return;
       repaired = undefined;
       // A browser error in the host crosses the port as a plain Error.
