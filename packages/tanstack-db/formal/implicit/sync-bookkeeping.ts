@@ -385,7 +385,8 @@ async function trial(t: number, mode: "eager" | "on-demand"): Promise<void> {
     const now = stateAt(at);
     for (const o of live) {
       const d = demandOf(o);
-      if (!d || d.state.kind !== "loaded" || d.state.at > at) continue;
+      if (!d) fail("D4 violated: a live request lost its demand", { options: show(o) });
+      if (d.state.kind !== "loaded" || d.state.at > at) continue;
       const boundary = d.state.boundary;
       const before = shortAt.get(d);
       if (!boundary) shortAt.set(d, d.state.at);
