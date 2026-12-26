@@ -149,7 +149,7 @@ async function open(m: Extract<ToReader, { kind: "open" }>): Promise<Open | unde
     // The tab sends no close for a file that did not open.
     files.delete(m.id);
     void release();
-    post({ id: m.id, size: -1, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
+    post({ id: m.id, error: (err as Error)?.name === "NotFoundError" ? undefined : err });
     return undefined;
   } finally {
     if (!--opening) track(loadHeld());
