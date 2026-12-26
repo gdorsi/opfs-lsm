@@ -16,6 +16,7 @@ import {
   scope,
   setup,
   settle,
+  slowOpen,
   storedEpoch,
   storedTimes,
   strings,
@@ -947,6 +948,17 @@ describe("a store that fails", () => {
 
     assert.deepEqual(result, ["api"]);
     await cache.clear();
+  });
+
+  test("stores a result whose write takes longer than timeoutMs, without waiting for it", async () => {
+    slowOpen(400);
+    const { cache } = setup({ timeoutMs: 20 });
+    cache.scope(scope);
+
+    await cache.set(listKey, ["checkout"]);
+    assert.equal(await cache.get(listKey, strings), undefined);
+
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["checkout"]));
   });
 });
 

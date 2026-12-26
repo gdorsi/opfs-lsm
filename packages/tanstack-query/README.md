@@ -35,7 +35,7 @@ queryStore({ name: "qc", maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
 
 | `createQueryPersister(store, options)` | Default | Meaning |
 | --- | --- | --- |
-| `timeoutMs` | 1000 | A read that takes longer counts as nothing stored, and a write is dropped. |
+| `timeoutMs` | 1000 | How long a query waits for a read, and the next write for the one before. |
 | `maxResults` | 1,000 | Once per page load, the oldest results above this are deleted. |
 
 ## What a query does

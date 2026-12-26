@@ -105,6 +105,16 @@ const storedSlots = async (name: string) => (await readStores(name)).keys;
 export const storedTimes = async (name: string) => (await readStores(name)).times;
 export const storedEpoch = async (name: string) => (await readStores(name)).epoch;
 
+/** The next databases take `ms` to open. */
+export function slowOpen(ms: number) {
+  const real = indexedDB.open.bind(indexedDB);
+  mock.method(indexedDB, "open", (...args: Parameters<typeof real>) => {
+    return new Proxy(real(...args), {
+      set: (target, property, value) => Reflect.set(target, property, property === "onsuccess" ? () => setTimeout(value, ms) : value),
+    });
+  });
+}
+
 /** What another tab does on sign-out: a new epoch and empty stores, in one transaction. */
 export async function wipeAsAnotherTab(name: string) {
   const { db } = await open(name);

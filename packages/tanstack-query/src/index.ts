@@ -36,7 +36,7 @@ export type QueryPersisterScope = {
 export { queryStore, type QueryStore, type QueryStoreOptions } from "./store.js";
 
 export type QueryPersisterOptions = {
-  /** A read or write that takes longer counts as nothing stored, or is dropped. Default 1000. */
+  /** How long a query waits for a read, and the next write for the one before. Default 1000. */
   timeoutMs?: number;
   /** The most results kept, the oldest deleted first. Default 1,000. */
   maxResults?: number;
@@ -111,7 +111,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   const { timeoutMs = 1000, maxResults = 1000 } = options;
   const { name, maxAgeMs } = store;
 
-  // A store that fails or never answers reads as nothing stored and drops the write.
+  // Stops waiting after `timeoutMs`. A read that is late or fails counts as nothing stored. A late write still lands.
   function safely<T>(operation: (conn: Conn) => Promise<T>): Promise<T | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([

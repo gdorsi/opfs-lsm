@@ -18,6 +18,7 @@ import {
   setItem,
   setup,
   settle,
+  slowOpen,
   strings,
   visiting,
   waitFor,
@@ -194,17 +195,7 @@ describe("preload and restore", () => {
   test("hand a result that came after the timeout to its query through the persister, once", async () => {
     const { cache, store } = await lastVisit();
     cache.scope(scope);
-    const real = indexedDB.open.bind(indexedDB);
-    // The store takes 100 ms to open.
-    mock.method(indexedDB, "open", (...args: Parameters<typeof real>) => {
-      const opening = real(...args);
-      return new Proxy(opening, {
-        set(target, property, value) {
-          const late = property === "onsuccess" ? () => setTimeout(value, 100) : value;
-          return Reflect.set(target, property, late);
-        },
-      });
-    });
+    slowOpen(100);
     const queryClient = client();
     const fresh = deferred<string[]>();
 
