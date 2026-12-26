@@ -1,7 +1,6 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
   hashKey,
-  notifyManager,
   type FetchQueryOptions,
   type Query,
   type QueryClient,
@@ -313,7 +312,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     return data;
   }
 
-  // The refetch a restore starts, picked up when TanStack calls the persister again.
+  // The request behind a stored result, while the query's refetch starts and takes it.
   const started = new WeakMap<Query, Promise<unknown>>();
 
   async function persistUnder<T, K extends QueryKey>(
@@ -326,14 +325,21 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     const scope = active;
     if (!scope) return run(context);
     const pending = started.get(query);
-    if (pending) {
-      started.delete(query);
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
-      return pending as Promise<T>;
-    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
+    if (pending) return pending as Promise<T>;
     const state: Completion = {};
     const request = fetchAndKeep(slot, run, context, query, scope, state);
     if (query.state.data !== undefined) return request;
+    // Runs once the query holds the stored result, and never when this fetch is cancelled. Set up before the first
+    // await, so it runs before any caller of this fetch gets the stored result.
+    let refetch: (() => Promise<unknown>) | undefined;
+    query.promise
+      ?.then(async () => {
+        // Some TanStack versions put the result on the query a microtask after its promise resolves.
+        if (query.state.fetchStatus !== "idle") await undefined;
+        await refetch?.();
+      })
+      .catch(() => {});
     // Only an answer beats the stored result. A failure waits for it, so the
     // page shows the stored result next to the error.
     const answered = request.then(
@@ -343,14 +349,16 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     const stored = await Promise.race([load(scope, slot, schema, true), answered]);
     if (!stored) return request;
     request.catch(() => {});
-    started.set(query, request);
-    if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
-    // After the stored result is on the query: its update time is when it was
-    // stored, and the query fetches the current one whatever its staleTime.
-    notifyManager.schedule(() => {
+    // The update time of a stored result is when it was stored, and the query fetches the current one whatever its
+    // staleTime.
+    refetch = () => {
+      if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
       query.setState({ dataUpdatedAt: stored.storedAt });
-      query.fetch().catch(() => {});
-    });
+      started.set(query, request);
+      const fetching = query.fetch();
+      started.delete(query);
+      return fetching;
+    };
     // oxlint-disable-next-line typescript/consistent-type-assertions -- stored by a query with this key
     return stored.data as T;
   }
