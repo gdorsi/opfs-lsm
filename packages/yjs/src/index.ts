@@ -2,6 +2,13 @@ import { ConstraintError, prefixBound, type Db } from "@opfs-lsm/kv";
 import { LIMITS } from "@opfs-lsm/kv/internal";
 import * as Y from "yjs";
 
+export type KvPersistenceOptions = {
+  /** How many stored updates of the doc make a merge due. Default 500. */
+  trimSize?: number;
+  /** How long, in ms, the doc must go without an update before a due merge runs. Default 1000. */
+  trimDelayMs?: number;
+};
+
 /**
  * Yjs persistence on @opfs-lsm/kv, the counterpart of y-indexeddb's
  * `IndexeddbPersistence`. Many documents share one kv `db`; the caller owns
@@ -21,10 +28,10 @@ import * as Y from "yjs";
 export class KvPersistence {
   readonly whenSynced: Promise<this>;
   synced = false;
-  /** How long the doc must go without an update, once it has `trimSize` stored updates, before they are merged while it is open. */
-  trimDelayMs = 1000;
 
   private readonly prefix: Uint8Array;
+  private readonly trimSize: number;
+  private readonly trimDelayMs: number;
   private session: Promise<number> | undefined;
   private seq = 0;
   /** Stored updates of this doc as this instance counts them: its own writes since the last merge, plus what it loaded. */
@@ -39,9 +46,11 @@ export class KvPersistence {
     private readonly db: Db,
     readonly name: string,
     readonly doc: Y.Doc,
-    private readonly trimSize = DEFAULT_TRIM_SIZE,
+    { trimSize = 500, trimDelayMs = 1000 }: KvPersistenceOptions = {},
   ) {
     this.prefix = docPrefix(name);
+    this.trimSize = trimSize;
+    this.trimDelayMs = trimDelayMs;
     doc.on("update", this.storeUpdate);
     doc.on("destroy", this.docDestroyed);
     // Content the doc held before this persistence was attached fires no update event.
@@ -243,8 +252,6 @@ function setU64(view: DataView, at: number, n: number): void {
 function getU64(view: DataView, at: number): number {
   return view.getUint32(at) * 0x1_0000_0000 + view.getUint32(at + 4);
 }
-
-const DEFAULT_TRIM_SIZE = 500;
 
 const textEncoder = new TextEncoder();
 

@@ -76,8 +76,7 @@ for (let run = 0; run < runs; run++) {
   const early = int(given.length + 1);
   const target = new Y.Doc();
   for (const i of given.slice(0, early)) Y.applyUpdate(target, updates[i]!);
-  const p = new KvPersistence(db, `doc${run}`, target, 2);
-  p.trimDelayMs = 0;
+  const p = new KvPersistence(db, `doc${run}`, target, { trimSize: 2, trimDelayMs: 0 });
   await p.whenSynced;
   for (const i of given.slice(early)) {
     Y.applyUpdate(target, updates[i]!);

@@ -17,7 +17,11 @@ const persistence = new KvPersistence(db, "note-1", doc);
 await persistence.whenSynced;
 ```
 
-Each update is one kv entry. After 500 entries and a second with no update, the entries of a doc merge into one. The fourth constructor argument sets the count, and `trimDelayMs` the wait.
+Each update is one kv entry. After 500 entries and a second with no update, the entries of a doc merge into one.
+
+```ts
+new KvPersistence(db, "note-1", doc, { trimSize: 500, trimDelayMs: 1000 }); // the defaults
+```
 
 ```ts
 await persistence.flush(); // every update so far is acked
