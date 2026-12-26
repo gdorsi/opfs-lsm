@@ -486,7 +486,7 @@ function sourceSync(): string[] {
   need("db.ts", /const values = warmed\?\.\[0\] === mem\.appliedThrough \? warmed\[1\] : now\(ks\);/, "the body reads the warm load only when nothing landed since it, else the memtable now");
   need(
     "db.ts",
-    /\(keys\) => \{\s*if \(!miss\) \{\s*const more = keys\.map\(checkKey\);\s*wanted = wanted\.concat\(more\);\s*const got = now\(more\);\s*if \(!\(got instanceof Miss\)\) return got;\s*miss = got;\s*\}\s*throw miss;\s*\}/,
+    /\(keys\) => \{\s*live\(\);\s*if \(!miss\) \{\s*const more = keys\.map\(checkKey\);\s*wanted = wanted\.concat\(more\);\s*const got = now\(more\);\s*if \(!\(got instanceof Miss\)\) return got;\s*miss = got;\s*\}\s*throw miss;\s*\}/,
     "tx.read reads the memtable in the turn body runs in, and ends the run when a value has to load",
   );
   need("db.ts", /\} catch \(err\) \{\s*if \(!miss\) throw err;\s*\}\s*return miss \? held\.keep\(miss\) : \{ ops: collected!\.ops, large: collected!\.large, result \};/, "a run of body that ended at tx.read gives no ops, whatever body did after");

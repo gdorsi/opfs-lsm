@@ -421,11 +421,8 @@ async function openStores(
 /** A batch to append: its ops, and the bytes of its large puts (`CheckedBatch`). */
 type Batch = Pick<CheckedBatch, "ops" | "large">;
 
-/** The batch `build` chose. `read` answers the `tx.read` of an update. A batch has none. */
-function collectBatch(
-  build: (tx: UpdateTx) => unknown,
-  read?: UpdateTx["read"],
-): Batch {
+/** The batch `build` chose. `live` throws once `build` returned, for a method the caller adds to `tx`. */
+function collectBatch(build: (tx: BatchTx, live: () => void) => unknown): Batch {
   const batch = new CheckedBatch();
   let open = true;
   // A build that catches a check error still rejects the whole batch.
@@ -444,16 +441,15 @@ function collectBatch(
   };
   let ret: unknown;
   try {
-    ret = build({
-      put: (key, value) => add({ type: "put", key, value }),
-      delete: (key) => add({ type: "del", key }),
-      deleteRange: (bounds, options) =>
-        add({ type: "deleteRange", start: bounds.start, endExclusive: bounds.endExclusive, through: options?.through }),
-      read: (keys) => {
-        live();
-        return read!(keys);
+    ret = build(
+      {
+        put: (key, value) => add({ type: "put", key, value }),
+        delete: (key) => add({ type: "del", key }),
+        deleteRange: (bounds, options) =>
+          add({ type: "deleteRange", start: bounds.start, endExclusive: bounds.endExclusive, through: options?.through }),
       },
-    });
+      live,
+    );
   } finally {
     open = false;
   }
@@ -1164,9 +1160,9 @@ function createDb(
       let miss: Miss | undefined;
       let collected: Batch | undefined;
       try {
-        collected = collectBatch(
-          (tx) => (result = body(values, tx)),
-          (keys) => {
+        collected = collectBatch((tx, live) => {
+          const read: UpdateTx["read"] = (keys) => {
+            live();
             if (!miss) {
               const more = keys.map(checkKey);
               wanted = wanted.concat(more);
@@ -1175,8 +1171,9 @@ function createDb(
               miss = got;
             }
             throw miss;
-          },
-        );
+          };
+          return (result = body(values, { ...tx, read }));
+        });
       } catch (err) {
         if (!miss) throw err;
       }
