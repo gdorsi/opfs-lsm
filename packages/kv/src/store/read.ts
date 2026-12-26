@@ -241,21 +241,37 @@ export function runLevels(
  * where it was. The sources a step moved are peeked together at the start of
  * the next step, the first step peeks every source, so a cold merge gathers
  * every source's miss into one parallel round of reads.
+ *
+ * `skip` is how many leading bytes every key of every cursor shares, so no
+ * compare reads them: the keys of one index query repeat its prefix.
  */
 function createMerge(
   cursors: readonly LayerCursor[],
   reverse: boolean,
   skip: number,
 ): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number] {
+  /** The source of the entry `next` returned last. */
   let source = -1;
+  /** `heads[s]` is the entry source `s` waits on while it is in `order`. */
   const heads = new Array<LayerEntry>(cursors.length);
+  /** The waiting sources, the one with the next key last: `order[size - 1]`. */
   const order = cursors.map(() => 0);
   let size = 0;
+  /**
+   * `tied[s]` is a newer waiting source whose head holds the same key as the
+   * head of `s`, or -1 when no newer one does. `enter` sets it for every
+   * source it puts behind one with its key, and sources with one key leave
+   * together, so two keys are compared once and a source left first in
+   * `order` with a tie holds the key of the entry just taken.
+   */
   const tied = cursors.map(() => -1);
+  /** The sources the last step moved, which the next step peeks. */
   const moved = cursors.map((_, i) => i);
   let movedCount = cursors.length;
+  /** -1 when the merge runs backward, so the largest key sorts first. */
   const sign = reverse ? -1 : 1;
 
+  /** Puts source `s`, which waits on `e`, where it sorts. */
   function enter(s: number, e: LayerEntry): void {
     tied[s] = -1;
     let i = size++;
