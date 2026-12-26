@@ -81,8 +81,6 @@ type Scope = {
   generation: number;
 };
 type Run<T, TQueryKey extends QueryKey> = (context: QueryFunctionContext<TQueryKey>) => T | Promise<T>;
-/** Set the moment a request answers, so a stored result read after it is not taken for what the request replaces. */
-type Completion = { completed?: boolean };
 /** What a request leaves: its data, stored as JSON, with the stored text it read as `before`, or no result. */
 type Outcome = { kind: "put"; data: unknown; before?: string | undefined } | { kind: "delete" };
 type Job = { generation: number; scope: string; slot: string; at: number; outcome: Outcome };
@@ -287,19 +285,16 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     context: QueryFunctionContext<K>,
     query: Query,
     scope: Scope,
-    state: Completion = {},
   ): Promise<T> {
     const request = ++requests;
     let data: T;
     try {
       data = await run(context);
     } catch (error) {
-      state.completed = true;
       takeKnown(scope, slot);
       if (!context.signal.aborted && isLatest(query, request)) void change(scope, slot, { kind: "delete" });
       throw error;
     }
-    state.completed = true;
     const before = takeKnown(scope, slot);
     if (isLatest(query, request)) void change(scope, slot, { kind: "put", data, before });
     return data;
@@ -342,8 +337,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     // oxlint-disable-next-line typescript/consistent-type-assertions -- started by this query's own fetch
     if (running) return running as Promise<T>;
     const fetching = query.promise;
-    const state: Completion = {};
-    const request = fetchAndKeep(slot, run, context, query, scope, state);
+    const request = fetchAndKeep(slot, run, context, query, scope);
     if (query.state.data !== undefined) return request;
     // Only an answer beats the stored result. A failure waits for it, so the
     // page shows the stored result next to the error.
@@ -355,7 +349,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     // A cancelled fetch leaves the query to the fetch after it.
     if (!stored || query.promise !== fetching) return request;
     request.catch(() => {});
-    if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
+    known.set(knownKey(name, scope.id, slot), stored.text);
     // TanStack puts the result on the query before this runs. A `structuralSharing` function can put a copy there.
     const landing = Promise.resolve(fetching).then(
       () => {

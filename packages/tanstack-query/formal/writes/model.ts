@@ -8,8 +8,9 @@
  *   drops it when `end()` ran since its scope began, else hands it to `schedule`).
  * - the first request of a slot also runs `load`: one readonly transaction (`read`), then `decode`. A hit the schema
  *   rejects is "bad": `takeKnown`, and a `discard` that checks the generation, takes `conn.epoch` and then (`discTx`)
- *   deletes in one transaction if the stored text is still the rejected one. A good hit becomes `known` unless the
- *   request has answered.
+ *   deletes in one transaction if the stored text is still the rejected one. A good hit becomes `known` while the
+ *   request has not answered. Once it has, the query returns the answer and the hit is dropped, or the two came
+ *   together and the hit becomes `known` after the answer (`late`).
  * - `schedule` keeps one waiting job per slot, the latest, and starts it (`fire`) once the one that runs has ended
  *   and the tab is idle. `fire` checks the generation and takes `conn.epoch`; `commit` is the transaction of `apply`.
  *   The product fires every waiting slot at once and commits them in one transaction: one of the orders modelled.
@@ -122,6 +123,8 @@ export type Action = {
     | "reread";
   readonly slot?: number;
   readonly req?: number;
+  /** A `decode` whose hit won the race against an answer that is delivered by now. */
+  readonly late?: boolean;
 };
 
 /** Branches of the product the exploration took, so a pass shows it reached them. */
@@ -193,6 +196,7 @@ export function enabled(s: State, b: Bounds): Action[] {
     t.reqs.forEach((q, req) => {
       if (q.load === "todo") out.push({ tab: i, type: "load", req });
       if (q.load === "read") out.push({ tab: i, type: "decode", req });
+      if (q.load === "read" && q.delivered && q.hit !== null && q.hit !== BAD) out.push({ tab: i, type: "decode", req, late: true });
       if (q.ans === null) out.push({ tab: i, type: "serve", req });
       if (q.ans !== null && !q.delivered) out.push({ tab: i, type: "deliver", req });
     });
@@ -253,10 +257,11 @@ export function step(s: State, a: Action, b: Bounds, v: Variant): string {
         t.discs.push({ slot: q0.slot, only: BAD, epoch: t.epoch });
         return `${who} decodes slot ${q0.slot}: the schema rejects it, known is cleared and a discard of it takes epoch ${t.epoch}`;
       }
-      if (q0.hit !== null && !q0.delivered) {
+      if (q0.hit !== null && (!q0.delivered || a.late)) {
         slot.known = q0.hit;
+        if (a.late) reached.add("a stored result is known after its request answered");
         done(t, a.req!);
-        return `${who} decodes slot ${q0.slot}: ${text(q0.hit)} is known, its refetch has not answered`;
+        return `${who} decodes slot ${q0.slot}: ${text(q0.hit)} is known, its refetch has ${a.late ? "just" : "not"} answered`;
       }
       done(t, a.req!);
       return `${who} decodes slot ${q0.slot}: ${q0.hit === null ? "nothing stored" : `${text(q0.hit)}, but request #${q0.n} answered first`}`;

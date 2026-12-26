@@ -1190,6 +1190,19 @@ describe("a result refetched unchanged", () => {
     assert.deepEqual(puts, ["t", "r", "t"]);
   });
 
+  test("stores the answer whole when the request before it failed, which deleted the result", async () => {
+    const { cache, name, queryClient } = await storedList();
+    let calls = 0;
+    const queryFn = () => (++calls === 1 ? Promise.reject(new Error("offline")) : Promise.resolve(["stored"]));
+    const options = { queryKey: listKey, queryFn, persister: cache.persister(strings) };
+    assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]);
+    await waitFor(async () => assert.deepEqual(await storedTimes(name), []));
+
+    await waitFor(async () => assert.deepEqual(await queryClient.fetchQuery<string[]>(options), ["stored"]));
+
+    await waitFor(async () => assert.deepEqual(await cache.get(listKey, strings), ["stored"]));
+  });
+
   test("stores the answer whole when another tab stored another result since this one was read", async () => {
     const first = setup();
     first.cache.scope(scope);

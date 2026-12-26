@@ -114,7 +114,7 @@ function sourceSync(): string[] {
   need("index.ts", /async clear\(\) \{\s*end\(\);[\s\S]*?await safely\(wipe\);\s*channel\?\.postMessage\("clear"\);/, "clear ends the scope, wipes, then posts the message");
   need("index.ts", /if \(request < \(lastAnswered\.get\(query\) \?\? 0\)\) return false;/, "an answer older than the last that arrived is not stored");
   need("index.ts", /const before = takeKnown\(scope, slot\);\s*if \(isLatest\(query, request\)\) void change\(scope, slot, \{ kind: "put", data, before \}\);/, "a delivered answer takes `known` as `before`");
-  need("index.ts", /if \(!state\.completed\) known\.set\(knownKey\(name, scope\.id, slot\), stored\.text\);/, "a stored result is known only while its refetch has not answered");
+  need("index.ts", /if \(!stored \|\| query\.promise !== fetching\) return request;\s*request\.catch\(\(\) => \{\}\);\s*known\.set\(knownKey\(name, scope\.id, slot\), stored\.text\);/, "a stored result is known when it won the race against the answer, also when that has arrived since");
   need("index.ts", /if \(!found\.decoded\) \{\s*takeKnown\(scope, slot\);\s*discard\(scope, slot, found\.hit\.text\);/, "a stored result the schema rejects clears `known` and is discarded");
   return out;
 }
@@ -169,6 +169,7 @@ for (const { name, bounds: b } of scenarios) {
 if (failed) process.exit(1);
 const BRANCHES = [
   "a stored result fails the schema",
+  "a stored result is known after its request answered",
   "a discard finds another value and keeps it",
   "an answer is older than the last one that arrived",
   "a waiting write is replaced by a later one",
