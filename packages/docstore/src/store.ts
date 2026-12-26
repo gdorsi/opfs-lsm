@@ -121,7 +121,7 @@ export type StoreCore = readonly [
   /** The collection in this handle's latest catalog, or undefined when it has none. */
   collectionNow: (name: string) => BoundCollection | undefined,
   /** The collection in catalog `bytes`, which a record or a snapshot holds. */
-  collectionIn: (bytes: Uint8Array | undefined, name: string) => BoundCollection,
+  collectionIn: (bytes: Uint8Array, name: string) => BoundCollection,
   /** One kv `update`, planned against this handle's catalog and planned again whenever the stored catalog differs. */
   write: <R>(name: string, planner: Planner<R>) => Promise<R>,
   clear: (name: string) => Promise<void>,
