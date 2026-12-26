@@ -54,7 +54,7 @@ function segment(rand: () => number, i: number): string {
   return text;
 }
 
-function assertPrefixIff(key: readonly string[], prefix: readonly string[]): void {
+function assertPrefixIff(key: string[], prefix: string[]): void {
   const encodedKey = encodeKey(key);
   const encodedPrefix = encodeKey(prefix);
   assert.equal(

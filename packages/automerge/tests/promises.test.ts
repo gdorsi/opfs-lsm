@@ -32,7 +32,7 @@ test("a document reloads in a new repo with the same heads and content", async (
   try {
     const again = await second.repo.find<Doc>(url);
     assert.deepEqual(again.heads(), heads);
-    assert.deepEqual(again.doc().items, Array.from({ length: 50 }, (_, i) => `item ${i}`));
+    assert.deepEqual(again.doc()?.items, Array.from({ length: 50 }, (_, i) => `item ${i}`));
   } finally {
     await second.repo.shutdown();
   }
@@ -59,7 +59,7 @@ test("two tabs saving changes to one document both survive a reload", async () =
 
   const fresh = await openRepo(name);
   try {
-    const items = (await fresh.repo.find<Doc>(url)).doc().items;
+    const items = (await fresh.repo.find<Doc>(url)).doc()?.items ?? [];
     assert.equal(items.length, 60);
     assert.deepEqual(new Set(items), new Set([...Array.from({ length: 30 }, (_, i) => `a${i}`), ...Array.from({ length: 30 }, (_, i) => `b${i}`)]));
   } finally {
