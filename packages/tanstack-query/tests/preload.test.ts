@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
 import { DAY_MS } from "../src/store.js";
-import { QueryClient } from "@tanstack/query-core";
+import { CancelledError, QueryClient } from "@tanstack/query-core";
 import { preload, restore } from "../src/preload.js";
 import {
   client,
@@ -54,6 +54,21 @@ describe("preload and restore", () => {
     assert.ok(shown.every((data) => data !== undefined));
     await settle();
     assert.equal(calls, 1);
+  });
+
+  test("are never what fetchCurrent returns", async () => {
+    const { cache, store } = await lastVisit();
+    cache.scope(scope);
+    preload(store);
+    const queryClient = client();
+    await restore(queryClient, store, { schemaFor: () => strings });
+    const options = { queryKey: listKey, queryFn: () => later(() => ["api"]), staleTime: "static" as const };
+
+    const cancelled = assert.rejects(cache.fetchCurrent(queryClient, options), CancelledError);
+    await queryClient.cancelQueries({ queryKey: listKey });
+    await cancelled;
+
+    assert.deepEqual(await cache.fetchCurrent(queryClient, options), ["api"]);
   });
 
   test("write only storedAt when the refetch of a restored result returns the same text", async () => {

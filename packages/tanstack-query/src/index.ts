@@ -1,5 +1,6 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
+  CancelledError,
   hashKey,
   type FetchQueryOptions,
   type Query,
@@ -59,7 +60,10 @@ export type QueryPersister = {
   persister<S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
   /** `persister`, with the result stored under `key` instead of the query key. */
   persisterAs<S extends StandardSchemaV1>(key: QueryKey, schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
-  /** `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. */
+  /**
+   * `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. When the query shows a
+   * stored result, it waits for the refetch, and rejects with a `CancelledError` if that is cancelled.
+   */
   fetchCurrent<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
     queryClient: QueryClient,
     options: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
@@ -314,6 +318,10 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   // The request behind a stored result, while the query's refetch starts and takes it.
   const started = new WeakMap<Query, Promise<unknown>>();
+  // Tells the results a query held apart. The count alone starts over when the query is reset.
+  const version = ({ state }: { state: { dataUpdateCount: number; dataUpdatedAt: number } }) => `${state.dataUpdateCount} ${state.dataUpdatedAt}`;
+  // The last stored result a query showed: a new object each time one is shown.
+  const shown = new WeakMap<object, { version: string }>();
 
   async function persistUnder<T, K extends QueryKey>(
     slot: string,
@@ -354,6 +362,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     refetch = () => {
       if (!state.completed) known.set(knownKey(name, scope.id, slot), stored.text);
       query.setState({ dataUpdatedAt: stored.storedAt });
+      shown.set(query, { version: version(query) });
       started.set(query, request);
       const fetching = query.fetch();
       started.delete(query);
@@ -384,19 +393,34 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
     return active ? fetchAndKeep(query.queryHash, run, context, query, active) : run(context);
   };
 
+  async function fetchCurrent<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
+    queryClient: QueryClient,
+    fetchOptions: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
+  ): Promise<TData> {
+    const query = queryClient.getQueryCache().build(queryClient, queryClient.defaultQueryOptions(fetchOptions));
+    const before = version(query);
+    const last = shown.get(query);
+    // `restore` marks what it puts in the client as invalidated.
+    const stored = query.state.isInvalidated || last?.version === before;
+    const data = await queryClient.fetchQuery<TQueryFnData, TError, TData, TQueryKey>({
+      ...fetchOptions,
+      // Always stale. "static" returns an invalidated result, and 0 one whose update time is in the future.
+      ...(stored && { staleTime: -Infinity }),
+      persister: persistFetched,
+    });
+    // The query's first fetch was running, and gave the stored result.
+    if (shown.get(query) !== last) return fetchCurrent(queryClient, fetchOptions);
+    // A cancelled fetch resolves with the data from before it.
+    if (stored && version(query) === before) throw new CancelledError();
+    return data;
+  }
+
   return {
     persister: persisterFor(),
 
     persisterAs: (key, schema) => persisterFor(hashKey(key))(schema),
 
-    fetchCurrent: <TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
-      queryClient: QueryClient,
-      fetchOptions: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
-    ) =>
-      queryClient.fetchQuery<TQueryFnData, TError, TData, TQueryKey>({
-        ...fetchOptions,
-        persister: persistFetched,
-      }),
+    fetchCurrent,
 
     scope(scope) {
       // Server module state is shared by every request.
