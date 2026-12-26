@@ -72,7 +72,7 @@ export function open(name: string): Promise<Conn> {
  * Stored text to the value `schema` makes of it, or undefined when the text is not JSON or the schema rejects it.
  * The schema may answer later, so every caller awaits it.
  */
-export async function decode(schema: StandardSchemaV1, text: string): Promise<{ data: unknown } | undefined> {
+export async function decode<T>(schema: StandardSchemaV1<unknown, T>, text: string): Promise<{ data: T } | undefined> {
   try {
     const result = await schema["~standard"].validate(JSON.parse(text));
     return result.issues ? undefined : { data: result.value };

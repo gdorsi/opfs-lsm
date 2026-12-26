@@ -54,9 +54,9 @@ export type QueryPersister = {
    * The `persister` option of a query that starts from its stored result. A stored result that `schema` rejects
    * is deleted and counts as nothing stored. The query returns the schema's output.
    */
-  persister<S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
+  persister<T>(schema: StandardSchemaV1<unknown, T>): Persister<T>;
   /** `persister`, with the result stored under `key` instead of the query key. */
-  persisterAs<S extends StandardSchemaV1>(key: QueryKey, schema: S): Persister<StandardSchemaV1.InferOutput<S>>;
+  persisterAs<T>(key: QueryKey, schema: StandardSchemaV1<unknown, T>): Persister<T>;
   /**
    * `queryClient.fetchQuery` that never returns a stored result, and stores what it fetches. When the query shows a
    * stored or invalidated result, it waits for the refetch, and rejects with a `CancelledError` if that is cancelled.
@@ -70,7 +70,7 @@ export type QueryPersister = {
   /** Deletes every stored result and turns the persister off in every tab. */
   clear(): Promise<void>;
   /** The result stored under `key` for the current scope, as `schema` reads it. A result it rejects is deleted. */
-  get<S extends StandardSchemaV1>(key: QueryKey, schema: S): Promise<StandardSchemaV1.InferOutput<S> | undefined>;
+  get<T>(key: QueryKey, schema: StandardSchemaV1<unknown, T>): Promise<T | undefined>;
   /** Stores `data` under `key` for the current scope. */
   set(key: QueryKey, data: unknown): Promise<void>;
 };
@@ -195,7 +195,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
   }
 
   /** The stored result of `slot` as `schema` reads it. One that fails the schema is deleted. */
-  async function load(scope: Scope, slot: string, schema: StandardSchemaV1, preloadedFirst: boolean) {
+  async function load<T>(scope: Scope, slot: string, schema: StandardSchemaV1<unknown, T>, preloadedFirst: boolean) {
     const { id } = scope;
     const early = preloadedFirst ? preloaded.get(name) : undefined;
     const taken = early?.scope === id ? early.hits.get(slot) : undefined;
@@ -327,7 +327,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
 
   async function persistUnder<T, K extends QueryKey>(
     slot: string,
-    schema: StandardSchemaV1,
+    schema: StandardSchemaV1<unknown, T>,
     run: Run<T, K>,
     context: QueryFunctionContext<K>,
     query: Query,
@@ -377,18 +377,17 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       }
       given.request = undefined;
     });
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- stored by a query with this key
-    return stored.data as T;
+    return stored.data;
   }
 
   // Only queries stored under their own hash are recorded: preload finds a slot again by hashing the key.
   const persisterFor =
     (slot?: string) =>
-    <S extends StandardSchemaV1>(schema: S): Persister<StandardSchemaV1.InferOutput<S>> =>
+    <T>(schema: StandardSchemaV1<unknown, T>): Persister<T> =>
     (queryFn, context, query) => {
       if (slot === undefined) record(query);
       // oxlint-disable-next-line typescript/consistent-type-assertions -- TanStack hands a persister the context built for this queryFn
-      return persistUnder(slot ?? query.queryHash, schema, queryFn as Run<StandardSchemaV1.InferOutput<S>, typeof context.queryKey>, context, query);
+      return persistUnder(slot ?? query.queryHash, schema, queryFn as Run<T, typeof context.queryKey>, context, query);
     };
 
   // fetchCurrent's persister: never starts from the stored result.
@@ -471,8 +470,7 @@ export function createQueryPersister(store: QueryStore, options: QueryPersisterO
       channel?.postMessage("clear");
     },
 
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- the schema made the data
-    get: async (key, schema) => (active && (await load(active, hashKey(key), schema, false))?.data) as never,
+    get: async (key, schema) => active && (await load(active, hashKey(key), schema, false))?.data,
 
     async set(key, data) {
       if (active) await change(active, hashKey(key), { kind: "put", data });
