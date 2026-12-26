@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Db, type StorageFull } from "../src/index.js";
-import { EngineHost as ShippedHost } from "../src/host/engine-host.js";
+import { EngineHost } from "../src/host/engine-host.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
 import {
   createLocalIngestClient,
   destroyHarnessDb,
-  EngineHost,
+  MeteredHost,
   ingest,
   MemoryFs,
   openHarnessDb,
@@ -39,7 +39,7 @@ function noise(seed: number): Uint8Array {
 let name: string;
 let fs: MemoryFs;
 let budget: BudgetFs;
-let host: EngineHost;
+let host: MeteredHost;
 let dbCount = 0;
 const opened: Db[] = [];
 
@@ -57,8 +57,8 @@ afterEach(async () => {
 });
 
 /** A host on `folder` itself: a flush can outlive its test, and must not reach the next one's folder. */
-function hostOf(folder: BudgetFs, overrides: ConstructorParameters<typeof EngineHost>[1] = {}): EngineHost {
-  return new EngineHost(() => folder, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, ...overrides });
+function hostOf(folder: BudgetFs, overrides: ConstructorParameters<typeof MeteredHost>[1] = {}): MeteredHost {
+  return new MeteredHost(() => folder, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, ...overrides });
 }
 
 async function open(): Promise<Db> {
@@ -444,7 +444,7 @@ describe("the reserve file", () => {
 
 describe("reserveBytes", () => {
   it("is 24 MiB in the host an app gets, and 0 in the host of tests and benches", async () => {
-    for (const [made, bytes] of [[new ShippedHost(() => fs), 24 * MiB], [new EngineHost(() => fs), undefined]] as const) {
+    for (const [made, bytes] of [[new EngineHost(() => fs), 24 * MiB], [new MeteredHost(() => fs), undefined]] as const) {
       const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(made) });
       await flushOne(db, 0);
       await made.ingest(name, true);

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compareBytes } from "../../src/bytes.js";
 import type { Db } from "../../src/index.js";
 import { compactLock } from "../../src/locks.js";
-import { createLocalIngestClient, EngineHost, ingest, openHarnessDb } from "../../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, openHarnessDb } from "../../src/testing.js";
 import { compactHost } from "../compact-host.js";
 import { checkDatabase, deleteWal } from "./check-database.js";
 import {
@@ -269,7 +269,7 @@ describe("a failed durable op, then a crash", () => {
       return i;
     };
     const a = new Traced(`fault-crash-${++runs}`);
-    a.host = new EngineHost(() => a.fs, { maxWalBytes: 1 << 30, idleFlushMs: 10, idleFlushDueMs: 20 });
+    a.host = new MeteredHost(() => a.fs, { maxWalBytes: 1 << 30, idleFlushMs: 10, idleFlushDueMs: 20 });
     a.faults.kinds = new Set<SiteKind>(["idb-write"]);
     let before: DurableOp[];
     try {
@@ -412,7 +412,7 @@ async function recoverWithFault(
   const unregister = traceWal(name, faults);
   const head = headAt(ops, cut.idb);
   const hi = model === "process" ? head : oracle.head;
-  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
   const open = () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   const log: string[] = [];
   const fail = (err: unknown): never => {
@@ -455,7 +455,7 @@ async function recoverWithFault(
     const db = await guard(open(), "open after heal").catch((err: unknown) => fail(new Error(`does not open after heal: ${(err as Error).name}: ${(err as Error).message}`)));
     const prefixes = await readPrefixes(db, oracle, floor, hi).catch(fail).finally(() => db.close());
     await guard(host.ingest(name, true), "host ingest after heal");
-    await compactHost(new EngineHost(() => mem), name);
+    await compactHost(new MeteredHost(() => mem), name);
     const files = await checkDatabase(mem, name);
     const problems = [...files.problems, ...files.orphans.map((p) => `orphan run ${p}`), ...files.staleManifests.map((p) => `stale manifest ${p}`)];
     if (problems.length > 0) fail(new Error(`checkDatabase after a fresh host's pass: ${problems.join("; ")}`));

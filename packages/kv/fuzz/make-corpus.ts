@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import {
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
@@ -61,7 +61,7 @@ const cat = (...parts: (Uint8Array | number[])[]) => {
  */
 async function realDatabase(): Promise<{ runs: Uint8Array[]; manifests: Uint8Array[]; walRows: Uint8Array[] }> {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs);
+  const host = new MeteredHost(() => fs);
   const open = () => openHarnessDb({ name: "corpus", fs, ingest: createLocalIngestClient(host) });
   let db = await open();
   for (let round = 0; round < 5; round++) {

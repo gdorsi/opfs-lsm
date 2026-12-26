@@ -17,7 +17,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChangeEvent, Db } from "../../src/index.js";
-import { EngineHost, createLocalIngestClient, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
+import { MeteredHost, createLocalIngestClient, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -145,7 +145,7 @@ afterEach(async () => {
 async function run(seed: number, steps: number): Promise<void> {
   const name = `change-feed-${seed}`;
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
   const random = rng(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const key = () => utf(pick(KEYS));

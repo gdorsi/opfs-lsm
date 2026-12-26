@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/index.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
 import { BudgetFs, refuseWalAppends } from "./sim/byte-budget.js";
 
 const KiB = 1024;
@@ -13,7 +13,7 @@ const text = (b: Uint8Array | undefined) => (b ? dec.decode(b) : undefined);
 
 let name: string;
 let budget: BudgetFs;
-let host: EngineHost;
+let host: MeteredHost;
 let restore: () => void;
 let dbCount = 0;
 const opened: Db[] = [];
@@ -21,7 +21,7 @@ const opened: Db[] = [];
 beforeEach(() => {
   name = `update-after-refused-put-${++dbCount}`;
   budget = new BudgetFs(new MemoryFs(), 1024 * KiB);
-  host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  host = new MeteredHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
   restore = refuseWalAppends(name, budget);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   // A flush that the full origin refuses in the background logs.

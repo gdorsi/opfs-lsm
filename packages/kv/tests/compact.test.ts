@@ -3,7 +3,7 @@ import {
   openHarnessDb,
   __resetMemoryFsForTests,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
@@ -74,7 +74,7 @@ describe("L0 compaction", () => {
       removeUnlessOpen: (path) => fs.removeUnlessOpen(path),
       create: (path) => fs.create(path),
     };
-    const host = new EngineHost(() => hostFs, { maxWalBytes: 1e12 });
+    const host = new MeteredHost(() => hostFs, { maxWalBytes: 1e12 });
     const db = await openHarnessDb({
       name: "compact",
       fs,
@@ -119,7 +119,7 @@ describe("L0 compaction", () => {
       removeUnlessOpen: (path) => fs.removeUnlessOpen(path),
       create: (path) => fs.create(path),
     };
-    const host = new EngineHost(() => hostFs, { maxWalBytes: 1e12 });
+    const host = new MeteredHost(() => hostFs, { maxWalBytes: 1e12 });
     const db = await openHarnessDb({ name: "compact", fs, ingest: createLocalIngestClient(host) });
     for (let i = 0; i < 4; i++) {
       await db.put(utf(`k${i}`), utf(`v${i}`));

@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import type { Db } from "../src/index.js";
 import { encodeTuple, tupleBounds } from "../src/tuple.js";
 import { successor } from "../src/bytes.js";
-import { createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, MemoryFs, openHarnessDb } from "../src/testing.js";
 
 const enc = new TextEncoder();
 let db: Db | undefined;
@@ -13,7 +13,7 @@ afterEach(async () => {
 
 async function open(): Promise<Db> {
   const fs = new MemoryFs();
-  db = await openHarnessDb({ name: `db-${process.pid}`, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 })) });
+  db = await openHarnessDb({ name: `db-${process.pid}`, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1e12 })) });
   return db;
 }
 

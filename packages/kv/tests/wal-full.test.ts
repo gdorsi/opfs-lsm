@@ -5,7 +5,7 @@ import {
   attachEngineHostPort,
   createLocalIngestClient,
   createPortIngestClient,
-  EngineHost,
+  MeteredHost,
   ingest,
   MemoryFs,
   openHarnessDb,
@@ -22,7 +22,7 @@ const utf = (s: string) => enc.encode(s);
 let name: string;
 let fs: MemoryFs;
 let budget: BudgetFs;
-let host: EngineHost;
+let host: MeteredHost;
 let restore: () => void;
 let dbCount = 0;
 const opened: Db[] = [];
@@ -45,8 +45,8 @@ afterEach(async () => {
 });
 
 /** A host on `folder` itself: a flush can outlive its test, and must not reach the next one's folder. */
-function hostOf(folder: BudgetFs, reserveBytes = RESERVE): EngineHost {
-  return new EngineHost(() => folder, { maxWalBytes: 1 << 30, reserveBytes });
+function hostOf(folder: BudgetFs, reserveBytes = RESERVE): MeteredHost {
+  return new MeteredHost(() => folder, { maxWalBytes: 1 << 30, reserveBytes });
 }
 
 async function open(client: IngestClient = createLocalIngestClient(host)): Promise<Db> {

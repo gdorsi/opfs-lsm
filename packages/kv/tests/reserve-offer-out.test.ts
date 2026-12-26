@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/index.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
 import { BudgetFs } from "./sim/byte-budget.js";
 
 /**
@@ -17,7 +17,7 @@ const enc = new TextEncoder();
 let name: string;
 let fs: MemoryFs;
 let budget: BudgetFs;
-let host: EngineHost;
+let host: MeteredHost;
 let n = 0;
 const opened: Db[] = [];
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   name = `reserve-offer-out-${++n}`;
   fs = new MemoryFs();
   budget = new BudgetFs(fs, BUDGET);
-  host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
+  host = new MeteredHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db, Entry } from "../src/index.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, settle, type AsyncFs } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb, settle, type AsyncFs } from "../src/testing.js";
 import type { GenerationMeta } from "../src/store/generation.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { checkDatabase } from "./sim/check-database.js";
@@ -15,7 +15,7 @@ afterEach(async () => {
 const LARGE = INLINE_MAX + 1;
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
-async function open(name: string, fs: AsyncFs, host = new EngineHost(() => fs)): Promise<Db> {
+async function open(name: string, fs: AsyncFs, host = new MeteredHost(() => fs)): Promise<Db> {
   const db = await openLarge(name, fs as MemoryFs, { ingest: createLocalIngestClient(host) });
   opened.push(db);
   return db;
@@ -113,7 +113,7 @@ describe("a flush of large puts", () => {
       if (args[2]?.durability === "strict") steps.push("strict commit");
       return transaction.apply(this, args);
     });
-    const db = await open(name, fs, new EngineHost(() => recording));
+    const db = await open(name, fs, new MeteredHost(() => recording));
     await db.put(utf("small"), utf("v"));
     await ingest(db);
     expect(steps).toEqual(["create l0", "create m"]);
@@ -209,7 +209,7 @@ describe("the ingest trigger", () => {
   it("flushes a database that writes nothing but large values", async () => {
     const name = freshName("large-trigger");
     const fs = new MemoryFs();
-    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1024 * 1024 })), rowPostMs: 0 });
+    const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1024 * 1024 })), rowPostMs: 0 });
     opened.push(db);
     // 1 MiB of waiting ops flushes: a large put counts an eighth of that, whatever its size.
     for (let i = 0; i < 9; i++) await db.put(utf("k"), bytesOf(LARGE, i + 1));

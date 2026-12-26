@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClosedError, destroyDb, type Db } from "../src/index.js";
-import { attachEngineHostPort, EngineHost, findBrowserFs, ingest, openHarnessDb } from "../src/testing.js";
+import { attachEngineHostPort, MeteredHost, findBrowserFs, ingest, openHarnessDb } from "../src/testing.js";
 import { BrowserFile } from "./fake-opfs.js";
 import { endReadWorkers, workerGlobal } from "./read-worker-in-process.js";
 
@@ -63,7 +63,7 @@ const ports: MessagePort[] = [];
  */
 function installBrowser(): void {
   const root = new FakeDir();
-  const host = new EngineHost(findBrowserFs);
+  const host = new MeteredHost(findBrowserFs);
   vi.stubGlobal(
     "SharedWorker",
     class extends EventTarget {

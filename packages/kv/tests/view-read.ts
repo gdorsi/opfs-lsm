@@ -1,7 +1,7 @@
 import { expect } from "vitest";
 import type { Db, ViewSnapshot } from "../src/index.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
-import { EngineHost, MemoryFs, createLocalIngestClient, ingest, openHarnessDb } from "../src/testing.js";
+import { MeteredHost, MemoryFs, createLocalIngestClient, ingest, openHarnessDb } from "../src/testing.js";
 
 const utf = (s: string) => new TextEncoder().encode(s);
 let n = 0;
@@ -20,7 +20,7 @@ export async function readPastViewCallback(
   opened: Db[],
 ): Promise<{ outcome: { value: unknown } | { error: string }; kept: boolean }> {
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
   const name = `view-read-${process.pid}-${++n}`;
   const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);

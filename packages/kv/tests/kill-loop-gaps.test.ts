@@ -4,7 +4,7 @@ import { reclaimManifests } from "../src/host/reclaim.js";
 import {
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   attachEngineHostPort,
   createLocalIngestClient,
@@ -50,7 +50,7 @@ describe("a createWritable swap file a browser crash left in m/", () => {
 
   it("is gone after the next flush, and checkDatabase lists none", async () => {
     const fs = new MemoryFs();
-    const open = () => openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new EngineHost(() => fs)) });
+    const open = () => openHarnessDb({ name: NAME, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs)) });
     let db = await open();
     await db.put(utf("a"), utf("1"));
     await ingest(db);
@@ -92,7 +92,7 @@ describe("an indexedDB.open that fails with UnknownError", () => {
   it("reaches a tab from the host as StorageUnavailableError", async () => {
     failIdbOpen();
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => new MemoryFs()));
+    attachEngineHostPort(port1, new MeteredHost(() => new MemoryFs()));
     const client = createPortIngestClient(port2);
     const err = await client.ingest(NAME).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(StorageUnavailableError);
@@ -109,7 +109,7 @@ describe("an OPFS write that fails with QuotaExceededError in the host", () => {
     faults.kinds = new Set();
     faults.error = () => new DOMException("The operation failed because it would cause the application to exceed its storage quota.", "QuotaExceededError");
     const { port1, port2 } = new MessageChannel();
-    attachEngineHostPort(port1, new EngineHost(() => new FaultFs(mem, faults)));
+    attachEngineHostPort(port1, new MeteredHost(() => new FaultFs(mem, faults)));
     const open = () => openHarnessDb({ name: NAME, fs: mem, ingest: createPortIngestClient(port2) });
     let db = await open();
     await db.put(utf("a"), utf("1"));

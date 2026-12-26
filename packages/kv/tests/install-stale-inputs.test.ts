@@ -6,7 +6,7 @@ import { openExistingWal } from "../src/idb/wal.js";
 import type { Db } from "../src/index.js";
 import { compactLock } from "../src/locks.js";
 import { loadGeneration } from "../src/store/generation.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
 
 const enc = new TextEncoder();
 const utf = (s: string) => enc.encode(s);
@@ -27,7 +27,7 @@ describe("a compaction install", () => {
   it("installs nothing once its inputs left the recorded generation, so a merge of deleted rows brings none back", async () => {
     const name = "install-stale-inputs";
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
     const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     opened.push(db);
     // No pass of the host runs while this holds the compaction lock: four L0 runs stay.

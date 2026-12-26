@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLocalIngestClient, EngineHost, findBrowserFs, ingest, openBrowserFs, openHarnessDb, type IngestClient } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, findBrowserFs, ingest, openBrowserFs, openHarnessDb, type IngestClient } from "../src/testing.js";
 import type { Db } from "../src/index.js";
 import { holdingFiles, runLock } from "../src/locks.js";
 import type { ReadFs } from "../src/opfs/async-fs.js";
@@ -41,9 +41,9 @@ afterEach(async () => {
 });
 
 /** Quiet or not, it merges L0 at four runs, so a test decides which flush compacts. */
-const newHost = (idleFlushMs = 20, maxWalBytes = 1e12) => new EngineHost(findBrowserFs, { maxWalBytes, idleFlushMs, quietL0Runs: 4 });
+const newHost = (idleFlushMs = 20, maxWalBytes = 1e12) => new MeteredHost(findBrowserFs, { maxWalBytes, idleFlushMs, quietL0Runs: 4 });
 
-async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
+async function tab(host: MeteredHost, wrapFs?: (fs: ReadFs) => ReadFs, client: IngestClient = createLocalIngestClient(host)): Promise<Db> {
   const db = await openHarnessDb({ name: NAME, ingest: client, ...(wrapFs && { wrapFs }) });
   open.push(db);
   return db;
@@ -54,7 +54,7 @@ async function tab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs, client: In
  * generation until it syncs or closes, and posts none of its rows. Its host
  * hears: the watch starts with the channel in place.
  */
-async function deafTab(host: EngineHost, wrapFs?: (fs: ReadFs) => ReadFs): Promise<Db> {
+async function deafTab(host: MeteredHost, wrapFs?: (fs: ReadFs) => ReadFs): Promise<Db> {
   const g = globalThis as { BroadcastChannel?: unknown };
   const real = g.BroadcastChannel;
   const client = createLocalIngestClient(host);
@@ -277,7 +277,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
    * The only tab closes while a view still reads the inputs. The view then
    * ends, and the page lets go of them with no host listening.
    */
-  async function closedWithView(host: EngineHost): Promise<void> {
+  async function closedWithView(host: MeteredHost): Promise<void> {
     const db = await tab(host);
     const inputs = await threeRuns(db);
     let end = () => {};

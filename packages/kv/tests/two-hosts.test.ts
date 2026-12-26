@@ -6,7 +6,7 @@ import { RESERVE_PATH } from "../src/host/reserve.js";
 import { openExistingWal, saveReserve } from "../src/idb/wal.js";
 import { layersChannel } from "../src/locks.js";
 import type { AsyncFs } from "../src/opfs/async-fs.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
 import { BudgetFs } from "./sim/byte-budget.js";
 import { walMeta } from "./sim/check-database.js";
 
@@ -33,7 +33,7 @@ afterEach(async () => {
 
 /** A handle on a host of its own, which writes to `folder`. */
 async function open(folder: AsyncFs, options: { reserveBytes?: number; l0StopRuns?: number } = {}): Promise<Db> {
-  const host = new EngineHost(() => folder, { maxWalBytes: 1 << 30, ...options });
+  const host = new MeteredHost(() => folder, { maxWalBytes: 1 << 30, ...options });
   const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);
   return db;
@@ -250,7 +250,7 @@ describe.skipIf(NO_LOCKS)("two hosts sharing a reserve", () => {
 async function flushWhileWriting(hosts: number): Promise<string[]> {
   const dbs: Db[] = [];
   for (let i = 0; i < hosts; i++) {
-    const host = new EngineHost(() => fs, { maxWalBytes: KiB });
+    const host = new MeteredHost(() => fs, { maxWalBytes: KiB });
     const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
     opened.push(db);
     dbs.push(db);

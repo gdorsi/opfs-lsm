@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/index.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
 import { loadLatestGeneration } from "./latest-generation.js";
 import { bytesOf, freshName, INLINE_MAX, MiB, same, utf, valueKeys } from "./large.js";
 
@@ -148,7 +148,7 @@ describe("a large value of a dropped run", () => {
     const fs = new MemoryFs();
     const name = freshName("reclaim-covered-large");
     const clock = { now: 0 };
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, now: () => clock.now, valueGraceMs: GRACE });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30, now: () => clock.now, valueGraceMs: GRACE });
     const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0 });
     opened.push(db);
     const seq = await db.put(utf("large"), bytesOf(INLINE_MAX + 1));

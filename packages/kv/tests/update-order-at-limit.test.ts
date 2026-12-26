@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/index.js";
 import type { ReadFs } from "../src/opfs/async-fs.js";
-import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb, type IngestClient } from "../src/testing.js";
+import { MeteredHost, MemoryFs, createLocalIngestClient, openHarnessDb, type IngestClient } from "../src/testing.js";
 
 const NAME = "update-order-at-limit";
 const MiB = 1024 * 1024;
@@ -43,7 +43,7 @@ const slowReads = (fs: ReadFs): ReadFs => ({
 async function fullHandle(key: Uint8Array) {
   await wipe();
   const fs = new MemoryFs();
-  const host = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1e12 }));
+  const host = createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1e12 }));
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   let asked = 0;

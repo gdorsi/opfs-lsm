@@ -5,7 +5,7 @@ import {
   settle,
   __resetMemoryFsForTests,
   ingest as ingestDb,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   attachEngineHostPort,
   createLocalIngestClient,
@@ -81,7 +81,7 @@ describe("CountingFs", () => {
 describe("readStats", () => {
   it("counts WAL, flush, compaction and layout through a local host", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
     const db = await openHarnessDb({
       name: NAME,
       fs,
@@ -146,7 +146,7 @@ describe("readStats", () => {
 
   it("settle reaches a generation that further ingests leave alone", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
     const db = await openHarnessDb({
       name: NAME,
       fs,
@@ -165,7 +165,7 @@ describe("readStats", () => {
 
   it("answers over the SharedWorker port protocol", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, host);
     const ingest = createPortIngestClient(port2);

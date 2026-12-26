@@ -9,7 +9,7 @@ import {
   openHarnessDb,
   ingest,
   type AsyncFs,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../../src/testing.js";
@@ -21,7 +21,7 @@ import { compactHost } from "../compact-host.js";
 import { asSeq } from "../../src/seq.js";
 
 /**
- * Several `Db` handles (stand-ins for tabs) over one `EngineHost`, one
+ * Several `Db` handles (stand-ins for tabs) over one `MeteredHost`, one
  * MemoryFs and one fake-indexeddb, driven by `fc.commands` and an
  * `fc.scheduler`. See docs/research/corruption-hardening-test-suite.md,
  * techniques 1 and 5.
@@ -180,7 +180,7 @@ type Session = { readonly id: number; readonly db: Db };
 class World {
   readonly history = new History();
   readonly fs = new MemoryFs();
-  readonly host: EngineHost;
+  readonly host: MeteredHost;
   readonly slots: (Session | undefined)[];
   private readonly inflight = new Set<Promise<void>>();
   /** Host-side failures (flush, compaction) that no op reports. */
@@ -200,7 +200,7 @@ class World {
     maxWalBytes: number,
     slots: number,
   ) {
-    this.host = new EngineHost(() => this.wrapFs("host"), { maxWalBytes, ...SIM_HOST_LIMITS });
+    this.host = new MeteredHost(() => this.wrapFs("host"), { maxWalBytes, ...SIM_HOST_LIMITS });
     this.slots = Array.from({ length: slots }, () => undefined);
   }
 

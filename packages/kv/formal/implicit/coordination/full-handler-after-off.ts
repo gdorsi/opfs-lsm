@@ -16,7 +16,7 @@
  *   finishes, and A, closed, calls its second.
  */
 import { deleteWal } from "./support/env.js";
-import { createLocalIngestClient, EngineHost, MemoryFs, openHarnessDb } from "../../../src/testing.js";
+import { createLocalIngestClient, MeteredHost, MemoryFs, openHarnessDb } from "../../../src/testing.js";
 import { BudgetFs } from "../../../tests/sim/byte-budget.js";
 
 const MiB = 1024 * 1024;
@@ -33,7 +33,7 @@ async function origin(name: string) {
   await deleteWal(name);
   const fs = new MemoryFs();
   const budget = new BudgetFs(fs, RESERVE / 2);
-  const host = new EngineHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, idleFlushMs: 20 });
+  const host = new MeteredHost(() => budget, { maxWalBytes: 1 << 30, reserveBytes: RESERVE, idleFlushMs: 20 });
   return () => openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
 }
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
   openHarnessDb,
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 async function openWithHost(fs: MemoryFs) {
-  const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
   const db = await openHarnessDb({
     name: NAME,
     fs,

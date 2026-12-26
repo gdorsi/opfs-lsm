@@ -8,7 +8,7 @@ import {
   __resetMemoryFsForTests,
   openHarnessDb,
   ingest,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
 } from "../src/testing.js";
@@ -74,7 +74,7 @@ async function setup(flushRunBytes: number, l0StopRuns?: number) {
   const inner = new MemoryFs();
   const { fs, published, hold } = hostFs(inner);
   const limits = l0StopRuns === undefined ? { flushRunBytes } : { flushRunBytes, l0StopRuns };
-  const host = new EngineHost(() => fs, { maxWalBytes: 1e12, ...limits });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1e12, ...limits });
   const db = await openHarnessDb({
     name: NAME,
     fs: inner,
@@ -293,7 +293,7 @@ describe("a flush with L0 full", () => {
     const t = await setup(350, 5);
     const releaseFirst = await fullL0(t);
     // Another host adds four runs, which the pass merges in a second step.
-    const other = new EngineHost(() => t.inner, { maxWalBytes: 1e12 });
+    const other = new MeteredHost(() => t.inner, { maxWalBytes: 1e12 });
     for (let i = 4; i < 8; i++) {
       await t.db.put(key(i), value(i, 100));
       await other.ingest(NAME);

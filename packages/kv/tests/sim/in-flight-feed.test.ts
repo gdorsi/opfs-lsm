@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { ChangeEvent, Db } from "../../src/index.js";
-import { createLocalIngestClient, destroyHarnessDb, EngineHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
+import { createLocalIngestClient, destroyHarnessDb, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../../src/testing.js";
 
 const SEEDS = Number(process.env.KV_INFLIGHT_SEEDS ?? 16);
 const FIRST = Number(process.env.KV_INFLIGHT_FIRST ?? (process.env.KV_INFLIGHT_SEEDS ? 1 + Math.floor(Math.random() * 2 ** 30) : 1));
@@ -129,7 +129,7 @@ async function run(seed: number): Promise<void> {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const name = `in-flight-feed-${seed}`;
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: pick([256, 4096, 1 << 30]) });
+  const host = new MeteredHost(() => fs, { maxWalBytes: pick([256, 4096, 1 << 30]) });
   const options = { name, fs, ingest: createLocalIngestClient(host), memtableBytes: MiB };
   const a = await openHarnessDb(options);
   const b = await openHarnessDb(options);

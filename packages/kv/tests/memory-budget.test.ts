@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EngineHost, MemoryFs, createLocalIngestClient, openHarnessDb, __resetMemoryFsForTests, ingest } from "../src/testing.js";
+import { MeteredHost, MemoryFs, createLocalIngestClient, openHarnessDb, __resetMemoryFsForTests, ingest } from "../src/testing.js";
 import type { OpenFile } from "../src/opfs/async-fs.js";
 import { dbInternals } from "../src/db.js";
 import type { Db } from "../src/index.js";
@@ -68,7 +68,7 @@ function filler(n: number): string {
 const valueOf = (i: number, tag: string) => ` ${tag} t${i % 5} ${filler(1000)}`;
 
 /** Three overlapping L0 runs of about 1.5 MB each, then a few memtable writes over them. */
-async function seed3Runs(fs: TracingFs, host: EngineHost, cacheBytes: number) {
+async function seed3Runs(fs: TracingFs, host: MeteredHost, cacheBytes: number) {
   const model = new Map<string, string>();
   const db = await open(fs, host, cacheBytes);
   for (let r = 0; r < RUNS; r++) {
@@ -93,7 +93,7 @@ async function seed3Runs(fs: TracingFs, host: EngineHost, cacheBytes: number) {
   return { db, model };
 }
 
-function open(fs: TracingFs, host: EngineHost, cacheBytes: number): Promise<Db> {
+function open(fs: TracingFs, host: MeteredHost, cacheBytes: number): Promise<Db> {
   return openHarnessDb({
     name: NAME,
     fs,
@@ -115,7 +115,7 @@ const show = (rows: { key: Uint8Array; value: Uint8Array }[]) => rows.map((r) =>
 describe("cacheBytes smaller than one run", () => {
   it("answers get, range, search and update correctly while it evicts", async () => {
     const fs = new TracingFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
     const { db, model } = await seed3Runs(fs, host, MiB);
     const runs = fs.publishedPaths().filter((p) => p.startsWith("l0/"));
     expect(runs).toHaveLength(RUNS);
@@ -161,7 +161,7 @@ describe("cacheBytes smaller than one run", () => {
 describe("scan resistance", () => {
   it("a full scan larger than the budget does not evict pages that gets reuse", async () => {
     const fs = new TracingFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
     const { db } = await seed3Runs(fs, host, MiB);
     const hot = [key(1000), key(2001), key(3002)];
     for (let i = 0; i < 2; i++) for (const k of hot) await db.get(k);
@@ -178,7 +178,7 @@ describe("scan resistance", () => {
 describe("cold reads", () => {
   it("opening reads no run bytes, and a cold range with a limit starts every run's first read in one round", async () => {
     const fs = new TracingFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1e12 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1e12 });
     const { db } = await seed3Runs(fs, host, MiB);
     await db.close();
 

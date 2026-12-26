@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CorruptDatabaseError } from "../src/index.js";
 import {
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   createLocalIngestClient,
   ingest,
@@ -59,12 +59,12 @@ afterEach(() => {
 });
 
 /** Options on a host that flushes once 100 bytes wait. */
-const eager = ({ name, fs }: { name: string; fs: MemoryFs }) => ({ name, fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 100 })) });
+const eager = ({ name, fs }: { name: string; fs: MemoryFs }) => ({ name, fs, ingest: createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 100 })) });
 
 async function storedDatabase() {
   const name = `open-cleanup-${++names}`;
   const fs = new MemoryFs();
-  const client = createLocalIngestClient(new EngineHost(() => fs, { maxWalBytes: 1 << 30 }));
+  const client = createLocalIngestClient(new MeteredHost(() => fs, { maxWalBytes: 1 << 30 }));
   const options = { name, fs, ingest: client };
   const db = await openHarnessDb(options);
   for (let i = 0; i < 20; i++) await db.put(enc.encode(`k${i}`), enc.encode("v"));

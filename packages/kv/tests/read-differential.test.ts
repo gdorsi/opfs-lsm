@@ -1,7 +1,7 @@
 import { afterEach, assert, expect, it } from "vitest";
 import { compareBytes } from "../src/bytes.js";
 import { prefixBound, type Db } from "../src/index.js";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb } from "../src/testing.js";
 import { applyOps, Oracle, show, type OracleOp, type OracleRange } from "./sim/oracle.js";
 import { compactHost } from "./compact-host.js";
 
@@ -101,7 +101,7 @@ async function run(seed: number): Promise<void> {
   const rnd = (k: number) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % k;
   const keys = keysOf(rnd);
   const fs = new MemoryFs();
-  const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30, flushRunBytes: 2048, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30, flushRunBytes: 2048, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
   const name = `read-differential-${process.pid}-${++n}`;
   const cache = seed % 2 === 1 ? { cacheBytes: 1 << 20 } : {};
   db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0, ...cache });

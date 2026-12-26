@@ -3,7 +3,7 @@ import { checkDbName } from "../src/check.js";
 import { serveWorker } from "../src/host/engine-host.js";
 import type { Db } from "../src/index.js";
 import { BrowserFs, findBrowserFs } from "../src/opfs/browser-fs.js";
-import { createPortIngestClient, EngineHost, ingest, openHarnessDb } from "../src/testing.js";
+import { createPortIngestClient, MeteredHost, ingest, openHarnessDb } from "../src/testing.js";
 import { fakeOpfs, type FakeDir, type FakeOrigin } from "./fake-opfs.js";
 
 const enc = new TextEncoder();
@@ -50,7 +50,7 @@ function browser(handles: FakeOrigin["handles"]): void {
 
 /** The call of the shipped entry. */
 function serve(): void {
-  serveWorker((writes) => new EngineHost(findBrowserFs, { writes }));
+  serveWorker((writes) => new MeteredHost(findBrowserFs, { writes }));
 }
 
 /** Runs the entry as a SharedWorker's script, then connects a tab to it. */

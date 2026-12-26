@@ -4,7 +4,7 @@ import { codeOfError } from "../src/errors.js";
 import type { Db } from "../src/index.js";
 import { RESERVE_PATH } from "../src/host/reserve.js";
 import { BrowserFs } from "../src/opfs/browser-fs.js";
-import { createLocalIngestClient, EngineHost, ingest, openHarnessDb, settle } from "../src/testing.js";
+import { createLocalIngestClient, MeteredHost, ingest, openHarnessDb, settle } from "../src/testing.js";
 import { fakeOpfs, type FakeDir } from "./fake-opfs.js";
 
 const enc = new TextEncoder();
@@ -143,7 +143,7 @@ describe("a host that stages its files", () => {
     const db = await openHarnessDb({
       name: at.name,
       fs: at.fs,
-      ingest: createLocalIngestClient(new EngineHost(() => at.fs, { maxWalBytes: 1 << 30, reserveBytes })),
+      ingest: createLocalIngestClient(new MeteredHost(() => at.fs, { maxWalBytes: 1 << 30, reserveBytes })),
     });
     opened.push(db);
     return db;

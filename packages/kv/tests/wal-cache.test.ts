@@ -3,7 +3,7 @@ import {
   openHarnessDb,
   __resetMemoryFsForTests,
   ingest as ingestDb,
-  EngineHost,
+  MeteredHost,
   MemoryFs,
   attachEngineHostPort,
   createPortIngestClient,
@@ -34,7 +34,7 @@ afterEach(() => {
 describe("memtable reads", () => {
   it("reads a key folded by a host ingest after SST readers were warmed", async () => {
     const fs = new MemoryFs();
-    const host = new EngineHost(() => fs, { maxWalBytes: 1 << 30 });
+    const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
     const { port1, port2 } = new MessageChannel();
     attachEngineHostPort(port1, host);
     const ingest = createPortIngestClient(port2);

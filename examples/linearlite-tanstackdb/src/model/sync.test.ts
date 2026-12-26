@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { Db } from "@opfs-lsm/kv";
-import { createLocalIngestClient, EngineHost, ingest, MemoryFs, openHarnessDb, type HarnessOpenOptions } from "@opfs-lsm/kv/testing";
+import { createLocalIngestClient, MeteredHost, ingest, MemoryFs, openHarnessDb, type HarnessOpenOptions } from "@opfs-lsm/kv/testing";
 import { openKvBackend, type KvBackend } from "../backends/kv.ts";
 import type { StatusCode } from "../domain/model.ts";
 import { memoryServer, memoryTransport, type MemoryServer } from "../server/memory.ts";
@@ -118,7 +118,7 @@ describe("eviction when the storage is full", () => {
   let b: Replica;
   let stop: () => Promise<void>;
   before(async () => {
-    const open = { fs, ingest: createLocalIngestClient(new EngineHost(() => fs, { reserveBytes: 64 * 1024 })) };
+    const open = { fs, ingest: createLocalIngestClient(new MeteredHost(() => fs, { reserveBytes: 64 * 1024 })) };
     a = await replica(server, name, open);
     b = await replica(server, name, open);
     stop = lead(a.model);

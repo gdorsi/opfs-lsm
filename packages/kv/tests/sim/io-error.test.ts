@@ -6,7 +6,7 @@ import type { SiteKind } from "./fault-fs.js";
 import { installFaultWal } from "./fault-wal.js";
 import { committedLog, Traced } from "./crash.js";
 import { show, type Oracle, type OracleEntry } from "./oracle.js";
-import { createLocalIngestClient, ingest as ingestDb, EngineHost, openHarnessDb } from "../../src/testing.js";
+import { createLocalIngestClient, ingest as ingestDb, MeteredHost, openHarnessDb } from "../../src/testing.js";
 import { compactHost } from "../compact-host.js";
 
 /**
@@ -157,7 +157,7 @@ type Event = {
 type Config = {
   readonly workload: readonly Step[];
   readonly kinds: ReadonlySet<SiteKind>;
-  readonly overrides?: ConstructorParameters<typeof EngineHost>[1];
+  readonly overrides?: ConstructorParameters<typeof MeteredHost>[1];
   /** The error a failed file call throws. Default: an injected I/O error. */
   readonly error?: (label: string) => Error;
 };
@@ -166,7 +166,7 @@ let runs = 0;
 
 async function run(config: Config, failAt: number | undefined, persistent: boolean) {
   const t = new Traced(`io-${++runs}`);
-  t.host = new EngineHost(() => t.fs, { maxWalBytes: 1 << 30, ...config.overrides });
+  t.host = new MeteredHost(() => t.fs, { maxWalBytes: 1 << 30, ...config.overrides });
   t.faults.kinds = config.kinds;
   t.faults.failAt = failAt;
   t.faults.persistent = persistent;
@@ -306,7 +306,7 @@ async function run(config: Config, failAt: number | undefined, persistent: boole
     const report = await checkDatabase(t.fs, t.name);
     expect(report.problems, "checkDatabase after heal").toEqual([]);
     expectState(report.state, log.stateAt(), "files after heal");
-    await compactHost(new EngineHost(() => t.fs, config.overrides), t.name);
+    await compactHost(new MeteredHost(() => t.fs, config.overrides), t.name);
     const swept = await checkDatabase(t.fs, t.name);
     expect(swept.problems, "checkDatabase after a fresh host's pass").toEqual([]);
     expectState(swept.state, log.stateAt(), "files after a fresh host's pass");
