@@ -308,7 +308,7 @@ const ROWS: Row[] = [
   { why: "BroadcastChannel wiring", files: ["packages/kv/src/**"], symbols: w("BroadcastChannel", "layersChannel"), run: [drive("two-tab"), drive("two-tab-nobc")] },
   { why: "In-page EngineHost", files: [src("host/engine-host.ts")], run: [drive("two-tab-local")] },
   { ...RESERVE, files: [src("host/reserve.ts"), src("storage-full.ts")] },
-  { ...RESERVE, files: [src("db.ts"), src("host/engine-host.ts"), src("host/protocol.ts")], symbols: w("onStorageFull", "reserveBytes") },
+  { ...RESERVE, files: [src("db.ts"), src("host/engine-host.ts"), src("host/protocol.ts")], symbols: w("onStorageFull", "reserveBytes", "onReserve") },
 
   {
     why: "packages/tanstack-db/src",

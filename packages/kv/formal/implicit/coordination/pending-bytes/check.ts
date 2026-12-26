@@ -73,7 +73,7 @@ const guards: readonly [string, RegExp][] = [
   ["after its reads, it counts nothing under a raised trigger, keeps the heard range deletes, and counts those past the manifest", /if \(!base \|\| watch\.trigger !== maxWalBytes\) return 0;\s*const waiting = watch\.marks\.filter\(\(m\) => m\.at > base\.through\);/],
   ["a failed ingest drops the range deletes it heard", /watch\.trigger = watch\.pending \+ maxWalBytes;\s*watch\.marks = \[\];/],
   ["a failed ingest raises the trigger", /watch\.trigger = watch\.pending \+ maxWalBytes;/],
-  ["an ingest checks again when it ends", /watch\.ingesting = false;\s*maybeIngest\(watch\);/],
+  ["an ingest checks again when it ends, failed or not", /watch\.marks = \[\];\s*\}\s*watch\.ingesting = false;\s*maybeIngest\(watch\);/],
   ["an open measures the WAL and keeps its range deletes", /if \(watching !== watch\) return;\s*watch\.pending = Math\.max\(watch\.pending, bytes\);\s*watch\.marks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(watch\);/],
   ["the watch measure caps at the limit", /measureUningested\(wal, maxWalBytes\)/],
 ];
