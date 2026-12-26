@@ -383,6 +383,6 @@ export function createCollection<T extends JsonDoc, Ix, In>(
     queryEntries: (q) => view((snap) => snap.queryEntries(q)),
     count: (q) => view((snap) => snap.count(q)),
     view,
-    changes: (listener) => followCollection(store, name, listener),
+    changes: (listener) => followCollection<T>(store, name, listener),
   };
 }

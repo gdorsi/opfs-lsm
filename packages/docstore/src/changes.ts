@@ -22,12 +22,14 @@ import type { StoreCore } from "./store.js";
 export type ClosedReason = Extract<ChangeEvent, { kind: "closed" }>["reason"];
 
 /** The documents of an event are parsed together on the first access to any `doc`, so a listener that only needs `id` pays no JSON.parse. `deleted` tells a delete from a put without parsing. */
-export type DocChange<T extends JsonDoc> = {
-  readonly id: string;
-  readonly deleted: boolean;
-  /** The stored form after the change. Undefined for a delete. */
-  readonly doc: T | undefined;
-};
+export type DocChange<T extends JsonDoc> =
+  | {
+      readonly id: string;
+      readonly deleted: false;
+      /** The stored form after the change. */
+      readonly doc: T;
+    }
+  | { readonly id: string; readonly deleted: true; readonly doc: undefined };
 
 export type CollectionChange<T extends JsonDoc> =
   | { readonly kind: "append"; readonly seq: number; readonly changes: readonly DocChange<T>[] }
@@ -95,27 +97,10 @@ function createRun(bound: () => BoundCollection): Run {
   return [puts, entries, doc, before];
 }
 
-export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
-  readonly deleted: boolean;
-  declare readonly doc: T | undefined;
-  readonly #slot: number | undefined;
-  readonly #run: Run;
+/** Names what a change tells live queries only. A symbol, so a copy of the change, such as `postMessage` or JSON makes, leaves it out. */
+export const BEFORE: unique symbol = Symbol();
 
-  /** `slot` is the change's place in the run's rows. `doc` is an own getter, so a copy of the change, such as `postMessage` makes, keeps it. */
-  constructor(
-    readonly id: string,
-    slot: number | undefined,
-    run: Run,
-  ) {
-    this.deleted = slot === undefined;
-    this.#slot = slot;
-    this.#run = run;
-    Object.defineProperty(this, "doc", {
-      enumerable: true,
-      get: () => (slot === undefined ? undefined : (run[2](slot) as unknown as T)),
-    });
-  }
-
+export type Change<T extends JsonDoc = JsonDoc> = DocChange<T> & {
   /**
    * The entries the document had in `index` before the change, in index
    * order, as `queryEntries` gives them: none when it did not exist or was
@@ -124,9 +109,21 @@ export class Change<T extends JsonDoc = JsonDoc> implements DocChange<T> {
    * read. `index` is a sorted or multi index that is not unique and includes
    * no field.
    */
-  before(index: string): IndexEntry[] {
-    return this.#run[3](index, this.id, this.#slot);
-  }
+  readonly [BEFORE]: (index: string) => IndexEntry[];
+};
+
+/** `slot` is the change's place in the run's rows, or undefined for a delete. */
+function createChange<T extends JsonDoc>(id: string, slot: number | undefined, [, , doc, before]: Run): Change<T> {
+  const entries = (index: string) => before(index, id, slot);
+  if (slot === undefined) return { id, deleted: true, doc: undefined, [BEFORE]: entries };
+  return {
+    id,
+    deleted: false,
+    get doc() {
+      return doc(slot) as unknown as T;
+    },
+    [BEFORE]: entries,
+  };
 }
 
 /** The id of collection `name` in catalog `bytes`, or undefined when the catalog lacks it or this library cannot read it. */
@@ -223,7 +220,7 @@ export function followCollection<T extends JsonDoc>(store: StoreCore, name: stri
         if (op.type === "putLarge") gap();
         else {
           const slot = op.type === "put" ? run[0].push(op.value) - 1 : undefined;
-          changes.push(new Change<T>(idOf(op.key, prefix.length), slot, run));
+          changes.push(createChange<T>(idOf(op.key, prefix.length), slot, run));
         }
       } else if (bytesEqual(op.key, CATALOG_KEY)) {
         if (op.type === "putLarge") {

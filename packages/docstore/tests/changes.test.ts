@@ -62,6 +62,7 @@ describe("changes", () => {
     await settled(() => expect(events).toHaveLength(2));
     const changes = events.flatMap((e) => (e.kind === "append" ? e.changes : []));
     const want = [{ id: "1", deleted: false, doc: { id: "1", a: 1 } }, { id: "1", deleted: true, doc: undefined }];
+    expect(changes.map((ch) => structuredClone(ch))).toEqual(want);
     expect(changes.map((ch) => structuredClone({ ...ch }))).toEqual(want);
     expect(JSON.parse(JSON.stringify(changes[0]))).toEqual(want[0]);
   });
