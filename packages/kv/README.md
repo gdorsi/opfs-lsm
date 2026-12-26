@@ -34,7 +34,7 @@ await destroyDb("notes"); // every row and file, and closes every handle in ever
 | `name` | required | Tabs that pass the same name share one database. |
 | `cacheBytes` | 256 MiB | SST blocks and Bloom filters this tab caches. |
 
-Where the browser lacks a worker, OPFS or IndexedDB, as in Node, `openDb` rejects with `StorageUnavailableError`. It never falls back to memory. See [Browser support](../../docs/browser-support.md). A bundler that needs an explicit worker URL can import `@opfs-lsm/kv/shared-worker`.
+Where the browser lacks a worker, OPFS or IndexedDB, as in Node, `openDb` rejects with `StorageUnavailableError`. It never falls back to memory. See [Browser support](../../docs/browser-support.md).
 
 ## Reads and writes
 
