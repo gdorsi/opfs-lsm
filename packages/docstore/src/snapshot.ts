@@ -142,7 +142,6 @@ export class SnapshotReader implements Reads {
     return this.coll.ready;
   }
 
-  // fallow-ignore-next-line unused-class-member -- `collection.ts` calls it through CollectionSnapshot, which fallow cannot follow
   async get(id: string): Promise<JsonDoc | undefined> {
     return (await this.getMany([id]))[0];
   }

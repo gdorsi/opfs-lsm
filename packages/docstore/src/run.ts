@@ -20,6 +20,7 @@ export type Reads = {
   readonly seq: number;
   /** The indexes the snapshot can read. A run takes a plan over these: any other index makes it throw. */
   readonly indexes: ReadonlyMap<string, IndexInfo>;
+  get(id: string): Promise<JsonDoc | undefined>;
   getMany(ids: readonly string[]): Promise<(JsonDoc | undefined)[]>;
   query(q: QueryInput): Promise<Page<JsonDoc>>;
   queryIds(q: QueryInput): Promise<IdPage>;

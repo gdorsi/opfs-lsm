@@ -97,7 +97,7 @@ function createRun(coll: BoundCollection | undefined): Run | undefined {
   return [coll.rows.prefix, puts, entries, doc, before];
 }
 
-/** Names what a change tells live queries only. A symbol, so a copy of the change, such as `postMessage` or JSON makes, leaves it out. */
+/** Names what a change tells live queries only. A copy of the change, such as `postMessage` makes, and a comparison leave it out. */
 export const BEFORE: unique symbol = Symbol();
 
 export type Change<T extends JsonDoc = JsonDoc> = DocChange<T> & {
@@ -114,16 +114,18 @@ export type Change<T extends JsonDoc = JsonDoc> = DocChange<T> & {
 
 /** `slot` is the change's place in the run's rows, or undefined for a delete. */
 function createChange<T extends JsonDoc>(id: string, slot: number | undefined, [, , , doc, before]: Run): Change<T> {
-  const entries = (index: string) => before(index, id, slot);
-  if (slot === undefined) return { id, deleted: true, doc: undefined, [BEFORE]: entries };
-  return {
-    id,
-    deleted: false,
-    get doc() {
-      return doc(slot) as unknown as T;
-    },
-    [BEFORE]: entries,
-  };
+  const change: DocChange<T> =
+    slot === undefined
+      ? { id, deleted: true, doc: undefined }
+      : {
+          id,
+          deleted: false,
+          get doc() {
+            return doc(slot) as unknown as T;
+          },
+        };
+  // Not enumerable, which is what hides it from copies and comparisons.
+  return Object.defineProperty(change, BEFORE, { value: (index: string) => before(index, id, slot) }) as Change<T>;
 }
 
 /**
