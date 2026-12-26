@@ -13,8 +13,9 @@
  * Differential: every scripted source run through `rangeScan` and through
  * an async generator written to the same rules must give each call the same
  * outcome (entry key, done, or error name and message), settle the calls in
- * the same order, and start and release the layers as many times. The host fails like `DbImpl.range`: once closed, `check` and
- * `failed` throw `ClosedError`.
+ * the same order, and start and release the layers as many times. The host
+ * fails like a handle's `range`: once closed, `check` throws `ClosedError`
+ * and `failed` rejects with it. Open, `failed` rejects with the scan's error.
  * Properties of `rangeScan` alone, in every run:
  * - SameAsGenerator: the logs agree;
  * - ReleaseOnce: a scan releases at most once, and only after a start;
@@ -41,7 +42,7 @@ type Script = { readonly items: readonly Item[]; readonly startThrows: boolean }
 type Action = "next" | "return" | "load" | "close";
 const ACTIONS: readonly Action[] = ["next", "return", "load", "close"];
 
-type Host = { start(): { step: ScanStep; release: () => void }; check(): void; failed(): void };
+type Host = { start(): { step: ScanStep; release: () => void }; check(): void; failed(err: unknown): Promise<never> };
 
 /** One run's source, host and log. Loads settle only on a "load" action, oldest first. */
 function world(script: Script) {
@@ -99,8 +100,9 @@ function world(script: Script) {
     check() {
       if (closed) throw new ClosedError("database is closed");
     },
-    failed() {
+    async failed(err) {
       if (closed) throw new ClosedError("database is closed");
+      throw err;
     },
   };
   return {
@@ -121,8 +123,7 @@ function generatorScan(host: Host): AsyncIterator<{ key: Uint8Array; value: Uint
     try {
       scan = host.start();
     } catch (err) {
-      host.failed();
-      throw err;
+      return await host.failed(err);
     }
     try {
       for (;;) {
@@ -133,8 +134,7 @@ function generatorScan(host: Host): AsyncIterator<{ key: Uint8Array; value: Uint
           host.check();
           yield entryOf(e);
         } catch (err) {
-          host.failed();
-          throw err;
+          return await host.failed(err);
         }
       }
     } finally {

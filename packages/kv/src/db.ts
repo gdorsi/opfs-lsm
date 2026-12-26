@@ -391,7 +391,7 @@ async function openStores(
     );
     heldWal = wal;
     // Pairs the WAL with a manifest before the first read or write resolves.
-    // Nothing checks that the recorded manifest's runs are there: a read finds one gone (`holding`).
+    // Nothing checks that the recorded manifest's runs are there: a read finds one gone (`readFailed`).
     const recovering = reconcileOpen(wal, tabFs, () => ingest.repair(name));
     recovering.catch(() => undefined);
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
@@ -1039,18 +1039,24 @@ function createDb(
   }
 
   /**
-   * Runs `read` holding `layers`. A read that fails on a handle closed
-   * meanwhile throws ClosedError. One that meets corruption has the host
-   * look first: a manifest that can stand in is recorded, for the next open.
+   * How every failed read rejects, of the handle, a view or a `range`. On a
+   * handle closed meanwhile it throws ClosedError. One that met corruption
+   * has the host look first: a manifest that can stand in is recorded, for
+   * the next open.
    */
+  async function readFailed(err: unknown): Promise<never> {
+    ensureOpen();
+    if (err instanceof CorruptDatabaseError) await (repaired ??= ingestClient.repair(name).catch(() => undefined));
+    throw err;
+  }
+
+  /** Runs `read` holding `layers`. */
   async function holding<T>(layers: Layers, read: () => Promise<T>): Promise<T> {
     retain(layers);
     try {
       return await read();
     } catch (err) {
-      ensureOpen();
-      if (err instanceof CorruptDatabaseError) await (repaired ??= ingestClient.repair(name).catch(() => undefined));
-      throw err;
+      return await readFailed(err);
     } finally {
       release(layers);
     }
@@ -1280,6 +1286,7 @@ function createDb(
           return [step, () => release(layers)];
         },
         ensureOpen,
+        readFailed,
       ),
     async view(body) {
       ensureOpen();
@@ -1294,7 +1301,7 @@ function createDb(
           retain(layers);
           return () => release(layers);
         },
-        ensureOpen,
+        readFailed,
       );
       try {
         return await body(snap);

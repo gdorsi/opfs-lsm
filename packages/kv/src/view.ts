@@ -88,6 +88,10 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
   };
 }
 
+/**
+ * A scan, and what lets go of its layers. Whoever starts one takes the
+ * layers last, so nothing can throw while it holds them.
+ */
 type StartedScan = readonly [step: ScanStep, release: () => void];
 
 type Step = IteratorResult<Entry, undefined>;
@@ -103,7 +107,13 @@ const ASYNC_ITERATOR: object = Object.getPrototypeOf(Object.getPrototypeOf((asyn
  * failed read ends the scan and frees its layers once, and nothing is taken
  * before the first `next()`. `return()` ignores its argument.
  */
-export function rangeScan(start: () => StartedScan, check: () => void, failed: () => void = check): AsyncIterableIterator<Entry, undefined> {
+export function rangeScan(
+  start: () => StartedScan,
+  /** Throws when the handle or view closed. Runs before each entry is handed out. */
+  check: () => void,
+  /** Rejects for a scan that threw, once its layers are let go. */
+  failed: (err: unknown) => Promise<never>,
+): AsyncIterableIterator<Entry, undefined> {
   /** Set from the first `next()` until the scan ends. */
   let scan: StartedScan | undefined;
   let ended = false;
@@ -118,10 +128,9 @@ export function rangeScan(start: () => StartedScan, check: () => void, failed: (
     return { value: undefined, done: true };
   }
 
-  function fail(err: unknown): never {
+  function fail(err: unknown): Promise<never> {
     finish();
-    failed();
-    throw err;
+    return failed(err);
   }
 
   function emit(e: LayerEntry | undefined): Step {
@@ -189,8 +198,8 @@ export function viewSnapshot(
   levels: readonly RunLevel[],
   marks: Marks,
   hold: () => () => void,
-  /** Throws `ClosedError` once the handle closed, so a read that fails after `destroyDb` says so. */
-  handleOpen: () => void,
+  /** Rejects for a read that failed, as the handle's own reads do. */
+  failed: (err: unknown) => Promise<never>,
 ): ViewSnapshot & { close(): void } {
   let isClosed = false;
 
@@ -220,8 +229,7 @@ export function viewSnapshot(
     try {
       return await run(step);
     } catch (err) {
-      handleOpen();
-      throw err;
+      return await failed(err);
     } finally {
       release();
     }
@@ -248,8 +256,7 @@ export function viewSnapshot(
     try {
       return await read(keys.map(checkKey), decode);
     } catch (err) {
-      handleOpen();
-      throw err;
+      return failed(err);
     }
   }
 
@@ -291,7 +298,7 @@ export function viewSnapshot(
           return [withValues(scanStep(rows, levels, marks, range)), hold()];
         },
         ensureOpen,
-        handleOpen,
+        failed,
       ),
   };
 }
