@@ -3,10 +3,10 @@
  */
 import { MAX_RANGES } from "./keys.js";
 import { queryable, rangesOf, type Ranges, type ReadPlan } from "./plan.js";
-import type { Cursor, EntryPage, IdPage, JsonDoc, Page, QueryInput, Scalar } from "./schema.js";
+import type { Cursor, EntryPage, IdPage, IndexInfo, JsonDoc, Page, QueryInput, Scalar } from "./schema.js";
 import type { Matcher, QuerySpec } from "./where.js";
 
-/** A query ready to run: what its description gives once. */
+/** A query ready to run against snapshots with the indexes it was planned over. */
 export type Compiled = readonly [
   spec: QuerySpec,
   plan: ReadPlan,
@@ -18,6 +18,8 @@ export type Compiled = readonly [
 /** What a run reads of a collection snapshot. */
 export type Reads = {
   readonly seq: number;
+  /** The indexes the snapshot can read. A run takes a plan over these: any other index makes it throw. */
+  readonly indexes: ReadonlyMap<string, IndexInfo>;
   getMany(ids: readonly string[]): Promise<(JsonDoc | undefined)[]>;
   query(q: QueryInput): Promise<Page<JsonDoc>>;
   queryIds(q: QueryInput): Promise<IdPage>;

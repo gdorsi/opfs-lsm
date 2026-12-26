@@ -317,7 +317,6 @@ export function createCollection<T extends JsonDoc, Ix, In>(
 
   /** What a query takes of this handle. A query is built and run over stored documents, whatever `T` is. */
   const source: Source = [
-    // A query plans over the indexes it can read now, so one that failed, is building or was redefined is passed over.
     () => collectionNow(name)?.ready ?? indexes,
     // A count scans every entry it counts in one go. So it lets the reads asked with it start, then waits for the
     // reads in flight, not for later ones: watchers that keep reading would hold it back for good.

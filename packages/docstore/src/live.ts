@@ -28,17 +28,24 @@ function call(callback: () => void): void {
  * watcher read again, once per microtask batch. While a read is in flight,
  * events are held, then tested against the new result: writes faster than
  * reads become one more read, not a queue of them.
+ *
+ * A newer schema in another tab can drop or redefine an index between two
+ * reads, so a read plans again when its snapshot has other indexes. `apply`
+ * gets the plan of the last read.
  */
-function watcher<R>(
+function watcher<P, R>(
   [, view, follow]: Source,
-  readResult: (snap: Reads) => Promise<R>,
+  planOver: (indexes: Reads["indexes"]) => P,
+  readResult: (snap: Reads, plan: P) => Promise<R>,
   settle: (result: R) => void,
-  apply: (changes: readonly Change[]) => boolean,
+  apply: (changes: readonly Change[], plan: P) => boolean,
   error: OnError,
   afterReads?: boolean,
 ): () => void {
   let on = true;
   let off = () => {};
+  /** The plan, and the indexes it was made over: the same map in every snapshot until the catalog changes. */
+  let planned: readonly [Reads["indexes"], P] | undefined;
   /** The seq of the snapshot the result was read from. */
   let seq = 0;
   /** Only a read can tell the result, as before the first one. */
@@ -60,7 +67,7 @@ function watcher<R>(
     if (event.kind === "gap") stale = true;
     else if (event.seq > seq) {
       try {
-        stale = !apply(event.changes);
+        stale = !apply(event.changes, planned![1]);
       } catch {
         // The catalog moved under a change, or its document cannot be read: a read says, and ends the watch if it fails too.
         stale = true;
@@ -77,7 +84,12 @@ function watcher<R>(
     held = [];
     try {
       // A count waits for the reads in flight, and a watch stopped meanwhile leaves it with no read.
-      const found = await view(async (snap) => (on ? ([snap.seq, await readResult(snap)] as const) : undefined), afterReads);
+      const found = await view(async (snap) => {
+        if (!on) return undefined;
+        const { indexes } = snap;
+        if (planned?.[0] !== indexes) planned = [indexes, planOver(indexes)];
+        return [snap.seq, await readResult(snap, planned![1])] as const;
+      }, afterReads);
       if (!on || !found) return;
       seq = found[0];
       settle(found[1]);
@@ -114,14 +126,14 @@ function wasInRanges(plan: Ranges, change: Change): boolean {
   return change.before(index![0]).some((entry) => entryInRanges(plan, entry.values));
 }
 
-export function watchDocs(source: Source, q: Compiled, next: (docs: JsonDoc[]) => void, error: OnError): () => void {
-  const [spec, plan, matches] = q;
+export function watchDocs(source: Source, compile: (indexes: Reads["indexes"]) => Compiled, next: (docs: JsonDoc[]) => void, error: OnError): () => void {
   /** The documents the callback holds, in order and by id. */
   let told: JsonDoc[] | undefined;
   let byId = new Map<string, JsonDoc>();
   return watcher(
     source,
-    (snap) => readDocs(snap, q),
+    compile,
+    readDocs,
     (docs) => {
       // A document equal to the one the callback holds is handed out as that object, so a keyed list redraws only the rows that changed.
       const rows = docs.map((doc) => {
@@ -133,7 +145,7 @@ export function watchDocs(source: Source, q: Compiled, next: (docs: JsonDoc[]) =
       byId = new Map(rows.map((row) => [row.id, row]));
       call(() => next(rows));
     },
-    (changes) =>
+    (changes, [spec, plan, matches]) =>
       !changes.some((change) => {
         if (!plan || plan[0] === 0) return !!plan && plan[1].includes(change.id);
         if (change.doc !== undefined && matches(change.doc)) return true;
@@ -145,7 +157,7 @@ export function watchDocs(source: Source, q: Compiled, next: (docs: JsonDoc[]) =
   );
 }
 
-export function watchCount(source: Source, plan: ReadPlan, matches: Matcher, next: (n: number) => void, error: OnError): () => void {
+export function watchCount(source: Source, planOver: (indexes: Reads["indexes"]) => ReadPlan, matches: Matcher, next: (n: number) => void, error: OnError): () => void {
   let n = 0;
   let told: number | undefined;
   const tell = () => {
@@ -154,18 +166,19 @@ export function watchCount(source: Source, plan: ReadPlan, matches: Matcher, nex
     call(() => next(n));
   };
   const hits = (c: Change) => c.doc !== undefined && matches(c.doc);
-  // On an exact plan over a sorted index whose entries are their key, a document is counted iff its one entry lies in
-  // the ranges, and a change says the entry before it: the count moves with no read.
-  const patch = !!plan && plan[0] === 1 && plan[6] && plan[1]?.[1].kind === "sorted" && keyOnly(plan[1][1]);
   return watcher(
     source,
-    (snap) => readCount(snap, plan, matches),
+    planOver,
+    (snap, plan) => readCount(snap, plan, matches),
     (count) => {
       n = count;
       tell();
     },
-    (changes) => {
+    (changes, plan) => {
       if (!plan || plan[0] === 0) return !plan || !changes.some((change) => plan[1].includes(change.id));
+      // On an exact plan over a sorted index whose entries are their key, a document is counted iff its one entry lies in
+      // the ranges, and a change says the entry before it: the count moves with no read.
+      const patch = plan[6] && plan[1]?.[1].kind === "sorted" && keyOnly(plan[1][1]);
       // A change can move the count when its document passes the `where` now, or was in the ranges before.
       if (!patch) return !changes.some((change) => hits(change) || wasInRanges(plan, change));
       // A record that writes one document twice says the entry before it of neither write.

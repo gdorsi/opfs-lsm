@@ -399,6 +399,70 @@ describe("a watched window that starts past rows", () => {
   });
 });
 
+describe("a watch whose index a newer schema changes in another tab", () => {
+  type Row = { id: string; a: number; b: number };
+  const v1 = defineSchema({ version: 1, collections: { rows: collection<Row>().index("byA", "a") } });
+
+  it.each([
+    ["dropped", defineSchema({ version: 2, collections: { rows: collection<Row>() } })],
+    ["redefined", defineSchema({ version: 2, collections: { rows: collection<Row>().index("byA", "b") } })],
+  ])("goes on with the right result: %s", async (_, v2) => {
+    const name = freshName();
+    const [here, there] = [await openKv(name), await openKv(name)];
+    open.push(here, there);
+    const rows = (await openDocStore({ db: here, ...v1 })).collection("rows");
+    await rows.putMany([
+      { id: "x", a: 1, b: 9 },
+      { id: "y", a: 2, b: 8 },
+    ]);
+    const query = rows.where({ a: { gte: 1 } }).orderBy("a");
+    const list = watching<Row[]>((next, error) => query.watch(next, error));
+    const page = watching<Row[]>((next, error) => query.offset(1).limit(1).watch(next, error));
+    const total = watching<number>((next, error) => query.watchCount(next, error));
+    const shows = async (...want: string[]) => {
+      const last = () => [ids(list.values.at(-1)), ids(page.values.at(-1)), total.values.at(-1)];
+      const wanted = [want, want.slice(1, 2), want.length];
+      await until(
+        () => [list, page, total].some((w) => w.errors.length > 0) || JSON.stringify(last()) === JSON.stringify(wanted),
+        () => `${JSON.stringify(wanted)}, last ${JSON.stringify(last())}`,
+      );
+      expect([list.errors, page.errors, total.errors]).toEqual([[], [], []]);
+    };
+    await shows("x", "y");
+    expect(query.explain().count).toMatchObject({ kind: "index", index: "byA" });
+
+    const upgraded = (await openDocStore({ db: there, ...v2 })).collection("rows");
+    await upgraded.put({ id: "z", a: 3, b: 0 });
+    await shows("x", "y", "z");
+    await upgraded.put({ id: "x", a: 4, b: 9 });
+    await shows("y", "z", "x");
+    await upgraded.put({ id: "y", a: 0, b: 8 });
+    await shows("z", "x");
+    await upgraded.delete("z");
+    await shows("x");
+    expect(query.explain().count).toMatchObject({ kind: "scan" });
+  });
+
+  it("reads through the index of its snapshot when the schema changes while a count waits to read", async () => {
+    const name = freshName();
+    const [here, there] = [await openKv(name), await openKv(name)];
+    open.push(here, there);
+    const views = holdViews(here);
+    const rows = (await openDocStore({ db: views.db, ...v1 })).collection("rows");
+    await rows.put({ id: "x", a: 1, b: 9 });
+    const query = rows.where({ a: { gte: 1 } });
+    const before = views.views();
+    views.hold();
+    const docs = query.docs();
+    const count = query.count();
+    await until(() => views.views() > before);
+    await openDocStore({ db: there, version: 2, collections: { rows: collection<Row>() } });
+    await here.sync();
+    views.release();
+    expect([ids(await docs), await count]).toEqual([["x"], 1]);
+  });
+});
+
 describe("the end of a watch", () => {
   it("is a ClosedError when kv closes, and nothing is called after it", async () => {
     const { kv, issues, views } = await openIssues();

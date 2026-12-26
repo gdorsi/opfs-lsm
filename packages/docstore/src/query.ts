@@ -72,6 +72,7 @@ export interface Query<T extends JsonDoc> {
 
 /** What a query takes of its collection. */
 export type Source = readonly [
+  /** The indexes a read would plan over now, for `explain`. */
   indexes: () => ReadonlyMap<string, IndexInfo>,
   /** A read of one snapshot. With `afterReads`, it starts after the reads asked with it and the reads in flight then, not later ones. */
   view: <R>(body: (snap: Reads) => Promise<R>, afterReads?: boolean) => Promise<R>,
@@ -112,18 +113,17 @@ export class QueryImpl implements Query<JsonDoc> {
     return new QueryImpl(this.#source, [w, o, l, intAtLeast(n, 0, "offset")]);
   }
 
-  #compiled(): Compiled {
+  #compiled(indexes: Reads["indexes"]): Compiled {
     const order = orderKey(this.#spec[1]);
-    return [this.#spec, planQuery(this.#spec, order, this.#source[0](), false), matcher(this.#spec[0]), comparator(order)];
+    return [this.#spec, planQuery(this.#spec, order, indexes, false), matcher(this.#spec[0]), comparator(order)];
   }
 
-  #countPlan(): ReadPlan {
-    return planQuery(this.#spec, NO_ORDER, this.#source[0](), true);
+  #countPlan(indexes: Reads["indexes"]): ReadPlan {
+    return planQuery(this.#spec, NO_ORDER, indexes, true);
   }
 
   docs(): Promise<JsonDoc[]> {
-    const q = this.#compiled();
-    return this.#source[1]((snap) => readDocs(snap, q));
+    return this.#source[1]((snap) => readDocs(snap, this.#compiled(snap.indexes)));
   }
 
   async first(): Promise<JsonDoc | undefined> {
@@ -131,20 +131,19 @@ export class QueryImpl implements Query<JsonDoc> {
   }
 
   count(): Promise<number> {
-    const plan = this.#countPlan();
-    const matches = matcher(this.#spec[0]);
-    return this.#source[1]((snap) => readCount(snap, plan, matches), true);
+    return this.#source[1]((snap) => readCount(snap, this.#countPlan(snap.indexes), matcher(this.#spec[0])), true);
   }
 
   watch(next: (docs: JsonDoc[]) => void, error?: (err: unknown) => void): () => void {
-    return watchDocs(this.#source, this.#compiled(), next, error);
+    return watchDocs(this.#source, (indexes) => this.#compiled(indexes), next, error);
   }
 
   watchCount(next: (n: number) => void, error?: (err: unknown) => void): () => void {
-    return watchCount(this.#source, this.#countPlan(), matcher(this.#spec[0]), next, error);
+    return watchCount(this.#source, (indexes) => this.#countPlan(indexes), matcher(this.#spec[0]), next, error);
   }
 
   explain(): { docs: Plan; count: Plan } {
-    return { docs: summarize(this.#compiled()[1]), count: summarize(this.#countPlan()) };
+    const indexes = this.#source[0]();
+    return { docs: summarize(this.#compiled(indexes)[1]), count: summarize(this.#countPlan(indexes)) };
   }
 }
