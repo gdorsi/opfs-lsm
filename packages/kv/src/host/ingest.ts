@@ -38,8 +38,8 @@ export type Chunk = {
  * chunk that starts at or below `head` may take records past it. It folds
  * nothing when L0 is full, so compaction can catch up. Removes no file: the
  * host removes old manifests once no tab is loading a generation
- * (`HostedDb.fold`). A chunk with a large put first has IndexedDB put the
- * chunk's appends on disk: the run only refers to the value an append
+ * (`fold` in engine-host.ts). A chunk with a large put first has IndexedDB
+ * put the chunk's appends on disk: the run only refers to the value an append
  * stored, so the run must not survive a power loss that the append does not
  * (design.md, "Large values").
  *

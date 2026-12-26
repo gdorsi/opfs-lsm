@@ -15,7 +15,7 @@
  *   landing, at once on a hidden page, and at once after `close`;
  * - Closed: `close` posts what waits and leaves no timer; a row added after
  *   it goes on a channel of its own, which is closed, never on the bus.
- * The host counts `pendingBytes` from these messages and other tabs apply
+ * The host counts its pending bytes from these messages and other tabs apply
  * their rows, so a lost, repeated or reordered row would delay a flush or
  * cost a catch-up (design.md, "Seeing other tabs' writes").
  *

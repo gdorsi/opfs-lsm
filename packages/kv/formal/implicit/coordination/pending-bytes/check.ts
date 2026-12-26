@@ -1,5 +1,5 @@
 /**
- * The host's ingest trigger, `pendingBytes` (design.md, "Trigger";
+ * The host's ingest trigger, the pending bytes of a `Watch` (design.md, "Trigger";
  * src/host/engine-host.ts, `fold`, `maybeIngest`, `addWatcher`, `settleQuiet`).
  *
  * Run: pnpm --filter @opfs-lsm/kv exec tsx formal/implicit/coordination/pending-bytes/check.ts
@@ -61,20 +61,20 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const host = fs.readFileSync(path.resolve(here, "../../../../src/host/engine-host.ts"), "utf8");
 const guards: readonly [string, RegExp][] = [
-  ["a fold reads the head, then `heard`", /const \{ head \} = await walMetaOrDestroyed\(\);[\s\S]{0,200}const heard = wid \? pendingBytes : 0;/],
-  ["a chunk subtracts its folded bytes and resets the trigger", /pendingBytes = Math\.max\(0, pendingBytes - chunk\.foldedBytes\);\s*triggerAt = maxWalBytes;/],
+  ["a fold reads the head, then `heard`", /const \{ head \} = await walMetaOrDestroyed\(\);[\s\S]{0,200}const heard = watch\?\.pending \?\? 0;/],
+  ["a chunk subtracts its folded bytes and resets the trigger", /watching\.pending = Math\.max\(0, watching\.pending - chunk\.foldedBytes\);\s*watching\.trigger = maxWalBytes;/],
   ["a fold ends at an empty chunk or the head it read", /if \(chunk\.kind === "empty" \|\| chunk\.ingestedThrough >= head\)/],
-  ["a fold that folded nothing subtracts what it heard", /if \(foldedBytes === 0 && wid && watchId === wid\) pendingBytes = Math\.max\(0, pendingBytes - heard\);/],
-  ["a row adds the bytes the host counts for its record, keeps its range deletes, and may start an ingest", /const records = msg\.rows\.map\(\(row\) => \(\{ seq: row\.seq, ops: decodeOps\(row\.record, row\.seq\) \}\)\);\s*for \(const \{ ops \} of records\) pendingBytes \+= flushBytes\(ops\);\s*heardMarks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(wid\);/],
-  ["the idle trigger", /idle && triggerAt === maxWalBytes \? maxWalBytes \/ IDLE_FLUSH_SHARE : triggerAt/],
-  ["one ingest at a time, past the trigger with the hidden runs", /if \(watchId !== wid \|\| ingesting\) return;[\s\S]{0,160}if \(pendingBytes \+ hidden < trigger\) return;\s*ingesting = true;\s*heardMarks = \[\];/],
-  ["the idle firing runs the quiet pass when it starts no ingest", /maybeIngest\(wid, true\);[^\n]*\n[^\n]*\n\s*if \(watchId === wid && !ingesting\) settleQuiet\(wid\)/],
-  ["the quiet pass counts the runs the heard range deletes hide, against the manifest it read", /const meta = await walMeta\(\);\s*if \(!meta \|\| watchId !== wid\) return;\s*if \(heardMarks\.length > 0\) \{\s*maybeIngest\(wid, true, await hiddenBytes\(wid, meta\)\);/],
-  ["after its reads, it counts nothing under a raised trigger, keeps the heard range deletes, and counts those past the manifest", /if \(!base \|\| watchId !== wid \|\| triggerAt !== maxWalBytes\) return 0;\s*const waiting = heardMarks\.filter\(\(m\) => m\.at > base\.through\);/],
-  ["a failed ingest drops the range deletes it heard", /triggerAt = pendingBytes \+ maxWalBytes;\s*heardMarks = \[\];/],
-  ["a failed ingest raises the trigger", /triggerAt = pendingBytes \+ maxWalBytes;/],
-  ["an ingest checks again when it ends", /if \(watchId === wid\) ingesting = false;\s*\}\s*if \(watchId === wid\) \{\s*maybeIngest\(wid\);/],
-  ["an open measures the WAL and keeps its range deletes", /pendingBytes = Math\.max\(pendingBytes, bytes\);\s*heardMarks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(wid\);/],
+  ["a fold that folded nothing subtracts what it heard", /const watch = watching;[\s\S]*?if \(foldedBytes === 0 && watch\) watch\.pending = Math\.max\(0, watch\.pending - heard\);/],
+  ["a row adds the bytes the host counts for its record, keeps its range deletes, and may start an ingest", /const records = msg\.rows\.map\(\(row\) => \(\{ seq: row\.seq, ops: decodeOps\(row\.record, row\.seq\) \}\)\);\s*for \(const \{ ops \} of records\) watch\.pending \+= flushBytes\(ops\);\s*watch\.marks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(watch\);/],
+  ["the idle trigger", /idle && watch\.trigger === maxWalBytes \? maxWalBytes \/ IDLE_FLUSH_SHARE : watch\.trigger;/],
+  ["one ingest at a time, past the trigger with the hidden runs", /if \(watching !== watch \|\| watch\.ingesting\) return;[\s\S]{0,160}if \(watch\.pending \+ hidden < trigger\) return;\s*watch\.ingesting = true;\s*watch\.marks = \[\];/],
+  ["the idle firing runs the quiet pass when it starts no ingest", /maybeIngest\(watch, true\);[^\n]*\n[^\n]*\n\s*if \(watching === watch && !watch\.ingesting\) settleQuiet\(watch\)/],
+  ["the quiet pass counts the runs the heard range deletes hide, against the manifest it read", /const meta = await walMeta\(\);\s*if \(!meta \|\| watching !== watch\) return;\s*if \(watch\.marks\.length > 0\) \{\s*maybeIngest\(watch, true, await hiddenBytes\(watch, meta\)\);/],
+  ["after its reads, it counts nothing under a raised trigger, keeps the heard range deletes, and counts those past the manifest", /if \(!base \|\| watch\.trigger !== maxWalBytes\) return 0;\s*const waiting = watch\.marks\.filter\(\(m\) => m\.at > base\.through\);/],
+  ["a failed ingest drops the range deletes it heard", /watch\.trigger = watch\.pending \+ maxWalBytes;\s*watch\.marks = \[\];/],
+  ["a failed ingest raises the trigger", /watch\.trigger = watch\.pending \+ maxWalBytes;/],
+  ["an ingest checks again when it ends, failed or not", /watch\.marks = \[\];\s*\}\s*watch\.ingesting = false;\s*maybeIngest\(watch\);/],
+  ["an open measures the WAL and keeps its range deletes", /if \(watching !== watch\) return;\s*watch\.pending = Math\.max\(watch\.pending, bytes\);\s*watch\.marks\.push\(\.\.\.marksOf\(records\)\);\s*maybeIngest\(watch\);/],
   ["the watch measure caps at the limit", /measureUningested\(wal, maxWalBytes\)/],
 ];
 let drift = 0;
@@ -98,7 +98,7 @@ type State = {
   ingested: number;
   inFlight: number[];
   pending: number;
-  triggerAt: number;
+  trigger: number;
   ingesting: boolean;
   fold: Fold | undefined;
   /** Folds this host started since the last arrival, commit, or other actor's step. */
@@ -142,9 +142,9 @@ type Action =
 const uningested = (s: State) => s.wal.slice(s.ingested).reduce((n, b) => n + b, 0);
 
 function maybeIngest(s: State, idle = false, hidden = 0): void {
-  const trigger = idle && s.triggerAt === M ? M / 8 : s.triggerAt;
+  const trigger = idle && s.trigger === M ? M / 8 : s.trigger;
   if (s.ingesting || s.pending + hidden < trigger) return;
-  if (s.triggerAt !== M && s.pending < s.triggerAt) s.early++;
+  if (s.trigger !== M && s.pending < s.trigger) s.early++;
   s.ingesting = true;
   s.heard = false;
   // One fold at a time (`foldTurn`): this one reads its head once the running one ends.
@@ -178,7 +178,7 @@ function chunk(s: State, v: Variant): void {
     s.ingested = last;
   }
   if (v !== "no chunk subtraction") s.pending = Math.max(0, s.pending - folded);
-  s.triggerAt = M;
+  s.trigger = M;
   f.folded += folded;
   if (f.folded === 0 && f.by === "trigger" && (folded === 0 || s.ingested >= f.head)) s.empty++;
   if (folded === 0 || s.ingested >= f.head) {
@@ -225,7 +225,7 @@ function apply(s: State, a: Action, v: Variant): void {
       const { through, took } = s.check!;
       s.check = undefined;
       const fresh = s.mark > through;
-      const counts = s.triggerAt === M || v === "hidden while raised";
+      const counts = s.trigger === M || v === "hidden while raised";
       const past = counts && (took || s.heard) && (fresh || v === "no through filter");
       if (past && fresh && s.mark <= s.ingested) s.stale++;
       maybeIngest(s, true, past ? M : 0);
@@ -245,7 +245,7 @@ function apply(s: State, a: Action, v: Variant): void {
       s.left.failures--;
       s.failed = true;
       if (s.fold!.by === "trigger") {
-        s.triggerAt = s.pending + M;
+        s.trigger = s.pending + M;
         s.heard = false;
       }
       endFold(s);
@@ -271,7 +271,7 @@ function apply(s: State, a: Action, v: Variant): void {
       s.measured = s.inFlight.filter((q) => q > s.ingested);
       s.pending = Math.max(s.pending, uningested(s) >= M ? Math.max(M, uningested(s)) : uningested(s));
       if (s.mark > s.ingested) s.heard = true;
-      s.triggerAt = M;
+      s.trigger = M;
       other();
       maybeIngest(s);
       return;
@@ -280,14 +280,14 @@ function apply(s: State, a: Action, v: Variant): void {
 
 function violation(s: State, oneHost: boolean): string | undefined {
   if (s.selfFolds > 2) return `NoBusyLoop: ${s.selfFolds} folds started with nothing new between them`;
-  if (s.early > 0) return `RetryWaits: a fold of the trigger started under the raised trigger ${s.triggerAt} with pendingBytes ${s.pending}`;
+  if (s.early > 0) return `RetryWaits: a fold of the trigger started under the raised trigger ${s.trigger} with ${s.pending} bytes pending`;
   if (s.empty > s.ahead + s.behind + s.stale) return `NoWastedFold: ${s.empty} folds of the trigger found nothing, with the count put ahead of the WAL ${s.ahead} times, ${s.behind} waiting on a tab's fold and ${s.stale} hidden counts of a delete already folded`;
   const quiet = !s.fold && s.inFlight.length === 0;
   if (quiet && oneHost) {
-    const limit = s.failed ? Math.max(M, s.triggerAt) : M;
-    if (uningested(s) >= limit) return `TriggerHolds: a quiet host with ${uningested(s)} bytes uningested and pendingBytes ${s.pending} (trigger ${s.triggerAt})`;
+    const limit = s.failed ? Math.max(M, s.trigger) : M;
+    if (uningested(s) >= limit) return `TriggerHolds: a quiet host with ${uningested(s)} bytes uningested and ${s.pending} pending (trigger ${s.trigger})`;
   }
-  if (quiet && !oneHost && s.pending < uningested(s)) return `TriggerHolds: pendingBytes ${s.pending} under the ${uningested(s)} bytes uningested`;
+  if (quiet && !oneHost && s.pending < uningested(s)) return `TriggerHolds: ${s.pending} bytes pending, under the ${uningested(s)} bytes uningested`;
   return undefined;
 }
 
@@ -302,7 +302,7 @@ function explore(v: Variant, oneHost: boolean): { found?: string; states: number
     ingested: 0,
     inFlight: [],
     pending: 0,
-    triggerAt: M,
+    trigger: M,
     ingesting: false,
     fold: undefined,
     selfFolds: 0,

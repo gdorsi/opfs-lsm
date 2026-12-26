@@ -263,7 +263,7 @@ const ROWS: Row[] = [
   { ...POWER_LOSS, files: [src("recover.ts"), src("host/ingest.ts"), src("destroy.ts"), src("idb/destroyed.ts")] },
   { ...POWER_LOSS, files: [src("idb/wal.ts")], symbols: w("adopt", "advanceIngested", "emptyWal") },
   { ...POWER_LOSS, files: [src("host/compact.ts")], symbols: w("installStep") },
-  { ...POWER_LOSS, files: [src("host/engine-host.ts")], symbols: w("reclaim", "sweepIdle", "fold", "sweep", "destroy", "openExistingWal") },
+  { ...POWER_LOSS, files: [src("host/engine-host.ts")], symbols: w("reclaim", "sweepIdle", "fold", "sweep", "openExistingWal") },
   { ...POWER_LOSS, files: [src("host/reclaim.ts")], symbols: w("reclaimManifests") },
   { ...POWER_LOSS, files: [src("locks.ts")], symbols: w("unlessHeld") },
   { ...POWER_LOSS, files: [src("db.ts")], symbols: w("openDb", "catchUpToWal") },
@@ -287,7 +287,7 @@ const ROWS: Row[] = [
   { ...STAGED, files: [src("host/engine-host.ts"), src("host/metered-worker.ts"), src("host/shared-worker.ts")], symbols: w("fileWrites", "serveWorker") },
   { ...STAGED, files: [src("db.ts"), src("host/port-client.ts")], symbols: w("dedicatedHost", "createPortIngestClient") },
 
-  { ...TWO_HOSTS, files: [src("host/engine-host.ts"), src("host/reclaim.ts"), src("host/reserve.ts")], symbols: w("trusted", "swept", "pendingBytes", "l0Stop", "l0StopRuns", "saveReserve", "readReserve") },
+  { ...TWO_HOSTS, files: [src("host/engine-host.ts"), src("host/reclaim.ts"), src("host/reserve.ts")], symbols: w("trusted", "swept", "pending", "l0Stop", "l0StopRuns", "saveReserve", "readReserve") },
   { ...TWO_HOSTS, files: [src("locks.ts")], symbols: w("watchLock") },
   { ...TWO_HOSTS, files: [src("turns.ts")], symbols: w("coalesced") },
 
@@ -308,7 +308,7 @@ const ROWS: Row[] = [
   { why: "BroadcastChannel wiring", files: ["packages/kv/src/**"], symbols: w("BroadcastChannel", "layersChannel"), run: [drive("two-tab"), drive("two-tab-nobc")] },
   { why: "In-page EngineHost", files: [src("host/engine-host.ts")], run: [drive("two-tab-local")] },
   { ...RESERVE, files: [src("host/reserve.ts"), src("storage-full.ts")] },
-  { ...RESERVE, files: [src("db.ts"), src("host/engine-host.ts"), src("host/protocol.ts")], symbols: w("onStorageFull", "reserveBytes") },
+  { ...RESERVE, files: [src("db.ts"), src("host/engine-host.ts"), src("host/protocol.ts")], symbols: w("onStorageFull", "reserveBytes", "onReserve") },
 
   {
     why: "packages/tanstack-db/src",
@@ -343,9 +343,9 @@ const ROWS: Row[] = [
   },
   { why: "The engine's checks", files: ["packages/kv/checked/**"], run: [kv("mutant-canary")] },
   {
-    why: "The ingest trigger: pendingBytes, the idle flush, the limit",
+    why: "The ingest trigger: the pending bytes, the idle flush, the limit",
     files: [src("host/engine-host.ts"), src("host/budget.ts"), src("backpressure.ts")],
-    symbols: w("pendingBytes", "IDLE_FLUSH_MS", "idleFlushMs", "maxWalBytes"),
+    symbols: w("pending", "trigger", "IDLE_FLUSH_MS", "idleFlushMs", "maxWalBytes"),
     run: [kvTest("tests/ingest-policy.test.ts"), kvTest("tests/backpressure.test.ts"), kvTest("tests/port-ingest.test.ts")],
   },
   { ...IMPLICIT, files: ["packages/*/formal/implicit/**"] },
