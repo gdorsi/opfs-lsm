@@ -110,7 +110,7 @@ const usable = (info: IndexInfo, facts: Facts) =>
   info.kind !== "multi" && (!info.unique || info.by.every((f) => facts.pins.has(f) || facts.lower.has(f) || facts.upper.has(f)));
 
 function matchOf(info: IndexInfo, facts: Facts): string | undefined {
-  const words = info.text === undefined ? undefined : facts.words.get(info.text);
+  const words = info.kind === "text" ? facts.words.get(info.text) : undefined;
   return words && words.length > 0 ? words.join(" ") : undefined;
 }
 

@@ -166,7 +166,7 @@ function candidate(index: Index | undefined, k: number, facts: Facts, [orderPath
   // A unique index takes one value per field: two of its entries equal after `eq` are two documents.
   if (eq.some((slot) => info!.unique && slot?.length !== 1) || eq.reduce((n, slot) => n * (slot?.length ?? 1), 1) > MAX_RANGES) return undefined;
   const bound = k < by.length ? bands.get(by[k]!) : undefined;
-  const words = info?.text === undefined ? undefined : wordMap.get(info.text);
+  const words = info?.kind === "text" ? wordMap.get(info.text) : undefined;
 
   // Only a field the index keeps as a scalar has one value across the documents a pin accepts: elsewhere an array passes too.
   const scalar = (field: string) => by.includes(field) && !(multi && field === by[0]);

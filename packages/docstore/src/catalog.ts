@@ -371,7 +371,7 @@ export function bind(bytes: Uint8Array, catalog: StoredCatalog, declared: Declar
         building: i.state.kind === "building",
         target: { ...spec, prefix: indexPrefix(id, i.id), rowPrefix: rows },
         paths: spec.by.map((f) => withoutArrayMark(f).split(".")),
-        text: spec.text?.split("."),
+        text: spec.kind === "text" ? spec.text.split(".") : undefined,
       });
     }
     const byName = new Map<string, BoundIndex | Unreadable>();
