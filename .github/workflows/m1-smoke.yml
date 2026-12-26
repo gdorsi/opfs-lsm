@@ -22,6 +22,11 @@ jobs:
           chrome-version: stable
           install-dependencies: true
       - run: pnpm install --frozen-lockfile
+      # The editing trace the bench downloads. GitHub answers 503 for it at times.
+      - uses: actions/cache@v4
+        with:
+          path: bench/.data
+          key: bench-data-${{ hashFiles('bench/driver/data.ts') }}
       # One build: the bundle-size budgets first, then the smoke.
       - run: pnpm bench:smoke --check
         env:
