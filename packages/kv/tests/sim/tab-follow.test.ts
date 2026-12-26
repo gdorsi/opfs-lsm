@@ -33,7 +33,7 @@
  *   KV_FOLLOW_SEQ="A.put, flush, B.sync" pnpm exec vitest run tests/sim/tab-follow.test.ts
  * Add KV_FOLLOW_TRACE=1 to print each command as it runs.
  *
- * The broken variants patch one decision of the real `DbImpl` and must each
+ * The broken variants patch one decision of the real handle and must each
  * fail, so the check is shown to be able to.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";

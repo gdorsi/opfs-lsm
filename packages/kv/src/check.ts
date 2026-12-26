@@ -175,7 +175,7 @@ export class CheckedBatch {
     this.#largeBytes += large;
     const tooLarge = this.#largeBytes > LARGE_BYTES;
     if (tooLarge || this.#bytes > BATCH_BYTES) {
-      constraint(tooLarge ? `batch holds over ${LARGE_BYTES} bytes of large values` : `batch over ${BATCH_BYTES} bytes`);
+      constraint(tooLarge ? `batch holds over ${LARGE_BYTES} bytes of large values` : `batch over ${BATCH_BYTES} bytes, counting ${ROW_OVERHEAD} per op`);
     }
     switch (op.type) {
       case "put": {

@@ -24,7 +24,7 @@ import { createPortIngestClient, dedicatedHost } from "./host/port-client.js";
 import type { BusMessage, IngestClient, StorageFull } from "./host/protocol.js";
 import { storageFullResponder } from "./storage-full.js";
 import { removeDatabase } from "./destroy.js";
-import { holdingFiles, holdPin, layersChannel, openLock, withLock } from "./locks.js";
+import { holdingFiles, holdPin, layersChannel, openLock, pinState, withLock } from "./locks.js";
 import { ROW_POST_MS, rowPost, type RowPost } from "./row-post.js";
 import { decodeOps, openTabWal, resolveOps, rowValid, type Appended, type TabWal, type WalRow, type WalTail } from "./idb/wal.js";
 import { reconcileOpen } from "./recover.js";
@@ -252,18 +252,8 @@ export function prefixBound(prefix: Uint8Array): {
   return end === undefined ? { start } : { start, endExclusive: end };
 }
 
-/** What `@opfs-lsm/kv/testing` reads from an open Db. */
-type DbInternals = {
-  readonly name: DbName;
-  readonly wal: TabWal;
-  readonly fs: ReadFs;
-  readonly ingestClient: IngestClient;
-  readonly cache: PageCache;
-  readonly mem: Memtable;
-  flush(waitForCompaction: boolean): Promise<{ generation: number }>;
-};
-
-type DbInternalsTuple = readonly [
+/** What `@opfs-lsm/kv/testing` reads from an open Db. A tuple, so an app's bundle carries no names for it. */
+type DbInternals = readonly [
   name: DbName,
   wal: TabWal,
   fs: ReadFs,
@@ -273,10 +263,10 @@ type DbInternalsTuple = readonly [
   flush: (waitForCompaction: boolean) => Promise<{ generation: number }>,
 ];
 
-const internals = new WeakMap<Db, DbInternalsTuple>();
+const internals = new WeakMap<Db, DbInternals>();
 
 /** Throws for a Db this package did not open. */
-export function dbInternals(db: Db): DbInternals {
+export function dbInternals(db: Db) {
   const own = internals.get(db);
   if (own) {
     const [name, wal, fs, ingestClient, cache, mem, flush] = own;
@@ -381,13 +371,13 @@ async function openStores(
   const caps = memtableCaps(options.memtableBytes);
   // What the catch below closes: the Db once it exists, else the WAL and an owned port.
   let heldWal: TabWal | undefined;
-  let heldDb: OpenedDb | undefined;
+  let closeDb: ((reason: CloseReason) => Promise<void>) | undefined;
   const head: HeadStart = { files: new Map() };
   headStart(tabFs, head).catch(() => undefined);
   try {
     const wal = await openTabWal(
       name,
-      () => (heldDb ? heldDb[3]("destroyed") : tabFs.quiesce?.()),
+      () => (closeDb ? closeDb("destroyed") : tabFs.quiesce?.()),
       () => ingest.makeRoom(name),
     );
     heldWal = wal;
@@ -398,7 +388,7 @@ async function openStores(
     const cacheBytes = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
     // A comparison, not Math.max: NaN gets the minimum too.
     const cache = new PageCache(cacheBytes > MIN_CACHE_BYTES ? cacheBytes : MIN_CACHE_BYTES);
-    const opened = createDb(
+    const [db, boot, watch, closeWith] = createDb(
       name,
       wal,
       tabFs,
@@ -407,12 +397,12 @@ async function openStores(
       caps,
       options.rowPostMs ?? ROW_POST_MS,
     );
-    heldDb = opened;
-    await opened[1](recovering, head);
-    opened[2]();
-    return opened[0];
+    closeDb = closeWith;
+    await boot(recovering, head);
+    watch();
+    return db;
   } catch (err) {
-    if (heldDb) await heldDb[0].close();
+    if (closeDb) await closeDb("close");
     else {
       ingest.close();
       heldWal?.close();
@@ -431,11 +421,8 @@ async function openStores(
 /** A batch to append: its ops, and the bytes of its large puts (`CheckedBatch`). */
 type Batch = Pick<CheckedBatch, "ops" | "large">;
 
-/** The batch `build` chose. `read` answers the `tx.read` of an update. A batch has none. */
-function collectBatch(
-  build: (tx: UpdateTx) => unknown,
-  read?: UpdateTx["read"],
-): Batch {
+/** The batch `build` chose. `live` throws once `build` returned, for a method the caller adds to `tx`. */
+function collectBatch(build: (tx: BatchTx, live: () => void) => unknown): Batch {
   const batch = new CheckedBatch();
   let open = true;
   // A build that catches a check error still rejects the whole batch.
@@ -454,16 +441,15 @@ function collectBatch(
   };
   let ret: unknown;
   try {
-    ret = build({
-      put: (key, value) => add({ type: "put", key, value }),
-      delete: (key) => add({ type: "del", key }),
-      deleteRange: (bounds, options) =>
-        add({ type: "deleteRange", start: bounds.start, endExclusive: bounds.endExclusive, through: options?.through }),
-      read: (keys) => {
-        live();
-        return read!(keys);
+    ret = build(
+      {
+        put: (key, value) => add({ type: "put", key, value }),
+        delete: (key) => add({ type: "del", key }),
+        deleteRange: (bounds, options) =>
+          add({ type: "deleteRange", start: bounds.start, endExclusive: bounds.endExclusive, through: options?.through }),
       },
-    });
+      live,
+    );
   } finally {
     open = false;
   }
@@ -736,7 +722,7 @@ function createDb(
     const manifest = early?.manifest ?? loadGeneration(fs, generation);
     const files = runsOfCopy(copy, generation) ?? (await manifest)?.runs;
     if (!files) return false;
-    const unpin = holdPin(name, `${generation}.${ingestedThrough}`);
+    const unpin = holdPin(name, pinState(generation, ingestedThrough));
     const runs: (Run | undefined)[] = [];
     const settled = await Promise.allSettled([
       manifest,
@@ -811,7 +797,7 @@ function createDb(
     const old = installed;
     const through = mem.ingestedThrough;
     for (const run of old.runs) run.layers += 1;
-    installed = { ...old, pin: { through, unpin: holdPin(name, `${old.generation}.${through}`) }, refs: 1 };
+    installed = { ...old, pin: { through, unpin: holdPin(name, pinState(old.generation, through)) }, refs: 1 };
     release(old);
   }
 
@@ -1069,7 +1055,7 @@ function createDb(
     try {
       await Promise.race([ingestClient.repair(name), silent]);
     } catch (failure) {
-      // The host's refusal. The read's own error names the file.
+      // The host looked and refused. The read rejects with its own error.
       if (failure instanceof CorruptDatabaseError) return;
       repaired = undefined;
       // A browser error in the host crosses the port as a plain Error.
@@ -1174,9 +1160,9 @@ function createDb(
       let miss: Miss | undefined;
       let collected: Batch | undefined;
       try {
-        collected = collectBatch(
-          (tx) => (result = body(values, tx)),
-          (keys) => {
+        collected = collectBatch((tx, live) => {
+          const read: UpdateTx["read"] = (keys) => {
+            live();
             if (!miss) {
               const more = keys.map(checkKey);
               wanted = wanted.concat(more);
@@ -1185,8 +1171,9 @@ function createDb(
               miss = got;
             }
             throw miss;
-          },
-        );
+          };
+          return (result = body(values, { ...tx, read }));
+        });
       } catch (err) {
         if (!miss) throw err;
       }

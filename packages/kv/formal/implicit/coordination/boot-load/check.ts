@@ -1,5 +1,5 @@
 /**
- * `boot` waits for the open's load (src/db.ts, `DbImpl.boot`: "The read
+ * `boot` waits for the open's load (src/db.ts, `boot`: "The read
  * settles once the load has, so no load installs its generation after the
  * fallback below"). The open reads the WAL tail and loads the generation it
  * names while recovery checks the folder. When recovery records another

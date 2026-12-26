@@ -97,8 +97,16 @@ export function idbName(dbName: DbName): string {
   return `opfs-lsm-wal/${dbName}`;
 }
 
-function metaNum<T extends number>(meta: IDBObjectStore, key: string): Promise<T> {
-  return reqToPromise(meta.get(key)).then((raw) => (typeof raw === "number" ? raw : 0) as T);
+type MetaNumbers = {
+  readonly [META_INGESTED]: Seq;
+  readonly [META_GENERATION]: Generation;
+  readonly [META_TOP]: Generation;
+  readonly [META_DESTROYED_TOP]: Generation;
+};
+
+/** A number of `meta`, 0 when unset. */
+function metaNum<K extends keyof MetaNumbers>(meta: IDBObjectStore, key: K): Promise<MetaNumbers[K]> {
+  return reqToPromise(meta.get(key)).then((raw) => (typeof raw === "number" ? raw : 0) as MetaNumbers[K]);
 }
 
 /** A `meta` generation number, undefined when unset. */
@@ -337,10 +345,10 @@ async function headOf(tx: IDBTransaction, after: Seq): Promise<Seq> {
 async function readMeta(tx: IDBTransaction): Promise<WalMeta> {
   const meta = storeOf(tx, META_STORE);
   const [ingestedThrough, generation, top, destroyedTop] = await Promise.all([
-    metaNum<Seq>(meta, META_INGESTED),
+    metaNum(meta, META_INGESTED),
     metaGenerationOpt(meta, META_GENERATION),
-    metaNum<Generation>(meta, META_TOP),
-    metaNum<Generation>(meta, META_DESTROYED_TOP),
+    metaNum(meta, META_TOP),
+    metaNum(meta, META_DESTROYED_TOP),
   ]);
   return { head: await headOf(tx, ingestedThrough), ingestedThrough, generation, top, destroyedTop };
 }
@@ -434,8 +442,8 @@ type TailStart = (generation: Generation, ingestedThrough: Seq, manifest: Promis
 async function readTail(tx: IDBTransaction, since: Seq, held?: Generation, started?: TailStart): Promise<WalTail> {
   const meta = storeOf(tx, META_STORE);
   const [generation, ingestedThrough] = await Promise.all([
-    metaNum<Generation>(meta, META_GENERATION),
-    metaNum<Seq>(meta, META_INGESTED),
+    metaNum(meta, META_GENERATION),
+    metaNum(meta, META_INGESTED),
   ]);
   const copy = held === undefined || held === generation ? undefined : reqToPromise<Uint8Array | undefined>(meta.get(META_MANIFEST));
   // As with `txDone`: a failed record read rejects first, with the same failure.
@@ -480,27 +488,13 @@ export type WalRow = {
   readonly record: ArrayBuffer;
 };
 
-type GroupEntry = readonly [
-  ops: readonly CheckedOp[],
-  large: LargeValues,
-  validAt: Seq | undefined,
-  resolve: (row: WalRow) => void,
-  reject: (err: unknown) => void,
-];
-
-type GroupRow = readonly [entries: readonly GroupEntry[], ops: readonly CheckedOp[], record: ArrayBuffer, add: IDBRequest<IDBValidKey>];
-
-type Group = [
-  tx: IDBTransaction,
-  /** The appends, in call order. */
-  entries: GroupEntry[],
-  /** Each row of the group with the `add` whose result is its seq, from when the commit starts. */
-  rows: GroupRow[],
-  /** True until the commit starts, in a microtask of the turn that opened the transaction. */
-  joinable: boolean,
-  /** The browser refused the transaction for lack of space. */
-  refused: boolean,
-];
+type GroupEntry = {
+  readonly ops: readonly CheckedOp[];
+  readonly large: LargeValues;
+  readonly validAt: Seq | undefined;
+  readonly resolve: (row: WalRow) => void;
+  readonly reject: (err: unknown) => void;
+};
 
 /** Under 64 KiB: Chrome stores a larger IndexedDB value as a blob file of its own. */
 const PACK_BYTES = 63 << 10;
@@ -518,9 +512,10 @@ function packs(entries: readonly GroupEntry[]): GroupEntry[][] {
   /** The bytes the row can still take. */
   let room = 0;
   for (const entry of entries) {
-    const size = opsBytes(entry[0]);
-    const alone = entry[2] !== undefined || entry[1].length > 0;
-    if (alone || size > room || entry[0].some((op) => op.type === "deleteRange")) {
+    const { ops, large, validAt } = entry;
+    const size = opsBytes(ops);
+    const alone = validAt !== undefined || large.length > 0;
+    if (alone || size > room || ops.some((op) => op.type === "deleteRange")) {
       rows.push((row = []));
       room = alone ? 0 : PACK_BYTES;
     }
@@ -634,8 +629,13 @@ export function watchAppends(next: AppendWatcher): void {
  */
 export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | undefined, makeRoom: () => Promise<void>): Promise<TabWal> {
   let connection = (await openDatabase(idbName(dbName), { create: createWalStores, onAskedToClose }))!;
-  /** The group whose transaction is open, from its creation to its end. */
-  let open: Group | undefined;
+  /**
+   * The group whose transaction is open, from its creation to its end.
+   * `refused` once the browser refused the transaction for lack of space.
+   */
+  let open: { refused: boolean } | undefined;
+  /** The appends of `open`, in call order, until its commit starts in a microtask of the turn that opened it. */
+  let joinable: GroupEntry[] | undefined;
   /** Appends that arrived after `open` went inactive: the next group. */
   let queued: GroupEntry[] = [];
   /** Each resumes an `appendAfter` that waits for `next` to start the queue. */
@@ -732,7 +732,7 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
     const tx = transaction(STORES, "readwrite");
     const done = txDone(tx);
     const tail = await readTail(tx, since);
-    if (ahead?.[4]) {
+    if (ahead?.refused) {
       // The group ahead is added once more, in a transaction after this one.
       tx.abort();
       return appendOnce(since, decide);
@@ -770,25 +770,11 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
 
   function append(ops: readonly CheckedOp[], large: LargeValues, validAt?: Seq): Promise<WalRow> {
     return new Promise((resolve, reject) => {
-      const entry: GroupEntry = [ops, large, validAt, resolve, reject];
-      if (open?.[3]) open[1].push(entry);
+      const entry: GroupEntry = { ops, large, validAt, resolve, reject };
+      if (joinable) joinable.push(entry);
       else if (open || recovering) queued.push(entry);
       else commitGroup([entry]);
     });
-  }
-
-  /** Add the group's rows: its appends are known once it stops taking more. */
-  function addRows(group: Group): void {
-    const records = storeOf(group[0]);
-    for (const entries of packs(group[1])) {
-      const first = entries[0]!;
-      const ops = entries.flatMap((entry) => entry[0]);
-      const record = encodeOps(ops, first[2]);
-      const add = records.add(record);
-      // The key generator's seq is known only now, and the transaction is active in this callback.
-      if (first[1].length) add.onsuccess = () => first[1].forEach((value, at) => records.add(value, [add.result, at]));
-      group[2].push([entries, ops, record, add]);
-    }
   }
 
   function commitGroup(entries: GroupEntry[], retried = false): void {
@@ -797,53 +783,64 @@ export async function openTabWal(dbName: DbName, onAskedToClose: AskedToClose | 
       tx = transaction(WAL_STORE, "readwrite");
     } catch (err) {
       open = undefined;
-      for (const entry of entries) entry[4](err);
+      for (const { reject } of entries) reject(err);
       next();
       return;
     }
-    // A retried group takes no new append: it is the refused group, as it was.
-    const group: Group = [tx, entries, [], !retried, false];
+    const group = { refused: false };
     open = group;
+    // A retried group takes no new append: it is the refused group, as it was.
+    if (!retried) joinable = entries;
+    /** Each row with the `add` whose result is its seq, from when the commit starts. */
+    const rows: { appends: GroupEntry[]; ops: CheckedOp[]; record: ArrayBuffer; add: IDBRequest<IDBValidKey> }[] = [];
     // A microtask, so the appends issued synchronously after this one join.
     // Without the commit, Chrome waits for the adds' success events to
     // reach the tab before it commits: one more round trip per group. A
     // group with a large value takes that trip: its values are added from
     // those events, and it commits by itself after the last of them.
     queueMicrotask(() => {
-      group[3] = false;
-      addRows(group);
-      if (!group[1].some((entry) => entry[1].length)) tx.commit();
+      joinable = undefined;
+      const records = storeOf(tx);
+      for (const appends of packs(entries)) {
+        const { large, validAt } = appends[0]!;
+        const ops = appends.flatMap((append) => append.ops);
+        const record = encodeOps(ops, validAt);
+        const add = records.add(record);
+        // The key generator's seq is known only now, and the transaction is active in this callback.
+        if (large.length) add.onsuccess = () => large.forEach((value, at) => records.add(value, [add.result, at]));
+        rows.push({ appends, ops, record, add });
+      }
+      if (!entries.some((entry) => entry.large.length)) tx.commit();
     });
     txDone(tx).then(
       () => {
-        if (appendWatcher) for (const [, , record] of group[2]) appendWatcher(wal, record.byteLength);
+        if (appendWatcher) for (const { record } of rows) appendWatcher(wal, record.byteLength);
         finish(group);
-        for (const [entries, ops, record, add] of group[2]) {
+        for (const { appends, ops, record, add } of rows) {
           const seq = asSeq(add.result as number);
-          const row: WalRow = { seq, ops: rowValid(entries[0]![2], seq) ? ops : [], record };
-          for (const entry of entries) entry[3](row);
+          const row: WalRow = { seq, ops: rowValid(appends[0]!.validAt, seq) ? ops : [], record };
+          for (const { resolve } of appends) resolve(row);
         }
       },
       (err: unknown) => {
         if (!isQuota(err)) {
           finish(group);
-          for (const entry of group[1]) entry[4](err);
+          for (const { reject } of entries) reject(err);
           return;
         }
-        group[4] = true;
+        group.refused = true;
         const retry = !retried;
-        const refused = group[1];
         // `open` stays this group meanwhile, so the appends that arrive queue behind it and keep their order.
         void recover(retry).then((ready) => {
-          if (retry && ready) return commitGroup(refused, true);
+          if (retry && ready) return commitGroup(entries, true);
           finish(group);
-          for (const entry of refused) entry[4](storageFull(err));
+          for (const { reject } of entries) reject(storageFull(err));
         });
       },
     );
   }
 
-  function finish(group: Group): void {
+  function finish(group: typeof open): void {
     if (open === group) open = undefined;
     next();
   }
@@ -1015,8 +1012,8 @@ export async function storedValues(wal: IdbWal): Promise<{ readonly generation: 
   const tx = wal.db.transaction(STORES, "readonly");
   const meta = storeOf(tx, META_STORE);
   const [generation, ingestedThrough, keys] = await Promise.all([
-    metaNum<Generation>(meta, META_GENERATION),
-    metaNum<Seq>(meta, META_INGESTED),
+    metaNum(meta, META_GENERATION),
+    metaNum(meta, META_INGESTED),
     // Every array key: they sort after the seqs of the records.
     reqToPromise(storeOf(tx).getAllKeys(IDBKeyRange.lowerBound([]))),
   ]);
@@ -1041,28 +1038,24 @@ export async function deleteValues(wal: IdbWal, generation: Generation, ingested
   const tx = wal.db.transaction(STORES, "readwrite");
   const done = txDone(tx);
   const meta = storeOf(tx, META_STORE);
-  const [recorded, through] = await Promise.all([metaNum<Generation>(meta, META_GENERATION), metaNum<Seq>(meta, META_INGESTED)]);
+  const [recorded, through] = await Promise.all([metaNum(meta, META_GENERATION), metaNum(meta, META_INGESTED)]);
   const same = recorded === generation && through === ingestedThrough;
   if (same) for (const key of keys) storeOf(tx).delete(key);
   await done;
   return same;
 }
 
-function getMeta<T>(wal: IdbWal, key: string): Promise<T | undefined> {
-  return reqToPromise<T | undefined>(storeOf(wal.db.transaction(META_STORE, "readonly"), META_STORE).get(key));
-}
-
-async function putMeta(wal: IdbWal, key: string, value: unknown): Promise<void> {
-  const tx = wal.db.transaction(META_STORE, "readwrite");
-  const done = txDone(tx);
-  storeOf(tx, META_STORE).put(value, key);
-  await done;
-}
-
 /** The reserve's state as a host last saved it. Unknown when none did. */
-export const readReserve = (wal: IdbWal): Promise<Reserve> => getMeta<Reserve>(wal, META_RESERVE).then((r) => r ?? { kind: "unknown" });
+export async function readReserve(wal: IdbWal): Promise<Reserve> {
+  const tx = wal.db.transaction(META_STORE, "readonly");
+  return (await reqToPromise<Reserve | undefined>(storeOf(tx, META_STORE).get(META_RESERVE))) ?? { kind: "unknown" };
+}
 
-export const saveReserve = (wal: IdbWal, state: Reserve): Promise<void> => putMeta(wal, META_RESERVE, state);
+export async function saveReserve(wal: IdbWal, state: Reserve): Promise<void> {
+  const tx = wal.db.transaction(META_STORE, "readwrite");
+  storeOf(tx, META_STORE).put(state, META_RESERVE);
+  await txDone(tx);
+}
 
 /** Record `generation` and its `manifest` bytes unless a newer one is already recorded. */
 export async function raiseGeneration(wal: IdbWal, generation: Generation, manifest: Uint8Array): Promise<void> {
@@ -1090,7 +1083,7 @@ export async function readUningested(
 ): Promise<{ readonly records: WalRecord[]; readonly bytes: number; readonly head: Seq; readonly through: Seq }> {
   const tx = wal.db.transaction(STORES, "readonly");
   const done = txDone(tx);
-  const through = await metaNum<Seq>(storeOf(tx, META_STORE), META_INGESTED);
+  const through = await metaNum(storeOf(tx, META_STORE), META_INGESTED);
   const head = await headOf(tx, through);
   const [records, bytes] =
     upTo === undefined || through < upTo
@@ -1130,8 +1123,8 @@ export async function advanceIngested(
   const done = txDone(tx);
   const meta = storeOf(tx, META_STORE);
   const [existing, prevGen] = await Promise.all([
-    metaNum<Seq>(meta, META_INGESTED),
-    metaNum<Generation>(meta, META_GENERATION),
+    metaNum(meta, META_INGESTED),
+    metaNum(meta, META_GENERATION),
   ]);
   if (through > existing) {
     storeOf(tx).delete(IDBKeyRange.upperBound(existing));

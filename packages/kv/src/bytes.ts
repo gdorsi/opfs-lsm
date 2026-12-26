@@ -1,4 +1,4 @@
-/** Unsigned bytewise compare starting at `from`. Negative if a < b. */
+/** Unsigned bytewise compare of two byte strings whose first `from` bytes are equal. Negative if a < b. */
 export function compareBytes(a: Uint8Array, b: Uint8Array, from = 0): number {
   const n = Math.min(a.length, b.length);
   for (let i = from; i < n; i++) {
@@ -7,9 +7,6 @@ export function compareBytes(a: Uint8Array, b: Uint8Array, from = 0): number {
   }
   return a.length - b.length;
 }
-
-/** `compareBytes` of two keys whose first `from` bytes are equal. */
-export const compareFrom: (a: Uint8Array, b: Uint8Array, from: number) => number = compareBytes;
 
 /** `DataView` over `bytes`'s exact slice. */
 export function viewOf(bytes: Uint8Array): DataView {

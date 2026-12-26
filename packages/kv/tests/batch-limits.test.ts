@@ -51,7 +51,9 @@ describe("batch limits", () => {
         for (let i = 0; i < count; i++) tx.delete(new Uint8Array([i & 255]));
       });
     await db.put(new Uint8Array([7]), enc.encode("kept"));
-    await expect(deletes(40_000)).rejects.toBeInstanceOf(ConstraintError);
+    const refused = await deletes(40_000).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(ConstraintError);
+    expect((refused as Error).message).toContain("counting 256 per op");
     expect(await db.get(new Uint8Array([7]))).toEqual(enc.encode("kept"));
     await deletes(30_000);
     expect(await db.get(new Uint8Array([7]))).toBeUndefined();

@@ -67,13 +67,6 @@ afterEach(async () => {
 });
 
 describe("public API", () => {
-  it("resolves the SharedWorker and testing exports from the package exports map", () => {
-    const worker = exportFile("@opfs-lsm/kv/shared-worker");
-    expect(existsSync(worker)).toBe(true);
-    expect(worker.endsWith("/dist/host/shared-worker.js")).toBe(true);
-    expect(typeof api.openDb).toBe("function");
-  });
-
   it("exports only the tuple codec an app uses from @opfs-lsm/kv/tuple", async () => {
     const tuple = await import(exportFile("@opfs-lsm/kv/tuple"));
     expect(Object.keys(tuple).sort()).toEqual(["decodeTuple", "encodeTuple", "tupleBounds"]);

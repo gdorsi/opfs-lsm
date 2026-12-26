@@ -1,5 +1,5 @@
 /**
- * How `changes()` delivers (src/changes.ts, `DbImpl.announce` and `close`
+ * How `changes()` delivers (src/changes.ts, `announce` and `closeWith`
  * in src/db.ts) when listeners throw, close the handle, unsubscribe, or
  * subscribe while an event is delivered. Real handles on fake-indexeddb, a
  * shared MemoryFs and an in-process host.
