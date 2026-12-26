@@ -623,7 +623,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function settle({ head, ingestedThrough }: WalMeta): Promise<void> {
     if (!watchId) return;
     try {
-      await onReserve({ kind: "settle", ingestedThrough, head, target: reserveBytes });
+      await onReserve({ kind: "settle", ingestedThrough, head });
     } catch (err) {
       failed("writing the reserve", err);
     }
@@ -645,7 +645,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       if (watchId !== wid || ingesting) return;
     }
     const owed = l0Left >= quietL0Runs || sweptGen === undefined || sweptGen !== meta.generation || sweptDestroyedTop !== meta.destroyedTop;
-    const settled = !reserveBytes || (await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head, target: reserveBytes }));
+    const settled = !reserveBytes || (await unmoved({ kind: "settle", ingestedThrough: meta.ingestedThrough, head: meta.head }));
     if (owed || !settled) await compact();
   }
 
@@ -680,7 +680,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
   async function unmoved(event: ReserveEvent): Promise<boolean> {
     const state = await withWal(readReserve, () => undefined);
     if (!state) return true;
-    const moved = step(state, event);
+    const moved = step(state, event, reserveBytes);
     return moved.next === state && moved.effect.kind === "none";
   }
 
@@ -716,7 +716,7 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
         let state = saved;
         let offer = false;
         for (let next: ReserveEvent | undefined = event; next; ) {
-          const moved = step(state, next);
+          const moved = step(state, next, reserveBytes);
           state = moved.next;
           offer ||= moved.effect.kind === "release" || moved.effect.kind === "offer";
           next = await act(fs, moved.effect);
@@ -736,10 +736,10 @@ function hostedDb(name: DbName, fsFactory: FsFactory, options: HostOptions, mete
       case "offer":
         return undefined;
       case "inspect":
-        return { kind: "found", bytes: await inspectReserve(fs), head: effect.head, target: effect.target };
+        return { kind: "found", bytes: await inspectReserve(fs), head: effect.head };
       case "fill":
-        return (await fillReserve(fs, effect.target)) === "ok"
-          ? { kind: "filled", bytes: effect.target }
+        return (await fillReserve(fs, reserveBytes)) === "ok"
+          ? { kind: "filled", bytes: reserveBytes }
           : { kind: "fill-refused", head: effect.head };
       case "release":
         await removeReserve(fs);

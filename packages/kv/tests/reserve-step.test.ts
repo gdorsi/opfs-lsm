@@ -25,13 +25,12 @@ const offered = (head: number, pull?: string): Reserve => ({
 });
 const after = (s: number): Reserve => ({ kind: "released", ask: { kind: "after", seq: seq(s) } });
 
-const settle = (ingested: number, target = T, head = ingested): ReserveEvent => ({
+const settle = (ingested: number, head = ingested): ReserveEvent => ({
   kind: "settle",
   ingestedThrough: seq(ingested),
   head: seq(head),
-  target,
 });
-const found = (bytes: number, target = T): ReserveEvent => ({ kind: "found", bytes, head: seq(9), target });
+const found = (bytes: number): ReserveEvent => ({ kind: "found", bytes, head: seq(9) });
 const refused: ReserveEvent = { kind: "refused", head: seq(9) };
 const fillRefused: ReserveEvent = { kind: "fill-refused", head: seq(9) };
 const filled: ReserveEvent = { kind: "filled", bytes: T };
@@ -40,12 +39,12 @@ const pull = (id: string): ReserveEvent => ({ kind: "pull", id });
 const firstWatch: ReserveEvent = { kind: "first-watch" };
 
 const NONE: ReserveEffect = { kind: "none" };
-const fill = (head: number, target = T): ReserveEffect => ({ kind: "fill", head: seq(head), target });
+const fill = (head: number): ReserveEffect => ({ kind: "fill", head: seq(head) });
 
 type Row = readonly [what: string, state: Reserve, event: ReserveEvent, next: Reserve, effect: ReserveEffect];
 
 const rows: readonly Row[] = [
-  ["unknown, a settle: look at the file", UNKNOWN, settle(5), UNKNOWN, { kind: "inspect", head: seq(5), target: T }],
+  ["unknown, a settle: look at the file", UNKNOWN, settle(5), UNKNOWN, { kind: "inspect", head: seq(5) }],
   ["unknown, the file has the target size", UNKNOWN, found(T), held(T), NONE],
   ["unknown, no file: fill", UNKNOWN, found(0), held(0), fill(9)],
   ["unknown, a smaller file: rewrite", UNKNOWN, found(T / 2), held(T / 2), fill(9)],
@@ -72,7 +71,7 @@ const rows: readonly Row[] = [
   ["offered, a refused write", offered(4), refused, offered(4), NONE],
 
   ["answered, a settle before the log is ingested through the answer", after(6), settle(5), after(6), NONE],
-  ["answered, a settle with the log ingested through the answer: fill", after(6), settle(6, T, 8), after(6), fill(8)],
+  ["answered, a settle with the log ingested through the answer: fill", after(6), settle(6, 8), after(6), fill(8)],
   ["answered, the fill landed", after(6), filled, held(T), NONE],
   ["answered, the fill does not fit: offer again", after(6), fillRefused, offered(9), { kind: "offer" }],
   ["answered, a refused write", after(6), refused, after(6), NONE],
@@ -89,7 +88,7 @@ const rows: readonly Row[] = [
 
 describe("the reserve's transition table", () => {
   it.each(rows)("%s", (_, state, event, next, effect) => {
-    expect(step(state, event)).toEqual({ next, effect });
+    expect(step(state, event, T)).toEqual({ next, effect });
   });
 
   it("returns the same state object when nothing changes, so the host can skip the lock", () => {
@@ -102,7 +101,7 @@ describe("the reserve's transition table", () => {
       [offered(4, "a"), pull("a")],
       [after(6), refused],
     ];
-    for (const [state, event] of pairs) expect(step(state, event).next).toBe(state);
+    for (const [state, event] of pairs) expect(step(state, event, T).next).toBe(state);
   });
 });
 
