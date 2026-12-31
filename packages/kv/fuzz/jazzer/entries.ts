@@ -141,7 +141,8 @@ function tableMatches(block: BlockBytes): boolean {
 }
 
 function checkBlockScan(block: BlockBytes, lo: Uint8Array | undefined, hi: Uint8Array | undefined, patterns: readonly Uint8Array[]): void {
-  const cap = block.end - block.start + 1;
+  // A corrupt offset table can send a reverse scan to the same records twice, but never to more than the block says it holds.
+  const cap = block.end - block.start < 4 ? 0 : block.view.getUint32(block.start, true);
   const table = tableMatches(block);
   let all: ScanRow[] | undefined;
   try {
