@@ -18,6 +18,7 @@ import {
   SST_FOOTER_BYTES,
   type BlockBytes,
   type BlockIndex,
+  type BlockScan,
   type KeyRange,
   type RecordWalker,
   type RunEnd,
@@ -121,15 +122,25 @@ export class SstReader {
       ? seek ? blockBelow(index, seek) : blockCount - 1
       : seek ? Math.max(0, findBlock(index, seek)) : 0;
     let entered = false;
-    let take: (() => BlockEntry | undefined) | undefined;
+    let scan: BlockScan | undefined;
     let cur: BlockEntry | undefined | null = null;
     let ahead: ReturnType<typeof readAhead> | undefined;
+    /**
+     * Whether block `b` may hold `key` or one past it. Every key of the block is at or after its separator and before
+     * the next block's.
+     */
+    const mayReach = (key: Uint8Array): boolean =>
+      reverse
+        ? compareSepAt(index, b, key) <= 0
+        : b + 1 < blockCount
+          ? compareSepAt(index, b + 1, key) > 0
+          : compareBytes(range.largest, key) >= 0;
     const peek = (): BlockEntry | undefined | Miss => {
       if (cur !== null) return cur;
       for (;;) {
-        const e: BlockEntry | undefined = take?.();
+        const e: BlockEntry | undefined = scan?.[0]();
         if (e) return (cur = e);
-        take = undefined;
+        scan = undefined;
         if (
           reverse
             ? b < 0 || (start && b + 1 < blockCount && compareSepAt(index, b + 1, start) <= 0)
@@ -150,16 +161,8 @@ export class SstReader {
         const block = ahead?.[1](b) ?? this.#block(b, ADMIT_PROBATION);
         if (block instanceof Miss) return block;
         entered = true;
-        // Every key of block `b` is at or after its separator and before the next
-        // block's, so only the block the scan ends in looks for `stopAt`.
-        const mayPass =
-          !!stopAt &&
-          (reverse
-            ? compareSepAt(index, b, stopAt) < 0
-            : b + 1 < blockCount
-              ? compareSepAt(index, b + 1, stopAt) > 0
-              : compareBytes(range.largest, stopAt) >= 0);
-        take = open(block, seek, mayPass ? stopAt : undefined, patterns);
+        // Only the block the scan ends in looks for `stopAt`.
+        scan = open(block, seek, stopAt && mayReach(stopAt) ? stopAt : undefined, patterns);
         b += step;
         seek = undefined;
       }
@@ -168,6 +171,16 @@ export class SstReader {
       peek,
       next() {
         if (cur) cur = null;
+      },
+      pass(until, max) {
+        const [, passed, done] = scan!;
+        let puts = passed(until, max);
+        // The index counts a block that lies whole before both bounds, so it is not read. Past the last block it has no count, which is not `<=`.
+        while (done() && index.puts[b]! <= max - puts && !(until && mayReach(until)) && !(stopAt && mayReach(stopAt))) {
+          puts += index.puts[b]!;
+          b += step;
+        }
+        return puts;
       },
     };
   }
@@ -202,11 +215,11 @@ export class SstReader {
 
   #block(b: number, admit: Admit): Maybe<BlockBytes> {
     return this.#cache.lookup(pageKey(this.#runId, b), admit, async (): Promise<Sized<BlockBytes>> => {
-      const { blockStart } = this.#index;
+      const { blockStart, puts } = this.#index;
       const from = blockStart[b]!;
       const bytes = blockStart[b + 1]! - from;
       const buf = await this.#read(from, bytes);
-      return { value: blockBytes(buf, viewOf(buf), 0, bytes, this.#largeOf), bytes };
+      return { value: blockBytes(buf, viewOf(buf), 0, bytes, this.#largeOf, puts[b]), bytes };
     });
   }
 
@@ -233,13 +246,18 @@ export class SstReader {
 function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, step: 1 | -1): readonly [extend: (b: number) => void, take: (b: number) => BlockBytes | undefined] {
   const blocks = new Map<number, BlockBytes>();
   let windowSize = 0;
-  let asked: number | undefined;
+  let asked = NaN;
   return [
     (b: number): void => {
-      if (asked !== undefined && (asked - b) * step > windowSize / 2) return;
+      // The first call, or the scan passed every block asked for.
+      if (!((asked - b) * step >= 0)) {
+        asked = b;
+        windowSize = 0;
+      }
+      if ((asked - b) * step > windowSize / 2) return;
       windowSize = Math.min(windowSize * 2 || 1, MAX_READ_AHEAD);
       const to = step > 0 ? Math.min(last, b + windowSize) : Math.max(last, b - windowSize);
-      for (let q = (asked ?? b) + step; (to - q) * step >= 0; q += step) {
+      for (let q = asked + step; (to - q) * step >= 0; q += step) {
         const block = load(q);
         // A failed read is dropped here: the scan reads that block again when it reaches it.
         if (block instanceof Miss) block.ready.then((fills) => void blocks.set(q, fills[0]![1] as BlockBytes), () => undefined);

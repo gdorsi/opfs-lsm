@@ -102,7 +102,7 @@ describe("engine bytes", () => {
             return raw;
           });
           for (const patterns of lists) {
-            const next = blockEntries(b, undefined, undefined, patterns);
+            const [next] = blockEntries(b, undefined, undefined, patterns);
             const parts: Uint8Array[] = [];
             let total = 0;
             for (let h = next(); h; h = next()) {

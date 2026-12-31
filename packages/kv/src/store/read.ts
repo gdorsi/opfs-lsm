@@ -205,6 +205,7 @@ export class RunLevel {
       next() {
         cur?.next();
       },
+      pass: (until, max) => cur?.pass?.(until, max) ?? 0,
     };
   }
 }
@@ -249,7 +250,7 @@ function createMerge(
   cursors: readonly LayerCursor[],
   reverse: boolean,
   skip: number,
-): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number] {
+): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number, pass: (max: number) => number] {
   /** The source of the entry `next` returned last. */
   let source = -1;
   /** `heads[s]` is the entry source `s` waits on while it is in `order`. */
@@ -327,7 +328,30 @@ function createMerge(
     return heads[top]!;
   }
 
-  return [next, () => source];
+  /** The source of the last step `pass` saw. */
+  let winner = -1;
+  /** How many calls `pass` still sits out, since its last search gained less than it cost. */
+  let rest = 0;
+
+  /**
+   * After a `next` that gave an entry, `ScanStep.pass`. What one source holds
+   * before the next key of every other is in no other source, so it passes
+   * there with no compare and no entry made. Finding that key in the source
+   * costs about as much as 16 steps, so where the sources take turns more
+   * often than that it searches seldom.
+   */
+  function pass(max: number): number {
+    const s = moved[0]!;
+    const again = s === winner;
+    winner = s;
+    const waiting = size > 0 ? heads[order[size - 1]!] : undefined;
+    if (movedCount > 1 || !again || (waiting && rest-- > 0)) return 0;
+    const passed = cursors[s]!.pass?.(waiting?.key, max) ?? 0;
+    rest = passed < 16 ? 128 : 0;
+    return passed;
+  }
+
+  return [next, () => source, pass];
 }
 
 /** How many leading bytes every key inside `bounds` shares: a key between two keys starts with what both start with. */
@@ -349,7 +373,15 @@ function marksIn(marks: Marks, bounds: ScanBounds | undefined): Marks {
  * misses; after a Miss, call it again once the Miss is ready and it goes on
  * from the same place.
  */
-export type ScanStep = () => Maybe<LayerEntry | undefined>;
+export type ScanStep = {
+  (): Maybe<LayerEntry | undefined>;
+  /**
+   * For a caller that needs no entry, right after a step that gave one:
+   * passes some of the live puts that follow, at most `max`, and returns how
+   * many. Zero says nothing about what is left.
+   */
+  pass?: (max: number) => number;
+};
 
 /** The large put `e` as a row that holds `value`, its loaded bytes. */
 function loaded(e: LayerEntry, value: Uint8Array): MemRow {
@@ -387,15 +419,18 @@ export function withValues(step: ScanStep, keep?: (value: Uint8Array) => boolean
  * versions are skipped.
  */
 export function liveStep(cursors: readonly LayerCursor[], marks: Marks, bounds?: ScanBounds, reverse = false): ScanStep {
-  const [next] = createMerge(cursors, reverse, boundsPrefix(bounds));
+  const [next, , pass] = createMerge(cursors, reverse, boundsPrefix(bounds));
   const inside = marksIn(marks, bounds);
-  return () => {
+  const step: ScanStep = () => {
     for (;;) {
       const e = next();
       if (e instanceof Miss || !e) return e;
       if (isLiveEntry(e, inside)) return e;
     }
   };
+  // Under a mark a put is live by its seq, which passing it does not read.
+  if (inside.length === 0) step.pass = pass;
+  return step;
 }
 
 /**
@@ -457,7 +492,7 @@ export async function countOf(step: ScanStep): Promise<number> {
     let e = step();
     if (e instanceof Miss) e = await untilHit(step, e);
     if (!e) return n;
-    n++;
+    n += 1 + (step.pass?.(Infinity) ?? 0);
   }
 }
 

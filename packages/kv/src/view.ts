@@ -76,16 +76,23 @@ export function scanStep(mem: MemRows, levels: readonly RunLevel[], marks: Marks
   for (const n of [limit, skip]) if (!(n >= 0) || n % 1 > 0) throwConstraint(`invalid limit/offset: ${n}`);
   if (limit === Infinity && skip === 0) return step;
   let n = 0;
-  return () => {
+  const page: ScanStep = () => {
     if (!(n < limit)) return undefined;
-    for (; skip > 0; skip--) {
+    while (skip > 0) {
       const e = step();
       if (!e || e instanceof Miss) return e;
+      skip -= 1 + (step.pass?.(skip - 1) ?? 0);
     }
     const e = step();
     if (e && !(e instanceof Miss)) n++;
     return e;
   };
+  page.pass = (max) => {
+    const passed = step.pass?.(Math.min(max, limit - n)) ?? 0;
+    n += passed;
+    return passed;
+  };
+  return page;
 }
 
 /**

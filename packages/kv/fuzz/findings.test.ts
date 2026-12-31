@@ -102,7 +102,7 @@ describe("decoder bugs the fuzzers found", () => {
   it("KW1: blockEntries rejects a varint near 2^32", () => {
     const block = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0x0f, 1, 2, 3]);
     const b = blockBytes(block, new DataView(block.buffer), 0, block.byteLength);
-    expect(() => blockEntries(b, undefined, undefined, [])()).toThrow(CorruptDatabaseError);
+    expect(() => blockEntries(b, undefined, undefined, [])[0]()).toThrow(CorruptDatabaseError);
   });
 
   // KW2, SharedWorker with wasm. The module threw the Rust error as a bare

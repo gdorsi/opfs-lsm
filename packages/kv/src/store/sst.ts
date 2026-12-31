@@ -2,7 +2,7 @@ import { containsAllIn, viewOf } from "../bytes.js";
 import { throwCorrupt } from "../errors.js";
 import type { Seq } from "../seq.js";
 import { crc32 } from "./crc32.js";
-import { BlockEntry, NO_PREFIX, seqIn } from "./cursor.js";
+import { BlockEntry, NO_PREFIX, seqIn, type LayerCursor } from "./cursor.js";
 import type { LargeOf, LoadLarge } from "./memtable.js";
 
 /** Magic ASCII "OLST" (opfs-lsm SST). Version and magic sit in the last 8 bytes. */
@@ -158,6 +158,7 @@ export class RecordWalker {
   readonly #buf: Uint8Array;
   readonly #view: DataView;
   readonly #start: number;
+  readonly #allPuts: boolean;
 
   /** One block: u32 count, varint prefix length, prefix, then records. */
   constructor(b: BlockBytes) {
@@ -168,14 +169,16 @@ export class RecordWalker {
     this.#start = b.start;
     this.o = b.start + 4;
     this.count = b.view.getUint32(b.start, true);
+    this.#allPuts = b.puts === this.count;
     this.end = b.end - offsetTableBytes(this.count);
     this.prefixLen = this.#len();
     this.prefixAt = this.o;
     if ((this.o += this.prefixLen) > this.end) throwCorrupt("sst prefix OOB");
   }
 
-  /** Where record `j * OFFSET_STRIDE` starts, for `j >= 1`, from the block's offset table. */
+  /** Where record `j * OFFSET_STRIDE` starts: the first after the prefix, any other from the block's offset table. */
   sampleAt(j: number): number {
+    if (j === 0) return this.prefixAt + this.prefixLen;
     const o = this.#start + this.#view.getUint16(this.end + 2 * (j - 1), true);
     if (o <= this.prefixAt + this.prefixLen) throwCorrupt("sst offset OOB");
     return o;
@@ -276,13 +279,12 @@ export class RecordWalker {
 
   /**
    * Moves this walker to the first record whose suffix is not below `key` from
-   * `prefixLen` on, and returns how many records are left from there.
+   * `prefixLen` on, and returns its number, `count` when there is none.
    */
   #seekSuffix(key: Uint8Array): number {
     const p = this.prefixLen;
     let i = 0;
     if (this.count > OFFSET_STRIDE) {
-      const first = this.o;
       let lo = 0;
       let hi = ((this.count - 1) / OFFSET_STRIDE) | 0;
       while (lo < hi) {
@@ -292,7 +294,7 @@ export class RecordWalker {
         if (compareAt(this.#buf, this.keyAt, this.keyLen, key, p) < 0) lo = mid;
         else hi = mid - 1;
       }
-      this.o = lo === 0 ? first : this.sampleAt(lo);
+      this.o = this.sampleAt(lo);
       i = lo * OFFSET_STRIDE;
     }
     for (; i < this.count; i++) {
@@ -300,10 +302,10 @@ export class RecordWalker {
       this.next();
       if (compareAt(this.#buf, this.keyAt, this.keyLen, key, p) >= 0) {
         this.o = at;
-        return this.count - i;
+        break;
       }
     }
-    return 0;
+    return i;
   }
 
   /** Like `#seekSuffix`, for a `key` that may not share the block's prefix. */
@@ -312,9 +314,9 @@ export class RecordWalker {
     const n = Math.min(p, key.length);
     for (let i = 0; i < n; i++) {
       const d = this.#buf[this.prefixAt + i]! - key[i]!;
-      if (d !== 0) return d > 0 ? this.count : 0;
+      if (d !== 0) return d > 0 ? 0 : this.count;
     }
-    return key.length < p ? this.count : this.#seekSuffix(key);
+    return key.length < p ? 0 : this.#seekSuffix(key);
   }
 
   static find(b: BlockBytes, key: Uint8Array): RecordWalker | undefined {
@@ -322,54 +324,90 @@ export class RecordWalker {
     const p = w.prefixLen;
     if (key.length < p) return undefined;
     for (let i = 0; i < p; i++) if (w.#buf[w.prefixAt + i] !== key[i]) return undefined;
-    if (w.#seekSuffix(key) === 0) return undefined;
+    if (w.#seekSuffix(key) === w.count) return undefined;
     w.next();
     return compareAt(w.#buf, w.keyAt, w.keyLen, key, p) === 0 ? w : undefined;
   }
 
-  static forward(
-    b: BlockBytes,
-    seek?: Uint8Array,
-    stop?: Uint8Array,
-    patterns?: readonly Uint8Array[],
-  ): () => BlockEntry | undefined {
-    const w = new RecordWalker(b);
-    let left = (seek ? w.#seekInBlock(seek) : w.count) - (stop ? new RecordWalker(b).#seekInBlock(stop) : 0);
-    return () => {
-      while (left > 0) {
-        left--;
-        w.next();
-        if (!patterns || w.#matches(patterns)) return w.inPlace();
-      }
-      return undefined;
-    };
+  /** Moves to record `i`. */
+  #to(i: number): void {
+    this.o = this.sampleAt((i / OFFSET_STRIDE) | 0);
+    this.#puts(i % OFFSET_STRIDE);
   }
 
-  static reverse(
-    b: BlockBytes,
-    seek?: Uint8Array,
-    stop?: Uint8Array,
-    patterns?: readonly Uint8Array[],
-  ): () => BlockEntry | undefined {
+  /** Reads the next `n` records and returns how many are puts. */
+  #puts(n: number): number {
+    let puts = 0;
+    for (; n > 0; n--) {
+      this.next();
+      if (this.isPut()) puts++;
+    }
+    return puts;
+  }
+
+  static forward(b: BlockBytes, seek?: Uint8Array, stop?: Uint8Array, patterns?: readonly Uint8Array[]): BlockScan {
     const w = new RecordWalker(b);
-    const first = w.o;
-    const floor = stop ? w.count - new RecordWalker(b).#seekInBlock(stop) : 0;
-    let left = seek ? w.count - w.#seekInBlock(seek) : w.count;
-    const group: BlockEntry[] = [];
-    return () => {
-      while (group.length === 0 && left > floor) {
-        const g = ((left - 1) / OFFSET_STRIDE) | 0;
-        w.o = g === 0 ? first : w.sampleAt(g);
-        for (let i = g * OFFSET_STRIDE; i < left; i++) {
+    /** The records left are `[at, end)`. */
+    const end = stop ? new RecordWalker(b).#seekInBlock(stop) : w.count;
+    let at = seek ? w.#seekInBlock(seek) : 0;
+    return [
+      () => {
+        while (at < end) {
+          at++;
           w.next();
-          if (i >= floor && (!patterns || w.#matches(patterns))) group.push(w.inPlace());
+          if (!patterns || w.#matches(patterns)) return w.inPlace();
         }
-        left = g * OFFSET_STRIDE;
-      }
-      return group.pop();
-    };
+        return undefined;
+      },
+      (until, max) => {
+        const n = Math.min(until ? new RecordWalker(b).#seekInBlock(until) : end, at + max) - at;
+        // Below zero only in a corrupt block, whose keys are out of order: a scan never goes back.
+        if (n <= 0) return 0;
+        at += n;
+        if (!w.#allPuts) return w.#puts(n);
+        if (at < end) w.#to(at);
+        return n;
+      },
+      () => at >= end,
+    ];
+  }
+
+  static reverse(b: BlockBytes, seek?: Uint8Array, stop?: Uint8Array, patterns?: readonly Uint8Array[]): BlockScan {
+    const w = new RecordWalker(b);
+    /** The records left are `group`, then `[floor, end)` from its end. */
+    const floor = stop ? new RecordWalker(b).#seekInBlock(stop) : 0;
+    let end = seek ? w.#seekInBlock(seek) : w.count;
+    const group: BlockEntry[] = [];
+    return [
+      () => {
+        while (group.length === 0 && end > floor) {
+          const from = (end - 1) & -OFFSET_STRIDE;
+          w.#to(from);
+          for (let i = from; i < end; i++) {
+            w.next();
+            if (i >= floor && (!patterns || w.#matches(patterns))) group.push(w.inPlace());
+          }
+          end = from;
+        }
+        return group.pop();
+      },
+      (until, max) => {
+        // The first record not below `until` may hold `until` itself, so it stays.
+        const n = end - Math.max(until ? new RecordWalker(b).#seekInBlock(until) + 1 : 0, floor, end - max);
+        // The records of `group` come before any below it.
+        if (n <= 0 || group.length > 0) return 0;
+        end -= n;
+        if (w.#allPuts) return n;
+        w.#to(end);
+        return w.#puts(n);
+      },
+      () => group.length === 0 && end <= floor,
+    ];
   }
 }
+
+/** What a scan does with the records of one block: takes the next one, or passes some as `LayerCursor.pass` does. `done` says that none is left. */
+export type BlockScan = readonly [take: () => BlockEntry | undefined, pass: NonNullable<LayerCursor["pass"]>, done: () => boolean];
 
 export type SstFooter = {
   /** Data blocks are `[0, dataLen)`; the Bloom bits run from here to the footer. */
@@ -402,11 +440,12 @@ export function readFooter(tail: Uint8Array): SstFooter {
  * One block's bytes: a u32 record count at `start`, then records up to `end`.
  * `large` loads the values of its large puts. Without it such a record
  * reads as a put of its `at`, which is what a reader of bare bytes wants.
+ * `puts` is how many of its records are puts, when the reader knows it.
  */
-export type BlockBytes = { buf: Uint8Array; view: DataView; start: number; end: number; large?: LargeOf | undefined };
+export type BlockBytes = { buf: Uint8Array; view: DataView; start: number; end: number; large?: LargeOf | undefined; puts?: number | undefined };
 
-export function blockBytes(buf: Uint8Array, view: DataView, start: number, length: number, large?: LargeOf): BlockBytes {
-  return { buf, view, start, end: start + length, large };
+export function blockBytes(buf: Uint8Array, view: DataView, start: number, length: number, large?: LargeOf, puts?: number): BlockBytes {
+  return { buf, view, start, end: start + length, large, puts };
 }
 
 /** `buf[at, at + len)` compared with `key` from `from` on, like `compareBytes`. */

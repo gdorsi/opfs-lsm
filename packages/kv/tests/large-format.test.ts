@@ -57,7 +57,7 @@ describe("a large put in a run", () => {
   it("is refused by a read when its reference on disk is not four bytes", async () => {
     const { body, end } = await threeByteReference();
     const b = blockBytes(body, new DataView(body.buffer, body.byteOffset, body.byteLength), 0, decodeIndex(end.index, end.bytes).blockStart[1]!);
-    expect(blockEntries(b)).toThrow(CorruptDatabaseError);
+    expect(blockEntries(b)[0]).toThrow(CorruptDatabaseError);
     expect(() => findInBlock(b, utf("k"))).toThrow(CorruptDatabaseError);
   });
 
@@ -65,7 +65,7 @@ describe("a large put in a run", () => {
     const run = await encodeRun([put("a", "has needle", 1), put("b", "has none", 2), large("c", 5, 3)]);
     const block = blocksOf(run.body)[0]!;
     const b = blockBytes(block, new DataView(block.buffer, block.byteOffset, block.byteLength), 0, block.byteLength, (seq, at) => () => Uint8Array.of(seq, at));
-    const next = blockEntries(b, undefined, undefined, [utf("needle")]);
+    const [next] = blockEntries(b, undefined, undefined, [utf("needle")]);
     const hits = [];
     for (let e = next(); e; e = next()) hits.push(e);
     expect(hits.map((h) => new TextDecoder().decode(h.key))).toEqual(["a", "c"]);
