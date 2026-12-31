@@ -219,7 +219,7 @@ describe("a flush of a large backlog", () => {
 
     // The merge ends while the first chunk holds the ingest section, so its install queues behind it.
     releaseMerge();
-    await vi.waitFor(() => expect(published.some((p) => p.path.startsWith("l1/"))).toBe(true));
+    await vi.waitFor(() => expect(published.some((p) => p.path.startsWith("l4/"))).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 20));
     first.release();
     await flush;
@@ -229,7 +229,7 @@ describe("a flush of a large backlog", () => {
       .map((p) => decodeGeneration(p.bytes));
     const l0Count = (g: (typeof generations)[number]) =>
       g.runs.filter((r) => r.path.startsWith("l0/")).length;
-    const install = generations.findIndex((g) => g.runs.some((r) => r.path.startsWith("l1/")));
+    const install = generations.findIndex((g) => g.runs.some((r) => r.path.startsWith("l4/")));
     // The first chunk made five L0 runs, the install took four of them, two chunks followed.
     expect(generations.slice(install - 1).map(l0Count)).toEqual([5, 1, 2, 3]);
 
@@ -280,7 +280,7 @@ describe("a flush with L0 full", () => {
     const generations = t.published
       .filter((p) => p.path.startsWith("m/"))
       .map((p) => decodeGeneration(p.bytes));
-    const install = generations.findIndex((g) => g.runs.some((r) => r.path.startsWith("l1/")));
+    const install = generations.findIndex((g) => g.runs.some((r) => r.path.startsWith("l4/")));
     // The install took the four runs, and the fifth record became the one run after it.
     expect(generations.slice(install).map(l0Count)).toEqual([0, 1]);
     expect((await t.host.stats(NAME)).l0Stops).toBe(1);
@@ -339,7 +339,7 @@ describe("a flush with L0 full", () => {
   it("goes on when the compaction it waits for fails", async () => {
     const t = await setup(350, 4);
     t.hold.create = async (path) => {
-      if (path.startsWith("l1/")) throw new Error("disk full");
+      if (path.startsWith("l4/")) throw new Error("disk full");
     };
     for (let i = 0; i < 4; i++) {
       await t.db.put(key(i), value(i, 100));

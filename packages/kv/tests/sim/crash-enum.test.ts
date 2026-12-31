@@ -73,7 +73,7 @@ const INGEST: Step[] = [
   reopen, put("d", "d1"), ingest,
 ];
 
-/** Four flushes: the fourth L0 run starts an L0 -> L1 compaction, its install and reclaim. Then one more flush. */
+/** Four flushes: the fourth L0 run starts an L0 -> L4 compaction, its install and reclaim. Then one more flush. */
 const COMPACTION: Step[] = [
   put("a", "a1"), put("b", "b1"), ingest,
   del("a"), put("c", "c1"), ingest,
@@ -87,7 +87,7 @@ const many = (prefix: string, n: number, tag: string) =>
 
 /**
  * Eight flushes: two compactions. The second merges four L0 runs into the
- * overlapping L1 run (reclaiming an L1 run) at the bottom, so it drops
+ * overlapping L4 run (reclaiming an L4 run) at the bottom, so it drops
  * tombstones. Multi-block runs from a big batch.
  */
 const CASCADE: Step[] = [
@@ -408,7 +408,7 @@ describe("risks to target first (research note)", () => {
       const report = await checkDatabase(t.fs, t.name);
       expect(report.problems).toEqual([]);
       expect(report.orphans).toEqual([]);
-      expect(report.runs.every((p) => p.startsWith("l1/")), `compacted into L1: ${report.runs.join(", ")}`).toBe(true);
+      expect(report.runs.every((p) => p.startsWith("l4/")), `compacted into L4: ${report.runs.join(", ")}`).toBe(true);
       const decode = (b: Uint8Array) => new TextDecoder().decode(b);
       expect(report.state.map((e) => `${decode(e.key)}=${decode(e.value)}`)).toEqual(["a=a1", "b=b1", "c=c0", "d=d1", "e=e2"]);
       db = await t.open();

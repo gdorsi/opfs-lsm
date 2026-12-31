@@ -29,25 +29,31 @@
  *       manifest whose every version a mark of the manifest covers.
  * And from every state:
  *   LV5 Ends: steps reach a layout with no plan within 64 steps, and then L0
- *       is below the L0 stop, so a flush the stop held goes through.
+ *       is below the L0 stop, so a flush the stop held goes through, and L1
+ *       to L3 hold no run. In a quiet database L0 then holds one run at most.
  *
  * Bound (exhaustive): every sequence of FORMAL_LEVELS_DEPTH (default 5)
  * single-op records over 3 keys (a put or a delete of each key, or a range
  * delete over each of the 6 key intervals), each flushed and compacted to a
- * fixpoint; for maxSources 5 and 18, output runs of 1 or 2 keys, and entries
- * of 16 MiB or 200 MiB (so data reaches L2 or L3). Race mode: 2 keys, every
- * sequence of 5 records, each landing before or after the install of the
- * step the previous flush started. Then a fast-check property (evidence, not
- * proof) over 6 keys, records of up to 3 ops, flushes that wait, steps that
- * race a flush, and a host whose maxSources changes between records (5, 18,
- * 49), as when a host of a build with a smaller budget compacts: only then
- * can L0 hold more runs than one step takes, so only the property reaches
- * the case where taking the oldest L0 runs matters.
+ * fixpoint, and at the end to the fixpoint of a quiet database, and one
+ * record less in a database that is quiet from the start; for maxSources 5
+ * and 18, output runs of 1 or 2 keys, and entries of 16 MiB or 200 MiB (so
+ * data reaches L5 or L6). The sequences start from an empty database, and
+ * from one with a run in each of L1 to L4 at one record less. Race mode: 2 keys, every sequence of 5
+ * records, each landing before or after the install of the step the previous
+ * flush started. Then a fast-check property (evidence, not proof) over 6
+ * keys, records of up to 3 ops, flushes that wait, steps that race a flush,
+ * a database that is quiet between some records, and a host whose
+ * maxSources changes between them (5, 18, 49), as when a host of a build
+ * with a smaller budget compacts: only then can L0 hold more runs than one
+ * step takes, so only the property reaches the case where taking the oldest
+ * L0 runs matters.
  *
- * Must also catch 5 broken variants: a plan always bottom, an install that
+ * Must also catch 6 broken variants: a plan always bottom, an install that
  * appends outputs unsorted, outputs that claim the install's `through`
- * instead of the base's, an L0 step that takes the newest runs, and a drop
- * of every run that holds a mark back, covered whole or not.
+ * instead of the base's, an L0 step that takes the newest runs, a drop
+ * of every run that holds a mark back, covered whole or not, and a merge
+ * that writes past a level whose runs it leaves out.
  * FORMAL_LEVELS_SHOW=1 prints what catches each.
  *
  *   npx tsx formal/implicit/store/levels-plan.ts
@@ -57,7 +63,7 @@ import { compareBytes } from "../../../src/bytes.js";
 import type { ResolvedOp } from "../../../src/check.js";
 import { foldRecords } from "../../../src/store/fold.js";
 import type { GenerationMeta, RunMeta } from "../../../src/store/generation.js";
-import { planCompaction, replaceRuns, type CompactionPlan, type MergePlan } from "../../../src/store/levels.js";
+import { planCompaction, QUIET_L0_RUNS, replaceRuns, type CompactionPlan, type MergePlan } from "../../../src/store/levels.js";
 import { NO_MARKS, retireMarks, throughAt } from "../../../src/store/marks.js";
 import type { WalRecord } from "../../../src/store/memtable.js";
 import { asGeneration, asSeq, SEQ_ZERO } from "../../../src/seq.js";
@@ -70,10 +76,19 @@ type Op =
   | { readonly t: "del"; readonly k: number }
   | { readonly t: "dr"; readonly a: number; readonly b: number | undefined };
 
-type Config = { readonly keys: number; readonly maxSources: number; readonly cut: number; readonly entryBytes: number };
+type Config = {
+  readonly keys: number;
+  readonly maxSources: number;
+  readonly cut: number;
+  readonly entryBytes: number;
+  /** How many L0 runs start a step. */
+  readonly l0Runs?: number | undefined;
+};
 
 const MiB = 1024 * 1024;
 const STEP_CAP = 64;
+/** A busy database, then a quiet one. */
+const L0_RUNS = [undefined, QUIET_L0_RUNS] as const;
 const keyOf = (k: number) => Uint8Array.of(0x61 + k);
 const keyIndex = (key: Uint8Array) => key[0]! - 0x61;
 
@@ -294,21 +309,27 @@ let l0Over = 0;
 let deepest = 0;
 
 /** A broken product variant the checks must catch, or none. */
-type Variant = "bottom-always" | "no-sort" | "claim-install" | "newest-l0" | "drop-held";
+type Variant = "bottom-always" | "no-sort" | "claim-install" | "newest-l0" | "drop-held" | "skip-level";
 let variant: Variant | undefined;
 
-function planOf(meta: GenerationMeta, maxSources: number): CompactionPlan | undefined {
+function planOf(meta: GenerationMeta, { maxSources, l0Runs }: Config): CompactionPlan | undefined {
   if (variant === "drop-held") {
     const held = meta.runs.filter((r) => retireMarks(meta.marks, [r]).length > 0);
     if (held.length > 0) return { kind: "drop", inputs: held };
   }
   if (variant !== "newest-l0") {
-    const plan = planCompaction(meta, maxSources);
-    return plan?.kind === "merge" && variant === "bottom-always" ? { ...plan, bottom: true } : plan;
+    const plan = planCompaction(meta, maxSources, l0Runs);
+    if (plan?.kind !== "merge") return plan;
+    if (variant === "bottom-always") return { ...plan, bottom: true };
+    if (variant === "skip-level" && plan.sources.length > 2) {
+      const sources = plan.sources.filter((s, i) => i === plan.sources.length - 1 || s[0]!.level === 0 || s[0]!.level === plan.outputLevel);
+      return { ...plan, sources, inputs: sources.flat() };
+    }
+    return plan;
   }
   // The planner as if L0 were listed oldest first: an L0 step then takes the newest runs.
   const l0 = meta.runs.filter((r) => r.level === 0);
-  const plan = planCompaction({ ...meta, runs: [...l0.reverse(), ...meta.runs.filter((r) => r.level > 0)] }, maxSources);
+  const plan = planCompaction({ ...meta, runs: [...l0.reverse(), ...meta.runs.filter((r) => r.level > 0)] }, maxSources, l0Runs);
   if (plan?.kind !== "merge") return plan;
   const inputs = meta.runs.filter((r) => plan.inputs.includes(r));
   const l0Sources = inputs.filter((r) => r.level === 0).map((r) => [r]);
@@ -317,11 +338,11 @@ function planOf(meta: GenerationMeta, maxSources: number): CompactionPlan | unde
 
 /** One step: plan on the recorded generation, then (race) let `between` land, then install. */
 function step(s: State, cfg: Config, between?: (s: State) => State): State | undefined {
-  const plan = planOf(s.meta, cfg.maxSources);
+  const plan = planOf(s.meta, cfg);
   if (!plan) return undefined;
   plans++;
   if (plan.kind === "drop") drops++;
-  if (s.meta.runs.filter((r) => r.level === 0).length > cfg.maxSources - 1) l0Over++;
+  if (s.meta.runs.filter((r) => r.level === 0).length > cfg.maxSources - 4) l0Over++;
   checkPlan(s, plan, cfg);
   const outputs = plan.kind === "drop" ? [] : merge(s.meta, plan, cfg);
   const landed = between ? between(s) : s;
@@ -343,6 +364,8 @@ function settle(s: State, cfg: Config): State {
     cur = next;
   }
   if (cur.meta.runs.filter((r) => r.level === 0).length >= cfg.maxSources - 1) fail("LV5 Ends: no plan left, and L0 is at the stop", cur);
+  if (cur.meta.runs.some((r) => r.level > 0 && r.level < 4)) fail("LV5 Ends: a run stayed in L1 to L3", cur);
+  if (cfg.l0Runs && cur.meta.runs.filter((r) => r.level === 0).length >= cfg.l0Runs) fail("LV5 Ends: a quiet database settled with the L0 runs of a step", cur);
   if (cur.waiting.length > 0) {
     cur = flush(cur, cfg);
     if (cur.waiting.length > 0) fail("LV5 Ends: the L0 stop still holds a flush after compaction settled", cur);
@@ -365,18 +388,37 @@ function opsOf(keys: number): Op[] {
   return out;
 }
 
-function plain(cfg: Config, depth: number): void {
+/** A run in each of L4 up to L1, the deepest the oldest, each of one record of puts. */
+function tall(cfg: Config): State {
+  let s = EMPTY;
+  for (const [level, ks] of [[4, [0, 1, 2]], [3, [0, 2]], [2, [1]], [1, [0, 1]]] as const) {
+    s = append(s, ks.map((k) => ({ t: "put", k })));
+    const seq = s.log.length;
+    const outputs: RunMeta[] = [];
+    for (let i = 0; i < ks.length; i += cfg.cut) {
+      outputs.push(makeRun(level, new Map(ks.slice(i, i + cfg.cut).map((k) => [k, { seq, kind: "put" }])), seq, cfg));
+    }
+    s = { ...s, waiting: [], meta: { ...s.meta, runs: replaceRuns(s.meta.runs, [], outputs), through: asSeq(seq) } };
+  }
+  check(s, cfg);
+  return s;
+}
+
+function plain(cfg: Config, start: State, depth: number): void {
   const ops = opsOf(cfg.keys);
   const walk = (s: State, d: number) => {
     states++;
-    if (d === 0) return;
+    if (d === 0) {
+      settle(s, { ...cfg, l0Runs: QUIET_L0_RUNS });
+      return;
+    }
     for (const op of ops) {
       const flushed = flush(append(s, [op]), cfg);
       check(flushed, cfg);
       walk(settle(flushed, cfg), d - 1);
     }
   };
-  walk(EMPTY, depth);
+  walk(start, depth);
 }
 
 /**
@@ -417,15 +459,21 @@ function exhaustive(depth: number): void {
   for (const maxSources of [5, 18]) {
     for (const cut of [1, 2]) {
       for (const entryBytes of [16 * MiB, 200 * MiB]) {
-        const cfg = { keys: 3, maxSources, cut, entryBytes };
-        plain(cfg, depth);
+        for (const l0Runs of L0_RUNS) {
+          const cfg = { keys: 3, maxSources, cut, entryBytes, l0Runs };
+          const records = l0Runs ? depth - 1 : depth;
+          plain(cfg, EMPTY, records);
+          plain(cfg, tall(cfg), records - 1);
+        }
       }
     }
   }
   say(`plain: ${states} states, ${plans} plans, ${drops} of them drops, at most ${maxSteps} steps to settle, runs down to L${deepest}`);
   states = plans = drops = maxSteps = 0;
   for (const maxSources of [5, 18]) {
-    for (const entryBytes of [16 * MiB, 200 * MiB]) race({ keys: 2, maxSources, cut: 1, entryBytes }, depth);
+    for (const entryBytes of [16 * MiB, 200 * MiB]) {
+      for (const l0Runs of L0_RUNS) race({ keys: 2, maxSources, cut: 1, entryBytes, l0Runs }, l0Runs ? depth - 1 : depth);
+    }
   }
   say(`race: ${states} states, ${plans} plans, ${drops} of them drops, at most ${maxSteps} steps to settle`);
 }
@@ -450,15 +498,15 @@ function property(): void {
         cut: fc.integer({ min: 1, max: 3 }),
         entryBytes: fc.constantFrom(1 * MiB, 16 * MiB, 200 * MiB),
         steps: fc.array(
-          fc.record({ ops: fc.array(opArb(6), { minLength: 1, maxLength: 3 }), flush: fc.boolean(), during: fc.nat(3).map((n) => n === 0), budget: fc.nat(2) }),
+          fc.record({ ops: fc.array(opArb(6), { minLength: 1, maxLength: 3 }), flush: fc.boolean(), during: fc.nat(3).map((n) => n === 0), budget: fc.nat(2), quiet: fc.nat(15).map((n) => n === 0) }),
           { minLength: 10, maxLength: 80, size: "max" },
         ),
       }),
       ({ budgets, cut, entryBytes, steps }) => {
         let s = EMPTY;
         let cfg: Config = { keys: 6, maxSources: budgets[0]!, cut, entryBytes };
-        for (const { ops, flush: now, during, budget } of steps) {
-          cfg = { ...cfg, maxSources: budgets[budget % budgets.length]! };
+        for (const { ops, flush: now, during, budget, quiet } of steps) {
+          cfg = { ...cfg, maxSources: budgets[budget % budgets.length]!, l0Runs: quiet ? QUIET_L0_RUNS : undefined };
           if (during) {
             s = step(s, cfg, (at) => (now ? flush(append(at, ops), cfg) : append(at, ops))) ?? append(s, ops);
           } else {
@@ -467,7 +515,7 @@ function property(): void {
           }
           check(s, cfg);
         }
-        settle(s, cfg);
+        for (const l0Runs of L0_RUNS) s = settle(s, { ...cfg, l0Runs });
       },
     ),
     { seed, numRuns: runs },
@@ -486,7 +534,7 @@ function main(): void {
     console.error(found ? `VIOLATION ${found.message}` : err);
     process.exit(1);
   }
-  for (const v of ["bottom-always", "no-sort", "claim-install", "newest-l0", "drop-held"] as const) {
+  for (const v of ["bottom-always", "no-sort", "claim-install", "newest-l0", "drop-held", "skip-level"] as const) {
     variant = v;
     try {
       exhaustive(depth);
@@ -501,7 +549,7 @@ function main(): void {
     process.exit(1);
   }
   variant = undefined;
-  console.log(`levels-plan: LV1-LV5 hold, 5 broken variants caught (${((Date.now() - started) / 1000).toFixed(1)} s)`);
+  console.log(`levels-plan: LV1-LV5 hold, 6 broken variants caught (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 }
 
 main();

@@ -420,10 +420,10 @@ async function sweep(config: Config, persistent: boolean) {
 const ONLY = process.env.KV_IO_SITES;
 const WIDE = !!process.env.KV_IO_WIDE;
 
-/** Several L0 runs per flush, so four flushes compact and a range delete over L1 needs a mark step. */
+/** Several L0 runs per flush, so four flushes compact and a range delete over L4 needs a mark step. */
 const SMALL_RUNS = { flushRunBytes: 96 };
 /** The L0 stop at two runs, with a merge of at most three sources. */
-const L0_STOP = { flushRunBytes: 96, l0StopRuns: 2, maxSources: 3 };
+const L0_STOP = { flushRunBytes: 96, l0StopRuns: 2, maxSources: 6 };
 
 const quota = (label: string): Error => new DOMException(`injected quota at ${label}`, "QuotaExceededError");
 

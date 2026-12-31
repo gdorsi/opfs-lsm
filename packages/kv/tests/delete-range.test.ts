@@ -60,13 +60,13 @@ async function keys(db: Db, range: Parameters<Db["range"]>[0] = {}): Promise<str
   return out;
 }
 
-/** Four flushes, so the host merges L0 into L1. */
+/** Four flushes, so the host merges L0 into L4. */
 async function compact(db: Db): Promise<void> {
   for (let i = 0; i < 4; i++) {
     await db.put(b(`${FILLER}${i}`), b("f"));
     await ingest(db);
   }
-  expect(fs.publishedPaths().some((p) => p.startsWith("l1/"))).toBe(true);
+  expect(fs.publishedPaths().some((p) => p.startsWith("l4/"))).toBe(true);
 }
 
 /**
@@ -423,7 +423,7 @@ describe("deleteRange", () => {
   });
   it("keeps rewriting past one pass's step limit: ten runs under one range delete, no further writes", async () => {
     const db = await open();
-    // Forty disjoint groups, four per flush merge: ten L1 runs, more than the eight steps of a pass.
+    // Forty disjoint groups, four per flush merge: ten L4 runs, more than the eight steps of a pass.
     for (let g = 0; g < 40; g++) {
       await db.put(b(`g/${String(g).padStart(2, "0")}`), b("x".repeat(100)));
       await ingest(db);

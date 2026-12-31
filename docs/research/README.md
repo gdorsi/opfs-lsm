@@ -50,9 +50,10 @@ A note's `Status:` line starts with one of four words:
 | Note | Status | Learning |
 |---|---|---|
 | [bounded-compaction-memory.md](bounded-compaction-memory.md) | shipped, 2026-11-20 | A streaming merge under one budget, `compactionMemoryBytes`. At 32 MiB the SharedWorker's live set held at 0.81 times the budget and writes stayed as fast. Holds the prior art from other LSM engines (R1 to R10) and what is not built. Its wasm figures predate the AssemblyScript engine. |
-| [compaction-file-waits.md](compaction-file-waits.md) | shipped, 2026-11-25 | A compaction step waited on its files for 41 s of 60 s, one call at a time. One write in flight and one window read ahead took the replay at 200,000 issues from 15.1k to 18.3k ops/s. Always on, it slowed writes at 20,000 issues, so only a step a flush waits for overlaps. |
-| [quiet-l0-merge.md](quiet-l0-merge.md) | shipped, 2026-12-22 | Merging L0 from two runs on after 2 s without a write made cold tracker goals 1.13 to 2.79× faster on one seed, for 1.22× the compaction bytes. On two others the base had mostly merged already. |
-| [host-install-stalls.md](host-install-stalls.md) | rejected, 2026-12-10 | The slowest sync batches of a large replay waited for the compaction merge in flight, about 1 s. The flush also spanned two installs of 3 ms, their sweeps of 9 to 52 ms, and its own L0 writes; the tab's load of the new runs took 2 ms. Sweeping and opening inputs at once moved no replay number apart. |
+| [compaction-file-waits.md](compaction-file-waits.md) | shipped, 2026-11-25 | A compaction step waited on its files for 41 s of 60 s. One write in flight and one window read ahead took the replay at 200,000 issues from 15.1k to 18.3k ops/s. Always on, it slowed writes at 20,000 issues, so only a step a flush waits for overlaps. |
+| [quiet-l0-merge.md](quiet-l0-merge.md) | shipped, 2026-12-22 | Merging L0 from two runs on after 2 s without a write made cold tracker goals 1.13 to 2.79× faster on one seed, for 1.22× the compaction bytes. |
+| [l0-step-levels.md](l0-step-levels.md) | shipped, 2026-12-31 | In a replay of 200,000 issues L1 grew to 290 MB, and each L0 step rewrote all of it. Merging new runs with each other first made that replay 1.6× faster for half the bytes. |
+| [host-install-stalls.md](host-install-stalls.md) | rejected, 2026-12-10 | The slowest sync batches of a large replay waited for the compaction merge in flight, about 1 s. Sweeping and opening inputs at once moved no replay number apart. |
 
 ## kv wasm engine
 

@@ -392,45 +392,41 @@ A compaction install can take the section between two runs.
 ### L0 stop
 
 At `l0StopRuns` L0 runs, a flush publishes nothing and waits for the next compaction step to
-install. The stop is one less than the source limit of a merge, so one step can take all of L0. If the compaction
+install. The stop is one less than the source limit of a merge, so one step can take almost all of L0. If the compaction
 pass it waits for ([Installing](#installing)) ends without an install, the flush publishes its run anyway. A compaction that cannot help
 delays a flush by that pass, and the one in progress, and never blocks it. While another host compacts, the flush waits for that host's pass to end.
 
 ## Compaction
 
-Compaction keeps a leveled layout.
+Compaction keeps a leveled layout. Levels are created as they fill, with no maximum depth. Budgets count bytes on disk. L1 to L3 hold merged runs with too few bytes to rewrite L4 for.
 
 | Level | Runs | Budget |
 |---|---|---|
 | L0 | Overlap, newest first | 4 runs |
-| L1 | Disjoint, sorted by key | 40 MiB |
-| Ln | Disjoint, sorted by key | 40 MiB × 10^(n−1) |
-
-Levels are created as they fill, with no maximum depth. Budgets count bytes on disk.
+| L1 to L4 | Disjoint, sorted by key | 40 MiB each |
+| Ln, n > 4 | Disjoint, sorted by key | 40 MiB × 10^(n−4) |
 
 ### Planning
 
 The planner reads only the manifest. It first drops the runs that one mark covers whole, which a
 scan with no bounds would skip (see [Reads](#reads)). That step reads and writes no run. Otherwise
-the planner scores each level and serves the highest score. On a tie the shallower level wins.
+the planner scores each level and serves the highest score, so L0 can pass 4 runs while a deeper level is further over budget. On a tie the shallower level wins.
 
-* L0 scores its run count over 4, and reports at 4 runs, or at 2 in the pass of a [quiet](#installing) database. Its step merges the oldest L0 runs, at
-  most `l0StopRuns`, with the L1 runs whose ranges overlap them.
-* A deeper level scores its bytes over its budget, and reports past 1. Its step picks the run
-  whose overlapping bytes in the next level are the smallest fraction of its own size, and merges
-  it with those runs into the next level.
-* When no level reports, a mark step takes the first run that keeps a range delete from retiring: the
+* L0 scores its run count over 4, and reports at 4 runs, or at 2 in the pass of a [quiet](#installing) database. Its step takes the oldest L0 runs, at most `maxSources − 4`, and the
+  runs they overlap in L1. It goes on down, to L4 at most, while the runs it overlaps in the next level hold no more bytes than
+  it has taken, or fit L4's budget with them, and writes to the last level it reached.
+* A deeper level scores its bytes over its budget, and reports past 1. Its step picks the run whose overlapping bytes in the
+  next level are the smallest fraction of its own size, and merges it with those runs into the next level, or from L1 to L3 with all it overlaps down to L4.
+* When no level reports, the first run in L1 to L3 moves down to L4 the same way, so only a database that new runs keep busy has these levels.
+* Last, a mark step takes the first run that keeps a range delete from retiring: the
   L0 step for an L0 run, otherwise that run alone, rewritten into its own level.
-
-Scoring lets L0 pass 4 runs while a deeper level is further over budget. If L0 always went
-first, L1 would never be pushed down.
 
 A plan is `bottom` when no run below the output level overlaps the inputs. Only a bottom merge drops tombstones.
 
 ### Merging
 
 A merge step reads its inputs as sources, newest first. Each L0 run is one source. The disjoint
-overlapped runs of the next level are one source together. A step has at most `maxSources` sources.
+overlapped runs of each deeper level are one source together. A step has at most `maxSources` sources.
 
 The merge is a session that the host pumps. The host opens it with each input run's size and block index, as the manifest
 records them, and the session owns every offset. Each pump stops between two keys and asks the host for one thing:
@@ -449,7 +445,7 @@ checks a run's CRC before it uses its last entries. Outputs are runs of ~4 MiB, 
 
 A step holds about one read window of blocks per source, the input runs' indexes as the host passed
 them, and four bytes per input block, plus the open output block and its bloom and index. A step that a flush waits for, and an L0 step of over half `maxSources`, keeps one write in flight
-and reads its last source, the output level, a window ahead. A corrupt input or a failed read or write installs nothing and deletes every output.
+and reads its last source, the deepest level it takes, a window ahead. A corrupt input or a failed read or write installs nothing and deletes every output.
 
 ### Memory budget
 

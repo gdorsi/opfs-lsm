@@ -24,7 +24,7 @@ export async function readPastViewCallback(
   const name = `view-read-${process.pid}-${++n}`;
   const db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host) });
   opened.push(db);
-  // Three L0 runs: one more flush starts a compaction into L1.
+  // Three L0 runs: one more flush starts a compaction into L4.
   for (let i = 0; i < 3; i++) {
     await db.put(utf(`k${i}`), utf(`v${i}`));
     await ingest(db);

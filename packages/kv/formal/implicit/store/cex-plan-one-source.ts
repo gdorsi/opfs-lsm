@@ -1,8 +1,8 @@
 /**
  * LV4 counterexample (internal): `planCompaction(meta, maxSources)` promises
  * a step of at most `maxSources` sources, and an L0 step takes
- * `l0.slice(-(maxSources - 1))`. At maxSources 1 that is `slice(-0)`, every
- * L0 run, so the step reads all of L0 plus L1 instead of none.
+ * `l0.slice(-(maxSources - BASE_LEVEL))`. At maxSources 4 that is
+ * `slice(-0)`, every L0 run, so the step reads all of L0 instead of none.
  *
  * `hostBudget` never gives fewer than 18 sources (budget.z3.py, BU1), so no
  * public call reaches it; the planner states the precondition.
@@ -25,10 +25,10 @@ const l0 = (i: number): RunMeta => ({
   marksThrough: asSeq(i),
 });
 const runs = [5, 4, 3, 2, 1].map(l0);
-const plan = planCompaction({ runs, marks: NO_MARKS }, 1);
+const plan = planCompaction({ runs, marks: NO_MARKS }, 4);
 const sources = plan?.kind === "merge" ? plan.sources.length : 0;
-console.log(`maxSources 1, ${runs.length} L0 runs: the plan reads ${sources} sources`);
-if (sources > 1) {
-  console.error(`COUNTEREXAMPLE LV4: planCompaction with maxSources 1 plans ${sources} sources`);
+console.log(`maxSources 4, ${runs.length} L0 runs: the plan reads ${sources} sources`);
+if (sources > 4) {
+  console.error(`COUNTEREXAMPLE LV4: planCompaction with maxSources 4 plans ${sources} sources`);
   process.exit(1);
 }

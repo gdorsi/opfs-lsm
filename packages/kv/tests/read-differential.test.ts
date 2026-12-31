@@ -11,7 +11,7 @@ import { compactHost } from "./compact-host.js";
  * shared prefixes, keys up to the 8 KiB limit, runs of FF and 00 bytes,
  * values that fill several blocks and evict pages from a 1 MiB cache,
  * range bounds that land between and on keys in the middle of blocks, and
- * a host with small flush runs and few merge sources, so L0 runs and L1
+ * a host with small flush runs and few merge sources, so L0 runs and L4
  * runs coexist. Views and range iterators stay open across writes,
  * flushes and compactions, and every read API answers: get, getMany with
  * repeated keys and with decode, range, count, rangeValues and rangeJoin.
@@ -101,7 +101,7 @@ async function run(seed: number): Promise<void> {
   const rnd = (k: number) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % k;
   const keys = keysOf(rnd);
   const fs = new MemoryFs();
-  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30, flushRunBytes: 2048, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 3 });
+  const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30, flushRunBytes: 2048, l0StopRuns: Number.POSITIVE_INFINITY, maxSources: 6 });
   const name = `read-differential-${process.pid}-${++n}`;
   const cache = seed % 2 === 1 ? { cacheBytes: 1 << 20 } : {};
   db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0, ...cache });
@@ -275,7 +275,7 @@ async function run(seed: number): Promise<void> {
 }
 
 for (const seed of Array.from({ length: Number(process.env.KV_READ_SEEDS ?? 8) }, (_, i) => i + 1)) {
-  it(`reads agree with the oracle over many and long keys, several blocks, L0 over L1, and views and scans across writes (seed ${seed}, ${seed % 2 === 1 ? "1 MiB" : "default"} cache)`, async () => {
+  it(`reads agree with the oracle over many and long keys, several blocks, L0 over L4, and views and scans across writes (seed ${seed}, ${seed % 2 === 1 ? "1 MiB" : "default"} cache)`, async () => {
     expect.hasAssertions();
     await run(seed);
   }, 120_000);

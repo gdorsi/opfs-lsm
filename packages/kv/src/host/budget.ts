@@ -54,16 +54,16 @@ export type HostBudget = {
   readonly chunkBytes: number;
   /** How much of a run's end a merge reads first. Never above `chunkBytes`, or every source's window grows to it. */
   readonly tailBytes: number;
-  /** The most sources one merge step reads: the L0 runs it takes plus one L1 source. */
+  /** The most sources one merge step reads: the L0 runs it takes plus one source for each level it goes through. */
   readonly maxSources: number;
   /** Op bytes of WAL records folded into one L0 run. A larger backlog becomes several runs. */
   readonly flushRunBytes: number;
   /**
    * L0 runs at which a flush waits for a compaction step to install before it
-   * publishes another. One less than `maxSources`, so one step can take all of
-   * L0. A step takes the L0 runs that exist when it starts, and a stop at S
-   * settles near S/2 runs per step, so a low stop cuts steps short and each
-   * one rewrites all of L1.
+   * publishes another. One less than `maxSources`, so one step can take almost
+   * all of L0. A step takes the L0 runs that exist when it starts, and a stop
+   * at S settles near S/2 runs per step, so a low stop cuts steps short and
+   * more of them rewrite the levels below.
    */
   readonly l0StopRuns: number;
   /** About how many input bytes a step merges between turns of the event loop. */
@@ -91,8 +91,8 @@ const CHUNK_STEP = 32 << 10;
 /** Usually a run's whole footer and bloom, so one read opens it. */
 const TAIL_BYTES = 128 << 10;
 /**
- * The most sources a step reads. A step reads all of L1 with random keys, so
- * it should take many L0 runs. The sweep that chose this went no higher, so
+ * The most sources a step reads. A step reads all of a level with random keys,
+ * so it should take many L0 runs. The sweep that chose this went no higher, so
  * a larger budget buys no more.
  */
 const MAX_SOURCES = 49;

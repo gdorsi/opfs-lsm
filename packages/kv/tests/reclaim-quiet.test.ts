@@ -85,7 +85,7 @@ async function holdReclaimLock(): Promise<() => void> {
 
 /** A run file no generation lists: what a compaction that crashed before its install leaves behind. */
 async function orphan(): Promise<void> {
-  const file = await (await openBrowserFs(NAME)).create("l1/c9.0.sst");
+  const file = await (await openBrowserFs(NAME)).create("l4/c9.0.sst");
   await file.write(utf("orphan"));
   await file.finish();
 }
@@ -93,7 +93,7 @@ async function orphan(): Promise<void> {
 /** Long enough for every host to run the pass of a database that went quiet. */
 const quietPass = () => new Promise((resolve) => setTimeout(resolve, 100));
 
-/** Three L0 runs: one more flush starts a compaction into L1. Returns their paths. */
+/** Three L0 runs: one more flush starts a compaction into L4. Returns their paths. */
 async function threeRuns(db: Db): Promise<string[]> {
   for (let i = 0; i < 3; i++) {
     await db.put(utf(`k${i}`), utf(`v${i}`));
@@ -103,11 +103,11 @@ async function threeRuns(db: Db): Promise<string[]> {
   return runs("l0/");
 }
 
-/** The flush that compacts the three runs into L1. The tabs that read them keep them on disk. */
+/** The flush that compacts the three runs into L4. The tabs that read them keep them on disk. */
 async function compact(db: Db): Promise<void> {
   await db.put(utf("k3"), utf("v3"));
   await ingest(db);
-  expect(runs("l1/").length).toBeGreaterThan(0);
+  expect(runs("l4/").length).toBeGreaterThan(0);
 }
 
 /** The run files on disk under `dir`, as paths in the database's folder. */
@@ -242,7 +242,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const other = await deafTab(host, (fs) =>
       Object.assign(Object.create(fs) as ReadFs, {
         open: async (path: string) => {
-          if (!lose || !path.startsWith("l1/")) return fs.open(path);
+          if (!lose || !path.startsWith("l4/")) return fs.open(path);
           lose = false;
           return undefined;
         },
@@ -285,7 +285,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
       await compact(db);
       await new Promise<void>((resolve) => (end = resolve));
     });
-    await vi.waitFor(() => expect(runs("l1/").length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(runs("l4/").length).toBeGreaterThan(0));
     await new Promise((resolve) => setTimeout(resolve, 100));
     await db.close();
     end();
@@ -336,7 +336,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const live = runs("l");
     await orphan();
     await quietPass();
-    expect(runs("l1/")).toHaveLength(1);
+    expect(runs("l4/")).toHaveLength(1);
 
     await tab(newHost());
     await vi.waitFor(() => expect(runs("l")).toEqual(live));
@@ -354,7 +354,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     await quietPass();
     await orphan();
     await quietPass();
-    expect(runs("l1/")).toHaveLength(1);
+    expect(runs("l4/")).toHaveLength(1);
 
     await tab(host);
     await vi.waitFor(() => expect(runs("l")).toEqual(live));
@@ -392,7 +392,7 @@ describe("a quiet database gives back the runs a compaction replaced", () => {
     const release = await holdReclaimLock();
     await db.put(utf("k3"), utf("v3"));
     await flush();
-    expect(runs("l1/").length).toBeGreaterThan(0);
+    expect(runs("l4/").length).toBeGreaterThan(0);
     expect(runs("l0/")).toEqual(expect.arrayContaining(inputs));
     await db.close();
     release();
@@ -432,7 +432,7 @@ describe("a quiet database gives back the runs a range delete hides", () => {
     await threeRuns(db);
     await db.batch((tx) => tx.deleteRange({}));
 
-    await vi.waitFor(() => expect([...runs("l0/"), ...runs("l1/")]).toEqual([]));
+    await vi.waitFor(() => expect([...runs("l0/"), ...runs("l4/")]).toEqual([]));
     expect(await db.get(utf("k0"))).toBeUndefined();
   });
 });
