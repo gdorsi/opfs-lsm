@@ -219,18 +219,18 @@ class Reader {
   /**
    * Append to `lengths` the length of each block the `len` bytes of a run's
    * index name (abi.md, "Wire formats"):
-   *   u32 blocks | per block: varint separator length, varint block length
-   *   | separators | u32 crc32
+   *   u32 blocks | per block: varint separator length, varint block length,
+   *   varint puts | separators | u32 crc32
    * Blocks sit back to back from offset 0 and end at or before `limit`.
-   * Returns where they end, or an error status. The separators are not read.
+   * Returns where they end, or an error status. The put counts and the separators are not used.
    */
   private indexBlocks(index: usize, len: usize, limit: usize): i64 {
     if (len < 8) return TRUNCATED;
     const end = len - 4;
     if (crc32(index, end) != load<u32>(index + end)) return CRC_MISMATCH;
     const count = <usize>load<u32>(index);
-    // A block takes two bytes at least, so a count the bytes cannot hold sizes nothing.
-    if (count > (end - 4) >> 1) return TRUNCATED;
+    // A block takes three bytes at least, so a count the bytes cannot hold sizes nothing.
+    if (count > (end - 4) / 3) return TRUNCATED;
     const lengths = this.lengths;
     if (!lengths.tryReserve(count << 2)) return OUT_OF_MEMORY;
     const walk = this.walk;
@@ -240,7 +240,7 @@ class Reader {
     for (let i: usize = 0; i < count; i++) {
       const sep = walk.varint(index, end);
       const length = walk.varint(index, end);
-      if (sep < 0 || length < 0 || <usize>length > limit - next) return TRUNCATED;
+      if (sep < 0 || length < 0 || walk.varint(index, end) < 0 || <usize>length > limit - next) return TRUNCATED;
       seps += sep;
       next += <usize>length;
       store<u32>(lengths.ptr + lengths.len, <u32>length);

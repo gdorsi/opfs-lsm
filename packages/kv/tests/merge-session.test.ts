@@ -350,7 +350,7 @@ describe("what a CRC cannot catch, both sessions refuse", () => {
     const blocks = index.sepEnd.length;
     // The first block ends a byte late and the second starts there: the lengths still add up to the data.
     const moved = { ...index, blockStart: index.blockStart.map((start, b) => (b === 1 ? start + 1 : start)) };
-    const short = { sepBytes: index.sepBytes.subarray(0, index.sepEnd[blocks - 2]!), sepEnd: index.sepEnd.subarray(0, -1), blockStart: index.blockStart.subarray(0, -1) };
+    const short = { sepBytes: index.sepBytes.subarray(0, index.sepEnd[blocks - 2]!), sepEnd: index.sepEnd.subarray(0, -1), blockStart: index.blockStart.subarray(0, -1), puts: index.puts.subarray(0, -1) };
     const other = encodeRunRef(puts("a", "b", "c")).body;
     for (const bad of [indexBlob(moved), indexBlob(short), sstRunEnd(other).index]) expect(await ends([run], [bad])).toEqual(bothRefuse);
   });

@@ -2,14 +2,14 @@
   "formats": {
     "docstore catalog": 6,
     "kv sst": 4,
-    "kv generation": 7
+    "kv generation": 8
   },
   "schemas": {
     "examples/linearlite-docstore/src/main.tsx": "eafef5fc739c",
     "examples/linearlite-tanstackdb/src/app/open.ts": "ce8172706546"
   },
   "dataVersions": {
-    "examples/linearlite-docstore/src/main.tsx": 15,
-    "examples/linearlite-tanstackdb/src/app/open.ts": 10
+    "examples/linearlite-docstore/src/main.tsx": 16,
+    "examples/linearlite-tanstackdb/src/app/open.ts": 11
   }
 }

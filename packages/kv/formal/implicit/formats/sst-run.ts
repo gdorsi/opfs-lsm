@@ -98,6 +98,7 @@ async function checkRun(input: SstEntry[], bounds: [number, number, boolean, boo
     const start = index.blockStart[b]!;
     const length = index.blockStart[b + 1]! - start;
     const w = new RecordWalker(blockBytes(body, view, start, length));
+    let puts = 0;
     const prefix = body.slice(w.prefixAt, w.prefixAt + w.prefixLen);
     const offsets: number[] = [];
     const keys: Uint8Array[] = [];
@@ -106,8 +107,10 @@ async function checkRun(input: SstEntry[], bounds: [number, number, boolean, boo
       w.next();
       const key = Uint8Array.from([...prefix, ...body.subarray(w.keyAt, w.keyAt + w.keyLen)]);
       keys.push(key);
+      if (w.isPut()) puts++;
       read.push(w.isPut() ? { kind: "put", key, value: w.valueInPlace().slice(), seq: w.seq() } : { kind: "del", key, seq: w.seq() });
     }
+    if (index.puts[b] !== puts) return `S-LAYOUT: block ${b} holds ${puts} puts, its index says ${index.puts[b]}`;
     if (w.o !== w.end) return `S-LAYOUT: block ${b} records end at ${w.o}, its table at ${w.end}`;
     if (w.count > 4) seen.tabled++;
     if (w.count === 1 && length > BLOCK_TARGET) seen.bigSingles++;

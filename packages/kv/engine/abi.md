@@ -119,9 +119,10 @@ run head         u32 entries · u32 size · u32 first_key_len · u32 last_key_le
 refs             ref_count × (u64 seq · u32 at): the large puts of the run,
                  in key order
 index            u32 blocks · blocks × (varint separator_len · varint
-                 block_len) · the separators, back to back · u32 crc32 of
-                 every byte of the index before it. It is the run's block
-                 index as the manifest stores it (docs/manifest-format.md).
+                 block_len · varint puts) · the separators, back to back ·
+                 u32 crc32 of every byte of the index before it. It is the
+                 run's block index as the manifest stores it
+                 (docs/manifest-format.md).
                  In a result it runs to the end of the result
 marks block      u32 count · per mark: u32 start_len · start · u8 has_end
                  · (u32 end_len · end, when has_end is 1) · u64 through

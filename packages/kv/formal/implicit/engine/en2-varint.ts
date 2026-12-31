@@ -56,13 +56,14 @@ for (const v of values) {
   const back = h.h_varint(at, 0, len);
   if (back !== BigInt(v) || h.h_varint_at() >>> 0 !== len) fail("en2 BlockWalk.varint does not read back writeVarint", { v, back, at: h.h_varint_at() });
 
-  // An index of one block whose separator is empty and whose length is v.
-  const body = Uint8Array.of(1, 0, 0, 0, 0, ...got);
+  // An index of one block whose separator is empty and whose length and count of puts are v.
+  const body = Uint8Array.of(1, 0, 0, 0, 0, ...got, ...got);
   const index = new Uint8Array(body.length + 4);
   index.set(body);
   new DataView(index.buffer).setUint32(body.length, crc32(body), true);
   const decoded = decodeIndex(index, v);
   if (decoded.blockStart[1] !== v) fail("en2 decodeIndex reads another block length", { v, got: decoded.blockStart[1] });
+  if (decoded.puts[0] !== v) fail("en2 decodeIndex reads another count of puts", { v, got: decoded.puts[0] });
 
   if (v <= 1 << 22) {
     // u32 count 1 | varint prefix 0 | del record: tag, seq, varint key length v, v key bytes.

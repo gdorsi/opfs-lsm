@@ -60,6 +60,8 @@ export type BlockIndex = {
   readonly sepEnd: Uint32Array;
   /** File offset of block i; `blockStart[blocks]` is the end of the data, where the Bloom filter starts. */
   readonly blockStart: Uint32Array;
+  /** How many records of block i are puts. */
+  readonly puts: Uint32Array;
 };
 
 /** Bytes of one reference of `RunEnd.refs`. */
@@ -76,8 +78,8 @@ export type RunEnd = {
   readonly range?: KeyRange;
   /**
    * The run's block index, the only one there is: the run file holds none.
-   * It is u32 blocks, each block's separator length and byte length as
-   * varints, the separators, then a CRC-32 of all of it: `BlockIndex` less
+   * It is u32 blocks, each block's separator length, byte length and count
+   * of puts as varints, the separators, then a CRC-32 of all of it: `BlockIndex` less
    * its prefix sums. A reader checks it with `decodeIndex` when it first
    * needs it.
    */
@@ -99,8 +101,8 @@ export function decodeIndex(blob: Uint8Array, bytes: number): BlockIndex {
   const bad = (): never => throwCorrupt("sst index");
   if (end < 4 || crc32(blob.subarray(0, end)) !== view.getUint32(end, true)) bad();
   const blocks = view.getUint32(0, true);
-  // A block takes two bytes at least, so a count the bytes cannot hold sizes no array.
-  if (blocks * 2 > end - 4) bad();
+  // A block takes three bytes at least, so a count the bytes cannot hold sizes no array.
+  if (blocks * 3 > end - 4) bad();
   let o = 4;
   // A read past the bytes gives no byte, which ends no varint.
   const varint = (): number => {
@@ -114,14 +116,16 @@ export function decodeIndex(blob: Uint8Array, bytes: number): BlockIndex {
   };
   const sepEnd = new Uint32Array(blocks);
   const blockStart = new Uint32Array(blocks + 1);
+  const puts = new Uint32Array(blocks);
   let seps = 0;
   let start = 0;
   for (let b = 0; b < blocks; b++) {
     sepEnd[b] = seps += varint();
     blockStart[b + 1] = start += varint();
+    puts[b] = varint();
   }
   if (start > bytes || o + seps !== end) bad();
-  return { sepBytes: blob.subarray(o, end), sepEnd, blockStart };
+  return { sepBytes: blob.subarray(o, end), sepEnd, blockStart, puts };
 }
 
 /** A run's bytes and its `RunEnd`. */
