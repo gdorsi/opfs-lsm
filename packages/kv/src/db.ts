@@ -1289,7 +1289,7 @@ function createDb(
     async count(range) {
       ensureOpen();
       const layers = installed;
-      const step = scanStep(mem, layers.levels, marks(), range);
+      const step = scanStep(mem, layers.levels, marks(), range, true);
       return holding(layers, () => countOf(step));
     },
     range: (range) =>

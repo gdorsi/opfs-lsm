@@ -63,6 +63,7 @@ describe("manifest", () => {
       sepBytes: new Uint8Array(300).fill(7),
       sepEnd: Uint32Array.of(0, 1, 1, 300, 300),
       blockStart: Uint32Array.of(0, 5, 5 + 2 ** 7, 5 + 2 ** 15, 5 + 2 ** 22, 2 ** 32 - 41),
+      puts: Uint32Array.of(0, 1, 127, 128, 2 ** 20),
     };
     const meta: GenerationMeta = {
       generation: asGeneration(3),
@@ -91,16 +92,16 @@ describe("manifest", () => {
     expect(back.runs.map((r) => decodeIndex(r.index, r.bytes))).toEqual([sstBlockIndex(blocks), decodeIndex(NO_BLOCKS, 0), edges]);
   });
 
-  it("stores a block of a run in four bytes and its separator", () => {
+  it("stores a block of a run in six bytes and its separator", () => {
     const body = encodeSstRef(indexWorkload(2_000));
     const index = sstBlockIndex(body);
     expect(index.sepEnd.length).toBeGreaterThan(10);
-    expect(sstRunEnd(body).index.byteLength - NO_BLOCKS.byteLength).toBeLessThanOrEqual(index.sepBytes.byteLength + 4 * index.sepEnd.length);
+    expect(sstRunEnd(body).index.byteLength - NO_BLOCKS.byteLength).toBeLessThanOrEqual(index.sepBytes.byteLength + 6 * index.sepEnd.length);
   });
 
 
 
-  it.each([1, 2, 3, 4, 5, 6])("refuses a version %i manifest rather than read it as version 7", (version) => {
+  it.each([1, 2, 3, 4, 5, 6, 7])("refuses a version %i manifest rather than read it as version 8", (version) => {
     const meta: GenerationMeta = { generation: asGeneration(2), runs: [{ path: "l0/1-1.sst", level: 0, bytes: 90, marksThrough: asSeq(7), index: NO_BLOCKS, refs: NO_REFS }], through: asSeq(7), marks: NO_MARKS };
     const buf = rewritten(encodeGeneration(meta), (view) => view.setUint32(4, version, true));
     expect(() => decodeGeneration(buf)).toThrow(CorruptDatabaseError);
@@ -108,14 +109,14 @@ describe("manifest", () => {
   });
 
   describe("a run's block index", () => {
-    const index = { sepBytes: utf("ab"), sepEnd: Uint32Array.of(1, 2), blockStart: Uint32Array.of(0, 100, 200) };
+    const index = { sepBytes: utf("ab"), sepEnd: Uint32Array.of(1, 2), blockStart: Uint32Array.of(0, 100, 200), puts: Uint32Array.of(3, 4) };
     const valid = indexBlob(index);
-    // A u32 block count, a separator length and a block size for each block, one byte each here, the two separator bytes, then the CRC.
+    // A u32 block count, a separator length, a block size and a count of puts for each block, one byte each here, the two separator bytes, then the CRC.
     const changes: [string, (blob: Uint8Array) => Uint8Array][] = [
       ["more blocks than the bytes left could hold", (b) => (new DataView(b.buffer).setUint32(0, 0xffffffff, true), b)],
       ["one block more than it holds", (b) => (new DataView(b.buffer).setUint32(0, 3, true), b)],
-      ["a separator longer than the bytes left", (b) => ((b[6] = 2), b)],
-      ["a block that ends past the run", (b) => ((b[7] = 101), b)],
+      ["a separator longer than the bytes left", (b) => ((b[7] = 2), b)],
+      ["a block that ends past the run", (b) => ((b[8] = 101), b)],
       ["a length of more than five bytes", (b) => (b.fill(0xff, 4, 9), b)],
       ["bytes after the separators", (b) => Uint8Array.of(...b.subarray(0, -4), 0, 0, 0, 0, 0)],
     ];

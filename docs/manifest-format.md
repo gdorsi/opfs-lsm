@@ -5,7 +5,7 @@ The byte layout of a manifest, `m/<generation>.mft`, with the generation written
 
 ```layout
 | u32 magic       "OLGN" (0x4f4c474e)                                        |
-| u32 version     7                                                          |
+| u32 version     8                                                          |
 | u64 generation                                                             |
 | u64 through                                                                |
 | u32 head bytes  the size of the head, its CRC included                     |
@@ -43,7 +43,7 @@ per mark:
 
 index:
 | u32 block count                                                            |
-| varint separator length, varint block length        once per block         |
+| varint separator length, varint block length, varint puts   once per block |
 | separators      back to back, in block order                               |
 | u32 crc32       of every byte of the index before it                       |
 
@@ -68,8 +68,9 @@ last run's. A tab checks and decodes an index when it first reads the run. The b
 offset 0, so the block lengths before a block add up to its offset, and all of them to the offset
 of the run's bloom filter. The separator of a block is the shortest prefix of its first key that
 sorts above the last key of the block before it, and the whole first key for block 0. A key can
-only be in the last block whose separator is not above it. Varints are unsigned LEB128, at most 5
-bytes.
+only be in the last block whose separator is not above it. `puts` is how many of the block's
+records are puts, large ones included, so a count can take a block without reading it. Varints are
+unsigned LEB128, at most 5 bytes.
 
 Runs are listed L0 first, newest first. Each deeper level follows, with its runs sorted by
 smallest key. Reads use that order directly.

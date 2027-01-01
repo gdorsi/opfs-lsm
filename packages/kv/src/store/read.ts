@@ -205,6 +205,7 @@ export class RunLevel {
       next() {
         cur?.next();
       },
+      pass: (until, max, skip) => cur?.pass?.(until, max, skip) ?? 0,
     };
   }
 }
@@ -249,9 +250,13 @@ function createMerge(
   cursors: readonly LayerCursor[],
   reverse: boolean,
   skip: number,
-): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number] {
+): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number, pass: (max: number) => number] {
   /** The source of the entry `next` returned last. */
   let source = -1;
+  /** How many times in a row `pass` ran after an entry of `source` with no other source between them. */
+  let wins = 0;
+  /** What `pass` may still spend on searches, in 16ths of a step. */
+  let credit = 0;
   /** `heads[s]` is the entry source `s` waits on while it is in `order`. */
   const heads = new Array<LayerEntry>(cursors.length);
   /** The waiting sources, the one with the next key last: `order[size - 1]`. */
@@ -315,11 +320,13 @@ function createMerge(
     if (misses) return allMissed(misses);
     if (size === 0) return undefined;
     const top = order[--size]!;
+    if (top !== source) wins = 0;
     cursors[top]!.next();
     moved[movedCount++] = top;
     // Every older source that holds the same key steps past it.
     while (size > 0 && tied[order[size - 1]!] !== -1) {
       const dup = order[--size]!;
+      wins = 0;
       cursors[dup]!.next();
       moved[movedCount++] = dup;
     }
@@ -327,7 +334,25 @@ function createMerge(
     return heads[top]!;
   }
 
-  return [next, () => source];
+  /**
+   * After a `next` that gave an entry, `ScanStep.pass`. What one source holds
+   * before the next key of every other is in no other source, so it passes
+   * there with no compare and no entry made. Finding that key in the source
+   * costs about 3 steps, which a short row does not pay back. So a search takes
+   * 4 steps of credit, each entry it passes gives one back, and each step a
+   * 16th: whatever the rows look like, searches add less than a 16th to a count.
+   */
+  function pass(max: number): number {
+    const cursor = cursors[source]!;
+    credit++;
+    if (++wins < 2 || credit < 0 || !cursor.pass) return 0;
+    const passed = cursor.pass(size > 0 ? heads[order[size - 1]!]!.key : undefined, max, skip);
+    // At most 32 steps, so a long row does not pay for many bad searches later.
+    credit = Math.min(credit + 16 * (passed - 4), 16 * 32);
+    return passed;
+  }
+
+  return [next, () => source, pass];
 }
 
 /** How many leading bytes every key inside `bounds` shares: a key between two keys starts with what both start with. */
@@ -349,7 +374,15 @@ function marksIn(marks: Marks, bounds: ScanBounds | undefined): Marks {
  * misses; after a Miss, call it again once the Miss is ready and it goes on
  * from the same place.
  */
-export type ScanStep = () => Maybe<LayerEntry | undefined>;
+export type ScanStep = {
+  (): Maybe<LayerEntry | undefined>;
+  /**
+   * For a caller that needs no entry, right after a step that gave one:
+   * passes some of the live puts that follow, at most `max`, and returns how
+   * many. Zero says nothing about what is left.
+   */
+  pass?: (max: number) => number;
+};
 
 /** The large put `e` as a row that holds `value`, its loaded bytes. */
 function loaded(e: LayerEntry, value: Uint8Array): MemRow {
@@ -387,15 +420,18 @@ export function withValues(step: ScanStep, keep?: (value: Uint8Array) => boolean
  * versions are skipped.
  */
 export function liveStep(cursors: readonly LayerCursor[], marks: Marks, bounds?: ScanBounds, reverse = false): ScanStep {
-  const [next] = createMerge(cursors, reverse, boundsPrefix(bounds));
+  const [next, , pass] = createMerge(cursors, reverse, boundsPrefix(bounds));
   const inside = marksIn(marks, bounds);
-  return () => {
+  const step: ScanStep = () => {
     for (;;) {
       const e = next();
       if (e instanceof Miss || !e) return e;
       if (isLiveEntry(e, inside)) return e;
     }
   };
+  // Under a mark a put is live by its seq, which passing it does not read.
+  if (inside.length === 0) step.pass = pass;
+  return step;
 }
 
 /**
@@ -457,7 +493,7 @@ export async function countOf(step: ScanStep): Promise<number> {
     let e = step();
     if (e instanceof Miss) e = await untilHit(step, e);
     if (!e) return n;
-    n++;
+    n += 1 + (step.pass?.(Infinity) ?? 0);
   }
 }
 

@@ -177,14 +177,19 @@ export function entryFields(b: Uint8Array): LengthField[] {
   return fields;
 }
 
-/** The block count of a run's index (packages/kv/engine/abi.md, "Wire formats"), then each block's separator length and byte length. */
+/** The block count of a run's index (packages/kv/engine/abi.md, "Wire formats"), then each block's separator length and byte length. A merge does not use a block's count of puts, so it is left out. */
 export function indexFields(index: Uint8Array): LengthField[] {
+  return blockFields(index).filter((_, i) => i === 0 || i % 3 !== 0);
+}
+
+/** The block count, then each block's separator length, byte length and count of puts. */
+function blockFields(index: Uint8Array): LengthField[] {
   const fields: LengthField[] = [];
   if (index.byteLength < 4) return fields;
   fields.push({ at: 0, width: 4, varint: false });
   const blocks = new DataView(index.buffer, index.byteOffset, index.byteLength).getUint32(0, true);
   let o = 4;
-  for (let i = 0; i < 2 * blocks; i++) {
+  for (let i = 0; i < 3 * blocks; i++) {
     const v = readVarint(index, o);
     if (!v) break;
     fields.push({ at: o, width: v.width, varint: true });
@@ -195,16 +200,16 @@ export function indexFields(index: Uint8Array): LengthField[] {
 
 /** What an index `indexFields` reads through holds: each block's separator length and byte length, and the separators. */
 export function unpackIndex(index: Uint8Array): { lengths: [sep: number, block: number][]; seps: Uint8Array } {
-  const fields = indexFields(index).slice(1);
+  const fields = blockFields(index).slice(1);
   const value = (f: LengthField) => readVarint(index, f.at)!.value;
-  const lengths = Array.from({ length: fields.length >> 1 }, (_, b): [number, number] => [value(fields[2 * b]!), value(fields[2 * b + 1]!)]);
+  const lengths = Array.from({ length: Math.floor(fields.length / 3) }, (_, b): [number, number] => [value(fields[3 * b]!), value(fields[3 * b + 1]!)]);
   const last = fields[fields.length - 1];
   return { lengths, seps: index.slice(last ? last.at + last.width : 4, index.byteLength - 4) };
 }
 
-/** An index of blocks with these lengths over `seps`, under a CRC that matches. */
+/** An index of blocks with these lengths and no puts over `seps`, under a CRC that matches. */
 export function packIndex(lengths: readonly (readonly [sep: number, block: number])[], seps: Uint8Array): Uint8Array {
-  const index = concat([u32s([lengths.length]), ...lengths.flatMap(([sep, block]) => [varint(sep), varint(block)]), seps, new Uint8Array(4)]);
+  const index = concat([u32s([lengths.length]), ...lengths.flatMap(([sep, block]) => [varint(sep), varint(block), varint(0)]), seps, new Uint8Array(4)]);
   fixIndexCrc(index);
   return index;
 }

@@ -192,7 +192,7 @@ function blocksOf(run: EncodedRun): { sep: Uint8Array; keys: Uint8Array[] }[] {
   const view = new DataView(run.body.buffer, run.body.byteOffset, run.body.byteLength);
   return [...index.sepEnd].map((end, i) => {
     const from = i === 0 ? 0 : index.sepEnd[i - 1]!;
-    const take = blockEntries(blockBytes(run.body, view, index.blockStart[i]!, index.blockStart[i + 1]! - index.blockStart[i]!));
+    const [take] = blockEntries(blockBytes(run.body, view, index.blockStart[i]!, index.blockStart[i + 1]! - index.blockStart[i]!));
     const keys: Uint8Array[] = [];
     for (let e = take(); e; e = take()) keys.push(e.key.slice());
     return { sep: index.sepBytes.slice(from, end), keys };

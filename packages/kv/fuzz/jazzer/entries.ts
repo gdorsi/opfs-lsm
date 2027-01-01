@@ -10,10 +10,10 @@ import { readFile } from "node:fs/promises";
 import { compareBytes, containsAll } from "../../src/bytes.js";
 import { CorruptDatabaseError } from "../../src/errors.js";
 import { asSeq } from "../../src/seq.js";
-import { keyOf, valueOf, type BlockEntry } from "../../src/store/cursor.js";
+import { keyOf, valueOf } from "../../src/store/cursor.js";
 import { engineMemoryBytes, preloadEngine, readEngineWith } from "../../src/store/engine.js";
 import type { LargeOf } from "../../src/store/memtable.js";
-import { blockBytes, blockEntries, decodeIndex, OFFSET_STRIDE, RecordWalker, reverseBlockEntries, type BlockBytes, type BlockIndex, type SstEntry } from "../../src/store/sst.js";
+import { blockBytes, blockEntries, decodeIndex, OFFSET_STRIDE, RecordWalker, reverseBlockEntries, type BlockBytes, type BlockIndex, type BlockScan, type SstEntry } from "../../src/store/sst.js";
 import { encodeSstRef, sstBlockIndex } from "../../tests/oracle/sst-ref.js";
 import {
   checkDecodeSst,
@@ -99,13 +99,29 @@ const STUB_LARGE: LargeOf = (_seq, at) => () => Promise.resolve(new Uint8Array([
 
 type ScanRow = { key: Uint8Array; value: Uint8Array; kind: "put" | "del"; seq: number; large: boolean };
 
-function drainBlock(step: () => BlockEntry | undefined, limit: number): ScanRow[] {
+function drainBlock([step]: BlockScan, limit: number): ScanRow[] {
   const out: ScanRow[] = [];
   for (let e = step(); e; e = step()) {
     if (out.length >= limit) throw new RuleBroken("blockEntries exceeded record limit");
     out.push({ key: keyOf(e), value: valueOf(e), kind: e.kind, seq: e.seq, large: e.large !== undefined });
   }
   return out;
+}
+
+const putsIn = (rows: readonly ScanRow[]): number => rows.filter((e) => e.kind === "put").length;
+
+/**
+ * The puts a scan gives before the key `until`, when it takes one row and passes at most `max` puts, in turn. It goes on
+ * past `until`, where a pass must neither pass anything nor, in a corrupt block, go back.
+ */
+function countBlock([step, pass]: BlockScan, dir: 1 | -1, until: Uint8Array | undefined, max: number, cap: number): number {
+  let puts = 0;
+  for (let e = step(), rows = 0; e; e = step(), rows++) {
+    if (rows >= cap) throw new RuleBroken("a scan that passes entries exceeded the record limit");
+    if (e.kind === "put" && !(until && compareBytes(keyOf(e), until) * dir >= 0)) puts++;
+    puts += pass(until, max, 0);
+  }
+  return puts;
 }
 
 function sameRows(a: readonly ScanRow[], b: readonly ScanRow[]): boolean {
@@ -141,7 +157,8 @@ function tableMatches(block: BlockBytes): boolean {
 }
 
 function checkBlockScan(block: BlockBytes, lo: Uint8Array | undefined, hi: Uint8Array | undefined, patterns: readonly Uint8Array[]): void {
-  const cap = block.end - block.start + 1;
+  // A corrupt offset table can send a reverse scan to the same records twice, but never to more than the block says it holds.
+  const cap = block.end - block.start < 4 ? 0 : block.view.getUint32(block.start, true);
   const table = tableMatches(block);
   let all: ScanRow[] | undefined;
   try {
@@ -159,7 +176,20 @@ function checkBlockScan(block: BlockBytes, lo: Uint8Array | undefined, hi: Uint8
   };
   const fwd = run(() => drainBlock(blockEntries(block, lo, hi, patterns), cap));
   const rev = run(() => drainBlock(reverseBlockEntries(block, hi, lo, patterns), cap));
+  const whole = run(() => drainBlock(blockEntries(block), cap));
+  const known = { ...block, puts: whole ? putsIn(whole) : cap };
+  const counts = (open: (b: BlockBytes) => BlockScan, dir: 1 | -1, until: Uint8Array | undefined) =>
+    [block, known].flatMap((b) => [1, 3, Infinity].map((max) => run(() => countBlock(open(b), dir, until, max, cap))));
+  const up = counts((b) => blockEntries(b, lo), 1, hi);
+  const down = counts((b) => reverseBlockEntries(b, hi), -1, lo);
   if (all === undefined || !table) return;
+  // Only in a block whose keys ascend does a key found by a search tell what is before it.
+  if (whole?.every((e, i) => i === 0 || compareBytes(whole[i - 1]!.key, e.key) < 0)) {
+    const above = all.filter((e) => !lo || compareBytes(e.key, lo) > 0);
+    for (const [got, puts] of [[up, putsIn(all)], [down, putsIn(above)]] as const) {
+      if (got.some((n) => n !== puts)) throw new RuleBroken(`passing counted ${got.join()} puts where a scan gives ${puts}`);
+    }
+  }
   const want = all.filter((e) => e.kind === "put" && (e.large || containsAll(e.value, patterns)));
   if (!fwd || !sameRows(fwd, want)) throw new RuleBroken("blockEntries(patterns) disagreed with reference filter");
   if (!rev || !sameRows(rev, [...want].reverse())) throw new RuleBroken("reverseBlockEntries(patterns) disagreed with forward scan");
@@ -204,7 +234,8 @@ export function engineScan(data: Uint8Array): void {
       entries.push({ kind: "put", key, value: take(63), seq: asSeq(seq++) });
     }
   }
-  entries.sort((a, b) => compareBytes(a.key, b.key));
+  // Left as they came, the entries make a corrupt block that is out of order.
+  if (!(flags & 64)) entries.sort((a, b) => compareBytes(a.key, b.key));
   const unique: SstEntry[] = [];
   for (const e of entries) if (unique.length === 0 || compareBytes(unique[unique.length - 1]!.key, e.key) !== 0) unique.push(e);
   if (unique.length === 0) return;

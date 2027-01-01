@@ -13,7 +13,7 @@ import { loadWasm, type FlatEngine } from "../fuzz/wasm.js";
  * change, so the digest only changes with the SST format, and DATA_VERSION
  * with it.
  */
-const DIGEST = "1881e1f9c6fe3c140fc829904bc3b249af557a45b32a418c3cc5269a8b7fcf87";
+const DIGEST = "414b969788dd8c0034f989e6c18900b5399fcadd75e836f470ce3e255264e955";
 
 let wasm: FlatEngine;
 
@@ -102,7 +102,7 @@ describe("engine bytes", () => {
             return raw;
           });
           for (const patterns of lists) {
-            const next = blockEntries(b, undefined, undefined, patterns);
+            const [next] = blockEntries(b, undefined, undefined, patterns);
             const parts: Uint8Array[] = [];
             let total = 0;
             for (let h = next(); h; h = next()) {

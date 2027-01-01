@@ -197,7 +197,7 @@ reads it on demand. The manifest holds each run's block index, so a read loads o
 filter cached starts reading the filter and does not wait for it. The reads a tab issues in one turn cross to the read worker as
 one message, and the blocks come back as one message with a buffer each. A scan past its first block reads ahead toward its
 bound: when at most half a window is asked past the block it enters, it doubles the window, from 1 block to 32, and asks for
-every block up to a window past it. One cache per tab holds them, capped by `openDb({ cacheBytes })`, 256 MiB by default.
+every block up to a window past it. A scan that jumps over more than 3 blocks starts again at 1. One cache per tab holds them, capped by `openDb({ cacheBytes })`, 256 MiB by default.
 
 A read is synchronous while its bytes are cached. Otherwise the caller awaits the load and reads
 again, keeping what it read outside the cap. A value over the cap is never cached. A point get:
@@ -217,8 +217,7 @@ A manifest, `m/<generation>.mft`, lists the runs of one generation. Its byte lay
 `through` is the seq the runs reach. The runs hold the fold of every seq up to it and no seq
 past it. An ingest sets it to the last seq it folded. A compaction keeps the value of its base.
 
-Its head also holds the marks of the range deletes up to `through` that its runs may still hold versions for, and each run's `marksThrough`
-(see [Range deletes](#range-deletes)). After the head come each run's block index, under a CRC of its own ([Merging](#merging)), and its references to large values.
+It also holds the marks of the [range deletes](#range-deletes) up to `through` that its runs may still hold versions for, and each run's `marksThrough`.
 
 A new manifest takes a number one past the highest in use: the newest file in `m/`, the
 recorded generation and `meta.topGeneration`. Numbers can skip.
@@ -230,30 +229,31 @@ key; each L0 run is a level, and a deeper one asks the run whose range holds the
 past a run whose bloom filter is not cached, so a cold get reads its block of every level at once,
 and waits at one whose filter says it may hold the key. It touches neither IndexedDB nor the host, except to load a [large value](#large-values). `getMany` reads many keys at once, and with `decode` copies no value.
 
-`range` merges one cursor per source: the memtable, each L0 run, and each deeper level as a
-whole. For each key the newest source wins, and tombstones are dropped. The waiting sources sit
-in a list sorted by key and then by age, which a source enters from the front, so one that keeps
-winning costs one comparison per key, and two that tie on a key are compared once. A level cursor
-opens only the runs the scan reaches, and finds each bound in a block with one search of its offset
-table. `reverse` reads a block 4 records at a time from its end.
+`range` merges one cursor per source: the memtable, each L0 run, and each deeper level as a whole. For each key the newest
+source wins, and tombstones are dropped. The waiting sources sit in a list sorted by key and then by age, which a source
+enters from the front, so one that keeps winning costs one comparison per key, and two that tie on a key are compared once.
+A level cursor opens only the runs the scan reaches, and finds each bound in a block with one search of its offset table.
+`reverse` reads a block 4 records at a time from its end.
+
+`count(range)` and `offset` pass entries they do not yield. When one source wins twice in a row, the merge searches it for the
+smallest key waiting in the others and passes every entry before it. A block wholly before that key adds the `puts` of its index
+entry unread, so damage in it goes unnoticed. A block the pass stops in is walked if it holds a tombstone. A search costs about 3
+steps, so the merge keeps a budget: a step adds a 16th, a passed entry 1, and a search takes 4. Scans with `valueContains` or under a range-delete mark only step.
 
 `range({ valueContains })` keeps the live puts whose current value holds every pattern. Each
 source filters on its own, one block at a time, and only the hits are copied out. A newer source that holds the key
 with a non-matching value or a tombstone drops the older hit: a get on the newer sources checks each hit. No other scan asks a Bloom filter.
 
-A key and a value stay in place in the block bytes, which are never written once read, until
-the scan yields their entry. One it drops, counts or passes over for `offset` copies no value,
-and its key only if it waits through several compares. `count(range)` runs the same scan.
+A key and a value stay in place in the block bytes, which are never written once read, until the scan yields their entry.
+One that it drops or passes copies no value, and its key only if it waits through several compares.
 
-Every read judges the versions it finds in runs against one read point: the marks of the installed
-generation joined with those of the memtable, taken in the same turn as the layers it reads. A
-version from a run is skipped when a mark covers it (see [Range deletes](#range-deletes)), and then
-an older source does not win in its place. A scan skips a run unread when one mark holds all its
-keys within the scan's bounds, with `through` at or past the run's `marksThrough`.
+Every read judges the versions it finds in runs against one read point: the marks of the installed generation joined with
+those of the memtable, taken in the same turn as the layers it reads. A version from a run is skipped when a mark covers it
+(see [Range deletes](#range-deletes)), and then an older source does not win in its place. A scan skips a run unread when
+one mark holds all its keys within the scan's bounds, with `through` at or past the run's `marksThrough`.
 
-A `view` pins `appliedThrough`, the installed generation, the memtable chunks and the read
-point. Writes that commit during the callback are invisible to it. `snap.rangeJoin` scans a
-range and point-reads one key per entry under that pin.
+A `view` pins `appliedThrough`, the installed generation, the memtable chunks and the read point. Writes that commit during
+the callback are invisible to it. `snap.rangeJoin` scans a range and point-reads one key per entry under that pin.
 
 ## Range deletes
 

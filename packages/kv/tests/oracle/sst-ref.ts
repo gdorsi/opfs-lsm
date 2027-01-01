@@ -42,9 +42,10 @@ type BlockIndexEntry = {
   lastKey: Uint8Array;
   offset: number;
   length: number;
+  puts: number;
 };
 
-/** What a reader keeps of the index: each block's start, and the shortest prefix of its first key above the last key before it. */
+/** What a reader keeps of the index: each block's start and count of puts, and the shortest prefix of its first key above the last key before it. */
 function blockIndexOf(index: readonly BlockIndexEntry[]): BlockIndex {
   const seps = index.map((ix, i) => (i === 0 ? ix.firstKey : ix.firstKey.subarray(0, commonPrefix(index[i - 1]!.lastKey, ix.firstKey) + 1)));
   const sepEnd = new Uint32Array(index.length);
@@ -53,19 +54,21 @@ function blockIndexOf(index: readonly BlockIndexEntry[]): BlockIndex {
   const sepBytes = new Uint8Array(total);
   seps.forEach((sep, i) => sepBytes.set(sep, sepEnd[i]! - sep.byteLength));
   const last = index[index.length - 1];
-  return { sepBytes, sepEnd, blockStart: Uint32Array.from([...index.map((ix) => ix.offset), last ? last.offset + last.length : 0]) };
+  return { sepBytes, sepEnd, blockStart: Uint32Array.from([...index.map((ix) => ix.offset), last ? last.offset + last.length : 0]), puts: Uint32Array.from(index, (ix) => ix.puts) };
 }
 
+const putsOf = (entries: readonly SstEntry[]) => entries.filter((e) => e.kind !== "del").length;
+
 /**
- * `index` as a manifest records it: u32 blocks, each block's separator length
- * and byte length as varints, the separators, then a CRC-32. Written from the decoded
+ * `index` as a manifest records it: u32 blocks, each block's separator length,
+ * byte length and count of puts as varints, the separators, then a CRC-32. Written from the decoded
  * index, so a test checks the engine's encoder and `decodeIndex` against it.
  */
 export function indexBlob(index: BlockIndex): Uint8Array {
-  const { sepBytes, sepEnd, blockStart } = index;
+  const { sepBytes, sepEnd, blockStart, puts } = index;
   const head = [...new Uint8Array(Uint32Array.of(sepEnd.length).buffer)];
   sepEnd.forEach((end, b) => {
-    for (let v of [end - (sepEnd[b - 1] ?? 0), blockStart[b + 1]! - blockStart[b]!]) {
+    for (let v of [end - (sepEnd[b - 1] ?? 0), blockStart[b + 1]! - blockStart[b]!, puts[b]!]) {
       for (; v >= 0x80; v = Math.floor(v / 0x80)) head.push((v & 0x7f) | 0x80);
       head.push(v);
     }
@@ -248,6 +251,7 @@ export function encodeRunRef(
       lastKey: block[block.length - 1]?.key ?? new Uint8Array(0),
       offset: dataLen,
       length: blob.byteLength,
+      puts: putsOf(block),
     });
     blockBlobs.push(blob);
     dataLen += blob.byteLength;
@@ -423,6 +427,7 @@ function blockIndexEntries(buf: Uint8Array): BlockIndexEntry[] {
     lastKey: entries[entries.length - 1]?.key ?? none,
     offset,
     length,
+    puts: putsOf(entries),
   }));
 }
 

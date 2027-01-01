@@ -92,7 +92,7 @@ export class RunEnd {
   /** The smallest and largest key. Both are empty when the run has no entries, and also when its only key is empty, so `entries` says which. */
   firstKey: Bytes = new Bytes();
   lastKey: Bytes = new Bytes();
-  /** The run's index (abi.md, "Wire formats") between its block count and its CRC: each block's two lengths, then the separators. */
+  /** The run's index (abi.md, "Wire formats") between its block count and its CRC: each block's two lengths and its count of puts, then the separators. */
   blocks: usize = 0;
   lens: Bytes = new Bytes();
   seps: Bytes = new Bytes();
@@ -159,7 +159,7 @@ export class Writer {
   overhead: usize = 0;
   offsets: Bytes = new Bytes();
   hashes: Bytes = new Bytes();
-  /** The index so far, as `RunEnd` reports it: per block a varint separator length and a varint byte length, and the separators. */
+  /** The index so far, as `RunEnd` reports it: per block a varint separator length, byte length and count of puts, and the separators. */
   lens: Bytes = new Bytes();
   seps: Bytes = new Bytes();
   /** The references of the run so far, as `RunEnd` reports them. */
@@ -292,6 +292,7 @@ export class Writer {
     writeVarint(out, p);
     out.append(first, p);
     let at = this.staged.ptr;
+    let puts: usize = 0;
     for (let i: usize = 0; i < n; i++) {
       if (i > 0 && i % OFFSET_STRIDE == 0) offsets.pushU16(<u16>(out.len - start));
       const r = this.recs.ptr + i * REC;
@@ -308,6 +309,7 @@ export class Writer {
         writeVarint(out, valueLen);
         out.append(at, valueLen);
         at += valueLen;
+        puts += 1;
       }
     }
     out.append(offsets.ptr, offsets.len);
@@ -317,6 +319,7 @@ export class Writer {
     // The one block of a run with no entries has no first key: its separator is empty.
     if (!n) this.lens.push(0);
     writeVarint(this.lens, len);
+    writeVarint(this.lens, puts);
 
     this.recs.clear();
     this.staged.clear();

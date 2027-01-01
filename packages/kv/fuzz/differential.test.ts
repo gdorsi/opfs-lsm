@@ -75,7 +75,7 @@ async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" 
   return bounded("blockEntries contains (both)", () => {
     const b = blockBytes(block, new DataView(block.buffer, block.byteOffset, block.byteLength), 0, block.byteLength);
     const w = tsOutcome("blockEntries(patterns)", () => {
-      const next = blockEntries(b, undefined, undefined, [pattern]);
+      const [next] = blockEntries(b, undefined, undefined, [pattern]);
       const out: LayerEntry[] = [];
       for (let e = next(); e; e = next()) {
         if (out.length > block.byteLength) throw new RuleBroken("blockEntries(patterns) did not end");
@@ -84,7 +84,7 @@ async function scanBoth(block: Uint8Array, pattern: Uint8Array): Promise<"same" 
       return out;
     });
     const t = tsOutcome("blockEntries", () => {
-      const next = blockEntries(b);
+      const [next] = blockEntries(b);
       const out: LayerEntry[] = [];
       for (let e = next(); e; e = next()) {
         if (out.length > block.byteLength) throw new RuleBroken("blockEntries did not end");

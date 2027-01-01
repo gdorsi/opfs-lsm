@@ -195,7 +195,7 @@ function marksArb(through: number): fc.Arbitrary<Marks> {
 const indexArb: fc.Arbitrary<{ index: Uint8Array; bytes: number }> = fc
   .record({
     blocks: fc.array(
-      fc.record({ sep: fc.uint8Array({ maxLength: 12 }), size: fc.oneof(fc.nat(200), fc.nat(40_000), fc.nat(5_000_000)) }),
+      fc.record({ sep: fc.uint8Array({ maxLength: 12 }), size: fc.oneof(fc.nat(200), fc.nat(40_000), fc.nat(5_000_000)), puts: fc.nat(4_000) }),
       { maxLength: 6 },
     ),
     tail: fc.oneof(fc.nat(100), fc.nat(2 ** 31)),
@@ -203,7 +203,7 @@ const indexArb: fc.Arbitrary<{ index: Uint8Array; bytes: number }> = fc
   .map(({ blocks, tail }) => {
     const sepEnd = Uint32Array.from(blocks, ((n) => (b) => (n += b.sep.byteLength))(0));
     const blockStart = Uint32Array.from([0, ...blocks.map(((n) => (b) => (n += b.size))(0))]);
-    const index = indexBlob({ sepBytes: Uint8Array.from(blocks.flatMap((b) => [...b.sep])), sepEnd, blockStart });
+    const index = indexBlob({ sepBytes: Uint8Array.from(blocks.flatMap((b) => [...b.sep])), sepEnd, blockStart, puts: Uint32Array.from(blocks, (b) => b.puts) });
     return { index, bytes: blockStart[blocks.length]! + tail };
   });
 

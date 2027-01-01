@@ -12,8 +12,8 @@ const utf8Dec = /* @__PURE__ */ new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** Magic ASCII "OLGN". */
 const GEN_MAGIC = 0x4f4c474e;
-/** Version 7: a head that names the runs, then each run's block index and references. */
-const GEN_VERSION = 7;
+/** Version 8: a head that names the runs, then each run's block index, with the puts of each block, and references. */
+const GEN_VERSION = 8;
 
 /**
  * A run of the generation: what the encoder reported when it wrote the file

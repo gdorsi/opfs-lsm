@@ -29,7 +29,7 @@ export function cacheUsage(cache: PageCache) {
 }
 
 /** The index of a manifest entry whose file no test reads: no blocks. */
-export const NO_BLOCKS = indexBlob({ sepBytes: new Uint8Array(0), sepEnd: new Uint32Array(0), blockStart: new Uint32Array(1) });
+export const NO_BLOCKS = indexBlob({ sepBytes: new Uint8Array(0), sepEnd: new Uint32Array(0), blockStart: new Uint32Array(1), puts: new Uint32Array(0) });
 /** The references of a run that holds no large put. */
 export const NO_REFS = new Uint8Array(0);
 
