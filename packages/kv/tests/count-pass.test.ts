@@ -9,7 +9,7 @@ import { decodeGeneration } from "../src/store/generation.js";
 import { NO_MARKS } from "../src/store/marks.js";
 import { Memtable } from "../src/store/memtable.js";
 import { PageCache } from "../src/store/page-cache.js";
-import { RunLevel } from "../src/store/read.js";
+import { countOf, RunLevel } from "../src/store/read.js";
 import { decodeIndex, type SstEntry } from "../src/store/sst.js";
 import type { RunFile } from "../src/store/sst-reader.js";
 import { ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
@@ -218,6 +218,31 @@ describe("count and offset over many entries", () => {
       await cold.close();
     }
   });
+
+  it("read many blocks at once where a newer key falls in every second one", async () => {
+    const N = 12_800;
+    const row = (i: number, size: number): SstEntry => ({ kind: "put", key: key(i), value: new Uint8Array(size), seq: asSeq(1) });
+    const old = await encodeRun(Array.from({ length: N }, (_, i) => row(2 * i, 1_000)));
+    const newer = await encodeRun(Array.from({ length: 190 }, (_, i) => row(2 * (66 * i + 33) + 1, 1)));
+    for (const reverse of [false, true]) {
+      let pending = 0;
+      // Reads that began while no other was on its way.
+      let rounds = 0;
+      const file: RunFile = {
+        size: old.body.byteLength,
+        async read(offset, length) {
+          if (pending++ === 0) rounds++;
+          await new Promise((r) => setTimeout(r, 0));
+          pending--;
+          return old.body.slice(offset, offset + length);
+        },
+      };
+      const levels = [readerOf(bytesFile(newer.body), newer.end), readerOf(file, old.end)].map((run) => new RunLevel([run]));
+      expect(await countOf(scanStep(new Memtable(noLarge), levels, NO_MARKS, { reverse }, true))).toBe(N + 190);
+      expect(rounds).toBeLessThan(40);
+    }
+  });
+
 
   it("let go of the blocks an offset went over", async () => {
     const MiB = 1 << 20;

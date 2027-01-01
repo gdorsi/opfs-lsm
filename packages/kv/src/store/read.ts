@@ -253,10 +253,10 @@ function createMerge(
 ): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number, pass: (max: number) => number] {
   /** The source of the entry `next` returned last. */
   let source = -1;
-  /** How many entries `source` gave or passed in a row with no other source between them, as `pass` counts them. */
+  /** How many times in a row `pass` ran after an entry of `source` with no other source between them. */
   let wins = 0;
-  /** How many `wins` the next search of `pass` waits for. */
-  let need = 2;
+  /** What `pass` may still spend on searches, in 16ths of a step. */
+  let credit = 0;
   /** `heads[s]` is the entry source `s` waits on while it is in `order`. */
   const heads = new Array<LayerEntry>(cursors.length);
   /** The waiting sources, the one with the next key last: `order[size - 1]`. */
@@ -338,15 +338,17 @@ function createMerge(
    * After a `next` that gave an entry, `ScanStep.pass`. What one source holds
    * before the next key of every other is in no other source, so it passes
    * there with no compare and no entry made. Finding that key in the source
-   * costs about as much as 3 steps, which fewer than 6 entries in a row do not
-   * pay back. After a row that short it lets 6 go by before it searches again.
+   * costs about 3 steps, which a short row does not pay back. So a search takes
+   * 4 steps of credit, each entry it passes gives one back, and each step a
+   * 16th: whatever the rows look like, searches add less than a 16th to a count.
    */
   function pass(max: number): number {
     const cursor = cursors[source]!;
-    if (++wins < need || !cursor.pass) return 0;
+    credit++;
+    if (++wins < 2 || credit < 0 || !cursor.pass) return 0;
     const passed = cursor.pass(size > 0 ? heads[order[size - 1]!]!.key : undefined, max, skip);
-    wins += passed;
-    need = wins < 6 ? 6 : 2;
+    // At most 32 steps, so a long row does not pay for many bad searches later.
+    credit = Math.min(credit + 16 * (passed - 4), 16 * 32);
     return passed;
   }
 

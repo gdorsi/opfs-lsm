@@ -197,7 +197,7 @@ reads it on demand. The manifest holds each run's block index, so a read loads o
 filter cached starts reading the filter and does not wait for it. The reads a tab issues in one turn cross to the read worker as
 one message, and the blocks come back as one message with a buffer each. A scan past its first block reads ahead toward its
 bound: when at most half a window is asked past the block it enters, it doubles the window, from 1 block to 32, and asks for
-every block up to a window past it. A scan that jumps over a block starts again at 1. One cache per tab holds them, capped by `openDb({ cacheBytes })`, 256 MiB by default.
+every block up to a window past it. A scan that jumps over more than 3 blocks starts again at 1. One cache per tab holds them, capped by `openDb({ cacheBytes })`, 256 MiB by default.
 
 A read is synchronous while its bytes are cached. Otherwise the caller awaits the load and reads
 again, keeping what it read outside the cap. A value over the cap is never cached. A point get:
@@ -237,8 +237,8 @@ A level cursor opens only the runs the scan reaches, and finds each bound in a b
 
 `count(range)` and `offset` pass entries they do not yield. When one source wins twice in a row, the merge searches it for the
 smallest key waiting in the others and passes every entry before it. A block wholly before that key adds the `puts` of its index
-entry unread, so damage in it goes unnoticed. A block the pass stops in is walked if it holds a tombstone. After a search that left
-the source under 6 wins in a row, the next waits for 6. Scans with `valueContains` or under a range-delete mark only step.
+entry unread, so damage in it goes unnoticed. A block the pass stops in is walked if it holds a tombstone. A search costs about 3
+steps, so the merge keeps a budget: a step adds a 16th, a passed entry 1, and a search takes 4. Scans with `valueContains` or under a range-delete mark only step.
 
 `range({ valueContains })` keeps the live puts whose current value holds every pattern. Each
 source filters on its own, one block at a time, and only the hits are copied out. A newer source that holds the key

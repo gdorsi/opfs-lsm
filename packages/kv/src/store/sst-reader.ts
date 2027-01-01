@@ -239,8 +239,8 @@ export class SstReader {
  * block the scan can reach. When the blocks already asked for run within half
  * a window of the block the scan enters, it asks for every block up to a
  * window past that one. The window is one block, then twice as many each
- * time, up to `MAX_READ_AHEAD`, and one again after a pass went over a
- * block. What one turn asks for shares one file read.
+ * time, up to `MAX_READ_AHEAD`, and one again after a pass went over more
+ * than 3 blocks. What one turn asks for shares one file read.
  * The scan keeps what arrives, so entering such a block is not a cache hit
  * and one pass over the data still shows no reuse.
  */
@@ -251,14 +251,11 @@ function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, ste
   let entered = NaN;
   return [
     (b: number): void => {
-      // A pass went over blocks, and may go over the next ones too.
-      if ((b - entered) * step > 1) windowSize = 0;
+      // A pass went over blocks, and may go over the next ones too. Up to 3 cost less to read than a round trip for the next one.
+      if ((b - entered) * step > 4) windowSize = 0;
       entered = b;
-      // The first call, or the scan passed every block asked for.
-      if (!((asked - b) * step >= 0)) {
-        asked = b;
-        windowSize = 0;
-      }
+      // The first call, or a pass went over every block asked for.
+      if (!((asked - b) * step >= 0)) asked = b;
       if ((asked - b) * step > windowSize / 2) return;
       windowSize = Math.min(windowSize * 2 || 1, MAX_READ_AHEAD);
       const to = step > 0 ? Math.min(last, b + windowSize) : Math.max(last, b - windowSize);

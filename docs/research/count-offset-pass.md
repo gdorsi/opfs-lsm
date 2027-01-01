@@ -34,15 +34,15 @@ Chrome, the LinearLite list of 100,000 issues, 8 rounds a side, median ms (range
 
 | read | base | new |
 |---|---:|---:|
-| total, warm | 4.08 (3.88 to 4.52) | 0.09 (0.07 to 0.09) |
-| last page, warm | 6.00 (4.75 to 7.80) | 0.36 (0.29 to 0.49) |
-| last page, warm, after 10 edits | 5.67 (5.50 to 5.71) | 0.13 (0.12 to 0.16) |
-| middle page, warm, after 10 edits | 2.89 (2.77 to 2.99) | 0.13 (0.11 to 0.17) |
-| total, fresh tab, 4 rounds | 8.68 (8.22 to 23.04) | 0.61 (0.50 to 0.85) |
-| last page, fresh tab, after 10 edits, 4 rounds | 13.57 (13.30 to 13.83) | 2.78 (2.31 to 3.39) |
-| an edit until 3 watched deep pages are current | 17.67 (14.58 to 18.08) | 0.89 (0.81 to 1.09) |
-| first page, fresh tab | 4.32 (2.56 to 5.79) | 4.13 (2.96 to 5.31) |
-| search with no match, warm | 4.27 (4.22 to 4.75) | 4.40 (4.34 to 5.19) |
+| total, warm | 4.88 (4.53 to 5.48) | 0.09 (0.08 to 0.11) |
+| last page, warm | 7.17 (6.33 to 8.00) | 0.42 (0.37 to 0.54) |
+| last page, warm, after 10 edits | 6.45 (6.12 to 7.22) | 0.14 (0.13 to 0.17) |
+| middle page, warm, after 10 edits | 3.28 (3.21 to 3.41) | 0.14 (0.12 to 0.21) |
+| total, fresh tab, 4 rounds | 11.55 (10.85 to 18.15) | 0.68 (0.67 to 1.52) |
+| last page, fresh tab, after 10 edits, 4 rounds | 19.54 (18.64 to 21.30) | 2.51 (2.47 to 6.63) |
+| an edit until 3 watched deep pages are current | 20.66 (16.38 to 23.12) | 1.02 (0.89 to 1.51) |
+| first page, fresh tab | 5.15 (3.41 to 9.86) | 4.81 (3.51 to 11.00) |
+| search with no match, warm | 4.98 (4.68 to 5.31) | 5.08 (4.72 to 5.73) |
 
 The list is newest first, and each edit moved an issue to its front. The last two rows pass nothing,
 so they are the control. The files read for a fresh tab's total went
@@ -69,21 +69,26 @@ node bench/cli.ts compare base.jsonl branch.jsonl
 
 ## What it costs
 
-- **Sources that take turns.** A count over 51,200 keys with newer keys on top, in a Node loop, was up
-  to about 20% slower with one every 5 entries or fewer. It was level at one in 7, and took 0.4 of the
-  time at one in 16 and 0.1 at one in 100. Both directions gave the same picture, and so did deletes,
-  overwrites and 3 mixed sources. A compaction ends that state.
+- **Sources that take turns.** A count over 51,200 keys with newer keys on top, in a Node loop, took
+  up to 17% more instructions with one every 5 entries or fewer. It was level at one in 6, and took 0.4
+  of them at one in 17 and 0.2 at one in 34. That is the worst of 38 layouts, in both directions: rows
+  of one length, of two in turn and of random ones, with puts, overwrites and deletes on top. A
+  compaction ends that state.
+- **Seeks.** A seek of 10 keys takes 0 to 3% more instructions, for the closures that `pass` adds.
 - **Damage that a count no longer meets.** A block that is not read is not decoded, so a damaged one
   goes unnoticed until a read needs it. In a damaged block an offset can also land on the wrong
   record, as a seek could before, since a tab does not check a run's CRC.
-- **Bundle bytes.** kv at import went from 18,456 to 18,855 gzip bytes and from 36,516 to 36,968
-  brotli bytes after open. docstore went from 50,496 to 50,923.
+- **Bundle bytes.** kv at import went from 18,456 to 18,878 gzip bytes and from 36,516 to 37,054
+  brotli bytes after open. docstore went from 50,496 to 50,991.
 - **The manifest format.** An index entry is one or two bytes longer. Its version went from 7 to 8.
 
 ## What was tried and dropped
 
 - **Searching only after one source had won 8 times in a row.** Up to 40% slower with an overlaid key
-  every 10 to 16. Searching after 2 and waiting for 6 only after a short row gains there.
+  every 10 to 16. Searching after 2 gains there.
+- **Waiting for 6 wins after a row under 6.** Any rule that judges by the last row loses to some order
+  of rows: with 2 and 6 in turn each search passed nothing, and a count was 1.7 times slower. A budget
+  bounds what searches cost over the whole scan, whatever the order.
 - **A pause of 128 steps after searches that passed few entries.** It took a search for 16 steps, where
   it costs about 3, and it judged entries instead of the row they belong to. Blocks of 4 large values, or
   3 newer keys side by side, looked like poor searches: a fresh tab then read 337 of 489 blocks for 20
@@ -93,7 +98,13 @@ node bench/cli.ts compare base.jsonl branch.jsonl
 - **Comparing the whole key in a search.** With 1 KiB that every key of the range shares and every 8th
   key overwritten, a count was 3 times slower. A search now skips those bytes, as a step does.
 - **A read-ahead window that outlived a jump.** Ten newer keys close together grew it to 32 blocks, and
-  the scan then read every block it was about to jump over. It starts again at 1 after a jump.
+  the scan then read every block it was about to jump over. Starting again at 1 after any jump was worse
+  where a newer key falls in every second block: 194 reads that wait for each other instead of 3, and
+  21 ms instead of 14 in Chrome. Only a jump over more than 3 blocks starts it again, which was no
+  slower than the base in Chrome with a newer key every 2 to 6 blocks.
+- **A `pass` property on the step of every scan with a limit.** V8 then kept what each seek left until a
+  full collection, and a seek of 10 keys took 1.4 times the instructions. Only a count sets it now. Time
+  on a busy machine did not show it. `/usr/bin/time -l` counts instructions, and did.
 - **A reverse pass that left records for the next step.** It gave up while a group of 4 records was
   half read, and left the record next to the bound in case it was the bound. Both looked like poor
   searches, so with a newer key every 300 entries a reverse count was 1.2 times slower than the base.

@@ -84,7 +84,7 @@ for (let code = 0; code < 4 ** KEYS; code++) {
           scans++;
           const label = () => `cells ${cells} reverse ${reverse} valueContains ${!!valueContains} limit ${limit} offset ${offset}`;
           if (got.join() !== page.join()) fail(`VS1: ${label()}: yields ${got}, want ${page}`);
-          const n = await countOf(scanStep(mem.pin(), levels(), NO_MARKS, range));
+          const n = await countOf(scanStep(mem.pin(), levels(), NO_MARKS, range, true));
           if (n !== page.length) fail(`VS1: ${label()}: count ${n}, want ${page.length}`);
         }
       }
