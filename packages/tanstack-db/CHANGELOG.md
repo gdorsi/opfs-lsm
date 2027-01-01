@@ -1,5 +1,26 @@
 # @opfs-lsm/tanstack-db
 
+## 0.7.0
+
+### Patch Changes
+
+- 4c82276: `IndexInfo` is a union on `kind`: only a text index has `text`, and it is never `unique`. `DocChange` is a union on `deleted`: check `deleted` and TypeScript knows whether `doc` is there, with no `!`. Code that no longer compiles: reading `text` before a check of `kind`, an `interface` or a `class` built on `DocChange`, and either type built from a plain `boolean`.
+  
+  A write that an index cannot hold says what is wrong: `"todos.byDue": due (not a scalar)`, where it said `(scalar)`. A `where` with both `gt` and `gte` says `gt and gte together`, where it said `gt and gte`. The error codes are the same.
+- b57613c: An on-demand collection no longer keeps a separate "released" state for a query it has dropped. Behavior is unchanged.
+- 79fdd8e: `@opfs-lsm/kv` is now a dev dependency: the adapter imports only `@opfs-lsm/docstore`. An app that calls `openDb` lists `@opfs-lsm/kv` itself.
+- Updated dependencies [50faa8e]
+- Updated dependencies [24b8191]
+- Updated dependencies [5a8ea84]
+- Updated dependencies [c98f873]
+- Updated dependencies [7a66dbb]
+- Updated dependencies [4fd342c]
+- Updated dependencies [4c82276]
+- Updated dependencies [91af485]
+- Updated dependencies [93b1295]
+- Updated dependencies [4703859]
+  - @opfs-lsm/docstore@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes

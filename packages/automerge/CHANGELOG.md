@@ -1,5 +1,40 @@
 # @opfs-lsm/automerge
 
+## 0.7.0
+
+### Minor Changes
+
+- e016aeb: `kvStorage(db)` no longer closes `db`. `repo.shutdown()` closed it through the adapter, so a docstore or a yjs persistence on the same db failed with `ClosedError`. Call `await db.close()` after `await repo.shutdown()`. The adapter has no `close` any more. The README's chunk limit now says 64 MiB, the most kv stores in one value.
+
+### Patch Changes
+
+- Updated dependencies [50faa8e]
+- Updated dependencies [7b42bea]
+- Updated dependencies [a1a7163]
+- Updated dependencies [3e016c8]
+- Updated dependencies [93b1295]
+- Updated dependencies [8651851]
+- Updated dependencies [38cdb86]
+- Updated dependencies [29c6bef]
+- Updated dependencies [9dc69c6]
+- Updated dependencies [d27cb9e]
+- Updated dependencies [ee57751]
+- Updated dependencies [3cf7fcf]
+- Updated dependencies [db5eb23]
+- Updated dependencies [81d46a4]
+- Updated dependencies [bc77527]
+- Updated dependencies [c67dec1]
+- Updated dependencies [10e8a63]
+- Updated dependencies [d8aaa3e]
+- Updated dependencies [5f16221]
+- Updated dependencies [f2ddc1e]
+- Updated dependencies [8b94007]
+- Updated dependencies [8932d6e]
+- Updated dependencies [b766a4c]
+- Updated dependencies [a69e290]
+- Updated dependencies [4703859]
+  - @opfs-lsm/kv@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes

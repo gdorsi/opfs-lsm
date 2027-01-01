@@ -1,5 +1,42 @@
 # @opfs-lsm/kv
 
+## 0.7.0
+
+### Minor Changes
+
+- 93b1295: `count` and `offset` no longer step through every entry. In the LinearLite example with 100,000 issues, a count of the whole list takes 0.09 ms where it took 4.9, and its last page 0.42 ms where it took 7.2. In a fresh tab they take 0.7 ms where they took 11.6, and 2.5 where they took 19.5, because a tab no longer reads the blocks it counts past.
+  
+  The manifest format is now version 8. A database written by an earlier version refuses to open with `CorruptDatabaseError`. Call `destroyDb` and open it again.
+- 8651851: Remove `preloadEngine()`. Since `openDb` stopped loading the wasm engine on the main thread, `preloadEngine()` only compiled a copy the page never ran: the host worker loads its own at boot. Drop the call.
+- bc77527: Writes a tab issues in one turn now share WAL records: a commit group packs their batches into records of up to 63 KiB. A database written in a burst, as a Yjs document persisted at once, opens as fast as one written in a few batches. `put`, `delete` and `batch` resolve with the seq of the record that holds them, which the writes issued with them can share, and one `changes()` event carries the ops of the whole record. An `update`, and a batch with a value over 1 MiB, keep a record of their own.
+- 5f16221: The `@opfs-lsm/kv/shared-worker` export is gone. `openDb` starts the worker itself and takes no worker URL, so an app had no use for it.
+
+### Patch Changes
+
+- 50faa8e: kv no longer exports the `ChangeKind` type; use `ChangeEvent["kind"]`. docstore changes only internally.
+- 7b42bea: The error of a batch over 8 MiB now says that each op counts 256 bytes. A batch of many small puts reaches the limit with far less than 8 MiB of data.
+- a1a7163: `openDb` no longer loads the wasm engine on the main thread (only the host worker loads it), and `range({ valueContains })` scans SST blocks in place in TypeScript. Smaller bundle at import and after open.
+- 3e016c8: `openDb` and reads reject with `CorruptDatabaseError` only when kv checked the files and found the database corrupt. When another tab keeps writing during the check, or the host worker failed or did not answer within 5 seconds, they reject with `StorageUnavailableError`: retry `openDb`. A read whose check failed for another reason rejects with that error, such as `StorageFullError`. The next failed read checks again.
+- 38cdb86: `openHarnessDb` and `openDbWith` from `@opfs-lsm/kv/testing` no longer take `writerId`. A handle never received its own BroadcastChannel messages, so the id told nothing apart. Drop the option from test opens.
+- 29c6bef: The host of a database now sets its own flush limit, compaction memory and reserve size. Tabs no longer pass theirs, and the `reserveAsks` record and the `opfs-lsm-reserve/` Web Locks are gone. `openDb` behaves as before.
+  
+  In `@opfs-lsm/kv/testing`, `openHarnessDb` takes `maxWalBytes`, `compactionMemoryBytes` and `reserveBytes` only when it starts the host. With `ingest`, pass them to `new MeteredHost(fs, { maxWalBytes })`.
+- 9dc69c6: Internal cleanup of the kv host with no behavior change.
+- d27cb9e: A host worker that fails to load, after a deploy removed its chunk, offline or under a Content-Security-Policy, no longer leaves calls pending forever. Its flushes and the repair an open needs reject with `StorageUnavailableError`, and writes past the memtable limit go on.
+- ee57751: Compaction reads the merge session's demands as one flat array instead of an object per demand, so the SharedWorker chunk is smaller. No behavior change.
+- 3cf7fcf: `@opfs-lsm/kv/testing` exports `MeteredHost` under its own name, no longer as `EngineHost`. Replace `new EngineHost(…)` with `new MeteredHost(…)`. It behaves as before: a host that counts for `readStats` and keeps no reserve unless given `reserveBytes`.
+- db5eb23: A tab and the host read the OPFS folder through the same code, and a read batcher that nothing used is gone. Internal only.
+- 81d46a4: Opening a database no longer waits for each of its run files to open. A file opens at its first read, or in the background after the open. The gain grows with the number of files: with over 120 of them, `openDb` and the first query took 21 ms instead of 30 ms in a fresh tab, and with about ten nothing changed. If a run file is missing, which only corruption causes, `openDb` now resolves and the reads that need the file reject with `CorruptDatabaseError`.
+- c67dec1: Internal cleanup with no behavior change: a large put bound for a run file is a kind of its own, not a put with a flag. The bytes on disk are the same.
+- 10e8a63: A database that has been quiet for 2 seconds merges its newest runs once there are two of them, where it waited for four. Reads after a burst of writes check fewer files, and a list that a bulk delete emptied no longer steps over the deleted rows.
+- d8aaa3e: A tab that opens a new database records its first generation with a smaller check, so the page chunk is smaller. No behavior change.
+- f2ddc1e: A tab no longer sorts the rows of a write until a read asks for keys near them. docstore gains most, because most rows of its writes are index entries that nothing reads before a flush. In a tracker with 20,000 issues, batches that arrive from a sync apply 13 to 15% faster and the whole load takes 10% less time. A list read again between those batches takes about 0.05 ms longer. An app that writes many megabytes as fast as it can reaches `memtableBytes` sooner, and one write then waits for a flush. A higher `memtableBytes` avoids the wait.
+- 8b94007: `@opfs-lsm/kv/testing` no longer exports `openDbWith`. Open with `openHarnessDb`, which takes the same options and keeps no reserve file unless given `reserveBytes`. To read through the fs without counting the tab's IO, as `openDbWith` did, pass `wrapFs: (fs) => fs`.
+- 8932d6e: A large sync finishes sooner. While new runs keep coming, compaction merges them with each other instead of rewriting a whole level for a few of them. A load of 200,000 tracker issues runs 1.6 times as fast, and compaction writes half the bytes. A database of up to 40 MiB is laid out as before. A larger one from an earlier version opens as it is, and its data moves to the new levels once, in the background.
+- b766a4c: A read through `db.range` or `db.view` that finds a run file gone now has the host recover the database, as `get`, `getMany`, `count` and `update` do. When an older state still holds every write, the next `openDb` reads it. Before, every later open failed the same read.
+- a69e290: In Firefox and Safari, a cold read of neighbouring keys is faster: the read worker reads the nearby blocks a tab asks for at once as one span of the file.
+- 4703859: Reduce bundle sizes of `@opfs-lsm/kv` (main thread, SharedWorker, ReadWorker, and wasm engine) and `@opfs-lsm/docstore` by optimizing cold wasm paths and key/varint helpers, converting internal classes and records to `#private` fields, closures, and compact tuples, and deduplicating hot and cold code paths.
+
 ## 0.6.0
 
 No changes in this release.

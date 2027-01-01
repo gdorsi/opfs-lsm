@@ -1,5 +1,57 @@
 # @opfs-lsm/docstore
 
+## 0.7.0
+
+### Minor Changes
+
+- 5a8ea84: `store.batch(body)` writes to several collections in one kv transaction: every write lands or none does. `body` names one `putMany`, `modifyMany` or `deleteMany` per collection. Each collection's `changes()` feed still gets only its own documents.
+- 4fd342c: `DocStore` no longer has `whenIdle()`. `openDocStore` already waits for the indexes the schema declares, so an app has nothing to wait for.
+  
+  A change from `changes()` no longer has `before(index)`, and `DocChange` and `CollectionChange` take only the document type: `CollectionChange<Todo>`, not `CollectionChange<Todo, Indexes>`. Live queries still use the entries before a change internally.
+  
+  `Plan`, which `explain()` returns, says `index` and `each` only when `kind` is `"index"`, so checking `kind` gives the index name as a `string`.
+- 4c82276: `IndexInfo` is a union on `kind`: only a text index has `text`, and it is never `unique`. `DocChange` is a union on `deleted`: check `deleted` and TypeScript knows whether `doc` is there, with no `!`. Code that no longer compiles: reading `text` before a check of `kind`, an `interface` or a `class` built on `DocChange`, and either type built from a plain `boolean`.
+  
+  A write that an index cannot hold says what is wrong: `"todos.byDue": due (not a scalar)`, where it said `(scalar)`. A `where` with both `gt` and `gte` says `gt and gte together`, where it said `gt and gte`. The error codes are the same.
+
+### Patch Changes
+
+- 50faa8e: kv no longer exports the `ChangeKind` type; use `ChangeEvent["kind"]`. docstore changes only internally.
+- 24b8191: A backfill no longer marks an index ready or failed in a database that another handle emptied with `db.batch((tx) => tx.deleteRange({}))` while the backfill ran. The catalog now carries a lineage, so its format is 6, and a database with a format 5 catalog does not open.
+- c98f873: Internal cleanup with no behavior change. The `query` and `document` error codes now say what each covers.
+- 7a66dbb: `watch` and `watchCount` go on when a newer schema in another tab drops or redefines the index they read through. They ended with `DocStoreError "schema"`. A `docs()` or `count()` that is still waiting to read when the schema changes no longer rejects either.
+- 91af485: Reduce the bundle size of `@opfs-lsm/docstore`: the catalog compares index definitions with the JSON equality that live queries already use.
+- 93b1295: `count` and `offset` no longer step through every entry. In the LinearLite example with 100,000 issues, a count of the whole list takes 0.09 ms where it took 4.9, and its last page 0.42 ms where it took 7.2. In a fresh tab they take 0.7 ms where they took 11.6, and 2.5 where they took 19.5, because a tab no longer reads the blocks it counts past.
+  
+  The manifest format is now version 8. A database written by an earlier version refuses to open with `CorruptDatabaseError`. Call `destroyDb` and open it again.
+- 4703859: Reduce bundle sizes of `@opfs-lsm/kv` (main thread, SharedWorker, ReadWorker, and wasm engine) and `@opfs-lsm/docstore` by optimizing cold wasm paths and key/varint helpers, converting internal classes and records to `#private` fields, closures, and compact tuples, and deduplicating hot and cold code paths.
+- Updated dependencies [50faa8e]
+- Updated dependencies [7b42bea]
+- Updated dependencies [a1a7163]
+- Updated dependencies [3e016c8]
+- Updated dependencies [93b1295]
+- Updated dependencies [8651851]
+- Updated dependencies [38cdb86]
+- Updated dependencies [29c6bef]
+- Updated dependencies [9dc69c6]
+- Updated dependencies [d27cb9e]
+- Updated dependencies [ee57751]
+- Updated dependencies [3cf7fcf]
+- Updated dependencies [db5eb23]
+- Updated dependencies [81d46a4]
+- Updated dependencies [bc77527]
+- Updated dependencies [c67dec1]
+- Updated dependencies [10e8a63]
+- Updated dependencies [d8aaa3e]
+- Updated dependencies [5f16221]
+- Updated dependencies [f2ddc1e]
+- Updated dependencies [8b94007]
+- Updated dependencies [8932d6e]
+- Updated dependencies [b766a4c]
+- Updated dependencies [a69e290]
+- Updated dependencies [4703859]
+  - @opfs-lsm/kv@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
