@@ -76,8 +76,8 @@ node bench/cli.ts compare base.jsonl branch.jsonl
 - **Damage that a count no longer meets.** A block that is not read is not decoded, so a damaged one
   goes unnoticed until a read needs it. In a damaged block an offset can also land on the wrong
   record, as a seek could before, since a tab does not check a run's CRC.
-- **Bundle bytes.** kv at import went from 18,456 to 18,834 gzip bytes and from 36,516 to 37,023
-  brotli bytes after open. docstore went from 50,496 to 50,837.
+- **Bundle bytes.** kv at import went from 18,456 to 18,846 gzip bytes and from 36,516 to 37,012
+  brotli bytes after open. docstore went from 50,496 to 50,917.
 - **The manifest format.** An index entry is one or two bytes longer. Its version went from 7 to 8.
 
 ## What was tried and dropped

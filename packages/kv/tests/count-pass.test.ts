@@ -1,8 +1,20 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
+import { asSeq } from "../src/seq.js";
+import { untilHit } from "../src/store/cursor.js";
+import { encodeRun } from "../src/store/engine.js";
 import { decodeGeneration } from "../src/store/generation.js";
-import { decodeIndex } from "../src/store/sst.js";
+import { NO_MARKS } from "../src/store/marks.js";
+import { Memtable } from "../src/store/memtable.js";
+import { PageCache } from "../src/store/page-cache.js";
+import { RunLevel } from "../src/store/read.js";
+import { decodeIndex, type SstEntry } from "../src/store/sst.js";
+import type { RunFile } from "../src/store/sst-reader.js";
 import { ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
+import { scanStep } from "../src/view.js";
+import { bytesFile, noLarge, readerOf } from "./runs.js";
 import type { Db } from "../src/index.js";
 
 /*
@@ -199,6 +211,38 @@ describe("count and offset over many entries", () => {
       // The block of the key, the one before it, and one read ahead.
       expect(((await reads()) - before) / (32 << 10)).toBeLessThan(3 * (newer + 1));
       await cold.close();
+    }
+  });
+
+  it("let go of the blocks an offset went over", async () => {
+    const MiB = 1 << 20;
+    const N = 12_800;
+    const row = (i: number, size: number): SstEntry => ({ kind: "put", key: key(i), value: new Uint8Array(size), seq: asSeq(1) });
+    // One run of about 400 blocks, and one with a newer key every 4 blocks.
+    const old = await encodeRun(Array.from({ length: N }, (_, i) => row(i, 1_000)));
+    const newer = await encodeRun(Array.from({ length: N / 128 - 1 }, (_, i) => row(128 * (i + 1), 1)));
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    for (const reverse of [false, true]) {
+      const buffers: WeakRef<Uint8Array>[] = [];
+      const file: RunFile = {
+        size: old.body.byteLength,
+        async read(offset, length) {
+          const bytes = old.body.slice(offset, offset + length);
+          buffers.push(new WeakRef(bytes));
+          return bytes;
+        },
+      };
+      const levels = [readerOf(bytesFile(newer.body), newer.end), readerOf(file, old.end, new PageCache(MiB))].map((run) => new RunLevel([run]));
+      const step = scanStep(new Memtable(noLarge), levels, NO_MARKS, { offset: N - 10, reverse });
+      const e = (await untilHit(step))!;
+      expect(numberOf(e.key)).toBe(reverse ? 9 : N - 10);
+      await new Promise((r) => setTimeout(r, 0));
+      gc();
+      expect(buffers.length).toBeGreaterThan(150);
+      // The cache holds 32 blocks. The scan is still open and holds the few around its place.
+      expect(buffers.filter((b) => b.deref()).length).toBeLessThan(40);
+      expect(await untilHit(step)).toBeDefined();
     }
   });
 });

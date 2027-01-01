@@ -267,7 +267,8 @@ function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, ste
     },
     (b: number): BlockBytes | undefined => {
       const block = blocks.get(b);
-      blocks.delete(b);
+      // With it goes each block that a pass went over, which the scan never enters.
+      for (const q of blocks.keys()) if ((b - q) * step >= 0) blocks.delete(q);
       return block;
     },
   ];
