@@ -6,11 +6,11 @@ import { applyOps, Oracle, show, type OracleOp, type OracleRange } from "./sim/o
 import { compactHost } from "./compact-host.js";
 
 /**
- * Past L1's 40 MiB target compaction moves runs into L2: a step picks one
- * L1 run and merges it with the L2 runs it overlaps, and at the bottom it
+ * Past L4's 40 MiB target compaction moves runs into L5: a step picks one
+ * L4 run and merges it with the L5 runs it overlaps, and at the bottom it
  * drops tombstones and covered versions. No other test writes enough to get
  * there through the public API, so this one does, with overwrites, deletes
- * and range deletes that L2 rows must not come back from, and checks every
+ * and range deletes that L5 rows must not come back from, and checks every
  * read against the oracle.
  */
 const utf = (s: string) => new TextEncoder().encode(s);
@@ -21,12 +21,12 @@ afterEach(async () => {
   db = undefined;
 });
 
-it("reads agree with the oracle once compaction reaches L2", async () => {
+it("reads agree with the oracle once compaction reaches L5", async () => {
   let state = 11;
   const rnd = (k: number) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % k;
   const fs = new MemoryFs();
   const host = new MeteredHost(() => fs, { maxWalBytes: 1 << 30 });
-  const name = `levels-l2-${process.pid}`;
+  const name = `levels-l5-${process.pid}`;
   db = await openHarnessDb({ name, fs, ingest: createLocalIngestClient(host), rowPostMs: 0 });
   const oracle = new Oracle();
   const KEYS = 9000;
@@ -74,5 +74,5 @@ it("reads agree with the oracle once compaction reaches L2", async () => {
   }
   await compactHost(host, name);
   await check("settled");
-  expect((await fs.list("l2")).length, "compaction reached L2").toBeGreaterThan(0);
+  expect((await fs.list("l5")).length, "compaction reached L5").toBeGreaterThan(0);
 }, 600_000);

@@ -55,7 +55,7 @@ export type EngineExports = {
 export type MergeSpec = {
   /**
    * Newest first. A source is runs read back to back as one key-ordered
-   * stream: an L0 run, or the runs a step takes from the level below it.
+   * stream: an L0 run, or the runs a step takes from one deeper level.
    */
   readonly sources: readonly (readonly MergeInput[])[];
   /** Drop the tombstones that win: only when the output is the bottom level. */

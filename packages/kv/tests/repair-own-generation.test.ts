@@ -78,8 +78,8 @@ async function lostRun(name: string, client?: (host: MeteredHost) => IngestClien
   const before = await wal.meta();
   wal.close();
   const merged = (await loadGeneration(fs, before.generation!))!;
-  const output = merged.runs.find((run) => run.level === 1)!;
-  expect(merged.runs, "the host merged the four flushes into L1").toEqual([output]);
+  const output = merged.runs.find((run) => run.level === 4)!;
+  expect(merged.runs, "the host merged the four flushes into L4").toEqual([output]);
   // The run goes, while the host that wrote it lives on.
   const bytes = (await fs.read(output.path, 0, Number.POSITIVE_INFINITY))!.slice();
   await fs.remove(output.path);

@@ -30,7 +30,7 @@ afterEach(async () => {
 });
 
 describe("L0 compaction", () => {
-  it("merges four L0 runs into L1 and keeps keys readable", async () => {
+  it("merges four L0 runs into L4 and keeps keys readable", async () => {
     const fs = new MemoryFs();
     const db = await openHarnessDb({
       name: "compact",
@@ -43,7 +43,7 @@ describe("L0 compaction", () => {
       await ingest(db);
     }
 
-    expect(fs.publishedPaths().some((p) => p.startsWith("l1/"))).toBe(true);
+    expect(fs.publishedPaths().some((p) => p.startsWith("l4/"))).toBe(true);
     for (let i = 0; i < 4; i++) {
       const v = await db.get(utf(`k${i}`));
       expect(v && new TextDecoder().decode(v)).toBe(`v${i}`);
@@ -93,7 +93,7 @@ describe("L0 compaction", () => {
     await host.ingest("compact", true);
     const runs = (await loadLatestGeneration(fs))!.runs;
     expect(runs[0]!.path).toMatch(/^l0\//);
-    expect(runs.slice(1).every((r) => r.path.startsWith("l1/"))).toBe(true);
+    expect(runs.slice(1).every((r) => r.path.startsWith("l4/"))).toBe(true);
     await ingest(db);
     expect(new TextDecoder().decode(await db.get(utf("k0")))).toBe("newer");
     expect(new TextDecoder().decode(await db.get(utf("k3")))).toBe("v3");
@@ -133,8 +133,8 @@ describe("L0 compaction", () => {
 
     releaseFirst();
     const merged = async () => (await loadLatestGeneration(fs))!;
-    await vi.waitFor(async () => expect((await merged()).runs.some((r) => r.path.startsWith("l1/"))).toBe(true));
-    expect((await merged()).runs.map((r) => [r.path.slice(0, 3), r.marksThrough])).toEqual([["l1/", base.through]]);
+    await vi.waitFor(async () => expect((await merged()).runs.some((r) => r.path.startsWith("l4/"))).toBe(true));
+    expect((await merged()).runs.map((r) => [r.path.slice(0, 3), r.marksThrough])).toEqual([["l4/", base.through]]);
     expect(throughAt((await merged()).marks, utf("k1")), "the mark the merge never saw stays").toBeGreaterThan(0);
     await db.sync();
     expect(await db.get(utf("k1"))).toBeUndefined();

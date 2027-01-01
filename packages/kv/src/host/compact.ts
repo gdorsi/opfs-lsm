@@ -52,7 +52,7 @@ export async function nextStep(
   if (plan.kind === "drop") return { inputs, outputs: [] };
   const top = Math.max(base.generation, knownTop, (await manifestNumbers(fs))[0] ?? 0);
   const name = (i: number) => levelRunPath(plan.outputLevel, `c${top + 1}.${i}`);
-  // Only an L0 step has more than two sources. One that starts with half the runs of the stop ends after L0 is full.
+  // Only an L0 step has this many sources. One that starts with half the runs of the stop ends after L0 is full.
   const ahead = () => (plan.sources.length > budget.maxSources / 2 || awaited() ? budget.chunkBytes : 0);
   const merged = await inMergeSlot(() => writeStep(fs, plan, name, budget, base, ahead));
   return {
@@ -109,10 +109,9 @@ async function writeStep(
  * A step waits on files longer than it computes. While `ahead()` is above 0,
  * two of those waits overlap the session's work: one output write stays in
  * flight while the session fills the next, and that many bytes are read
- * ahead after each read of the last source. That is the level the step
- * merges into when any of its runs overlap, which then holds most of the
- * step's bytes and is read front to back. So up to two windows more are in
- * flight. The overlap takes file time from the tabs, so the host asks for it
+ * ahead after each read of the last source. That is the deepest level the
+ * step takes, often its largest source, and it is read front to back. So up
+ * to two windows more are in flight. The overlap takes file time from the tabs, so the host asks for it
  * only when a flush waits for the step or soon will.
  */
 export async function pumpMerge(

@@ -48,8 +48,8 @@ it("an idle pass of a host that never checked the recorded generation keeps the 
   const wal = (await openExistingWal(checkDbName(NAME)))!;
   const merged = (await loadGeneration(fs, (await wal.meta()).generation!))!;
   wal.close();
-  const output = merged.runs.find((run) => run.level === 1)!;
-  expect(merged.runs, "the four flushes merged into one L1 run").toEqual([output]);
+  const output = merged.runs.find((run) => run.level === 4)!;
+  expect(merged.runs, "the four flushes merged into one L4 run").toEqual([output]);
   await fs.remove(output.path);
 
   // Another host, which never checked the recorded generation, runs an idle compaction pass.

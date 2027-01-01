@@ -580,7 +580,7 @@ describe("ingest policy", () => {
     });
     await ingest(db);
     expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([0, 0]);
-    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([1]), WAIT);
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([4]), WAIT);
     const [merged] = (await loadLatestGeneration(fs))!.runs;
     expect(merged!.range).toEqual({ smallest: utf("k9"), largest: utf("k9") });
     expect(await db.get(utf("k0"))).toBeUndefined();
@@ -797,7 +797,7 @@ describe("ingest policy", () => {
     await settle();
     expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([0]);
     goQuiet();
-    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([1]), WAIT);
+    await vi.waitFor(async () => expect((await loadLatestGeneration(fs))?.runs.map((r) => r.level)).toEqual([4]), WAIT);
   });
 
   /** The timers of `ms` still scheduled. A failed test leaves none behind. */

@@ -6,7 +6,7 @@ const ROUNDS = 20;
 const POOL_FACTOR = 4;
 
 /**
- * Random-key rounds into a pool of keys: every L0 to L1 step spans all of L1,
+ * Random-key rounds into a pool of keys: every L0 step spans all of each level it takes,
  * the shape that makes one compaction step hold several times its input in
  * memory. The numbers of interest are the memory peaks in the run record.
  */

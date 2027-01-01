@@ -260,9 +260,9 @@ Importing `@opfs-lsm/kv` adds **18.9 kB** of JavaScript to your main bundle (gzi
 | | gzip | raw | loaded |
 | --- | ---: | ---: | --- |
 | Main-thread JS | 18.9 kB | 50.1 kB | at import |
-| SharedWorker chunk | 14.0 kB | 38.7 kB | on the first `openDb` |
+| SharedWorker chunk | 14.1 kB | 38.9 kB | on the first `openDb` |
 | Read worker chunk | 1.7 kB | 3.6 kB | on the first `openDb`, one worker per page |
 | wasm engine | 6.0 kB | 12.9 kB | on the first `openDb`, one file for the tab and the SharedWorker |
-| **Total after open** | **40.5 kB** | **105.3 kB** | |
+| **Total after open** | **40.6 kB** | **105.5 kB** | |
 
-For comparison, after open: docstore, with kv, is 56.1 kB gzip (34.4 kB at import), Dexie 31.0 kB, and SQLite on OPFS through wa-sqlite 571 kB, most of it a 1.1 MB wasm file. `y-indexeddb` adds 1.0 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 21.6 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 19.1 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).
+For comparison, after open: docstore, with kv, is 56.2 kB gzip (34.4 kB at import), Dexie 31.0 kB, and SQLite on OPFS through wa-sqlite 571 kB, most of it a 1.1 MB wasm file. `y-indexeddb` adds 1.0 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 21.7 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 19.1 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).

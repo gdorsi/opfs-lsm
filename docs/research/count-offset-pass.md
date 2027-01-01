@@ -4,8 +4,8 @@ Status: shipped. [design.md, "Reads"](../design.md#reads) describes how a scan p
 [manifest-format.md](../manifest-format.md) the count of puts in the block index.
 
 Date: 2026-12-31. Chrome 159 headless and Node 24.15.0, macOS arm64, Apple M5 Max, base commit
-`4da1e4ff`. Another session used one or two of the 18 cores, and the load average was 4 to 8. The
-two builds took turns in every comparison.
+`4da1e4ff`. Other sessions used the machine, and the load average was 4 to 20. The two builds took
+turns in every comparison, and instructions were counted where time could not tell.
 
 ## Question
 
@@ -73,13 +73,17 @@ node bench/cli.ts compare base.jsonl branch.jsonl
   up to 17% more instructions with one every 5 entries or fewer. It was level at one in 6, and took 0.4
   of them at one in 17 and 0.2 at one in 34. That is the worst of 38 layouts, in both directions: rows
   of one length, of two in turn and of random ones, with puts, overwrites and deletes on top. A
-  compaction ends that state.
+  compaction ends that state. Right after an import the newest runs can still be in L0: in one of 8
+  Chrome sessions the total then took 7.9 ms, against 9.3. The host merges them 2 s after the last write.
 - **Seeks.** A seek of 10 keys takes 0 to 3% more instructions, for the closures that `pass` adds.
+- **Blocks past a limit.** A cold count with a `limit` read more blocks than the base in 101 of 1,102
+  layouts, 30 against 25 at worst: a short jump keeps the read-ahead window, which then asks past the
+  end. A count without a limit never read more.
 - **Damage that a count no longer meets.** A block that is not read is not decoded, so a damaged one
   goes unnoticed until a read needs it. In a damaged block an offset can also land on the wrong
   record, as a seek could before, since a tab does not check a run's CRC.
-- **Bundle bytes.** kv at import went from 18,456 to 18,878 gzip bytes and from 36,516 to 37,054
-  brotli bytes after open. docstore went from 50,496 to 50,991.
+- **Bundle bytes.** kv at import went from 18,457 to 18,879 gzip bytes and from 36,744 to 37,079
+  brotli bytes after open. docstore went from 50,641 to 51,011.
 - **The manifest format.** An index entry is one or two bytes longer. Its version went from 7 to 8.
 
 ## What was tried and dropped
@@ -94,7 +98,8 @@ node bench/cli.ts compare base.jsonl branch.jsonl
   3 newer keys side by side, looked like poor searches: a fresh tab then read 337 of 489 blocks for 20
   newer keys, where 68 do.
 - **Counting a row where `pass` runs.** It never sees a tombstone, which the scan drops first. With every
-  other key deleted each step searched, and a count was 2.4 times slower. The merge step counts now.
+  other key deleted each step searched, and a count was 2.4 times slower. The merge step ends the row now,
+  whatever it drops, and the same count takes 1.06 times the instructions.
 - **Comparing the whole key in a search.** With 1 KiB that every key of the range shares and every 8th
   key overwritten, a count was 3 times slower. A search now skips those bytes, as a step does.
 - **A read-ahead window that outlived a jump.** Ten newer keys close together grew it to 32 blocks, and

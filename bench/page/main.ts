@@ -217,15 +217,28 @@ async function touchStorage(): Promise<void> {
   });
 }
 
-/** Sum of every file size under the OPFS root. Includes orphans on purpose. */
+/**
+ * Sum of every file size under the OPFS root. Includes orphans on purpose. A
+ * file that goes away between its listing and its size counts 0: a merge can
+ * run meanwhile, and Chrome drops a written file's `.crswap` when it closes.
+ */
 async function walkOpfs(dir?: FileSystemDirectoryHandle): Promise<number> {
   const root = dir ?? (await navigator.storage.getDirectory());
   let total = 0;
   for await (const handle of (root as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
-    if (handle.kind === "file") total += (await (handle as FileSystemFileHandle).getFile()).size;
+    if (handle.kind === "file") total += await sizeOf(handle as FileSystemFileHandle);
     else total += await walkOpfs(handle as FileSystemDirectoryHandle);
   }
   return total;
+}
+
+async function sizeOf(handle: FileSystemFileHandle): Promise<number> {
+  try {
+    return (await handle.getFile()).size;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "NotFoundError") return 0;
+    throw err;
+  }
 }
 
 function progress(line: string): void {

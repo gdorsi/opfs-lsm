@@ -1,7 +1,7 @@
 /**
  * Writes the seed corpora for the decoder fuzzers from files the engine
  * itself produces: a small database run through ingest and two compactions
- * on MemoryFs and fake-indexeddb (L0 and L1 runs, manifests, WAL rows), and
+ * on MemoryFs and fake-indexeddb (L0 and L4 runs, manifests, WAL rows), and
  * a multi-block run from the compaction merge.
  *
  *   pnpm --filter @opfs-lsm/kv fuzz:corpus
@@ -53,7 +53,7 @@ const cat = (...parts: (Uint8Array | number[])[]) => {
 };
 
 /**
- * A database through four flushes (one L0 -> L1 compaction) and a reopen, as
+ * A database through four flushes (one L0 -> L4 compaction) and a reopen, as
  * the engine writes it. The range deletes cover no key their own flush
  * writes, so the runs do not change with them: one reaches the manifests'
  * marks, one stays in the WAL. The last

@@ -71,7 +71,7 @@ describe.skipIf(NO_LOCKS)("a flush stopped on a full L0", () => {
       remove: (path) => fs.remove(path),
       removeUnlessOpen: (path) => fs.removeUnlessOpen(path),
       create: async (path) => {
-        if (path.startsWith("l1/")) {
+        if (path.startsWith("l4/")) {
           reached();
           await gate;
         }
