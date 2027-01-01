@@ -237,8 +237,8 @@ A level cursor opens only the runs the scan reaches, and finds each bound in a b
 
 `count(range)` and `offset` pass entries they do not yield. When one source wins twice in a row, the merge searches it for the
 smallest key waiting in the others and passes every entry before it. A block wholly before that key adds the `puts` of its index
-entry unread, so damage in it goes unnoticed. A block the pass stops in is walked if it holds a tombstone. After two searches
-that passed fewer than 32 entries together come 128 steps. Scans with `valueContains` or under a range-delete mark only step.
+entry unread, so damage in it goes unnoticed. A block the pass stops in is walked if it holds a tombstone. After a search that left
+the source under 6 wins in a row, the next waits for 6. Scans with `valueContains` or under a range-delete mark only step.
 
 `range({ valueContains })` keeps the live puts whose current value holds every pattern. Each
 source filters on its own, one block at a time, and only the hits are copied out. A newer source that holds the key

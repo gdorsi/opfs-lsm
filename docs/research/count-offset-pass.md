@@ -34,19 +34,19 @@ Chrome, the LinearLite list of 100,000 issues, 8 rounds a side, median ms (range
 
 | read | base | new |
 |---|---:|---:|
-| total, warm | 3.83 (3.53 to 4.09) | 0.09 (0.08 to 0.10) |
-| last page, warm | 4.62 (4.49 to 4.97) | 0.26 (0.23 to 0.38) |
-| last page, warm, after 10 edits | 5.45 (5.31 to 5.64) | 0.20 (0.11 to 0.23) |
-| middle page, warm, after 10 edits | 2.82 (2.78 to 3.00) | 0.14 (0.12 to 0.17) |
-| total, fresh tab, 4 rounds | 8.13 (7.94 to 8.76) | 0.79 (0.75 to 0.84) |
-| last page, fresh tab, 4 rounds | 10.93 (10.35 to 12.11) | 1.35 (1.29 to 1.51) |
-| an edit until 3 watched deep pages are current | 13.70 (13.20 to 14.71) | 0.64 (0.62 to 0.70) |
-| first page, fresh tab | 4.17 (3.69 to 6.16) | 4.40 (3.76 to 7.24) |
-| search with no match, warm | 4.22 (4.14 to 4.37) | 4.30 (4.21 to 4.40) |
+| total, warm | 4.08 (3.88 to 4.52) | 0.09 (0.07 to 0.09) |
+| last page, warm | 6.00 (4.75 to 7.80) | 0.36 (0.29 to 0.49) |
+| last page, warm, after 10 edits | 5.67 (5.50 to 5.71) | 0.13 (0.12 to 0.16) |
+| middle page, warm, after 10 edits | 2.89 (2.77 to 2.99) | 0.13 (0.11 to 0.17) |
+| total, fresh tab, 4 rounds | 8.68 (8.22 to 23.04) | 0.61 (0.50 to 0.85) |
+| last page, fresh tab, after 10 edits, 4 rounds | 13.57 (13.30 to 13.83) | 2.78 (2.31 to 3.39) |
+| an edit until 3 watched deep pages are current | 17.67 (14.58 to 18.08) | 0.89 (0.81 to 1.09) |
+| first page, fresh tab | 4.32 (2.56 to 5.79) | 4.13 (2.96 to 5.31) |
+| search with no match, warm | 4.27 (4.22 to 4.75) | 4.40 (4.34 to 5.19) |
 
 The list is newest first, and each edit moved an issue to its front. The last two rows pass nothing,
 so they are the control. The files read for a fresh tab's total went
-from 6.7 to 1.5 MB, and for its last page from 11.1 to 2.4 MB.
+from 5.4 to 0.2 MB, and for its last page after the edits from 10.6 to 2.5 MB.
 
 `kv/fillseq` at size `small`, 5 runs a side and seed, the median of each run's mean, base → new. No
 range of these rows overlaps.
@@ -69,25 +69,27 @@ node bench/cli.ts compare base.jsonl branch.jsonl
 
 ## What it costs
 
-- **Sources that take turns.** A count over 100,000 keys with a second source on top, in a Node loop,
-  was 2 to 14% slower with a newer key every 24 entries or fewer, and at least 2 times faster from
-  one in 32 (7.0 to 3.1 ms at 32, 6.6 to 0.3 ms at 300). Both directions gave the same picture. A
-  compaction ends that state.
+- **Sources that take turns.** A count over 51,200 keys with newer keys on top, in a Node loop, was up
+  to about 20% slower with one every 5 entries or fewer. It was level at one in 7, and took 0.4 of the
+  time at one in 16 and 0.1 at one in 100. Both directions gave the same picture, and so did deletes,
+  overwrites and 3 mixed sources. A compaction ends that state.
 - **Damage that a count no longer meets.** A block that is not read is not decoded, so a damaged one
   goes unnoticed until a read needs it. In a damaged block an offset can also land on the wrong
   record, as a seek could before, since a tab does not check a run's CRC.
-- **Bundle bytes.** kv at import went from 18,456 to 18,846 gzip bytes and from 36,516 to 37,012
-  brotli bytes after open. docstore went from 50,496 to 50,917.
+- **Bundle bytes.** kv at import went from 18,456 to 18,824 gzip bytes and from 36,516 to 36,942
+  brotli bytes after open. docstore went from 50,496 to 50,887.
 - **The manifest format.** An index entry is one or two bytes longer. Its version went from 7 to 8.
 
 ## What was tried and dropped
 
 - **Searching only after one source had won 8 times in a row.** Up to 40% slower with an overlaid key
-  every 10 to 16, since each search still gained little, and 2 times slower with every other key
-  deleted. A pause of 128 steps after poor searches replaced it.
-- **A pause after one poor search.** A pass stops at the block that holds the next newer key, and the
-  search that starts there finds only what is left before the key. Pausing for it made a fresh tab's
-  count read 78 of 80 blocks where 27 do. Two searches are now judged together.
+  every 10 to 16. Searching after 2 and waiting for 6 only after a short row gains there.
+- **A pause of 128 steps after searches that passed few entries.** It took a search for 16 steps, where
+  it costs about 3, and it judged entries instead of the row they belong to. Blocks of 4 large values, or
+  3 newer keys side by side, looked like poor searches: a fresh tab then read 337 of 489 blocks for 20
+  newer keys, where 68 do.
+- **Counting a row where `pass` runs.** It never sees a tombstone, which the scan drops first. With every
+  other key deleted each step searched, and a count was 2.4 times slower. The merge step counts now.
 - **A reverse pass that left records for the next step.** It gave up while a group of 4 records was
   half read, and left the record next to the bound in case it was the bound. Both looked like poor
   searches, so with a newer key every 300 entries a reverse count was 1.2 times slower than the base.

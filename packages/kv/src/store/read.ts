@@ -253,6 +253,10 @@ function createMerge(
 ): readonly [next: () => Maybe<LayerEntry | undefined>, source: () => number, pass: (max: number) => number] {
   /** The source of the entry `next` returned last. */
   let source = -1;
+  /** How many entries `source` gave or passed in a row with no other source between them, as `pass` counts them. */
+  let wins = 0;
+  /** How many `wins` the next search of `pass` waits for. */
+  let need = 2;
   /** `heads[s]` is the entry source `s` waits on while it is in `order`. */
   const heads = new Array<LayerEntry>(cursors.length);
   /** The waiting sources, the one with the next key last: `order[size - 1]`. */
@@ -316,11 +320,13 @@ function createMerge(
     if (misses) return allMissed(misses);
     if (size === 0) return undefined;
     const top = order[--size]!;
+    if (top !== source) wins = 0;
     cursors[top]!.next();
     moved[movedCount++] = top;
     // Every older source that holds the same key steps past it.
     while (size > 0 && tied[order[size - 1]!] !== -1) {
       const dup = order[--size]!;
+      wins = 0;
       cursors[dup]!.next();
       moved[movedCount++] = dup;
     }
@@ -328,30 +334,19 @@ function createMerge(
     return heads[top]!;
   }
 
-  /** The source of the last step `pass` saw. */
-  let winner = -1;
-  /** How many entries the last search of `pass` passed. */
-  let gained = 16;
-  /** How many calls `pass` still sits out, since its last two searches gained less than they cost. */
-  let rest = 0;
-
   /**
    * After a `next` that gave an entry, `ScanStep.pass`. What one source holds
    * before the next key of every other is in no other source, so it passes
    * there with no compare and no entry made. Finding that key in the source
-   * costs about as much as 16 steps, so where the sources take turns more
-   * often than that it searches seldom. It judges two searches together,
-   * because one stops at the block that holds the key and the next starts there.
+   * costs about as much as 3 steps, which fewer than 6 entries in a row do not
+   * pay back. After a row that short it lets 6 go by before it searches again.
    */
   function pass(max: number): number {
-    const s = moved[0]!;
-    const again = s === winner;
-    winner = s;
-    const waiting = size > 0 ? heads[order[size - 1]!] : undefined;
-    if (movedCount > 1 || !again || (waiting && rest-- > 0)) return 0;
-    const passed = cursors[s]!.pass?.(waiting?.key, max) ?? 0;
-    rest = passed + gained < 32 ? 128 : 0;
-    gained = passed;
+    const cursor = cursors[source]!;
+    if (++wins < need || !cursor.pass) return 0;
+    const passed = cursor.pass(size > 0 ? heads[order[size - 1]!]!.key : undefined, max);
+    wins += passed;
+    need = wins < 6 ? 6 : 2;
     return passed;
   }
 
