@@ -183,7 +183,7 @@ describe("generation recorded in IndexedDB", () => {
       expect(copy).toEqual(manifestHead(manifest));
       expect(decodeGeneration(manifest).generation).toBe(Number(file!.replace(".mft", "")));
     }
-    expect((await inner.list("l1")).length).toBeGreaterThan(0);
+    expect((await inner.list("l4")).length).toBeGreaterThan(0);
     await db.close();
   });
 

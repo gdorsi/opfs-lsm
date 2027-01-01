@@ -18,8 +18,8 @@ import { asGeneration, asSeq } from "../../src/seq.js";
 
 /**
  * End-to-end corruption (docs/research/corruption-hardening-test-suite.md,
- * techniques 7 and 10). One database file is corrupted: a run of L0, L1 or
- * L2, the recorded manifest, a leftover manifest, a WAL row, or a WAL
+ * techniques 7 and 10). One database file is corrupted: a run of L0, L4 or
+ * L5, the recorded manifest, a leftover manifest, a WAL row, or a WAL
  * `meta` row. Then a fresh tab and host open it and get, scan, write, flush,
  * compact and reopen. Each step is recorded as one outcome, and the rules
  * are checked:
@@ -65,7 +65,7 @@ type Fixture = {
 };
 
 /**
- * Five flushes: four L0 runs compact into one L1 run, then one more L0 run,
+ * Five flushes: four L0 runs compact into one L4 run, then one more L0 run,
  * and two batches left in the WAL. Values are unique per write.
  */
 async function standard(): Promise<Fixture> {
@@ -94,7 +94,7 @@ async function standard(): Promise<Fixture> {
 }
 
 /**
- * One run in L2, as compaction writes deep runs, recorded by a manifest
+ * One run in L5, as compaction writes deep runs, recorded by a manifest
  * whose `through` covers its seqs. IndexedDB starts empty, and recovery
  * records the manifest (design.md, "Recovery", rule 3).
  */
@@ -110,9 +110,9 @@ async function deep(): Promise<Fixture> {
     return { kind: "put", key: utf(k), value: utf(v), seq: asSeq(i + 1) };
   });
   const { body, end } = await encodeRun(entries);
-  const path = "l2/c1.0.sst";
+  const path = "l5/c1.0.sst";
   await put(fs, path, body);
-  await put(fs, "m/0000000000000001.mft", encodeGeneration({ generation: asGeneration(1), runs: [{ path, level: 2, ...end, marksThrough: asSeq(300) }], through: asSeq(300), marks: NO_MARKS }));
+  await put(fs, "m/0000000000000001.mft", encodeGeneration({ generation: asGeneration(1), runs: [{ path, level: 5, ...end, marksThrough: asSeq(300) }], through: asSeq(300), marks: NO_MARKS }));
   return { name, fs, state };
 }
 
@@ -138,8 +138,8 @@ const flipAt = (at: (len: number) => number, bit = 0x10) => (b: Uint8Array) => {
 };
 
 const l0 = async (f: Fixture) => (await files(f.fs, "l0")).at(-1)!;
-const l1 = async (f: Fixture) => (await files(f.fs, "l1"))[0]!;
-const l2 = async (f: Fixture) => (await files(f.fs, "l2"))[0]!;
+const l4 = async (f: Fixture) => (await files(f.fs, "l4"))[0]!;
+const l5 = async (f: Fixture) => (await files(f.fs, "l5"))[0]!;
 const recorded = async (f: Fixture) => `m/${String((await walMeta(f.name)).generation).padStart(16, "0")}.mft`;
 
 async function step(r: Report, name: string, fn: () => Promise<Outcome>): Promise<void> {
@@ -197,7 +197,7 @@ async function exercise(f: Fixture): Promise<Report> {
     await ingest(db!);
     return str(await db!.get(utf("new"))) === "new value" ? "ok" : "wrong";
   });
-  // Four more flushes: enough to compact every L0 run, and L1 with them.
+  // Four more flushes: enough to compact every L0 run, and L4 with them.
   await step(r, "compact", async () => {
     for (let i = 0; i < 4; i++) {
       await db!.put(utf(`c${i}`), utf(`c${i}`));
@@ -245,13 +245,13 @@ const refused = (o: Outcome | undefined) => o === "corrupt";
 describe("a healthy database", () => {
   it("passes every step (the harness is right)", async () => {
     expect(await run("none: healthy", standard, async () => undefined)).toEqual(HEALTHY);
-    expect(await run("none: healthy, one L2 run", deep, async () => undefined)).toEqual(HEALTHY);
+    expect(await run("none: healthy, one L5 run", deep, async () => undefined)).toEqual(HEALTHY);
   });
 
-  it("the standard fixture has L0 and L1 runs, a WAL tail, and checks clean", async () => {
+  it("the standard fixture has L0 and L4 runs, a WAL tail, and checks clean", async () => {
     const f = await standard();
     expect(await files(f.fs, "l0")).toHaveLength(1);
-    expect(await files(f.fs, "l1")).toHaveLength(1);
+    expect(await files(f.fs, "l4")).toHaveLength(1);
     const report = await checkDatabase(f.fs, f.name);
     expect(report.problems).toEqual([]);
     expect(report.head - report.ingestedThrough).toBe(2);
@@ -266,8 +266,8 @@ describe("a corrupt run: tabs check no CRC, compaction does", () => {
     expect(refused(r.compact)).toBe(true);
   });
 
-  it("L1, a flipped data byte", async () => {
-    const r = await run("L1 run: data byte flipped", standard, async (f) => corruptFile(f.fs, await l1(f), flipAt(() => 40)));
+  it("L4, a flipped data byte", async () => {
+    const r = await run("L4 run: data byte flipped", standard, async (f) => corruptFile(f.fs, await l4(f), flipAt(() => 40)));
     expect(crashes(r)).toEqual([]);
     expect(refused(r.compact)).toBe(true);
   });
@@ -296,8 +296,8 @@ describe("a corrupt run: tabs check no CRC, compaction does", () => {
     expect(refused(r.compact)).toBe(true);
   });
 
-  it("L2, a flipped data byte", async () => {
-    const r = await run("L2 run: data byte flipped", deep, async (f) => corruptFile(f.fs, await l2(f), flipAt(() => 200)));
+  it("L5, a flipped data byte", async () => {
+    const r = await run("L5 run: data byte flipped", deep, async (f) => corruptFile(f.fs, await l5(f), flipAt(() => 200)));
     expect(crashes(r)).toEqual([]);
   });
 
@@ -375,7 +375,7 @@ describe("recovery never turns corruption into data loss", () => {
   /** Every file and its bytes, the WAL rows and `meta`: what a refusal must leave as it was. */
   async function snapshot(f: Fixture) {
     const out: Record<string, number[]> = {};
-    for (const dir of ["m", "l0", "l1", "l2"]) {
+    for (const dir of ["m", "l0", "l4", "l5"]) {
       for (const p of await files(f.fs, dir)) out[p] = [...(await f.fs.read(p, 0, Number.POSITIVE_INFINITY))!];
     }
     const rows = (await walRows(f.name)).map((r) => [r.seq, [...new Uint8Array(r.raw as ArrayBuffer)]]);
@@ -402,9 +402,9 @@ describe("recovery never turns corruption into data loss", () => {
     const old = decodeGeneration((await f.fs.read(await recorded(f), 0, Number.POSITIVE_INFINITY))!);
     const bodies = await Promise.all(old.runs.map(async (r) => (await f.fs.read(r.path, 0, Number.POSITIVE_INFINITY))!));
     const merged = (await mergeRuns(bodies.map((b) => [b]), { dropTombstones: true })).runs[0]!;
-    const path = `l1/c${gen + 1}.0.sst`;
+    const path = `l4/c${gen + 1}.0.sst`;
     await put(f.fs, path, merged.body);
-    await put(f.fs, `m/${String(gen + 1).padStart(16, "0")}.mft`, encodeGeneration({ ...old, generation: asGeneration(gen + 1), runs: [{ path, level: 1, ...merged.end, marksThrough: old.through }] }));
+    await put(f.fs, `m/${String(gen + 1).padStart(16, "0")}.mft`, encodeGeneration({ ...old, generation: asGeneration(gen + 1), runs: [{ path, level: 4, ...merged.end, marksThrough: old.through }] }));
     await f.fs.remove(lost);
   }
 
@@ -427,7 +427,7 @@ describe("recovery never turns corruption into data loss", () => {
 
   it.each([
     ["L0 run", l0],
-    ["L1 run", l1],
+    ["L4 run", l4],
   ])("R1: a manifest that holds every ingested seq stands in for a missing %s, and nothing is lost", async (which, gone) => {
     const f = await standard();
     const gen = (await walMeta(f.name)).generation!;
@@ -439,7 +439,7 @@ describe("recovery never turns corruption into data loss", () => {
 
   it("R1: an idle compaction pass on a host that never checked the recorded manifest deletes nothing", async () => {
     const f = await standard();
-    await standIn(f, await l1(f));
+    await standIn(f, await l4(f));
     const before = await snapshot(f);
     const host = new MeteredHost(() => f.fs, { maxWalBytes: 1e12, reserveBytes: 1024, idleFlushMs: 1 });
     host.watch(f.name);
@@ -490,7 +490,7 @@ describe("recovery never turns corruption into data loss", () => {
     }
     await db.close();
     const f: Fixture = { name, fs, state: new Map() };
-    expect((await files(fs, "l1")).length).toBeGreaterThan(0);
+    expect((await files(fs, "l4")).length).toBeGreaterThan(0);
     await fs.remove(await recorded(f));
     const before = await snapshot(f);
 

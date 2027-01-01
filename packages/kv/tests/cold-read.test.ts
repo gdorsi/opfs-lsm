@@ -93,7 +93,7 @@ async function freshHandle(reads: Read[], holdTails: boolean): Promise<Db> {
 
 describe("the first reads of a handle that just opened", () => {
   it("the database has runs in two levels, each of several blocks", async () => {
-    for (const level of ["l0", "l1"]) {
+    for (const level of ["l0", "l4"]) {
       const runs = await fs.list(level);
       expect(runs.length, `level ${level}`).toBeGreaterThan(0);
       for (const name of runs) {
@@ -134,7 +134,7 @@ describe("the first reads of a handle that just opened", () => {
   it("once the Bloom filters loaded, a get of a key no run holds reads no block", async () => {
     const reads: Read[] = [];
     const db = await freshHandle(reads, false);
-    const runs = (await Promise.all(["l0", "l1"].map(async (level) => (await fs.list(level)).map((name) => `${level}/${name}`)))).flat();
+    const runs = (await Promise.all(["l0", "l4"].map(async (level) => (await fs.list(level)).map((name) => `${level}/${name}`)))).flat();
     // Between them these keys are inside every run's range, so the gets start the load of every filter.
     for (const absent of ["k00005x", "k00455x", "k00855x"]) expect(await db.get(enc.encode(absent))).toBeUndefined();
     expect(new Set(reads.filter((r) => r.tail).map((r) => r.path))).toEqual(new Set(runs));

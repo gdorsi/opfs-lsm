@@ -47,7 +47,7 @@ describe("checkDatabase", () => {
     expect(report.problems).toEqual([]);
     expect(report.head).toBe(12);
     expect(report.ingestedThrough).toBe(11);
-    expect(report.runs.some((p) => p.startsWith("l1/"))).toBe(true);
+    expect(report.runs.some((p) => p.startsWith("l4/"))).toBe(true);
     expect(report.state.map((e) => new TextDecoder().decode(e.key))).toEqual([
       "k1", "k2", "k3", "k4", "k5", "tail",
     ]);
@@ -98,9 +98,9 @@ describe("checkDatabase", () => {
     const { fs } = await seeded();
     const generation = await recordedGeneration();
     const meta = (await loadGeneration(fs, asGeneration(generation)))!;
-    const l1 = meta.runs.find((r) => r.path.startsWith("l1/"))!;
-    await publishGeneration(fs, { ...meta, runs: [...meta.runs, l1] });
-    expect((await checkDatabase(fs, NAME)).problems.join("\n")).toMatch(/L1 runs overlap/);
+    const l4 = meta.runs.find((r) => r.path.startsWith("l4/"))!;
+    await publishGeneration(fs, { ...meta, runs: [...meta.runs, l4] });
+    expect((await checkDatabase(fs, NAME)).problems.join("\n")).toMatch(/L4 runs overlap/);
   });
 
   it("reports a gap in the WAL", async () => {

@@ -116,13 +116,13 @@ async function database(name: string) {
   return { host, db, hold, opened, flushRun };
 }
 
-/** Stops the next L1 output of `hold` at its creation, which keeps the merge's session open. */
+/** Stops the next L4 output of `hold` at its creation, which keeps the merge's session open. */
 function stopOutput(hold: { create?: (path: string) => Promise<void> }) {
   const state = { stopped: false };
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   hold.create = async (path) => {
-    if (!path.startsWith("l1/")) return;
+    if (!path.startsWith("l4/")) return;
     delete hold.create;
     state.stopped = true;
     await gate;

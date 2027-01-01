@@ -28,13 +28,13 @@ async function flushRows(db: Db, from: number, to: number): Promise<void> {
   await ingest(db);
 }
 
-/** 8 MiB of rows in key order: four flushes that the host merges into L1, then two that stay in L0. */
+/** 8 MiB of rows in key order: four flushes that the host merges into L4, then two that stay in L0. */
 async function fill(db: Db, fs: MemoryFs): Promise<void> {
   for (let i = 0; i < 4; i++) await flushRows(db, i * 1536, (i + 1) * 1536);
   for (let i = 0; i < 2; i++) await flushRows(db, 6144 + i * 1024, 6144 + (i + 1) * 1024);
   const { runs } = (await loadLatestGeneration(fs))!;
   expect(runs.filter((r) => r.level === 0)).toHaveLength(2);
-  expect(runs.filter((r) => r.level === 1).length).toBeGreaterThan(0);
+  expect(runs.filter((r) => r.level === 4).length).toBeGreaterThan(0);
   expect(runs.reduce((n, r) => n + r.bytes, 0)).toBeGreaterThan(8 * MiB);
 }
 
@@ -114,7 +114,7 @@ describe("a range delete that covers a run in part", () => {
     await fill(db, fs);
     const filled = (await loadLatestGeneration(fs))!.runs;
     const holds = (i: number) => filled.filter((r) => Buffer.compare(r.range!.smallest, key(i)) <= 0 && Buffer.compare(key(i), r.range!.largest) <= 0);
-    // Rows 100 to 199 sit inside one L1 run.
+    // Rows 100 to 199 sit inside one L4 run.
     const [partly] = holds(100);
     expect(holds(199)).toEqual([partly]);
     expect(holds(99)).toEqual([partly]);

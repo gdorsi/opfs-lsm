@@ -47,7 +47,7 @@ async function openWithHost(fs: MemoryFs) {
   return { db, host };
 }
 
-/** Three L0 runs: one more flush starts a compaction into L1. */
+/** Three L0 runs: one more flush starts a compaction into L4. */
 async function threeRuns(db: Awaited<ReturnType<typeof openWithHost>>["db"]) {
   for (let i = 0; i < 3; i++) {
     await db.put(utf(`k${i}`), utf(`v${i}`));
@@ -56,7 +56,7 @@ async function threeRuns(db: Awaited<ReturnType<typeof openWithHost>>["db"]) {
 }
 
 const l0 = (fs: MemoryFs) => fs.publishedPaths().filter((p) => p.startsWith("l0/"));
-const l1 = (fs: MemoryFs) => fs.publishedPaths().filter((p) => p.startsWith("l1/"));
+const merged = (fs: MemoryFs) => fs.publishedPaths().filter((p) => p.startsWith("l4/"));
 const runFiles = (fs: MemoryFs) => fs.publishedPaths().filter((p) => /^l\d+\//.test(p)).sort();
 
 describe("run files outlive compaction while a tab reads them", () => {
@@ -71,7 +71,7 @@ describe("run files outlive compaction while a tab reads them", () => {
       await db.put(utf("k3"), utf("v3"));
       await ingest(db);
       await ingest(db);
-      expect(l1(fs).length).toBeGreaterThan(0);
+      expect(merged(fs).length).toBeGreaterThan(0);
       expect(l0(fs)).toEqual(expect.arrayContaining(inputs));
       const got: string[] = [];
       for (let i = 0; i < 3; i++) got.push(dec.decode((await snap.get(utf(`k${i}`)))!));
@@ -98,7 +98,7 @@ describe("run files outlive compaction while a tab reads them", () => {
     await db.put(utf("k3"), utf("v3"));
     await ingest(db);
     await ingest(db);
-    expect(l1(fs).length).toBeGreaterThan(0);
+    expect(merged(fs).length).toBeGreaterThan(0);
     expect(l0(fs)).toEqual(expect.arrayContaining(inputs));
     expect(dec.decode((await it.next()).value!.key)).toBe("k1");
 

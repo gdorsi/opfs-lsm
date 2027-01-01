@@ -109,7 +109,7 @@ import. The kv and docstore budgets after open went up by 100 B each.
   the one merge slot, does not overlap for a flush that waits behind it.
 - The merge still waits on its files for longer than it computes. The other sources' reads are
   not read ahead: 48 more windows would not fit `compactionMemoryBytes`.
-- An L0 step still rewrites about 290 MB of L1 for half an L0 stop of new runs at this size.
-  The planner's scores set how large L1 grows, and no score was changed here.
+- An L0 step still rewrote about 290 MB of L1 for half an L0 stop of new runs at this size.
+  [l0-step-levels.md](l0-step-levels.md) ended that.
 - A write still waits 0.5 s at p99.9 at this size. Shorter waits need a slowdown before the stop,
   as RocksDB's write controller has, or a step that ends sooner.

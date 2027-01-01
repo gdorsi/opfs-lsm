@@ -107,7 +107,7 @@ describe("readStats", () => {
     expect(stats.host.foldedBytes).toBeGreaterThanOrEqual(folded);
     expect(stats.host.fs.written.l0!.calls).toBe(4);
     expect(stats.host.fs.written.l0!.bytes).toBeGreaterThan(0);
-    expect(stats.host.fs.written.l1!.bytes).toBeGreaterThan(0);
+    expect(stats.host.fs.written.l4!.bytes).toBeGreaterThan(0);
     expect(stats.host.fs.written.m!.calls).toBeGreaterThanOrEqual(5);
     expect(stats.host.fs.read.l0!.calls).toBeGreaterThanOrEqual(4);
     expect(stats.host.fs.removed.l0).toBe(4);
@@ -129,11 +129,11 @@ describe("readStats", () => {
       [...runsByLevel].sort((a, b) => a[0] - b[0]),
     );
     expect(stats.host.layout.every((l) => l.bytes > 0)).toBe(true);
-    let l1FileBytes = 0;
+    let l4FileBytes = 0;
     for (const run of latest.runs) {
-      if (run.level === 1) l1FileBytes += (await fs.read(run.path, 0, Number.POSITIVE_INFINITY))!.byteLength;
+      if (run.level === 4) l4FileBytes += (await fs.read(run.path, 0, Number.POSITIVE_INFINITY))!.byteLength;
     }
-    expect(stats.host.layout.find((l) => l.level === 1)!.bytes).toBe(l1FileBytes);
+    expect(stats.host.layout.find((l) => l.level === 4)!.bytes).toBe(l4FileBytes);
 
     // Snapshots: later IO does not change an earlier result.
     const before = stats.host.fs.written.l0!.calls;
