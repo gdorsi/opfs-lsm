@@ -135,7 +135,7 @@ No cell of fewer than 5 runs is checked for two clusters, so a median here can h
 
 The last row is a read: after every 10th sync batch, the 50 most recently updated issues are read again, as a list on screen would be.
 
-Warm, docstore is faster than SQLite on 6 of the 11 goals, because a tab reads on its own main thread from its cache. SQLite is faster on 4, the emptied backlog, the open issues by priority, the open issues per person and the title search, and the runs do not separate the two on the deep window. Cold, docstore is faster than SQLite on all 11 goals. For the backlog issues, a person's issues and the recent issues, the index entries hold the fields of an issue card, so a fresh tab reads no issue document for them. On the other lists a fresh tab loads from OPFS each 32 KiB block its rows sit in, and the rows of one list are scattered over many blocks. The emptied backlog costs docstore the most: the deletes of the bulk cancel still sit above the settled runs, and the scan steps over each deleted entry until a compaction drops it. A deep window walks every index entry up to the window on docstore, whose index has no count to jump by: `offset` passes over them without copying a key or reading a document. IndexedDB keeps its cache in the browser process, which outlives the tab, so Dexie's cold column is a reload, not a browser restart. Once the schema exists, SQLite's open only reads `user_version`, which does not load the schema, so its first query in a fresh tab also reads the schema. SQLite commits wait for the disk (`synchronous=FULL`) where Dexie and docstore commit with Chrome's relaxed durability.
+Warm, docstore is faster than SQLite on 6 of the 11 goals, because a tab reads on its own main thread from its cache. SQLite is faster on 4, the emptied backlog, the open issues by priority, the open issues per person and the title search, and the runs do not separate the two on the deep window. Cold, docstore is faster than SQLite on all 11 goals. For the backlog issues, a person's issues and the recent issues, the index entries hold the fields of an issue card, so a fresh tab reads no issue document for them. On the other lists a fresh tab loads from OPFS each 32 KiB block its rows sit in, and the rows of one list are scattered over many blocks. The emptied backlog costs docstore the most: the deletes of the bulk cancel still sit above the settled runs, and the scan steps over each deleted entry until a compaction drops it. A deep window reads no document before it on docstore: `offset` [passes the index entries](design.md#reads) up to the window, and counts a whole block of them from the block index. IndexedDB keeps its cache in the browser process, which outlives the tab, so Dexie's cold column is a reload, not a browser restart. Once the schema exists, SQLite's open only reads `user_version`, which does not load the schema, so its first query in a fresh tab also reads the schema. SQLite commits wait for the disk (`synchronous=FULL`) where Dexie and docstore commit with Chrome's relaxed durability.
 
 A board's 6 reads end sooner started together than one after the other on Dexie, by 1.1× cold and warm. On docstore the two medians are within 1%, cold (6.48 ms against 6.52 ms) and warm. On SQLite the board takes 9.94 ms together against 10.3 ms in turn cold, and 1.32 ms against 1.39 ms warm.
 
@@ -255,14 +255,14 @@ The backlog column opens first, so it also starts the label list every screen sh
 
 ## Bundle size
 
-Importing `@opfs-lsm/kv` adds **18.8 kB** of JavaScript to your main bundle (gzip, 49.9 kB raw). The SharedWorker, the read worker and the wasm engine are not in it. They load lazily, on the first `openDb`, and only when a page opens a database:
+Importing `@opfs-lsm/kv` adds **18.8 kB** of JavaScript to your main bundle (gzip, 50.0 kB raw). The SharedWorker, the read worker and the wasm engine are not in it. They load lazily, on the first `openDb`, and only when a page opens a database:
 
 | | gzip | raw | loaded |
 | --- | ---: | ---: | --- |
-| Main-thread JS | 18.8 kB | 49.9 kB | at import |
+| Main-thread JS | 18.8 kB | 50.0 kB | at import |
 | SharedWorker chunk | 14.0 kB | 38.7 kB | on the first `openDb` |
 | Read worker chunk | 1.7 kB | 3.6 kB | on the first `openDb`, one worker per page |
 | wasm engine | 6.0 kB | 12.9 kB | on the first `openDb`, one file for the tab and the SharedWorker |
-| **Total after open** | **40.4 kB** | **105.2 kB** | |
+| **Total after open** | **40.5 kB** | **105.2 kB** | |
 
 For comparison, after open: docstore, with kv, is 56.0 kB gzip (34.4 kB at import), Dexie 31.0 kB, and SQLite on OPFS through wa-sqlite 571 kB, most of it a 1.1 MB wasm file. `y-indexeddb` adds 1.0 kB on top of Yjs. A page that imports kv but never opens a database never downloads the other 21.6 kB. Each file is compressed on its own (gzip -9), as a server sends it, and CI fails if the main-thread JS passes 19.0 kB gzip or the after-open brotli total passes its budget. To measure it yourself, run `pnpm bench:size`; see [bench/README.md](../bench/README.md#bundle-size).

@@ -279,9 +279,10 @@ export class RecordWalker {
 
   /**
    * Moves this walker to the first record whose suffix is not below `key` from
-   * `prefixLen` on, and returns its number, `count` when there is none.
+   * `prefixLen` on, and returns its number, `count` when there is none. With
+   * `above` 1 it is the first record past `key`.
    */
-  #seekSuffix(key: Uint8Array): number {
+  #seekSuffix(key: Uint8Array, above: 0 | 1 = 0): number {
     const p = this.prefixLen;
     let i = 0;
     if (this.count > OFFSET_STRIDE) {
@@ -291,7 +292,7 @@ export class RecordWalker {
         const mid = (lo + hi + 1) >> 1;
         this.o = this.sampleAt(mid);
         this.next();
-        if (compareAt(this.#buf, this.keyAt, this.keyLen, key, p) < 0) lo = mid;
+        if (compareAt(this.#buf, this.keyAt, this.keyLen, key, p) < above) lo = mid;
         else hi = mid - 1;
       }
       this.o = this.sampleAt(lo);
@@ -300,7 +301,7 @@ export class RecordWalker {
     for (; i < this.count; i++) {
       const at = this.o;
       this.next();
-      if (compareAt(this.#buf, this.keyAt, this.keyLen, key, p) >= 0) {
+      if (compareAt(this.#buf, this.keyAt, this.keyLen, key, p) >= above) {
         this.o = at;
         break;
       }
@@ -309,14 +310,14 @@ export class RecordWalker {
   }
 
   /** Like `#seekSuffix`, for a `key` that may not share the block's prefix. */
-  #seekInBlock(key: Uint8Array): number {
+  #seekInBlock(key: Uint8Array, above?: 0 | 1): number {
     const p = this.prefixLen;
     const n = Math.min(p, key.length);
     for (let i = 0; i < n; i++) {
       const d = this.#buf[this.prefixAt + i]! - key[i]!;
       if (d !== 0) return d > 0 ? 0 : this.count;
     }
-    return key.length < p ? 0 : this.#seekSuffix(key);
+    return key.length < p ? 0 : this.#seekSuffix(key, above);
   }
 
   static find(b: BlockBytes, key: Uint8Array): RecordWalker | undefined {
@@ -392,11 +393,13 @@ export class RecordWalker {
         return group.pop();
       },
       (until, max) => {
-        // The first record not below `until` may hold `until` itself, so it stays.
-        const n = end - Math.max(until ? new RecordWalker(b).#seekInBlock(until) + 1 : 0, floor, end - max);
-        // The records of `group` come before any below it.
-        if (n <= 0 || group.length > 0) return 0;
-        end -= n;
+        const left = Math.max(end, floor) + group.length;
+        // A record that holds `until` itself stays.
+        const n = left - Math.max(until ? new RecordWalker(b).#seekInBlock(until, 1) : 0, floor, left - max);
+        if (n <= 0) return 0;
+        // A record of `group` that stays is read again.
+        group.length = 0;
+        end = left - n;
         if (w.#allPuts) return n;
         w.#to(end);
         return w.#puts(n);

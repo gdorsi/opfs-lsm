@@ -1,6 +1,8 @@
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
-import { ingest, openHarnessDb, readStats, settle } from "../src/testing.js";
+import { decodeGeneration } from "../src/store/generation.js";
+import { decodeIndex } from "../src/store/sst.js";
+import { ingest, MemoryFs, openHarnessDb, readStats, settle } from "../src/testing.js";
 import type { Db } from "../src/index.js";
 
 /*
@@ -159,6 +161,44 @@ describe("count and offset over many entries", () => {
         expect(got).toEqual(Array.from({ length: 10 }, (_, i) => (reverse ? 9 - i : N - 10 + i)));
       });
       expect(deep).toBeLessThan(all / 10);
+    }
+  });
+
+  it.each([
+    ["the first records", (puts: number) => 5 % puts],
+    ["the middle", (puts: number) => puts >> 1],
+    ["the last records", (puts: number) => puts - 5],
+  ])("read only the blocks around a newer key, when it falls among %s of a block", async (_, at) => {
+    const fs = new MemoryFs();
+    const name = `count-pass-${++opened}`;
+    const writer = await openHarnessDb({ name, fs });
+    const N = 6_000;
+    for (let from = 0; from < N; from += 1_000) await writer.batch((tx) => Array.from({ length: 1_000 }, (_, i) => tx.put(key(2 * (from + i)), new Uint8Array(500))));
+    await settle(writer);
+    const manifest = (await fs.read(fs.publishedPaths().findLast((p) => p.endsWith(".mft"))!, 0, Infinity))!;
+    const puts = decodeGeneration(manifest).runs.flatMap((run) => [...decodeIndex(run.index, run.bytes).puts]);
+    let first = 0;
+    let newer = 0;
+    await writer.batch((tx) => {
+      for (const [b, n] of puts.entries()) {
+        if (b % 8 === 4) {
+          tx.put(key(2 * (first + at(n)) + 1), value(3));
+          newer++;
+        }
+        first += n;
+      }
+    });
+    await writer.close();
+    expect(puts.length).toBeGreaterThan(80);
+
+    for (const reverse of [false, true]) {
+      const cold = await openHarnessDb({ name, fs });
+      const reads = async () => Object.entries((await readStats(cold)).tab.fs!.read).reduce((n, [dir, r]) => (dir.startsWith("l") ? n + r.bytes : n), 0);
+      const before = await reads();
+      expect(await cold.count({ reverse })).toBe(N + newer);
+      // The block of the key, the one before it, and one read ahead.
+      expect(((await reads()) - before) / (32 << 10)).toBeLessThan(3 * (newer + 1));
+      await cold.close();
     }
   });
 });

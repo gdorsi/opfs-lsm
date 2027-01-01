@@ -330,7 +330,9 @@ function createMerge(
 
   /** The source of the last step `pass` saw. */
   let winner = -1;
-  /** How many calls `pass` still sits out, since its last search gained less than it cost. */
+  /** How many entries the last search of `pass` passed. */
+  let gained = 16;
+  /** How many calls `pass` still sits out, since its last two searches gained less than they cost. */
   let rest = 0;
 
   /**
@@ -338,7 +340,8 @@ function createMerge(
    * before the next key of every other is in no other source, so it passes
    * there with no compare and no entry made. Finding that key in the source
    * costs about as much as 16 steps, so where the sources take turns more
-   * often than that it searches seldom.
+   * often than that it searches seldom. It judges two searches together,
+   * because one stops at the block that holds the key and the next starts there.
    */
   function pass(max: number): number {
     const s = moved[0]!;
@@ -347,7 +350,8 @@ function createMerge(
     const waiting = size > 0 ? heads[order[size - 1]!] : undefined;
     if (movedCount > 1 || !again || (waiting && rest-- > 0)) return 0;
     const passed = cursors[s]!.pass?.(waiting?.key, max) ?? 0;
-    rest = passed < 16 ? 128 : 0;
+    rest = passed + gained < 32 ? 128 : 0;
+    gained = passed;
     return passed;
   }
 

@@ -34,15 +34,18 @@ Chrome, the LinearLite list of 100,000 issues, 8 rounds a side, median ms (range
 
 | read | base | new |
 |---|---:|---:|
-| total, warm | 3.84 (3.59 to 4.28) | 0.08 (0.08 to 0.09) |
-| last page, warm | 4.80 (4.50 to 4.99) | 0.24 (0.23 to 0.32) |
-| total, fresh tab, 4 rounds | 7.67 (7.57 to 8.47) | 0.78 (0.75 to 0.81) |
-| last page, fresh tab, 4 rounds | 10.58 (10.49 to 11.08) | 1.48 (1.47 to 1.52) |
-| an edit until 3 watched deep pages are current | 13.95 (13.34 to 15.02) | 0.70 (0.62 to 0.73) |
-| first page, fresh tab | 4.73 (3.55 to 5.21) | 4.48 (4.00 to 6.31) |
-| search with no match, warm | 4.19 (4.11 to 4.38) | 4.28 (4.23 to 4.54) |
+| total, warm | 3.83 (3.53 to 4.09) | 0.09 (0.08 to 0.10) |
+| last page, warm | 4.62 (4.49 to 4.97) | 0.26 (0.23 to 0.38) |
+| last page, warm, after 10 edits | 5.45 (5.31 to 5.64) | 0.20 (0.11 to 0.23) |
+| middle page, warm, after 10 edits | 2.82 (2.78 to 3.00) | 0.14 (0.12 to 0.17) |
+| total, fresh tab, 4 rounds | 8.13 (7.94 to 8.76) | 0.79 (0.75 to 0.84) |
+| last page, fresh tab, 4 rounds | 10.93 (10.35 to 12.11) | 1.35 (1.29 to 1.51) |
+| an edit until 3 watched deep pages are current | 13.70 (13.20 to 14.71) | 0.64 (0.62 to 0.70) |
+| first page, fresh tab | 4.17 (3.69 to 6.16) | 4.40 (3.76 to 7.24) |
+| search with no match, warm | 4.22 (4.14 to 4.37) | 4.30 (4.21 to 4.40) |
 
-The last two rows pass nothing, so they are the control. The files read for a fresh tab's total went
+The list is newest first, and each edit moved an issue to its front. The last two rows pass nothing,
+so they are the control. The files read for a fresh tab's total went
 from 6.7 to 1.5 MB, and for its last page from 11.1 to 2.4 MB.
 
 `kv/fillseq` at size `small`, 5 runs a side and seed, the median of each run's mean, base → new. No
@@ -67,18 +70,28 @@ node bench/cli.ts compare base.jsonl branch.jsonl
 ## What it costs
 
 - **Sources that take turns.** A count over 100,000 keys with a second source on top, in a Node loop,
-  was faster from one overlaid key in 32 up (6.9 to 4.8 ms at 32, 6.8 to 0.9 ms at 300) and slower
-  where the overlay is denser: 10.8 to 11.9 ms at one in 2, 8.4 to 9.6 ms at one in 5, and 7.1 to
-  8.9 ms with one key in 16 deleted. A compaction ends that state.
-- **Bundle bytes.** kv at import went from 18,456 to 18,816 gzip bytes and from 36,516 to 36,919
-  brotli bytes after open. docstore went from 50,496 to 50,893.
+  was 2 to 14% slower with a newer key every 24 entries or fewer, and at least 2 times faster from
+  one in 32 (7.0 to 3.1 ms at 32, 6.6 to 0.3 ms at 300). Both directions gave the same picture. A
+  compaction ends that state.
+- **Damage that a count no longer meets.** A block that is not read is not decoded, so a damaged one
+  goes unnoticed until a read needs it. In a damaged block an offset can also land on the wrong
+  record, as a seek could before, since a tab does not check a run's CRC.
+- **Bundle bytes.** kv at import went from 18,456 to 18,834 gzip bytes and from 36,516 to 37,023
+  brotli bytes after open. docstore went from 50,496 to 50,837.
 - **The manifest format.** An index entry is one or two bytes longer. Its version went from 7 to 8.
 
 ## What was tried and dropped
 
 - **Searching only after one source had won 8 times in a row.** Up to 40% slower with an overlaid key
   every 10 to 16, since each search still gained little, and 2 times slower with every other key
-  deleted. A pause of 128 steps after a search that passed fewer than 16 entries replaced it.
+  deleted. A pause of 128 steps after poor searches replaced it.
+- **A pause after one poor search.** A pass stops at the block that holds the next newer key, and the
+  search that starts there finds only what is left before the key. Pausing for it made a fresh tab's
+  count read 78 of 80 blocks where 27 do. Two searches are now judged together.
+- **A reverse pass that left records for the next step.** It gave up while a group of 4 records was
+  half read, and left the record next to the bound in case it was the bound. Both looked like poor
+  searches, so with a newer key every 300 entries a reverse count was 1.2 times slower than the base.
+  The first overlay measurement took one median over both directions and did not show it.
 - **Passing the count of puts to the block scan as an argument of its closure.** V8 kept that closure
   in a slower tier, and a search with no match went from 4.2 to 12 ms. The count now travels with the
   block's bytes.
