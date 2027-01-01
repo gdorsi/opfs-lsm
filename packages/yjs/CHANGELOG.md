@@ -1,5 +1,42 @@
 # @opfs-lsm/yjs
 
+## 0.7.0
+
+### Minor Changes
+
+- 02e550e: `KvPersistence.loadedUpdates` is gone. Only tests used it.
+- 3bd7595: `new KvPersistence` throws `ConstraintError` for a document name over 8,177 UTF-8 bytes, as it already threw for a name with a lone surrogate. Before, `whenSynced` rejected, and the persistence still listened to the doc and kept every update it could not store.
+- e1d465d: `KvPersistence` takes its settings as one object, typed `KvPersistenceOptions`: `new KvPersistence(db, name, doc, { trimSize, trimDelayMs })`. `trimSize` was the fourth argument itself, and `trimDelayMs` a field to set after the constructor.
+
+### Patch Changes
+
+- Updated dependencies [50faa8e]
+- Updated dependencies [7b42bea]
+- Updated dependencies [a1a7163]
+- Updated dependencies [3e016c8]
+- Updated dependencies [93b1295]
+- Updated dependencies [8651851]
+- Updated dependencies [38cdb86]
+- Updated dependencies [29c6bef]
+- Updated dependencies [9dc69c6]
+- Updated dependencies [d27cb9e]
+- Updated dependencies [ee57751]
+- Updated dependencies [3cf7fcf]
+- Updated dependencies [db5eb23]
+- Updated dependencies [81d46a4]
+- Updated dependencies [bc77527]
+- Updated dependencies [c67dec1]
+- Updated dependencies [10e8a63]
+- Updated dependencies [d8aaa3e]
+- Updated dependencies [5f16221]
+- Updated dependencies [f2ddc1e]
+- Updated dependencies [8b94007]
+- Updated dependencies [8932d6e]
+- Updated dependencies [b766a4c]
+- Updated dependencies [a69e290]
+- Updated dependencies [4703859]
+  - @opfs-lsm/kv@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
