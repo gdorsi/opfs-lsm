@@ -410,7 +410,7 @@ Compaction keeps a leveled layout. Levels are created as they fill, with no maxi
 
 The planner reads only the manifest. It first drops the runs that one mark covers whole, which a
 scan with no bounds would skip (see [Reads](#reads)). That step reads and writes no run. Otherwise
-the planner scores each level and serves the highest score, so L0 can pass 4 runs while a deeper level is further over budget. On a tie the shallower level wins.
+the planner scores each level and serves the highest score, so L0 can pass 4 runs while a deeper level is further over budget. On a tie the shallower level wins. L1 to L3 have no score while L0 holds over half of `maxSources`.
 
 * L0 scores its run count over 4, and reports at 4 runs, or at 2 in the pass of a [quiet](#installing) database. Its step takes the oldest L0 runs, at most `maxSources − 4`, and the
   runs they overlap in L1. It goes on down, to L4 at most, while the runs it overlaps in the next level hold no more bytes than

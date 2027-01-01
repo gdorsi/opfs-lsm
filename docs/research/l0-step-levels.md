@@ -41,7 +41,7 @@ merges at 150 MB/s.
 |---|---:|---:|---:|---:|
 | 800 MB | 48 to 18 s | 8.4 to 4.1 GB | 1.8 to 2.1 s | 326 to 416 MB |
 | 1.6 GB | 112 to 45 s | 19.0 to 8.9 GB | 2.7 to 3.9 s | 430 to 695 MB |
-| 3 GB | 238 to 109 s | 39.1 to 19.4 GB | 3.7 to 7.6 s | 528 to 932 MB |
+| 3 GB | 238 to 100 s | 39.1 to 19.3 GB | 3.7 to 4.6 s | 528 to 775 MB |
 
 At size `small` the replay did not move, 43.9k against 44.5k ops/s, and neither did `kv/fillrandom`,
 `kv/ycsb-a` and `kv/compaction-memory`, 4 runs a side: no flush waited there before.
@@ -60,11 +60,12 @@ series one read moved, `board-serial` cold, 7.03 to 6.72 ms. At `large` both set
 - **Disk while writes go on.** L1 to L3 can hold 40 MiB each, and may repeat rows of L4. At `prepare`, right after
   the last writes, the folder held 3 to 7% more. `kv/compaction-memory` settled with 48 to 52 MB against 46 MB.
 - **The longest wait grows with the sync**, and so does the disk a step needs for its output, as the table above shows.
-- **A large database of the old layout.** Its L2 and L3 are far over their new budgets, so they move down before L0. In
-  the simulator 100 MB written right after the open kept a flush waiting 10 s at 1.9 GB of data and 42 s at 3.9 GB, once, and compaction wrote
-  6.6 and 12.7 GB. At 1 GB no flush waited 0.1 s.
+- **A large database of the old layout** moves its data to the new levels once. In the simulator, with 100 MB written
+  right after the open, no flush waited, and compaction wrote 6.6 GB at 1.9 GB of data and 12.7 GB at 3.9 GB, against 1.6 and 1.9 GB.
+  The move starts about 2 s after the open, without a write. With 4 or 16 MiB of space left a 138 MB database then asked the
+  `onStorageFull` handlers for room, once or twice, and with 40 MiB it did not.
 - **Memory of the tab** at `large`: 4 to 6% more at its peak, 814 to 856 MB on seed 2.
-- **Bundle size.** 98 to 156 bytes of brotli after open, in the SharedWorker chunk.
+- **Bundle size.** 145 to 228 bytes of brotli after open, in the SharedWorker chunk.
 
 ## A full disk
 
@@ -92,6 +93,9 @@ recovering. It needs smaller steps and a question after a refused step. Not buil
 - **Slicing a step into L4, or a cap on its bytes,** to shorten the longest wait. In a simulator of the
   planner a database of 2 million issues wrote 20 to 49% more, for a longest wait that was not clearly shorter.
 - **Other level counts.** In the simulator two levels above the large ones wrote more, and three to five were alike.
+- **Scoring L1 to L3 also while L0 is over half full.** The simulated syncs of up to 1.6 GB took the same steps. But a
+  database of the old layout has an L3 far over its new budget, which then went before a full L0: a flush waited 10 s at
+  1.9 GB of data and 42 s at 3.9 GB.
 - **A read-ahead gate on how full L0 is,** in place of the source count: 18.7 to 20.4 s against 19.7 to 20.7 s.
 
 ## Not measured

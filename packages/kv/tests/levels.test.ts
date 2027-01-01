@@ -175,6 +175,14 @@ describe("planCompaction", () => {
     expect(merge([...l0(16), ...l4], maxSources)?.outputLevel).toBe(3);
   });
 
+  it("serves an L0 over half full before a level above L4, however large, so a flush never waits for that level to empty", () => {
+    const l3 = run("l3/a.sst", 2000 * MiB, "a", "z");
+    expect(merge([...l0(24), l3], maxSources)?.inputs).toEqual([l3]);
+    expect(paths(merge([...l0(25), l3], maxSources))).toEqual(l0(25).map((r) => r.path));
+    // L4 still goes first, or it would grow past its target.
+    expect(merge([...l0(25), run("l4/a.sst", 2000 * MiB, "a", "z")], maxSources)?.outputLevel).toBe(5);
+  });
+
   describe("once the levels are in shape, rewrites a run that holds back a mark", () => {
     // A range delete over [m, n) in the record at seq 7.
     const marks: Marks = [{ start: enc.encode("m"), endExclusive: enc.encode("n"), through: asSeq(6), at: asSeq(7) }];

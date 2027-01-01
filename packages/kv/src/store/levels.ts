@@ -169,7 +169,9 @@ export function planCompaction(
     bestScore = l0.length / L0_RUNS_TO_COMPACT;
   }
   const deepest = Math.max(0, ...runs.map((r) => r.level));
-  for (let level = 1; level <= deepest; level++) {
+  // Once L0 is over half full, a flush will soon wait for its step. The
+  // levels above `BASE_LEVEL` are then left for later, however large.
+  for (let level = l0.length > maxSources / 2 ? BASE_LEVEL : 1; level <= deepest; level++) {
     const score = bytesOf(inLevel(level)) / (BASE_TARGET_BYTES * LEVEL_RATIO ** Math.max(0, level - BASE_LEVEL));
     if (score > 1 && score > bestScore) {
       bestLevel = level;
