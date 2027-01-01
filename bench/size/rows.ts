@@ -24,22 +24,22 @@ export const SIZE_ROWS: readonly SizeRow[] = [
     kv: true,
     source: `export { openDb } from "@opfs-lsm/kv";`,
     note: "openDb: main-thread JS + SharedWorker + wasm",
-    budget: 37_117, // 36,942 measured, plus 175 bytes of headroom
-    importBudget: 18_999, // 18,824 measured, plus 175 bytes of headroom
+    budget: 37_143, // 36,968 measured, plus 175 bytes of headroom
+    importBudget: 19_030, // 18,855 measured, plus 175 bytes of headroom
   },
   {
     id: "docstore",
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore";`,
     note: "collection, defineSchema and openDocStore, which opens kv",
-    budget: 51_062, // 50,887 measured, plus 175 bytes of headroom
+    budget: 51_098, // 50,923 measured, plus 175 bytes of headroom
   },
   {
     id: "tanstack-db",
     kv: true,
     source: `export { collection, defineSchema, openDocStore } from "@opfs-lsm/docstore"; export { docstoreCollectionOptions } from "@opfs-lsm/tanstack-db"; export { createCollection } from "@tanstack/db";`,
     note: "docstore + docstoreCollectionOptions + TanStack DB's createCollection",
-    budget: 84_187, // 84,012 measured, plus 175 bytes of headroom
+    budget: 84_287, // 84,112 measured, plus 175 bytes of headroom
   },
   {
     id: "tanstack-query",

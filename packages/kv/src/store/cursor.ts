@@ -196,9 +196,10 @@ export interface LayerCursor {
   /**
    * Right after a `next`, passes entries that come before the key `until`,
    * at most `max` puts, and returns how many puts. It loads nothing and may
-   * stop anywhere before `until`.
+   * stop anywhere before `until`. Every key of the scan and `until` share
+   * their first `skip` bytes.
    */
-  pass?(until: Uint8Array | undefined, max: number): number;
+  pass?(until: Uint8Array | undefined, max: number, skip: number): number;
 }
 
 export const NO_ENTRIES: LayerCursor = { peek: () => undefined, next() {} };

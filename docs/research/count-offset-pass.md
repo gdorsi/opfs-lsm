@@ -76,8 +76,8 @@ node bench/cli.ts compare base.jsonl branch.jsonl
 - **Damage that a count no longer meets.** A block that is not read is not decoded, so a damaged one
   goes unnoticed until a read needs it. In a damaged block an offset can also land on the wrong
   record, as a seek could before, since a tab does not check a run's CRC.
-- **Bundle bytes.** kv at import went from 18,456 to 18,824 gzip bytes and from 36,516 to 36,942
-  brotli bytes after open. docstore went from 50,496 to 50,887.
+- **Bundle bytes.** kv at import went from 18,456 to 18,855 gzip bytes and from 36,516 to 36,968
+  brotli bytes after open. docstore went from 50,496 to 50,923.
 - **The manifest format.** An index entry is one or two bytes longer. Its version went from 7 to 8.
 
 ## What was tried and dropped
@@ -90,6 +90,10 @@ node bench/cli.ts compare base.jsonl branch.jsonl
   newer keys, where 68 do.
 - **Counting a row where `pass` runs.** It never sees a tombstone, which the scan drops first. With every
   other key deleted each step searched, and a count was 2.4 times slower. The merge step counts now.
+- **Comparing the whole key in a search.** With 1 KiB that every key of the range shares and every 8th
+  key overwritten, a count was 3 times slower. A search now skips those bytes, as a step does.
+- **A read-ahead window that outlived a jump.** Ten newer keys close together grew it to 32 blocks, and
+  the scan then read every block it was about to jump over. It starts again at 1 after a jump.
 - **A reverse pass that left records for the next step.** It gave up while a group of 4 records was
   half read, and left the record next to the bound in case it was the bound. Both looked like poor
   searches, so with a newer key every 300 entries a reverse count was 1.2 times slower than the base.

@@ -172,9 +172,9 @@ export class SstReader {
       next() {
         if (cur) cur = null;
       },
-      pass(until, max) {
+      pass(until, max, skip) {
         const [, passed, done] = scan!;
-        let puts = passed(until, max);
+        let puts = passed(until, max, skip);
         // The index counts a block that lies whole before both bounds, so it is not read. Past the last block it has no count, which is not `<=`.
         while (done() && index.puts[b]! <= max - puts && !(until && mayReach(until)) && !(stopAt && mayReach(stopAt))) {
           puts += index.puts[b]!;
@@ -239,7 +239,8 @@ export class SstReader {
  * block the scan can reach. When the blocks already asked for run within half
  * a window of the block the scan enters, it asks for every block up to a
  * window past that one. The window is one block, then twice as many each
- * time, up to `MAX_READ_AHEAD`. What one turn asks for shares one file read.
+ * time, up to `MAX_READ_AHEAD`, and one again after a pass went over a
+ * block. What one turn asks for shares one file read.
  * The scan keeps what arrives, so entering such a block is not a cache hit
  * and one pass over the data still shows no reuse.
  */
@@ -247,8 +248,12 @@ function readAhead(load: (block: number) => Maybe<BlockBytes>, last: number, ste
   const blocks = new Map<number, BlockBytes>();
   let windowSize = 0;
   let asked = NaN;
+  let entered = NaN;
   return [
     (b: number): void => {
+      // A pass went over blocks, and may go over the next ones too.
+      if ((b - entered) * step > 1) windowSize = 0;
+      entered = b;
       // The first call, or the scan passed every block asked for.
       if (!((asked - b) * step >= 0)) {
         asked = b;

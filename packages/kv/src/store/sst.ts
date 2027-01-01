@@ -309,11 +309,11 @@ export class RecordWalker {
     return i;
   }
 
-  /** Like `#seekSuffix`, for a `key` that may not share the block's prefix. */
-  #seekInBlock(key: Uint8Array, above?: 0 | 1): number {
+  /** Like `#seekSuffix`, for a `key` that may share no more than `skip` bytes with the block's prefix. */
+  #seekInBlock(key: Uint8Array, above?: 0 | 1, skip = 0): number {
     const p = this.prefixLen;
     const n = Math.min(p, key.length);
-    for (let i = 0; i < n; i++) {
+    for (let i = skip; i < n; i++) {
       const d = this.#buf[this.prefixAt + i]! - key[i]!;
       if (d !== 0) return d > 0 ? 0 : this.count;
     }
@@ -360,8 +360,8 @@ export class RecordWalker {
         }
         return undefined;
       },
-      (until, max) => {
-        const n = Math.min(until ? new RecordWalker(b).#seekInBlock(until) : end, at + max) - at;
+      (until, max, skip) => {
+        const n = Math.min(until ? new RecordWalker(b).#seekInBlock(until, 0, skip) : end, at + max) - at;
         // Below zero only in a corrupt block, whose keys are out of order: a scan never goes back.
         if (n <= 0) return 0;
         at += n;
@@ -392,10 +392,10 @@ export class RecordWalker {
         }
         return group.pop();
       },
-      (until, max) => {
+      (until, max, skip) => {
         const left = Math.max(end, floor) + group.length;
         // A record that holds `until` itself stays.
-        const n = left - Math.max(until ? new RecordWalker(b).#seekInBlock(until, 1) : 0, floor, left - max);
+        const n = left - Math.max(until ? new RecordWalker(b).#seekInBlock(until, 1, skip) : 0, floor, left - max);
         if (n <= 0) return 0;
         // A record of `group` that stays is read again.
         group.length = 0;

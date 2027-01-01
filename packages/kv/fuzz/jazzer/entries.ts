@@ -119,7 +119,7 @@ function countBlock([step, pass]: BlockScan, dir: 1 | -1, until: Uint8Array | un
   for (let e = step(), rows = 0; e; e = step(), rows++) {
     if (rows >= cap) throw new RuleBroken("a scan that passes entries exceeded the record limit");
     if (e.kind === "put" && !(until && compareBytes(keyOf(e), until) * dir >= 0)) puts++;
-    puts += pass(until, max);
+    puts += pass(until, max, 0);
   }
   return puts;
 }

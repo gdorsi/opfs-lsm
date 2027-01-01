@@ -177,16 +177,17 @@ describe("count and offset over many entries", () => {
   });
 
   it.each([
-    ["one newer key among the first of a block", 500, 1, () => 1],
-    ["one newer key in the middle of a block", 500, 1, (n: number) => n >> 1],
-    ["one newer key among the last of a block", 500, 1, (n: number) => n - 3],
-    ["newer keys that are neighbours", 500, 3, (n: number) => n >> 1],
-    ["a newer key where a block holds few entries", 8_000, 1, (n: number) => n >> 1],
-  ])("read only the blocks around %s", async (_, bytes, neighbours, at) => {
+    ["one newer key among the first of a block", 500, 1, 0, () => 1],
+    ["one newer key in the middle of a block", 500, 1, 0, (n: number) => n >> 1],
+    ["one newer key among the last of a block", 500, 1, 0, (n: number) => n - 3],
+    ["newer keys that are neighbours", 500, 3, 0, (n: number) => n >> 1],
+    ["a newer key where a block holds few entries", 8_000, 1, 0, (n: number) => n >> 1],
+    ["sparse newer keys after one in each of 10 blocks", 500, 1, 10, (n: number) => n >> 1],
+  ])("read only the blocks around %s", async (_, bytes, neighbours, dense, at) => {
     const fs = new MemoryFs();
     const name = `count-pass-${++opened}`;
     const writer = await openHarnessDb({ name, fs });
-    const N = 3_000_000 / bytes;
+    const N = 9_000_000 / bytes;
     for (let from = 0; from < N; from += 250) {
       await writer.batch((tx) => Array.from({ length: Math.min(250, N - from) }, (_, i) => tx.put(key(4 * (from + i)), new Uint8Array(bytes))));
     }
@@ -197,7 +198,7 @@ describe("count and offset over many entries", () => {
     let places = 0;
     await writer.batch((tx) => {
       for (const [b, n] of puts.entries()) {
-        if (b % 12 === 6) {
+        if (b % 12 === 6 || b < dense || b >= puts.length - dense) {
           for (let i = 1; i <= neighbours; i++) tx.put(key(4 * (first + at(n)) + i), value(3));
           places++;
         }
@@ -205,15 +206,15 @@ describe("count and offset over many entries", () => {
       }
     });
     await writer.close();
-    expect(puts.length).toBeGreaterThan(80);
+    expect(puts.length).toBeGreaterThan(250);
 
     for (const reverse of [false, true]) {
       const cold = await openHarnessDb({ name, fs });
       const reads = async () => Object.entries((await readStats(cold)).tab.fs!.read).reduce((n, [dir, r]) => (dir.startsWith("l") ? n + r.bytes : n), 0);
       const before = await reads();
       expect(await cold.count({ reverse })).toBe(N + neighbours * places);
-      // The block of the key, the ones on either side, and one read ahead.
-      expect(((await reads()) - before) / (32 << 10)).toBeLessThan(4 * (places + 1));
+      // The block of the key, and the ones on either side. Where a block holds 4 entries, one more.
+      expect(((await reads()) - before) / (32 << 10)).toBeLessThan((bytes > 1_000 ? 4 : 3) * (places + 1));
       await cold.close();
     }
   });

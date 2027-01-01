@@ -205,7 +205,7 @@ export class RunLevel {
       next() {
         cur?.next();
       },
-      pass: (until, max) => cur?.pass?.(until, max) ?? 0,
+      pass: (until, max, skip) => cur?.pass?.(until, max, skip) ?? 0,
     };
   }
 }
@@ -344,7 +344,7 @@ function createMerge(
   function pass(max: number): number {
     const cursor = cursors[source]!;
     if (++wins < need || !cursor.pass) return 0;
-    const passed = cursor.pass(size > 0 ? heads[order[size - 1]!]!.key : undefined, max);
+    const passed = cursor.pass(size > 0 ? heads[order[size - 1]!]!.key : undefined, max, skip);
     wins += passed;
     need = wins < 6 ? 6 : 2;
     return passed;
